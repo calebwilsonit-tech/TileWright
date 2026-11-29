@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerGameIpc } from './game-ipc';
+import { registerGameNet } from './game-net';
 
 /**
  * The shell of an exported game: one window that plays the game in `data/`, with its own save folder and a
@@ -65,6 +66,8 @@ process.on('uncaughtException', (e) => fatal('Uncaught error in the game shell.'
 process.on('unhandledRejection', (e) => fatal('Unhandled promise rejection in the game shell.', e));
 
 function registerIpc(): void {
+  // hosting and joining games on the network (only plugins given the "lan" permission can use it)
+  registerGameNet(ipcMain, '', () => gameName);
   registerGameIpc('', () => ({
     name: gameName,
     version: manifest?.version ?? '',

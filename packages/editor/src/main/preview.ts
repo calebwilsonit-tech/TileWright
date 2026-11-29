@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PreviewJob } from '@tilewright/exporter';
 import { registerGameIpc, type GameContext } from '../game/game-ipc';
+import { registerGameNet } from '../game/game-net';
 
 interface Deps {
   /** Throws unless the path is inside a folder the user chose. */
@@ -31,6 +32,7 @@ interface Running {
 export function registerPreview(deps: Deps): void {
   const running = new Map<number, Running>();
   registerGameIpc('preview:', (e) => running.get(e.sender.id)?.ctx ?? null);
+  registerGameNet(ipcMain, 'preview:', (id) => running.get(id)?.ctx.name ?? null);
 
   ipcMain.handle('preview:open', async (_e, job: PreviewJob): Promise<{ windows: number }> => {
     const projectDir = deps.resolveInside(job.projectDir);

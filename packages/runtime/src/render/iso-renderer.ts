@@ -565,6 +565,8 @@ export class IsoRenderer {
       if (!this.drawStairArt(g, slope.dir, def)) this.drawStairs(g, slope.dir, bottom, def);
     } else if (slope) {
       this.drawCell(g, slopeCorners(slope.dir), bottom, def);
+    } else if (def.hidden) {
+      // ground that is walked on but drawn by something else (a picture laid under the world by a screen layer)
     } else {
       this.drawCell(g, { n: 0, e: 0, s: 0, w: 0 }, bottom, def);
       if (def.anim) this.addAnimation(g, def);
@@ -1041,7 +1043,9 @@ export class IsoRenderer {
     for (const [id, factory] of wanted) {
       if (this.screenLayers.has(id)) continue;
       const layer = factory.create();
-      this.app.stage.addChild(...layer.objects);
+      // a layer under the world goes below it on the stage, keeping its own objects bottom first
+      if (factory.under) layer.objects.forEach((o, i) => this.app.stage.addChildAt(o, i));
+      else this.app.stage.addChild(...layer.objects);
       this.screenLayers.set(id, { factory, layer });
     }
   }

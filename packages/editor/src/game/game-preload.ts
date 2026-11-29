@@ -30,6 +30,21 @@ const door = {
     setFullscreen: (on: boolean) => invoke<void>('game:fullscreen', on),
     setSize: (width: number, height: number) => invoke<void>('game:size', width, height),
   },
+  // hosting and joining games on the local network (see game-net.ts); the player hands it only to plugins allowed "lan"
+  net: {
+    host: (opts?: { port?: number; tableName?: string }) => invoke<number>('net:host', opts),
+    join: (address: string, port?: number) => invoke<string>('net:join', address, port),
+    send: (to: string, text: string) => invoke<void>('net:send', to, text),
+    leave: () => invoke<void>('net:leave'),
+    peers: () => invoke<string[]>('net:peers'),
+    discover: (ms?: number) => invoke<{ name: string; game: string; address: string; port: number }[]>('net:discover', ms),
+    addresses: () => invoke<string[]>('net:addresses'),
+    onEvent: (fn: (e: unknown) => void) => {
+      const listener = (_e: unknown, ev: unknown): void => fn(ev);
+      ipcRenderer.on(prefix + 'net:event', listener);
+      return () => ipcRenderer.removeListener(prefix + 'net:event', listener);
+    },
+  },
 };
 let handedOver = false;
 contextBridge.exposeInMainWorld(

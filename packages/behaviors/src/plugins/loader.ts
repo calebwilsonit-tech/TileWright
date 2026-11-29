@@ -115,6 +115,17 @@ interface Exported {
  * `require` is the plugin SDK (`@tilewright/plugin-sdk`). It exports the plugin as `module.exports.default` or `module.exports`.
  * (It is imported as a module from a blob, because the editor's security policy does not allow `eval`.)
  */
+const sharedModules = new Map<string, unknown>();
+
+/**
+ * Lend a module of the engine to every plugin, by the name a plugin imports it as. A plugin's `require('pixi.js')` then gets the
+ * engine's own Pixi (one copy for everyone), so what its screen layers and widgets draw goes into the same picture. Without it a
+ * plugin's bundled Pixi would make objects the engine's Pixi cannot draw.
+ */
+export function shareModule(name: string, mod: unknown): void {
+  sharedModules.set(name, mod);
+}
+
 export async function evaluatePlugin(pkg: PluginPackage, sdk: unknown, importer: Importer = defaultImporter()): Promise<PluginDefinition> {
   const id = pkg.manifest.id;
   if (pkg.runtimeCode === null) return { manifest: pkg.manifest, install: () => undefined };
@@ -122,7 +133,9 @@ export async function evaluatePlugin(pkg: PluginPackage, sdk: unknown, importer:
   const before = slot.__tilewrightRequire;
   slot.__tilewrightRequire = (name: string): unknown => {
     if (name === '@tilewright/plugin-sdk') return sdk;
-    throw new PluginError(`The plugin "${pkg.manifest.name}" asked for "${name}", but a plugin can only use the plugin SDK (@tilewright/plugin-sdk). Bundle everything else into the plugin's file.`);
+    if (sharedModules.has(name)) return sharedModules.get(name);
+    const lent = sharedModules.size ? ` and what the engine lends (${[...sharedModules.keys()].join(', ')})` : '';
+    throw new PluginError(`The plugin "${pkg.manifest.name}" asked for "${name}", but a plugin can only use the plugin SDK (@tilewright/plugin-sdk)${lent}. Bundle everything else into the plugin's file.`);
   };
   let exported: Exported;
   try {

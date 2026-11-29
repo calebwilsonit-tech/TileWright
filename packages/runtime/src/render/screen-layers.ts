@@ -31,4 +31,6 @@ export interface ScreenLayer {
 export interface ScreenLayerFactory {
   id: string;
   create(): ScreenLayer;
+  /** Draw under the world instead of over it (a battle-map picture the tiles and objects stand on). */
+  under?: boolean;
 }

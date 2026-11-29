@@ -211,6 +211,8 @@ export {
   type PlayerController,
   playerEntity,
   type PluginApi,
+  type NetBridge,
+  type NetEvent,
   type PluginDefinition,
   PluginError,
   PluginHost,

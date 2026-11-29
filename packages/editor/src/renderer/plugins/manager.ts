@@ -1,11 +1,15 @@
 // (a plugin from outside is handed the whole old SDK, so one written before the list was made still finds every name it used)
 import * as sdk from '@tilewright/plugin-sdk/legacy';
-import { PluginTrust, compareVersionText, host, loadPackage, readPluginPackage, type PluginFs, type PluginPackage } from '@tilewright/behaviors';
+import * as PIXI from 'pixi.js';
+import { PluginTrust, compareVersionText, host, loadPackage, readPluginPackage, shareModule, type PluginFs, type PluginPackage } from '@tilewright/behaviors';
 import { api } from '../project/api';
 import { joinPath } from '../project/api';
 import { installIsolatedEditorPart } from './isolated';
 import { browserWorker, preflightGamePart } from './preflight';
 import { hubClient, pluginBundleOf } from './hub-plugins';
+
+// plugins from outside the engine draw with the engine's own Pixi (see shareModule)
+shareModule('pixi.js', PIXI);
 
 /**
  * Plugins other people wrote, kept on this computer: found in the plugin store (a folder per id and version), read, approved by the

@@ -182,9 +182,34 @@ export interface PluginApi {
   log(kind: 'log' | 'warn' | 'error', text: string): void;
   /** Make a request to a host the plugin asked permission for (`network:<host>`). */
   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; text(): Promise<string>; bytes(): Promise<Uint8Array> }>;
+  /** Host or join a game with other computers (needs the `lan` permission; only an exported game or Run in a window has it). */
+  readonly net: NetBridge;
 
   /** Take behaviours and event blocks the engine already defines into this plugin (used while the engine's own modules move into plugins). */
   adopt(members: { behaviors?: readonly string[]; conditions?: readonly string[]; actions?: readonly string[]; inputs?: Record<string, InputActionDef> }): void;
+}
+
+/** What happens on the network, as the game window hears it (see packages/editor/src/game/game-net.ts). */
+export type NetEvent =
+  | { type: 'hosting'; port: number; addresses: string[] }
+  | { type: 'joined'; peer: string; you: string }
+  | { type: 'peer-joined'; peer: string }
+  | { type: 'peer-left'; peer: string }
+  | { type: 'message'; from: string; text: string }
+  | { type: 'closed'; reason: string };
+
+/** Hosting and joining: one computer hosts and talks to everyone; the others join it and talk only to the host. */
+export interface NetBridge {
+  host(opts?: { port?: number; tableName?: string }): Promise<number>;
+  join(address: string, port?: number): Promise<string>;
+  /** A host sends to one peer or "all"; a joined computer always sends to the host. */
+  send(to: string, text: string): Promise<void>;
+  leave(): Promise<void>;
+  peers(): Promise<string[]>;
+  discover(ms?: number): Promise<{ name: string; game: string; address: string; port: number }[]>;
+  addresses(): Promise<string[]>;
+  /** Hear what happens; returns a function that stops listening. */
+  onEvent(fn: (e: NetEvent) => void): () => void;
 }
 
 /** Make a plugin from its plugin.json and its code. Throws, saying what is wrong, when the manifest is not valid. */
@@ -281,6 +306,8 @@ export class PluginHost {
   /** Set by the editor: what a plugin's editor parts can see, and how files and the network are really reached. */
   editorHost: EditorHost | null = null;
   inEditor = false;
+  /** The game's network door (hosting and joining); the game player sets it, and it is null anywhere else (the editor's Play). */
+  netBridge: NetBridge | null = null;
   /** How a plugin reaches the network; the editor swaps in the real one. */
   netFetch: PluginApi['fetch'] = async () => {
     throw new PluginError('This place cannot reach the network.');
@@ -741,6 +768,11 @@ export class PluginHost {
       },
       log(kind, text) {
         host.logSink(id, kind, text);
+      },
+      get net(): NetBridge {
+        host.need(id, 'lan', 'host or join a game with other computers');
+        if (!host.netBridge) throw new PluginError('Hosting and joining games works in a game window (an exported game, or Run in a window), not in the editor.');
+        return host.netBridge;
       },
       async fetch(url, init) {
         const target = new URL(url);

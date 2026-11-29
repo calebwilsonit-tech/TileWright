@@ -2,8 +2,9 @@ import '../bundled';
 import 'pixi.js/unsafe-eval'; // Pixi's shader helpers without `new Function`, which the Content-Security-Policy forbids
 import { IsoRenderer, compatOf, crashReport, formatCrashReport, tilesetFromList, type SpriteData } from '@tilewright/runtime';
 import * as sdk from '@tilewright/plugin-sdk/legacy'; // (a plugin shipped with a game is handed the whole old SDK too)
+import * as PIXI from 'pixi.js';
 import { PluginsBundleSchema } from '@tilewright/exporter';
-import { activate, defaultImporter, evaluatePlugin, host, parseManifest, installScriptGlobals, loadScript, syncCustomBlocks, useProject, type Transpiler } from '@tilewright/behaviors';
+import { activate, defaultImporter, evaluatePlugin, host, parseManifest, shareModule, installScriptGlobals, loadScript, syncCustomBlocks, useProject, type NetBridge, type Transpiler } from '@tilewright/behaviors';
 import { GameManifestSchema, ScriptsBundleSchema, type GameManifest } from '@tilewright/exporter';
 import { api, joinPath } from '../renderer/project/api';
 import { assetFs } from '../renderer/project/assetFs';
@@ -14,6 +15,9 @@ import { loadCutscenes, loadData, loadDialogues, loadProjectInput, loadSkins, lo
 import { loadAllSprites } from '../renderer/studio/assets';
 import { PlaySession } from '../renderer/viewport/play-session';
 import { mimeOf, playSplash, splashCards } from './splash';
+
+// plugins from outside the engine draw with the engine's own Pixi (see shareModule)
+shareModule('pixi.js', PIXI);
 
 /**
  * The game's own window contents: loads the exported data, starts the same PlaySession the editor's Play uses,
@@ -32,6 +36,11 @@ interface GameApi {
 // The door to the computer is handed over only once, and api.ts (imported above, so it runs first) has already taken it.
 // Asking `window.tilewright` again would get nothing, so the game's part of the door comes from there too.
 const game = (): GameApi => (api() as unknown as { game: GameApi }).game;
+// hosting and joining games on the network: plugins reach it through `api.net` (only those given the "lan" permission)
+{
+  const door = api() as unknown as { net?: NetBridge };
+  if (door.net) host.netBridge = door.net;
+}
 
 const stage = document.getElementById('stage')!;
 let session: PlaySession | null = null;

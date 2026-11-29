@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as sdk from './index';
 import { PluginHost } from './index';
-import { PluginTrust, hashText, loadPackage, readPluginPackage, type PluginFs } from '@tilewright/behaviors';
+import { PluginTrust, hashText, loadPackage, readPluginPackage, shareModule, type PluginFs } from '@tilewright/behaviors';
 
 const memoryFs = (files: Record<string, string>): PluginFs => ({
   readText: async (p) => {
@@ -104,6 +104,19 @@ describe('running a plugin other people wrote', () => {
     const out = await loadPackage(r.pkg, trust, sdk);
     expect(out.state).toBe('refused');
     expect(out.state === 'refused' && out.problems[0]).toMatch(/can only use the plugin SDK/);
+  });
+
+  it('gets the modules the engine lends, as the very copy the engine uses', async () => {
+    const pixiStandIn = { Container: class {} };
+    shareModule('pixi.js', pixiStandIn);
+    const lends = { ...files, 'wind.cjs': `const PIXI = require('pixi.js'); globalThis.__lentPixi = PIXI; module.exports.default = { install() {} };` };
+    const r = await readPluginPackage(memoryFs(lends));
+    if (!r.ok) throw new Error('read');
+    const trust = new PluginTrust();
+    trust.approve('wind', r.pkg.hash);
+    const out = await loadPackage(r.pkg, trust, sdk);
+    expect(out.state).toBe('loaded');
+    expect((globalThis as { __lentPixi?: unknown }).__lentPixi).toBe(pixiStandIn);
   });
 
   it('is told off when its file has no install', async () => {
