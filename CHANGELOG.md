@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 (2026-11-29)
+
+- Sprites a plugin makes while the game runs (api.sprite)
+- Claude for games takes requests up to the API's document size
+
 ## 0.6.0 (2026-11-29)
 
 - Games can ask Claude with the player's own key (api.ai), and the plugin starters know scene sources
