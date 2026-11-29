@@ -1,4 +1,4 @@
-import { addPhysicsModifier, baseInput, removePhysicsModifiersOf, setExtraInputActions, UI_ACTIONS, type Entity, type SimContext, type System, type SystemMode } from '@tilewright/runtime';
+import { addPhysicsModifier, baseInput, removePhysicsModifiersOf, setExtraInputActions, UI_ACTIONS, type Entity, type SceneData, type SimContext, type System, type SystemMode } from '@tilewright/runtime';
 import { behaviorList, defineBehavior, getBehavior, reshelveBehavior, undefineBehavior, type BehaviorDef } from '../framework';
 import { registerAction, registerCondition, shelvedAction, shelvedCondition, unregisterAction, unregisterCondition, type ActionDef, type ConditionDef } from '../events/sheet';
 import type { ComponentDef, DataEditorProps, EventDef, Extensions, ExtensionKind, InputActionDef, OwnedBy } from './extensions';
@@ -119,6 +119,8 @@ export interface PluginApi {
   defeatCheck(def: X.DefeatCheckDef): void;
   /** A layer drawn over the world (darkness, weather...). The game keeps its data in `runtime.plugin[id]`; with none, the layer hides. */
   screenLayer(def: X.ScreenLayerDef): void;
+  /** Scenes the plugin makes while the game runs: it owns the scene paths that start with `def.prefix`. */
+  sceneSource(def: X.SceneSourceDef): void;
   /** A kind of data the project keeps in a file of its own (items, minigames...): loaded, saved, checked, translated and edited by the engine. */
   dataKind(def: X.DataKindDef): void;
   /** Keep what the player carries (conversations, cutscenes, skins and scripts ask how many, and give or take some). */
@@ -261,6 +263,7 @@ const emptyExtensions = (): Extensions => ({
   whoFilters: new Map(),
   defeatChecks: new Map(),
   screenLayers: new Map(),
+  sceneSources: new Map(),
   dataKinds: new Map(),
   carriers: new Map(),
   unlockRules: new Map(),
@@ -308,6 +311,12 @@ export class PluginHost {
   inEditor = false;
   /** The game's network door (hosting and joining); the game player sets it, and it is null anywhere else (the editor's Play). */
   netBridge: NetBridge | null = null;
+  /** A scene made by a plugin while the game runs (see `api.sceneSource`), or null when no plugin owns the path. */
+  generatedScene(path: string): SceneData | null {
+    for (const src of this.ext.sceneSources.values()) if (path.startsWith(src.prefix)) return src.scene(path) ?? null;
+    return null;
+  }
+
   /** How a plugin reaches the network; the editor swaps in the real one. */
   netFetch: PluginApi['fetch'] = async () => {
     throw new PluginError('This place cannot reach the network.');
@@ -650,6 +659,10 @@ export class PluginHost {
       },
       screenLayer(def) {
         host.add(rec, id, 'screenLayers', def.id, def);
+      },
+      sceneSource(def) {
+        if (!/^[a-z][a-z0-9-]*:$/.test(def.prefix)) throw new PluginError(`A scene source's prefix is a short name and a colon, such as "${id}:" (got "${def.prefix}").`);
+        host.add(rec, id, 'sceneSources', def.prefix, { ...def, scene: host.watched(id, `the scene source "${def.prefix}"`, def.scene.bind(def)) });
       },
       dataKind(def) {
         host.add(rec, id, 'dataKinds', def.id, def);

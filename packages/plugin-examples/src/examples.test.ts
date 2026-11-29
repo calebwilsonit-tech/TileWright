@@ -32,6 +32,7 @@ describe('the example plugins', () => {
       ['whoFilter', (h) => h.ext.whoFilters.size],
       ['defeatCheck', (h) => h.ext.defeatChecks.size],
       ['screenLayer', (h) => h.ext.screenLayers.size],
+      ['sceneSource', (h) => h.ext.sceneSources.size],
       ['dataKind / dataEditor', (h) => h.ext.dataKinds.size + h.editor.dataEditors.size],
       ['carrier', (h) => h.ext.carriers.size],
       ['scriptMethod', (h) => h.ext.scriptMethods.size],
@@ -66,6 +67,9 @@ describe('the example plugins', () => {
   });
 
   it('the ones that fill other things work too', () => {
+    const maze = install('sceneSource').host;
+    expect(maze.generatedScene('maze:5')?.name).toBe('Maze 5');
+    expect(maze.generatedScene('scenes/main.scene.json')).toBeNull();
     expect(install('behavior').host.contentsOf('example-behavior')?.behaviors).toEqual(['exampleSpinner']);
     const events = install('condition / action / event').host.contentsOf('example-events');
     expect(events?.conditions).toEqual(['exampleCounterAtLeast']);

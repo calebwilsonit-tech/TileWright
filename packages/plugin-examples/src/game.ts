@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { definePlugin, behaviorDef, type PluginDefinition, type SimContext, type Entity } from '@tilewright/plugin-sdk';
+import { CURRENT_SCHEMA_VERSION, TileMap, definePlugin, behaviorDef, tileMapToRows, type PluginDefinition, type SimContext, type Entity } from '@tilewright/plugin-sdk';
 
 /** The manifest every example shares the shape of. A real plugin keeps this in its own plugin.json. */
 export const manifestOf = (id: string, name: string, description: string) => ({ id: `example-${id}`, name, version: '1.0.0', description, author: 'Tilewright examples', license: 'MIT' });
@@ -156,6 +156,23 @@ export const screenLayerExample: PluginDefinition = definePlugin(manifestOf('scr
     // the layer is made when this plugin comes on, gets its data each frame, and hides when there is none
     api.screenLayer({ id: 'screen-layer', create: () => ({ objects: [], update: () => undefined, hide: () => undefined }) });
   },
+});
+
+// ---------- scenes made while the game runs ----------
+export const sceneSourceExample: PluginDefinition = definePlugin(manifestOf('scene-source', 'Example: generated scenes', 'Scenes called "maze:<size>" are made on the spot: a square floor of that size with a wall round it.'), {
+  install: (api) =>
+    api.sceneSource({
+      prefix: 'maze:',
+      scene(path) {
+        const size = Math.min(64, Math.max(3, Number(path.slice('maze:'.length)) || 8));
+        const map = new TileMap(size, size);
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+          const wall = x === 0 || y === 0 || x === size - 1 || y === size - 1;
+          map.set(x, y, wall ? 2 : 1, wall ? 2 : 0);
+        }
+        return { schemaVersion: CURRENT_SCHEMA_VERSION, name: `Maze ${size}`, map: tileMapToRows(map), entities: [], regions: [], wires: [], variables: [], events: [], graphs: [] };
+      },
+    }),
 });
 
 // ---------- a method for scripts ----------

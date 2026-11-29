@@ -80,6 +80,17 @@ export interface DefeatCheckDef {
 /** A layer drawn over the finished world picture: darkness and light, weather, a colour grade. It reads `runtime.plugin[id]` each frame. */
 export type ScreenLayerDef = ScreenLayerFactory;
 
+/**
+ * Scenes a plugin makes while the game runs instead of reading them from the project: a map generated from imported data, a
+ * dungeon built from a seed. The plugin owns every scene path that starts with `prefix` (such as "tabletop:"); going to one
+ * (`runtime.travel = { scene: 'tabletop:hall', spawn: '' }`) asks `scene(path)` for it. Return null when there is no such scene.
+ */
+export interface SceneSourceDef {
+  /** The start of the paths this source owns, such as "tabletop:". It must not look like a file path. */
+  prefix: string;
+  scene(path: string): SceneData | null;
+}
+
 /** A method scripts can call on an object or on the game (me.damage, game.startDialogue...), implemented by a plugin. */
 export interface ScriptMethodDef {
   /** The name scripts call. */
@@ -553,6 +564,7 @@ export interface Extensions {
   whoFilters: Map<string, WhoFilterDef & OwnedBy>;
   defeatChecks: Map<string, DefeatCheckDef & OwnedBy>;
   screenLayers: Map<string, ScreenLayerDef & OwnedBy>;
+  sceneSources: Map<string, SceneSourceDef & OwnedBy>;
   dataKinds: Map<string, DataKindDef & OwnedBy>;
   carriers: Map<string, CarrierDef & OwnedBy>;
   unlockRules: Map<string, UnlockRuleDef & OwnedBy>;

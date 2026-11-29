@@ -346,7 +346,7 @@ export class PlaySession {
         for (const t of live.tables) sim.assets.tables.set(t.name, t);
       }
     }
-    const scene = o.currentScene(this.scenePath);
+    const scene = host.generatedScene(this.scenePath) ?? o.currentScene(this.scenePath);
     if (!scene) return 'Reloaded the story and prefabs. This scene has no editing copy, so it was left as it is.';
     const old = sim.world.withTag('player')[0];
     const at = old?.get<TransformIso>(C.Transform);
@@ -546,7 +546,8 @@ export class PlaySession {
 
   private async enterScene(path: string, opts: { spawn?: string; at?: { x: number; y: number; h?: number }; save?: SaveData; fresh?: boolean } = {}): Promise<void> {
     const { sim, o } = this;
-    let scene: SceneData | null = o.currentScene(path);
+    // a scene a plugin makes while the game runs (an imported map, a generated dungeon), else the editing copy, else the file
+    let scene: SceneData | null = host.generatedScene(path) ?? o.currentScene(path);
     try {
       scene ??= await loadSceneFile(assetFs, o.projectDir, path);
     } catch (e) {
