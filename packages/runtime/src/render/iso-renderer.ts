@@ -1044,8 +1044,9 @@ export class IsoRenderer {
       if (this.screenLayers.has(id)) continue;
       const layer = factory.create();
       // a layer under the world goes below it on the stage, keeping its own objects bottom first
+      // (a layer may draw nothing of its own, such as one that only places page elements: Pixi's addChild() with no child throws)
       if (factory.under) layer.objects.forEach((o, i) => this.app.stage.addChildAt(o, i));
-      else this.app.stage.addChild(...layer.objects);
+      else if (layer.objects.length) this.app.stage.addChild(...layer.objects);
       this.screenLayers.set(id, { factory, layer });
     }
   }
