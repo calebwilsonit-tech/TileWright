@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (2026-11-29)
+
+- Games can ask Claude with the player's own key (api.ai), and the plugin starters know scene sources
+- Screen layers with nothing of their own to draw no longer crash the renderer
+- Scenes a plugin makes while the game runs (api.sceneSource)
+
 ## 0.5.0 (2026-11-29)
 
 - Hosting and joining games on the network, battle-map ground, and Pixi for outside plugins
