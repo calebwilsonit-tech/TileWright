@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-11-29)
+
+- Hosting and joining games on the network, battle-map ground, and Pixi for outside plugins
+
 ## 0.4.5 (2026-11-27)
 
 - Full controller bindings and auto-switching Keyboard/Xbox/PlayStation HUD legend
