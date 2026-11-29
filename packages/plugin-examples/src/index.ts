@@ -1,5 +1,5 @@
 import type { PluginDefinition } from '@tilewright/plugin-sdk';
-import { behaviorExample, blockExample, bridgeExample, componentExample, defeatExample, eventsExample, inputExample, carrierExample, dataKindExample, layerExample, physicsExample, sceneSourceExample, screenLayerExample, scriptExample, systemExample, unlockExample, whoExample } from './game';
+import { behaviorExample, blockExample, bridgeExample, componentExample, defeatExample, eventsExample, inputExample, carrierExample, dataKindExample, layerExample, physicsExample, madeSpriteExample, sceneSourceExample, screenLayerExample, scriptExample, systemExample, unlockExample, whoExample } from './game';
 import { fogRuleExample, gameUiExample, listSourceExample, mapLayerExample, markerSourceExample, menuEntryExample, screenExample, stringsExample, uiPartExample, widgetExample } from './ui';
 import { exportTargetExample, exporterExample, importerExample, inspectorExample, panelExample, prefabExample, templateExample, toolExample, validatorExample } from './editor';
 import { assistantExample, moveExample, strategyExample } from './tools';
@@ -23,6 +23,7 @@ export const EXAMPLES: { point: string; plugin: PluginDefinition }[] = [
   { point: 'defeatCheck', plugin: defeatExample },
   { point: 'screenLayer', plugin: screenLayerExample },
   { point: 'sceneSource', plugin: sceneSourceExample },
+  { point: 'sprite', plugin: madeSpriteExample },
   { point: 'dataKind / dataEditor', plugin: dataKindExample },
   { point: 'carrier', plugin: carrierExample },
   { point: 'scriptMethod', plugin: scriptExample },

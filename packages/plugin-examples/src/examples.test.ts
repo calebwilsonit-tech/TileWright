@@ -33,6 +33,7 @@ describe('the example plugins', () => {
       ['defeatCheck', (h) => h.ext.defeatChecks.size],
       ['screenLayer', (h) => h.ext.screenLayers.size],
       ['sceneSource', (h) => h.ext.sceneSources.size],
+      ['sprite', (h) => h.runtimeSprites.size],
       ['dataKind / dataEditor', (h) => h.ext.dataKinds.size + h.editor.dataEditors.size],
       ['carrier', (h) => h.ext.carriers.size],
       ['scriptMethod', (h) => h.ext.scriptMethods.size],
@@ -67,6 +68,11 @@ describe('the example plugins', () => {
   });
 
   it('the ones that fill other things work too', () => {
+    const made = install('sprite').host;
+    expect(made.runtimeSprites.get('made-dot')?.width).toBe(4);
+    const since = made.spritesSince(0);
+    expect(since.changes.map((c) => c.name)).toEqual(['made-dot']);
+    expect(made.spritesSince(since.v).changes).toEqual([]);
     const maze = install('sceneSource').host;
     expect(maze.generatedScene('maze:5')?.name).toBe('Maze 5');
     expect(maze.generatedScene('scenes/main.scene.json')).toBeNull();

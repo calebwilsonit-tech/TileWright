@@ -1,4 +1,4 @@
-import { addPhysicsModifier, baseInput, removePhysicsModifiersOf, setExtraInputActions, UI_ACTIONS, type Entity, type SceneData, type SimContext, type System, type SystemMode } from '@tilewright/runtime';
+import { addPhysicsModifier, baseInput, removePhysicsModifiersOf, setExtraInputActions, UI_ACTIONS, type Entity, type SceneData, type SimContext, type SpriteData, type System, type SystemMode } from '@tilewright/runtime';
 import { behaviorList, defineBehavior, getBehavior, reshelveBehavior, undefineBehavior, type BehaviorDef } from '../framework';
 import { registerAction, registerCondition, shelvedAction, shelvedCondition, unregisterAction, unregisterCondition, type ActionDef, type ConditionDef } from '../events/sheet';
 import type { ComponentDef, DataEditorProps, EventDef, Extensions, ExtensionKind, InputActionDef, OwnedBy } from './extensions';
@@ -188,6 +188,12 @@ export interface PluginApi {
   readonly net: NetBridge;
   /** Ask Claude with the player's own key (needs the `ai` permission; only an exported game or Run in a window has it). */
   readonly ai: AiBridge;
+  /**
+   * Add (or replace) a sprite while the game runs: a picture the plugin made (a character put together from parts, an item's
+   * icon). Objects whose Sprite names it show it from the next frame. It goes when the plugin is turned off.
+   */
+  sprite(data: SpriteData): void;
+  removeSprite(name: string): void;
 
   /** Take behaviours and event blocks the engine already defines into this plugin (used while the engine's own modules move into plugins). */
   adopt(members: { behaviors?: readonly string[]; conditions?: readonly string[]; actions?: readonly string[]; inputs?: Record<string, InputActionDef> }): void;
@@ -325,6 +331,30 @@ export class PluginHost {
   inEditor = false;
   /** The game's network door (hosting and joining); the game player sets it, and it is null anywhere else (the editor's Play). */
   netBridge: NetBridge | null = null;
+  /**
+   * Sprites plugins made while the game runs, as a log of changes (null = removed) that play sessions read from where they
+   * last stopped, so each sprite is handed to the renderer once.
+   */
+  readonly spriteLog: { v: number; name: string; data: SpriteData | null; owner: string }[] = [];
+  private spriteV = 0;
+  /** The newest version of each plugin-made sprite. */
+  readonly runtimeSprites = new Map<string, SpriteData>();
+
+  putSprite(owner: string, name: string, data: SpriteData | null): void {
+    if (data) this.runtimeSprites.set(name, data);
+    else this.runtimeSprites.delete(name);
+    this.spriteLog.push({ v: ++this.spriteV, name, data, owner });
+    // keep the log short: a session that fell far behind reads runtimeSprites whole instead
+    if (this.spriteLog.length > 4000) this.spriteLog.splice(0, this.spriteLog.length - 2000);
+  }
+
+  /** The changes since version `after` (all sprites again when the log no longer reaches back that far). */
+  spritesSince(after: number): { v: number; changes: { name: string; data: SpriteData | null }[] } {
+    const first = this.spriteLog[0]?.v ?? this.spriteV + 1;
+    if (after < first - 1) return { v: this.spriteV, changes: [...this.runtimeSprites].map(([name, data]) => ({ name, data })) };
+    return { v: this.spriteV, changes: this.spriteLog.filter((e) => e.v > after).map((e) => ({ name: e.name, data: e.data })) };
+  }
+
   /** The game's Claude door; the game player sets it, and it is null anywhere else (the editor's Play). */
   aiBridge: AiBridge | null = null;
   /** A scene made by a plugin while the game runs (see `api.sceneSource`), or null when no plugin owns the path. */
@@ -482,6 +512,7 @@ export class PluginHost {
     for (const c of rec.conditions) unregisterCondition(c);
     for (const a of rec.actions) unregisterAction(a);
     removePhysicsModifiersOf(id);
+    for (const e of [...this.spriteLog]) if (e.owner === id && this.runtimeSprites.has(e.name)) this.putSprite(id, e.name, null);
     for (const { kind, id: key } of rec.added) {
       (this.ext[kind] as Map<string, unknown>).delete(key);
       if (kind === 'collisionLayers') setGhostLayer(key, null);
@@ -797,6 +828,13 @@ export class PluginHost {
       },
       log(kind, text) {
         host.logSink(id, kind, text);
+      },
+      sprite(data) {
+        if (!data || typeof data.name !== 'string' || !data.name) throw new PluginError('A sprite needs a name.');
+        host.putSprite(id, data.name, data);
+      },
+      removeSprite(name) {
+        if (host.runtimeSprites.has(name)) host.putSprite(id, name, null);
       },
       get ai(): AiBridge {
         host.need(id, 'ai', 'ask Claude');

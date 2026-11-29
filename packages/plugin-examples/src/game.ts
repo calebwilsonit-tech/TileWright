@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CURRENT_SCHEMA_VERSION, TileMap, definePlugin, behaviorDef, tileMapToRows, type PluginDefinition, type SimContext, type Entity } from '@tilewright/plugin-sdk';
+import { CURRENT_SCHEMA_VERSION, TileMap, definePlugin, encodeRle, newSprite, behaviorDef, tileMapToRows, type PluginDefinition, type SimContext, type Entity } from '@tilewright/plugin-sdk';
 
 /** The manifest every example shares the shape of. A real plugin keeps this in its own plugin.json. */
 export const manifestOf = (id: string, name: string, description: string) => ({ id: `example-${id}`, name, version: '1.0.0', description, author: 'Tilewright examples', license: 'MIT' });
@@ -173,6 +173,15 @@ export const sceneSourceExample: PluginDefinition = definePlugin(manifestOf('sce
         return { schemaVersion: CURRENT_SCHEMA_VERSION, name: `Maze ${size}`, map: tileMapToRows(map), entities: [], regions: [], wires: [], variables: [], events: [], graphs: [] };
       },
     }),
+});
+
+// ---------- sprites made while the game runs ----------
+export const madeSpriteExample: PluginDefinition = definePlugin(manifestOf('made-sprite', 'Example: a made sprite', 'Makes a sprite called "made-dot" (a small filled square) when it is turned on.'), {
+  install: (api) => {
+    const s = newSprite('made-dot', 4, 4);
+    s.frames[0]!.cels = { l1: encodeRle(new Uint8Array(16).fill(3)) };
+    api.sprite(s);
+  },
 });
 
 // ---------- a method for scripts ----------

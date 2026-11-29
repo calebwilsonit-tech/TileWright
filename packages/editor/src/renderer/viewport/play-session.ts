@@ -314,11 +314,29 @@ export class PlaySession {
     this.runner.start();
     const loop = (): void => {
       if (this.disposed) return;
+      this.takePluginSprites();
       this.ui.update();
       this.drawDebug();
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  /** Pictures plugins made while the game runs (api.sprite): hand the new ones to the renderer and the simulation. */
+  private pluginSpriteV = 0;
+  private takePluginSprites(): void {
+    const { v, changes } = host.spritesSince(this.pluginSpriteV);
+    if (v === this.pluginSpriteV) return;
+    this.pluginSpriteV = v;
+    for (const c of changes) {
+      if (c.data) {
+        this.o.renderer.registerSprite(c.data);
+        this.sim.assets.sprites.set(c.name, c.data);
+      } else {
+        this.o.renderer.unregisterSprite(c.name);
+        this.sim.assets.sprites.delete(c.name);
+      }
+    }
   }
 
   // ---------- hot reload ----------
