@@ -4,7 +4,7 @@ import { IsoRenderer, compatOf, crashReport, formatCrashReport, tilesetFromList,
 import * as sdk from '@tilewright/plugin-sdk/legacy'; // (a plugin shipped with a game is handed the whole old SDK too)
 import * as PIXI from 'pixi.js';
 import { PluginsBundleSchema } from '@tilewright/exporter';
-import { activate, defaultImporter, evaluatePlugin, host, parseManifest, shareModule, installScriptGlobals, loadScript, syncCustomBlocks, useProject, type NetBridge, type Transpiler } from '@tilewright/behaviors';
+import { activate, defaultImporter, evaluatePlugin, host, parseManifest, shareModule, installScriptGlobals, loadScript, syncCustomBlocks, useProject, type AiBridge, type NetBridge, type Transpiler } from '@tilewright/behaviors';
 import { GameManifestSchema, ScriptsBundleSchema, type GameManifest } from '@tilewright/exporter';
 import { api, joinPath } from '../renderer/project/api';
 import { assetFs } from '../renderer/project/assetFs';
@@ -38,8 +38,9 @@ interface GameApi {
 const game = (): GameApi => (api() as unknown as { game: GameApi }).game;
 // hosting and joining games on the network: plugins reach it through `api.net` (only those given the "lan" permission)
 {
-  const door = api() as unknown as { net?: NetBridge };
+  const door = api() as unknown as { net?: NetBridge; ai?: AiBridge };
   if (door.net) host.netBridge = door.net;
+  if (door.ai) host.aiBridge = door.ai;
 }
 
 const stage = document.getElementById('stage')!;

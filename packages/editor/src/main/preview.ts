@@ -1,9 +1,10 @@
-import { BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PreviewJob } from '@tilewright/exporter';
 import { registerGameIpc, type GameContext } from '../game/game-ipc';
+import { GameAi, registerGameAi } from '../game/game-ai';
 import { registerGameNet } from '../game/game-net';
 
 interface Deps {
@@ -33,6 +34,8 @@ export function registerPreview(deps: Deps): void {
   const running = new Map<number, Running>();
   registerGameIpc('preview:', (e) => running.get(e.sender.id)?.ctx ?? null);
   registerGameNet(ipcMain, 'preview:', (id) => running.get(id)?.ctx.name ?? null);
+  // games run from the editor keep their Claude key in a folder of their own, apart from the editor's assistant key
+  registerGameAi(ipcMain, 'preview:', new GameAi({ safeStorage, userData: () => path.join(app.getPath('userData'), 'game-ai'), baseURL: process.env.TILEWRIGHT_AI_BASE_URL || undefined }), (id) => running.has(id));
 
   ipcMain.handle('preview:open', async (_e, job: PreviewJob): Promise<{ windows: number }> => {
     const projectDir = deps.resolveInside(job.projectDir);

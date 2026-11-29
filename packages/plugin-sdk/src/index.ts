@@ -213,6 +213,7 @@ export {
   playerEntity,
   type PluginApi,
   type NetBridge,
+  type AiBridge,
   type NetEvent,
   type PluginDefinition,
   PluginError,

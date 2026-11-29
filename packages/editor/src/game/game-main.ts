@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } from 'electron';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerGameIpc } from './game-ipc';
+import { GameAi, registerGameAi } from './game-ai';
 import { registerGameNet } from './game-net';
 
 /**
@@ -68,6 +69,8 @@ process.on('unhandledRejection', (e) => fatal('Unhandled promise rejection in th
 function registerIpc(): void {
   // hosting and joining games on the network (only plugins given the "lan" permission can use it)
   registerGameNet(ipcMain, '', () => gameName);
+  // asking Claude with the player's own key (only plugins given the "ai" permission can use it)
+  registerGameAi(ipcMain, '', new GameAi({ safeStorage, userData: () => app.getPath('userData'), baseURL: process.env.TILEWRIGHT_AI_BASE_URL || undefined }), () => true);
   registerGameIpc('', () => ({
     name: gameName,
     version: manifest?.version ?? '',

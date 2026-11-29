@@ -186,6 +186,8 @@ export interface PluginApi {
   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; text(): Promise<string>; bytes(): Promise<Uint8Array> }>;
   /** Host or join a game with other computers (needs the `lan` permission; only an exported game or Run in a window has it). */
   readonly net: NetBridge;
+  /** Ask Claude with the player's own key (needs the `ai` permission; only an exported game or Run in a window has it). */
+  readonly ai: AiBridge;
 
   /** Take behaviours and event blocks the engine already defines into this plugin (used while the engine's own modules move into plugins). */
   adopt(members: { behaviors?: readonly string[]; conditions?: readonly string[]; actions?: readonly string[]; inputs?: Record<string, InputActionDef> }): void;
@@ -212,6 +214,18 @@ export interface NetBridge {
   addresses(): Promise<string[]>;
   /** Hear what happens; returns a function that stops listening. */
   onEvent(fn: (e: NetEvent) => void): () => void;
+}
+
+/**
+ * Claude for games: the request is the Messages API's own (model, system, tools, messages); the game's main process adds the
+ * player's key and streams it. The answer is the API's message, or why there is none.
+ */
+export interface AiBridge {
+  status(): Promise<{ hasKey: boolean; canStoreKey: boolean }>;
+  setKey(key: string): Promise<void>;
+  clearKey(): Promise<void>;
+  message(id: number, request: unknown): Promise<unknown>;
+  cancel(id: number): Promise<void>;
 }
 
 /** Make a plugin from its plugin.json and its code. Throws, saying what is wrong, when the manifest is not valid. */
@@ -311,6 +325,8 @@ export class PluginHost {
   inEditor = false;
   /** The game's network door (hosting and joining); the game player sets it, and it is null anywhere else (the editor's Play). */
   netBridge: NetBridge | null = null;
+  /** The game's Claude door; the game player sets it, and it is null anywhere else (the editor's Play). */
+  aiBridge: AiBridge | null = null;
   /** A scene made by a plugin while the game runs (see `api.sceneSource`), or null when no plugin owns the path. */
   generatedScene(path: string): SceneData | null {
     for (const src of this.ext.sceneSources.values()) if (path.startsWith(src.prefix)) return src.scene(path) ?? null;
@@ -781,6 +797,11 @@ export class PluginHost {
       },
       log(kind, text) {
         host.logSink(id, kind, text);
+      },
+      get ai(): AiBridge {
+        host.need(id, 'ai', 'ask Claude');
+        if (!host.aiBridge) throw new PluginError('Asking Claude works in a game window (an exported game, or Run in a window), not in the editor.');
+        return host.aiBridge;
       },
       get net(): NetBridge {
         host.need(id, 'lan', 'host or join a game with other computers');

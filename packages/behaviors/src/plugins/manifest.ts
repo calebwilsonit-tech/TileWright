@@ -15,6 +15,7 @@ export const PERMISSIONS = {
   'project.write': 'Change and make files in the project that is open',
   network: 'Talk to other computers over the internet (only the hosts it names)',
   lan: 'Host or join games with other computers (on this network, or at an address a player types)',
+  ai: 'Ask Claude, the AI from Anthropic, things during the game, with an API key the player adds',
   clipboard: 'Read and write the clipboard',
   programs: 'Run other programs on this computer (off by default: a plugin that does this can do anything you can)',
 } as const;
@@ -24,7 +25,7 @@ export type PermissionName = keyof typeof PERMISSIONS;
 export const DANGEROUS: readonly PermissionName[] = ['programs'];
 
 const PermissionText = z.string().refine((p) => p in PERMISSIONS || /^network:[a-z0-9.-]+(:\d+)?$/i.test(p), {
-  message: 'A permission is one of project.read, project.write, network, lan, clipboard, programs, or network:<host name>',
+  message: 'A permission is one of project.read, project.write, network, lan, ai, clipboard, programs, or network:<host name>',
 });
 
 const Id = z

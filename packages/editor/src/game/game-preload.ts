@@ -30,6 +30,14 @@ const door = {
     setFullscreen: (on: boolean) => invoke<void>('game:fullscreen', on),
     setSize: (width: number, height: number) => invoke<void>('game:size', width, height),
   },
+  // asking Claude with the player's own key (see game-ai.ts); the player hands it only to plugins allowed "ai"
+  ai: {
+    status: () => invoke<{ hasKey: boolean; canStoreKey: boolean }>('ai:status'),
+    setKey: (key: string) => invoke<void>('ai:set-key', key),
+    clearKey: () => invoke<void>('ai:clear-key'),
+    message: (id: number, request: unknown) => invoke<unknown>('ai:message', id, request),
+    cancel: (id: number) => invoke<void>('ai:cancel', id),
+  },
   // hosting and joining games on the local network (see game-net.ts); the player hands it only to plugins allowed "lan"
   net: {
     host: (opts?: { port?: number; tableName?: string }) => invoke<number>('net:host', opts),
