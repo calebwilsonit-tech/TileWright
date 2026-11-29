@@ -65,3 +65,11 @@ describe('Claude for games', () => {
     expect(r).toMatchObject({ ok: false, kind: 'key', retryable: false });
   });
 });
+
+describe('Claude for games: big documents', () => {
+  it('lets a book-sized PDF through, and stops anything past the API\'s 32 MB', () => {
+    const doc = (chars: number) => ({ ...ask, messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'A'.repeat(chars) } }] }] });
+    expect(checkRequest(doc(30_000_000))).toBeNull();
+    expect(checkRequest(doc(46_000_000))).toMatch(/too large/);
+  });
+});

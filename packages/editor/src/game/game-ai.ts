@@ -39,7 +39,8 @@ export function checkRequest(r: unknown): string | null {
   if (typeof q.max_tokens !== 'number' || q.max_tokens < 1 || q.max_tokens > MAX_TOKENS) return `max_tokens must be between 1 and ${MAX_TOKENS}.`;
   if (!Array.isArray(q.messages) || q.messages.length === 0) return 'The request has no messages.';
   if ('stream' in q) return 'Leave out "stream": the answer is streamed here.';
-  if (JSON.stringify(q).length > 4_000_000) return 'The request is too large.';
+  // a PDF the API reads directly can be up to 32 MB, which is about 43 million characters once base64 encoded
+  if (JSON.stringify(q).length > 45_000_000) return 'The request is too large (the API takes documents of up to 32 MB).';
   return null;
 }
 
