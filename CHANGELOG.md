@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 (2026-11-30)
+
+- Plugins can ask what the engine can do (api.features), starting with sprite-display
+- Sprites can be shown smaller than drawn (meta.display)
+
 ## 0.8.1 (2026-11-30)
 
 - Draw at the screen's own density, so pixel art stays sharp on scaled displays
