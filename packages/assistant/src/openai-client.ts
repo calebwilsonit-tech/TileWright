@@ -136,6 +136,96 @@ export interface OpenAiOptions {
   timeoutMs?: number;
 }
 
+/** The context a local model is given (tokens): room for a dungeon master's long prompt and some conversation. */
+export const LOCAL_CONTEXT = 32_768;
+/** How many layers of a model went on the graphics card the last time it loaded (Ollama), by model. */
+const gpuLayers = new Map<string, number | undefined>();
+
+/**
+ * Ask Ollama through its own chat, which takes options: a 32K context (its other door would ask for the model's whole
+ * window, which does not fit most graphics cards), and, when loading runs out of graphics memory, fewer layers on the
+ * card (the rest in the computer's memory: slower, but it runs; mixture-of-experts models run well this way). What worked
+ * is kept for the model. Null when the server is not Ollama (then the standard door is used).
+ */
+async function ollamaChat(base: string, model: string, request: Record<string, unknown>, call: ModelCall, doFetch: typeof fetch, timeoutMs: number): Promise<Anthropic.Message | null> {
+  const root = base.replace(/\/v1\/?$/, '');
+  const chat = toChat(request, PROVIDERS.local);
+  // Ollama's messages: text as text, pictures as base64 alongside, tool calls with their arguments as objects
+  const messages = chat.map((m) => {
+    if (m.role === 'assistant') return { role: 'assistant', content: m.content ?? '', ...(m.tool_calls ? { tool_calls: m.tool_calls.map((t) => ({ function: { name: t.function.name, arguments: JSON.parse(t.function.arguments || '{}') as unknown } })) } : {}) };
+    if (m.role === 'user' && Array.isArray(m.content)) {
+      const text = m.content.map((p) => (p.type === 'text' ? p.text : '')).filter(Boolean).join('\n');
+      const images = m.content.filter((p): p is { type: 'image_url'; image_url: { url: string } } => p.type === 'image_url').map((p) => p.image_url.url.replace(/^data:[^,]*,/, ''));
+      return { role: 'user', content: text, ...(images.length ? { images } : {}) };
+    }
+    return m;
+  });
+  const tools = toFunctions(request);
+  const ladder = gpuLayers.has(model) ? [gpuLayers.get(model)] : [undefined, 24, 12, 0];
+  for (const layers of ladder) {
+    const ctrl = new AbortController();
+    const stop = () => ctrl.abort();
+    call.signal.addEventListener('abort', stop);
+    const timer = setTimeout(stop, timeoutMs);
+    let res: Response;
+    try {
+      res = await doFetch(`${root}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, stream: false, messages, ...(tools.length ? { tools } : {}), options: { num_ctx: LOCAL_CONTEXT, num_predict: Number(request.max_tokens ?? 4096), ...(layers !== undefined ? { num_gpu: layers } : {}) } }),
+        signal: ctrl.signal,
+      });
+    } catch {
+      if (call.signal.aborted) throw new ProviderError({ kind: 'cancelled', message: 'Stopped.', retryable: false });
+      return null; // not reachable this way: the standard door will say why
+    } finally {
+      clearTimeout(timer);
+      call.signal.removeEventListener('abort', stop);
+    }
+    if (res.status === 404 && !(await res.clone().text()).includes('model')) return null; // not Ollama
+    const text = await res.text();
+    let data: { message?: { content?: string; tool_calls?: { function?: { name?: string; arguments?: unknown } }[] }; done_reason?: string; prompt_eval_count?: number; eval_count?: number; error?: string };
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (data.error && /out of memory|memory/i.test(data.error)) continue; // fewer layers on the card, and again
+    if (!res.ok || data.error) throw new ProviderError(providerFailure(PROVIDERS.local, res.ok ? 500 : res.status, text));
+    gpuLayers.set(model, layers);
+    const content: Anthropic.ContentBlock[] = [];
+    const said = (data.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    if (said) {
+      content.push({ type: 'text', text: said, citations: null } as Anthropic.ContentBlock);
+      call.onText(said);
+    }
+    const known = new Set(tools.map((t) => t.function.name));
+    (data.message?.tool_calls ?? []).forEach((t, i) => {
+      const name = t.function?.name ?? '';
+      if (!known.has(name)) return;
+      const args = t.function?.arguments;
+      let input: unknown;
+      try {
+        input = typeof args === 'string' ? JSON.parse(args) : (args ?? {});
+      } catch {
+        input = {};
+      }
+      content.push({ type: 'tool_use', id: `call_local_${Date.now().toString(36)}_${i}`, name, input } as Anthropic.ContentBlock);
+    });
+    return {
+      id: `msg_local_${Date.now()}`,
+      type: 'message',
+      role: 'assistant',
+      model,
+      content,
+      stop_reason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : data.done_reason === 'length' ? 'max_tokens' : 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: data.prompt_eval_count ?? 0, output_tokens: data.eval_count ?? 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    } as unknown as Anthropic.Message;
+  }
+  throw new ProviderError({ kind: 'overloaded', message: 'The model on this computer could not load even with most of it in the computer\'s memory. Close other programs, or pick a smaller model.', retryable: true });
+}
+
 export function createOpenAiClient(opts: OpenAiOptions): ModelClient {
   const provider = PROVIDERS[opts.provider];
   const base = (opts.baseURL ?? provider.baseURL).replace(/\/$/, '');
@@ -145,6 +235,11 @@ export function createOpenAiClient(opts: OpenAiOptions): ModelClient {
       if (provider.needsKey && !opts.apiKey) throw new ProviderError({ kind: 'key', message: `There is no ${provider.label} API key yet. Add one in the settings.`, retryable: false });
       if (!opts.model) throw new ProviderError({ kind: 'model', message: `Pick a model for ${provider.label} in the settings.`, retryable: false });
       const request = call.request as unknown as Record<string, unknown>;
+      // Ollama: its own chat, where the context and the memory it takes can be set (its other door cannot)
+      if (provider.id === 'local') {
+        const native = await ollamaChat(base, opts.model, request, call, doFetch, opts.timeoutMs ?? 600_000);
+        if (native) return native;
+      }
       const tools = toFunctions(request);
       const max = Number(request.max_tokens ?? 4096);
       const tc = request.tool_choice as { type?: string; name?: string } | undefined;
