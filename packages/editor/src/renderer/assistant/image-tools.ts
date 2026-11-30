@@ -8,6 +8,7 @@ import { studio } from '../studio/store';
 import { store } from '../app/store';
 import { ownTiles } from '../project/tiles';
 import { animateSprite, paintSprite, type PaintClip, type PaintFrame } from './painting';
+import { ART_DIR, ART_EXT, buildArtScript, compareBuilt, parseArtScript, type ArtScript } from './art-scripts';
 import { DrawProblem, buildSprite, fitSvgTo, withAlpha, type DrawLayer, type DrawSpec } from './drawing';
 import { browserRasterizeSvgAt } from './pictures-browser';
 import type { Raster } from './pictures';
@@ -463,11 +464,113 @@ function generateImage(input: Record<string, unknown>): Proposal {
   return proposal;
 }
 
+/** The sprites now in the project, as their files' text (null for one there is not). */
+async function spriteTexts(names: readonly string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (const n of names) out.set(n, await existingSpriteText(n));
+  return out;
+}
+
+async function writeArtScript(input: Record<string, unknown>): Promise<Proposal> {
+  const name = String(input.name).trim();
+  const problem = spriteNameProblem(name, []);
+  if (problem) return fail(problem);
+  const script: ArtScript = { name, width: Number(input.width), height: Number(input.height), palette: input.palette as string[], frames: input.frames as PaintFrame[], ...(input.clips ? { clips: input.clips as PaintClip[] } : {}), ...(input.feet ? { feet: input.feet as [number, number] } : {}), ...(input.variants ? { variants: input.variants as ArtScript['variants'] } : {}) };
+  let sprites: SpriteData[];
+  try {
+    sprites = buildArtScript(script);
+  } catch (e) {
+    if (e instanceof DrawProblem) return fail(e.message);
+    throw e;
+  }
+  for (const s of sprites) {
+    const why = spriteNameProblem(s.name, []);
+    if (why) return fail(`${s.name}: ${why}`);
+  }
+  const p = store.state.project;
+  if (!p) return fail('No project is open.');
+  const file = joinPath(p.dir, ART_DIR, `${name}${ART_EXT}`);
+  const before = (await api().fs.exists(file)) ? await api().fs.read(file) : null;
+  const previous = await spriteTexts(sprites.map((s) => s.name));
+  const diff = compareBuilt(sprites, (n) => previous.get(n) ?? null);
+  const save = saveWithUndo(sprites, previous);
+  return {
+    tool: 'write_art_script',
+    title: `${before === null ? 'Write' : 'Rewrite'} the art script "${name}"`,
+    lines: [
+      `art/${name}${ART_EXT}: ${sprites[0]!.width} x ${sprites[0]!.height} pixels, ${sprites[0]!.frames.length} frame${sprites[0]!.frames.length === 1 ? '' : 's'}.`,
+      `Sprites: ${sprites.map((s) => s.name).join(', ')}.`,
+      ...(diff.changed.length ? [`It replaces: ${diff.changed.join(', ')}.`] : []),
+    ],
+    images: sprites.slice(0, 8).map((s) => ({ name: s.name, png: previewPng(s, 0) })),
+    async apply() {
+      await api().fs.write(file, JSON.stringify(script, null, 1));
+      await save.apply();
+      return `Wrote art/${name}${ART_EXT} and built ${sprites.length} sprite${sprites.length === 1 ? '' : 's'}: ${sprites.map((s) => s.name).join(', ')}.`;
+    },
+    async undo() {
+      if (before === null) await api().fs.remove(file);
+      else await api().fs.write(file, before);
+      return save.undo();
+    },
+  };
+}
+
+/** Every art script of the project (or the ones named), built: the sprites, and the problems of any that do not build. */
+export async function buildProjectArt(only?: readonly string[]): Promise<{ sprites: SpriteData[]; problems: string[]; scripts: number }> {
+  const p = store.state.project;
+  if (!p) return fail('No project is open.');
+  const dir = joinPath(p.dir, ART_DIR);
+  const files = (await api().fs.exists(dir)) ? (await api().fs.list(dir)).filter((f) => !f.dir && f.name.endsWith(ART_EXT)) : [];
+  const want = only?.length ? new Set(only) : null;
+  const sprites: SpriteData[] = [];
+  const problems: string[] = [];
+  let scripts = 0;
+  for (const f of files) {
+    const name = f.name.slice(0, -ART_EXT.length);
+    if (want && !want.has(name)) continue;
+    scripts++;
+    try {
+      sprites.push(...buildArtScript(parseArtScript(await api().fs.read(joinPath(dir, f.name)), f.name)));
+    } catch (e) {
+      problems.push(`${f.name}: ${(e as Error).message}`);
+    }
+  }
+  return { sprites, problems, scripts };
+}
+
+async function buildArtTool(input: Record<string, unknown>): Promise<Proposal> {
+  const { sprites, problems, scripts } = await buildProjectArt(input.only as string[] | undefined);
+  if (!scripts) return fail(`There are no art scripts in ${ART_DIR}/ yet (write_art_script makes one).`);
+  const previous = await spriteTexts(sprites.map((s) => s.name));
+  const diff = compareBuilt(sprites, (n) => previous.get(n) ?? null);
+  const touched = sprites.filter((s) => !diff.same.includes(s.name));
+  const save = saveWithUndo(touched, previous);
+  return {
+    tool: 'build_art',
+    title: `Build the art from ${scripts} script${scripts === 1 ? '' : 's'}`,
+    lines: [
+      `${sprites.length} sprite${sprites.length === 1 ? '' : 's'}: ${diff.same.length} the same, ${diff.changed.length} changed, ${diff.made.length} new.`,
+      ...(diff.changed.length ? [`Changed: ${diff.changed.slice(0, 30).join(', ')}${diff.changed.length > 30 ? '...' : ''}.`] : []),
+      ...(diff.made.length ? [`New: ${diff.made.slice(0, 30).join(', ')}${diff.made.length > 30 ? '...' : ''}.`] : []),
+      ...problems.map((x) => `Not built: ${x}`),
+    ],
+    images: touched.slice(0, 8).map((s) => ({ name: s.name, png: previewPng(s, 0) })),
+    async apply() {
+      await save.apply();
+      return `Built ${touched.length} sprite${touched.length === 1 ? '' : 's'} from the art scripts (${diff.same.length} were already the same)${problems.length ? `; ${problems.length} script${problems.length === 1 ? '' : 's'} did not build: ${problems.join(' ')}` : ''}.`;
+    },
+    undo: save.undo,
+  };
+}
+
 /** The tools that make pictures. Null when the name is not one of them. */
 export async function prepareImageAction(name: string, input: Record<string, unknown>): Promise<Proposal | null> {
   if (name === 'draw_sprite') return drawSprite(input);
   if (name === 'paint_sprite') return paintSpriteTool(input);
   if (name === 'animate_sprite') return animateSpriteTool(input);
+  if (name === 'write_art_script') return writeArtScript(input);
+  if (name === 'build_art') return buildArtTool(input);
   if (name === 'draw_tile') return drawTile(input);
   if (name === 'generate_image') return generateImage(input);
   return null;

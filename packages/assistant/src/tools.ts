@@ -717,6 +717,27 @@ export const TOOLS: ToolSpec[] = [
     }),
   },
   {
+    name: 'write_art_script',
+    kind: 'act',
+    description: 'Keep a sprite as an art script: the same strokes as paint_sprite, saved in the project as art/<name>.art.json so the art can be rebuilt and changed a stroke at a time later. "variants" dye it into coloured versions, each its own sprite: a name for each, and the palette colours it changes (colour number, from 1, to "#rrggbb"); a sword painted once becomes an iron, a silver and a glowing one. Use this for art that has versions (items in colours, the same creature in other hides) or that will be changed again. Writing it builds its sprites; the user sees them first.',
+    schema: z.object({
+      name: z.string().min(1).max(40).describe('The script and its main sprite. Letters, numbers, spaces, - and _.'),
+      width: z.number().int().min(1).max(256),
+      height: z.number().int().min(1).max(256),
+      palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/)).min(1).max(255),
+      frames: z.array(paintFrame).min(1).max(64),
+      clips: z.array(paintClip).max(24).optional(),
+      feet: point.optional(),
+      variants: z.record(z.string().min(1).max(40), z.record(z.string().regex(/^\d{1,3}$/), z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/))).optional().describe('Coloured versions: { "sword-silver": { "1": "#d8dde4", "2": "#9aa3ad" } }.'),
+    }),
+  },
+  {
+    name: 'build_art',
+    kind: 'act',
+    description: "Rebuild the project's sprites from its art scripts (art/*.art.json): every script and variant painted again; sprites that would change are listed for the user first. Use after editing a script, or to check the art still matches its scripts.",
+    schema: z.object({ only: z.array(z.string()).max(200).optional().describe('Script names to build (default all).') }),
+  },
+  {
     name: 'animate_sprite',
     kind: 'act',
     description: 'Animate a sprite that is already in the project: add frames painted on copies of its frames ("from": a frame number, counting from 1, with "moves" of areas, "flip", and more strokes, the same as paint_sprite) or blank ones, after the frames it has, and set clips (a clip with the same name is replaced). Use read_project_file on the sprite first to see its size, palette and frames. New colours can be added to its palette with "palette" (they come after the ones it has). The user sees the new frames before approving.',
