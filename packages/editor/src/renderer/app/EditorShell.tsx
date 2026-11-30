@@ -61,31 +61,96 @@ const CodeView = lazy(() => import('../code/CodeView'));
 
 const LAYOUT_VERSION = 13;
 
+/**
+ * Every panel of the world workspace and its usual place: next to (`ref`, `dir`) another panel, the first that is open of
+ * those named. The default layout is built from this, and a panel that was closed comes back to it.
+ */
+export const PANELS: { id: string; title: string; ref?: string[]; dir?: 'left' | 'right' | 'below' | 'within'; size?: number }[] = [
+  { id: 'viewport', title: 'Viewport' },
+  { id: 'tools', title: 'Tools', ref: ['viewport'], dir: 'left', size: 250 },
+  { id: 'tiles', title: 'Tiles', ref: ['tools'], dir: 'below', size: 230 },
+  { id: 'assets', title: 'Assets', ref: ['tiles', 'tools'], dir: 'within' },
+  { id: 'inspector', title: 'Inspector', ref: ['viewport'], dir: 'right', size: 340 },
+  { id: 'layers', title: 'Layers', ref: ['inspector', 'history', 'assistant'], dir: 'within' },
+  { id: 'history', title: 'History', ref: ['inspector', 'layers', 'assistant'], dir: 'within' },
+  { id: 'assistant', title: 'Claude', ref: ['inspector', 'layers', 'history'], dir: 'within' },
+  { id: 'problems', title: 'Problems', ref: ['viewport'], dir: 'below', size: 190 },
+  { id: 'console', title: 'Console', ref: ['problems', 'trace', 'events'], dir: 'within' },
+  { id: 'trace', title: 'What fired', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'events', title: 'Events', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'graphs', title: 'Graph', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'structures', title: 'Structures', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'library', title: 'Library', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'hub', title: 'Hub', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'story', title: 'Story', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'data', title: 'Data', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'generate', title: 'Generate', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'playbot', title: 'Playbot', ref: ['problems', 'console'], dir: 'within' },
+  { id: 'mixer', title: 'Mixer', ref: ['problems', 'console'], dir: 'within' },
+];
+
+/** Put a panel in its usual place (next to the first of its neighbours that is open; beside the viewport if none is). */
+function placePanel(api: DockviewApi, id: string): void {
+  const spec = PANELS.find((p) => p.id === id);
+  if (!spec || api.getPanel(id)) return;
+  const ref = spec.ref?.find((r) => api.getPanel(r));
+  const fallback = api.getPanel('viewport') ? 'viewport' : api.panels[0]?.id;
+  const position = ref ? { referencePanel: ref, direction: spec.dir ?? 'within' } : fallback ? { referencePanel: fallback, direction: spec.dir && spec.dir !== 'within' ? spec.dir : ('right' as const) } : undefined;
+  api.addPanel({
+    id,
+    component: id,
+    title: spec.title,
+    ...(id === 'viewport' ? { renderer: 'always' as const } : {}),
+    ...(position ? { position } : {}),
+    ...(spec.size && (spec.dir === 'left' || spec.dir === 'right') ? { initialWidth: spec.size } : {}),
+    ...(spec.size && spec.dir === 'below' ? { initialHeight: spec.size } : {}),
+  });
+}
+
 function buildDefault(api: DockviewApi): void {
-  api.addPanel({ id: 'viewport', component: 'viewport', title: 'Viewport', renderer: 'always' });
-  api.addPanel({ id: 'tools', component: 'tools', title: 'Tools', position: { referencePanel: 'viewport', direction: 'left' }, initialWidth: 250 });
-  api.addPanel({ id: 'tiles', component: 'tiles', title: 'Tiles', position: { referencePanel: 'tools', direction: 'below' }, initialHeight: 230 });
-  api.addPanel({ id: 'assets', component: 'assets', title: 'Assets', position: { referencePanel: 'tiles', direction: 'within' } });
-  api.addPanel({ id: 'inspector', component: 'inspector', title: 'Inspector', position: { referencePanel: 'viewport', direction: 'right' }, initialWidth: 340 });
-  api.addPanel({ id: 'layers', component: 'layers', title: 'Layers', position: { referencePanel: 'inspector', direction: 'within' } });
-  api.addPanel({ id: 'history', component: 'history', title: 'History', position: { referencePanel: 'inspector', direction: 'within' } });
-  api.addPanel({ id: 'assistant', component: 'assistant', title: 'Claude', position: { referencePanel: 'inspector', direction: 'within' } });
-  api.addPanel({ id: 'problems', component: 'problems', title: 'Problems', position: { referencePanel: 'viewport', direction: 'below' }, initialHeight: 190 });
-  api.addPanel({ id: 'console', component: 'console', title: 'Console', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'trace', component: 'trace', title: 'What fired', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'events', component: 'events', title: 'Events', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'graphs', component: 'graphs', title: 'Graph', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'structures', component: 'structures', title: 'Structures', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'library', component: 'library', title: 'Library', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'hub', component: 'hub', title: 'Hub', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'story', component: 'story', title: 'Story', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'data', component: 'data', title: 'Data', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'generate', component: 'generate', title: 'Generate', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'playbot', component: 'playbot', title: 'Playbot', position: { referencePanel: 'problems', direction: 'within' } });
-  api.addPanel({ id: 'mixer', component: 'mixer', title: 'Mixer', position: { referencePanel: 'problems', direction: 'within' } });
+  for (const p of PANELS) placePanel(api, p.id);
   api.getPanel('tiles')?.api.setActive();
   api.getPanel('inspector')?.api.setActive();
   api.getPanel('problems')?.api.setActive();
+}
+
+/** The open layout, for the Panels menu (the dock is made once per window). */
+let dockApi: DockviewApi | null = null;
+
+/** The Panels menu: every panel (ticked when open; a click shows it, bringing it back if it was closed), and a reset. */
+function PanelsMenu() {
+  const [open, setOpen] = useState(false);
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent): void => {
+      if (!(e.target as HTMLElement).closest('[data-panels-menu]')) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const shown = new Set(dockApi?.panels.map((p) => p.id) ?? []);
+  return (
+    <span className="panels-menu" data-panels-menu style={{ position: 'relative' }}>
+      <button data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show any panel, including ones you closed; or put them all back where they started">
+        Panels
+      </button>
+      {open && (
+        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 50, minWidth: 190, background: 'var(--bg-2, #1d2129)', border: '1px solid var(--line, #333)', padding: 4 }}>
+          {PANELS.map((p) => (
+            <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
+              {shown.has(p.id) ? '✓ ' : '\u2003'}
+              {p.title}
+            </button>
+          ))}
+          <hr />
+          <button role="menuitem" data-testid="panels-reset" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:reset-layout')), setOpen(false))}>
+            Reset layout
+          </button>
+        </div>
+      )}
+    </span>
+  );
 }
 
 /** "v0.1.0" for a tagged release, "v0.1.0 (a1b2c3d)" for a build made between releases: which Tilewright this is. */
@@ -237,6 +302,7 @@ function Toolbar() {
       <button data-testid="btn-palette" onClick={() => document.dispatchEvent(new CustomEvent('tw:palette'))} title="Find any command (Ctrl+K)">
         Commands…
       </button>
+      <PanelsMenu />
       <button onClick={() => document.dispatchEvent(new CustomEvent('tw:shortcuts'))}>Shortcuts</button>
       <button data-testid="btn-access" onClick={() => document.dispatchEvent(new CustomEvent('tw:accessibility'))} title="Accessibility: text size, colour-blind-safe colours, less motion">
         Aa
@@ -275,7 +341,13 @@ export function EditorShell() {
     const show = (e: Event): void => {
       store.set({ workspace: 'world' });
       const id = (e as CustomEvent<string>).detail;
-      window.setTimeout(() => apiRef.current?.getPanel(id)?.api.setActive(), 0);
+      window.setTimeout(() => {
+        const api = apiRef.current;
+        if (!api) return;
+        // a closed panel comes back to its usual place
+        if (!api.getPanel(id)) placePanel(api, id);
+        api.getPanel(id)?.api.setActive();
+      }, 0);
     };
     document.addEventListener('tw:reset-layout', reset);
     document.addEventListener('tw:show-panel', show);
@@ -291,6 +363,7 @@ export function EditorShell() {
 
   const onReady = (e: DockviewReadyEvent): void => {
     apiRef.current = e.api;
+    dockApi = e.api;
     void api().settings.get().then((s) => {
       const saved = s.layout as { version?: number; data?: unknown } | null | undefined;
       let restored = false;

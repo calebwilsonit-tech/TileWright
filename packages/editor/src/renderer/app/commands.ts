@@ -5,6 +5,9 @@ import { matches, parseKeySpec, formatKeySpec } from './keys';
 import { store, type ToolId } from './store';
 import { studio } from '../studio/store';
 
+/** The world workspace's panels (see EditorShell's PANELS), for the Show panel commands. */
+const PANEL_NAMES: [string, string][] = [['viewport', 'Viewport'], ['tools', 'Tools'], ['tiles', 'Tiles'], ['assets', 'Assets'], ['inspector', 'Inspector'], ['layers', 'Layers'], ['history', 'History'], ['assistant', 'Claude'], ['problems', 'Problems'], ['console', 'Console'], ['trace', 'What fired'], ['events', 'Events'], ['graphs', 'Graph'], ['structures', 'Structures'], ['library', 'Library'], ['hub', 'Hub'], ['story', 'Story'], ['data', 'Data'], ['generate', 'Generate'], ['playbot', 'Playbot'], ['mixer', 'Mixer']];
+
 function undoStudio(): void {
   const d = studio.doc;
   if (d?.history.undo()) d.markChanged();
@@ -179,7 +182,9 @@ export function buildCommands(): Command[] {
     { id: 'app.palette', label: 'Command palette', category: 'App', keys: 'Ctrl+K', run: () => document.dispatchEvent(new CustomEvent('tw:palette')) },
     { id: 'app.shortcuts', label: 'Keyboard shortcuts…', category: 'App', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:shortcuts')) },
     { id: 'app.theme', label: 'Switch light / dark theme', category: 'App', keys: '', run: () => store.setTheme(store.state.theme === 'dark' ? 'light' : 'dark') },
-    { id: 'app.resetLayout', label: 'Reset panel layout', category: 'App', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:reset-layout')), enabled: inEditor },
+    { id: 'app.resetLayout', label: 'Reset panel layout', category: 'View', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:reset-layout')), enabled: inEditor },
+    // every panel can be brought back, even after it was closed
+    ...PANEL_NAMES.map(([id, title]) => ({ id: `view.panel.${id}`, label: `Show panel: ${title}`, category: 'View', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: id })), enabled: inEditor })),
   ];
 
   for (const t of TOOL_META) {
