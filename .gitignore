@@ -17,3 +17,4 @@ compat/baselines/owner/
 e2e/compat-screens.spec.ts-snapshots/owner-*
 compat/proposals/
 packages/plugin-sdk/dist-test
+games/nightgarden/
