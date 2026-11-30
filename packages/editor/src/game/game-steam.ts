@@ -53,21 +53,37 @@ export interface SteamBackend {
   runCallbacks?(): void;
 }
 
+interface RawSteamLobby {
+  id: bigint;
+  setData(k: string, v: string): boolean;
+  getData(k: string): string | null;
+  getOwner(): { steamId64: bigint };
+  getMemberCount(): number | bigint;
+  getMemberLimit(): number | bigint | null;
+  getMembers(): { steamId64: bigint }[];
+  openInviteDialog?(): void;
+  leave(): void;
+}
+
 interface RawSteamClient {
-  localplayer?: { getSteamId(): { steamId64: bigint }; getName(): string };
+  localplayer?: { getSteamId(): { steamId64: bigint }; getName(): string; setRichPresence?(key: string, value?: string | null): void };
   matchmaking?: {
-    createLobby(type: number, maxMembers: number): Promise<{ id: bigint; setData(k: string, v: string): boolean; getOwner(): { steamId64: bigint }; getMemberCount(): number; getMemberLimit(): number; getMembers(): { steamId64: bigint }[]; leave(): void }>;
-    joinLobby(id: bigint): Promise<{ id: bigint; getData(k: string): string; getOwner(): { steamId64: bigint }; getMemberCount(): number; getMemberLimit(): number; getMembers(): { steamId64: bigint }[]; leave(): void }>;
-    getLobbies(): Promise<{ id: bigint; getData(k: string): string; getOwner(): { steamId64: bigint }; getMemberCount(): number; getMemberLimit(): number }[]>;
+    createLobby(type: number, maxMembers: number): Promise<RawSteamLobby>;
+    joinLobby(id: bigint): Promise<RawSteamLobby>;
+    getLobbies(): Promise<RawSteamLobby[]>;
   };
   networking?: {
     sendP2PPacket(steamId64: bigint, sendType: number, data: Buffer): boolean;
     isP2PPacketAvailable(): number;
     readP2PPacket(size: number): { data: Buffer; steamId: { steamId64: bigint } } | null;
+    acceptP2PSession?(steamId64: bigint): void;
   };
-  overlay?: { activateInviteDialog?(lobbyId: bigint): void; activateDialog?(name: string): void };
+  overlay?: { activateInviteDialog?(lobbyId: bigint): void; activateDialog?(dialog: number): void };
   friends?: { getFriends?(flags?: number): { steamId64: bigint; name: string; state?: number; inGame?: boolean }[] };
-  callback?: { register?(kind: number, fn: (data: { lobbyId?: bigint; steamIdLobby?: bigint }) => void): { disconnect(): void }; SteamCallback?: { GameLobbyJoinRequested?: number } };
+  callback?: {
+    register?(kind: number, fn: (data: { lobby_steam_id?: bigint; lobbyId?: bigint; steamIdLobby?: bigint; remote?: bigint }) => void): { disconnect(): void };
+    SteamCallback?: { GameLobbyJoinRequested?: number; P2PSessionRequest?: number };
+  };
   runCallbacks?(): void;
 }
 
@@ -79,7 +95,19 @@ export function loadSteamworksBackend(appId: number): { backend: SteamBackend } 
     const client = sw.init(appId);
     const myId = client.localplayer?.getSteamId().steamId64.toString() ?? '';
     const myName = client.localplayer?.getName() ?? 'Steam Player';
-    const activeLobbies = new Map<string, { leave(): void; getMembers(): { steamId64: bigint }[] }>();
+    const activeLobbies = new Map<string, RawSteamLobby>();
+    // accept incoming P2P sessions from remote lobby peers
+    const p2pKind = client.callback?.SteamCallback?.P2PSessionRequest ?? 6;
+    client.callback?.register?.(p2pKind, (ev) => {
+      if (ev.remote !== undefined) client.networking?.acceptP2PSession?.(ev.remote);
+    });
+    const toInfo = (lobby: RawSteamLobby, fallbackName: string, fallbackMax = 8): SteamLobbyInfo => ({
+      id: lobby.id.toString(),
+      name: lobby.getData('tw_name') || fallbackName,
+      owner: lobby.getOwner().steamId64.toString(),
+      members: Number(lobby.getMemberCount()),
+      maxMembers: Number(lobby.getMemberLimit() ?? fallbackMax),
+    });
     const backend: SteamBackend = {
       steamId: myId,
       name: myName,
@@ -91,37 +119,44 @@ export function loadSteamworksBackend(appId: number): { backend: SteamBackend } 
         lobby.setData('tw_name', opts.name);
         const id = lobby.id.toString();
         activeLobbies.set(id, lobby);
-        return { id, name: opts.name, owner: lobby.getOwner().steamId64.toString(), members: lobby.getMemberCount(), maxMembers: lobby.getMemberLimit() };
+        client.localplayer?.setRichPresence?.('connect', `+connect_lobby ${id}`);
+        return toInfo(lobby, opts.name, opts.maxMembers);
       },
       async joinLobby(lobbyId) {
         if (!client.matchmaking) throw new Error('Steam matchmaking is unavailable.');
         const lobby = await client.matchmaking.joinLobby(BigInt(lobbyId));
         const id = lobby.id.toString();
         activeLobbies.set(id, lobby);
-        return { id, name: lobby.getData('tw_name') || 'Steam Lobby', owner: lobby.getOwner().steamId64.toString(), members: lobby.getMemberCount(), maxMembers: lobby.getMemberLimit() };
+        client.networking?.acceptP2PSession?.(lobby.getOwner().steamId64);
+        client.localplayer?.setRichPresence?.('connect', `+connect_lobby ${id}`);
+        return toInfo(lobby, 'Steam Lobby');
       },
       leaveLobby(lobbyId) {
         activeLobbies.get(lobbyId)?.leave();
         activeLobbies.delete(lobbyId);
+        client.localplayer?.setRichPresence?.('connect', null);
       },
       async listLobbies(game) {
         if (!client.matchmaking) return [];
         const all = await client.matchmaking.getLobbies();
-        return all
-          .filter((l) => !game || l.getData('tw_game') === game)
-          .map((l) => ({ id: l.id.toString(), name: l.getData('tw_name') || 'Steam Lobby', owner: l.getOwner().steamId64.toString(), members: l.getMemberCount(), maxMembers: l.getMemberLimit() }));
+        return all.filter((l) => !game || l.getData('tw_game') === game).map((l) => toInfo(l, 'Steam Lobby'));
       },
       listFriends() {
         const list = client.friends?.getFriends?.() ?? [];
         return list.map((f) => ({ id: f.steamId64.toString(), name: f.name, online: (f.state ?? 0) > 0, inGame: !!f.inGame }));
       },
       openInviteDialog(lobbyId) {
+        const lobby = activeLobbies.get(lobbyId);
+        if (lobby?.openInviteDialog) {
+          lobby.openInviteDialog();
+          return true;
+        }
         if (client.overlay?.activateInviteDialog) {
           client.overlay.activateInviteDialog(BigInt(lobbyId));
           return true;
         }
         if (client.overlay?.activateDialog) {
-          client.overlay.activateDialog('Friends');
+          client.overlay.activateDialog(0);
           return true;
         }
         return false;
@@ -148,9 +183,9 @@ export function loadSteamworksBackend(appId: number): { backend: SteamBackend } 
         return lobby ? lobby.getMembers().map((m) => m.steamId64.toString()) : [];
       },
       onInvite(fn) {
-        const kind = client.callback?.SteamCallback?.GameLobbyJoinRequested ?? 333;
+        const kind = client.callback?.SteamCallback?.GameLobbyJoinRequested ?? 8;
         const handle = client.callback?.register?.(kind, (ev) => {
-          const id = (ev.steamIdLobby ?? ev.lobbyId)?.toString();
+          const id = (ev.lobby_steam_id ?? ev.steamIdLobby ?? ev.lobbyId)?.toString();
           if (id) fn(id);
         });
         return () => handle?.disconnect();
