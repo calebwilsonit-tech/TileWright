@@ -314,6 +314,20 @@ hr {
   height: 100%;
 }
 
+.statusbar-btn {
+  padding: 0 4px;
+  margin: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.statusbar-btn:hover {
+  color: var(--text, #e6e6e6);
+}
 .statusbar {
   display: flex;
   gap: 18px;

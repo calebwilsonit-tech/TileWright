@@ -132,11 +132,11 @@ function PanelsMenu() {
   const shown = new Set(dockApi?.panels.map((p) => p.id) ?? []);
   return (
     <span className="panels-menu" data-panels-menu style={{ position: 'relative' }}>
-      <button data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show any panel, including ones you closed; or put them all back where they started">
+      <button className="statusbar-btn" data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show any panel, including ones you closed; or put them all back where they started">
         Panels
       </button>
       {open && (
-        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 50, minWidth: 190, background: 'var(--bg-2, #1d2129)', border: '1px solid var(--line, #333)', padding: 4 }}>
+        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 190, background: 'var(--bg-2, #1d2129)', border: '1px solid var(--line, #333)', padding: 4 }}>
           {PANELS.map((p) => (
             <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
               {shown.has(p.id) ? '✓ ' : '\u2003'}
@@ -302,7 +302,6 @@ function Toolbar() {
       <button data-testid="btn-palette" onClick={() => document.dispatchEvent(new CustomEvent('tw:palette'))} title="Find any command (Ctrl+K)">
         Commands…
       </button>
-      <PanelsMenu />
       <button onClick={() => document.dispatchEvent(new CustomEvent('tw:shortcuts'))}>Shortcuts</button>
       <button data-testid="btn-access" onClick={() => document.dispatchEvent(new CustomEvent('tw:accessibility'))} title="Accessibility: text size, colour-blind-safe colours, less motion">
         Aa
@@ -401,7 +400,7 @@ export function EditorShell() {
           <CodeView />
         </Suspense>
       )}
-      <StatusBar />
+      <StatusBar extra={<PanelsMenu />} />
       <Toasts />
       <CommandPalette overrides={overrides} />
       <ShortcutsDialog overrides={overrides} setKeys={setKeys} />

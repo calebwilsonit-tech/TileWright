@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../project/api';
 import { useApp, store } from './store';
 import { COMMANDS, commandForKey, describeKeys, keysFor, viewportRef, type Command } from './commands';
@@ -78,7 +78,7 @@ export function Toasts() {
   );
 }
 
-export function StatusBar() {
+export function StatusBar({ extra }: { extra?: ReactNode } = {}) {
   const tool = useApp((s) => s.tool);
   useApp((s) => s.docVersion);
   const mode = useApp((s) => s.mode);
@@ -97,6 +97,7 @@ export function StatusBar() {
       <span className="grow" />
       <span>{doc ? `${doc.map.width} x ${doc.map.height} cells` : ''}</span>
       <span data-testid="dirty">{doc?.dirty ? 'Unsaved changes' : 'Saved'}</span>
+      {extra}
     </footer>
   );
 }
