@@ -165,7 +165,7 @@ class PluginManager {
   }
 
   private async reloadDev(dir: string): Promise<void> {
-    if (!this.dev.has(dir)) return;
+    if (!this.dev.has(dir) && !this.installed.some((p) => p.dir === dir)) return;
     await this.refresh();
     host.clearFailure(this.installed.find((p) => p.dir === dir)?.id ?? '');
   }

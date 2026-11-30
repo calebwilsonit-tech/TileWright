@@ -27,6 +27,45 @@ async function copyTree(from: string, to: string): Promise<void> {
   }
 }
 
+const SOURCE_META = '.source.json';
+
+async function treeChanged(from: string, to: string): Promise<boolean> {
+  for (const e of await fs.readdir(from, { withFileTypes: true })) {
+    if (e.name === 'node_modules' || e.name.startsWith('.git') || e.name === SOURCE_META) continue;
+    const src = path.join(from, e.name);
+    const dst = path.join(to, e.name);
+    if (e.isDirectory()) {
+      if (await treeChanged(src, dst)) return true;
+    } else if (e.isFile()) {
+      try {
+        const [a, b] = await Promise.all([fs.stat(src), fs.stat(dst)]);
+        if (a.size !== b.size || a.mtimeMs > b.mtimeMs + 1) return true;
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** If an installed plugin came from a local folder, refresh it automatically when the source changes. */
+export async function syncPluginFromSource(dir: string): Promise<string | null> {
+  let source = '';
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(dir, SOURCE_META), 'utf8')) as { source?: unknown };
+    if (typeof raw.source === 'string' && raw.source) source = path.resolve(raw.source);
+  } catch {
+    return null;
+  }
+  if (!source) return null;
+  try {
+    if (await treeChanged(source, dir)) await copyTree(source, dir);
+  } catch {
+    /* source folder moved or unavailable: keep installed copy */
+  }
+  return source;
+}
+
 export interface InstalledPlugin {
   id: string;
   version: string;
@@ -52,11 +91,30 @@ export function registerPlugins(deps: Deps): { /** What the person allowed a plu
 
   ipcMain.handle('plugins:store', () => deps.storeDir);
 
-  ipcMain.handle('plugins:list', async (): Promise<InstalledPlugin[]> => {
+  const sourceWatchers = new Map<string, FSWatcher>();
+  const watchSource = (source: string, installedDir: string, sender: WebContents): void => {
+    if (sourceWatchers.has(installedDir)) return;
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      const w = watch(source, { recursive: true }, () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          void syncPluginFromSource(installedDir).then(() => {
+            if (!sender.isDestroyed()) sender.send('plugins:changed', installedDir);
+          });
+        }, 250);
+      });
+      sourceWatchers.set(installedDir, w);
+    } catch {
+      /* folder cannot be watched on this OS/fs */
+    }
+  };
+
+  ipcMain.handle('plugins:list', async (e): Promise<InstalledPlugin[]> => {
     const out: InstalledPlugin[] = [];
     let ids: string[];
     try {
-      ids = (await fs.readdir(deps.storeDir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+      ids = (await fs.readdir(deps.storeDir, { withFileTypes: true })).filter((x) => x.isDirectory()).map((x) => x.name);
     } catch {
       return out;
     }
@@ -65,6 +123,8 @@ export function registerPlugins(deps: Deps): { /** What the person allowed a plu
         if (!v.isDirectory() || !VERSION.test(v.name)) continue;
         const dir = path.join(deps.storeDir, id, v.name);
         try {
+          const source = await syncPluginFromSource(dir);
+          if (source) watchSource(source, dir, e.sender);
           const m = await manifestOf(dir);
           if (m.id === id && m.version === v.name) out.push({ id, version: v.name, dir });
         } catch {
@@ -75,13 +135,15 @@ export function registerPlugins(deps: Deps): { /** What the person allowed a plu
     return out;
   });
 
-  /** Copy a plugin folder the person picked into the store. */
-  ipcMain.handle('plugins:install-folder', async (_e, src: string): Promise<InstalledPlugin> => {
+  /** Copy a plugin folder the person picked into the store, remembering its source so rebuilds auto-sync. */
+  ipcMain.handle('plugins:install-folder', async (e, src: string): Promise<InstalledPlugin> => {
     const from = path.resolve(src);
     const m = await manifestOf(from);
     const dir = path.join(deps.storeDir, m.id, m.version);
     await fs.rm(dir, { recursive: true, force: true });
     await copyTree(from, dir);
+    await fs.writeFile(path.join(dir, SOURCE_META), JSON.stringify({ source: from }, null, 2) + '\n', 'utf8');
+    watchSource(from, dir, e.sender);
     return { id: m.id, version: m.version, dir };
   });
 
