@@ -21,7 +21,8 @@ describe('the manual', () => {
 
   it('describes every panel in the editor window', () => {
     const shell = read(path.join(root, 'packages', 'editor', 'src', 'renderer', 'app', 'EditorShell.tsx'));
-    const titles = [...shell.matchAll(/api\.addPanel\(\{[^}]*title: '([^']+)'/g)].map((m) => m[1]!);
+    // the panels are a table (PANELS): an id and the title on its tab
+    const titles = [...shell.matchAll(/\{ id: '[a-z-]+', title: '([^']+)'/g)].map((m) => m[1]!);
     expect(titles.length).toBeGreaterThanOrEqual(13);
     const manual = read(path.join(docs, 'editor.md'));
     for (const t of titles) expect(manual, `docs/editor.md does not describe the ${t} panel`).toContain(`| ${t} |`);
