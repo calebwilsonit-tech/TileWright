@@ -60,15 +60,21 @@ export interface AssistantSettings {
   permission: Permission;
   /** Most one run (one question and everything Claude does to answer it) may cost, in US dollars; 0 means no limit. */
   runLimit: number;
-  /** Who answers: an Anthropic API key, or the person's Claude subscription through Claude Code (the `claude` command). */
+  /**
+   * Who answers: an Anthropic API key, the person's Claude subscription through Claude Code (the `claude` command),
+   * OpenAI or Google Gemini by their own keys, or a model running on this computer (Ollama, LM Studio).
+   */
   backend: Backend;
+  /** The model each other provider uses (its usual one when left out). */
+  models: { openai?: string; gemini?: string; local?: string };
 }
 
-export type Backend = 'api' | 'cli';
+export type Backend = 'api' | 'cli' | 'openai' | 'gemini' | 'local';
+export const BACKENDS: readonly Backend[] = ['api', 'cli', 'openai', 'gemini', 'local'];
 
 export const DEFAULT_RUN_LIMIT = 2;
 
-export const DEFAULT_SETTINGS: AssistantSettings = { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, fallback: true, permission: 'ask', runLimit: DEFAULT_RUN_LIMIT, backend: 'api' };
+export const DEFAULT_SETTINGS: AssistantSettings = { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, fallback: true, permission: 'ask', runLimit: DEFAULT_RUN_LIMIT, backend: 'api', models: {} };
 
 /** Make whatever was saved (possibly from an older version, possibly hand-edited) into valid settings. */
 export function cleanSettings(raw: unknown): AssistantSettings {
@@ -78,8 +84,11 @@ export function cleanSettings(raw: unknown): AssistantSettings {
   const fallback = typeof r.fallback === 'boolean' ? r.fallback : DEFAULT_SETTINGS.fallback;
   const permission = (PERMISSIONS as readonly unknown[]).includes(r.permission) ? (r.permission as Permission) : DEFAULT_SETTINGS.permission;
   const runLimit = typeof r.runLimit === 'number' && Number.isFinite(r.runLimit) && r.runLimit >= 0 ? Math.min(1000, r.runLimit) : DEFAULT_SETTINGS.runLimit;
-  const backend = r.backend === 'cli' ? 'cli' : 'api';
-  return { model, effort, fallback, permission, runLimit, backend };
+  const backend = (BACKENDS as readonly unknown[]).includes(r.backend) ? (r.backend as Backend) : 'api';
+  const m = (r.models && typeof r.models === 'object' ? r.models : {}) as Record<string, unknown>;
+  const models: AssistantSettings['models'] = {};
+  for (const k of ['openai', 'gemini', 'local'] as const) if (typeof m[k] === 'string' && (m[k] as string).trim() && (m[k] as string).length <= 120) models[k] = (m[k] as string).trim();
+  return { model, effort, fallback, permission, runLimit, backend, models };
 }
 
 export interface Usage {

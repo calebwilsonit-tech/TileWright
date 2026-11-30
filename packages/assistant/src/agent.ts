@@ -253,7 +253,8 @@ export class Conversation {
         throw e;
       }
       this.usage = addUsage(this.usage, usageOf(message.usage));
-      this.cost = estimateCost(settings.model, this.usage);
+      // Claude's prices (another provider's own are not known here: its runs count no dollars)
+      this.cost = settings.backend === 'api' || settings.backend === 'cli' ? estimateCost(settings.model, this.usage) : 0;
       hooks.onUsage?.(this.usage, this.cost, this.runUsage);
 
       if (message.stop_reason === 'refusal') {

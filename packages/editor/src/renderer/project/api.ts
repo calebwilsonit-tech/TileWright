@@ -8,6 +8,9 @@ export interface AssistantStatus {
   started: boolean;
   /** Where Claude Code is on this computer (null: not installed), for using a Claude subscription instead of a key. */
   cli: string | null;
+  /** Whether OpenAI's and Gemini's keys are kept here; the models a local server (Ollama, LM Studio) has. */
+  keys: { openai: boolean; gemini: boolean };
+  local: string[];
 }
 
 export type AssistantEvent =

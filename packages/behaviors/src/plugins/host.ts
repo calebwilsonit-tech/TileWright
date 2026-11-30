@@ -226,18 +226,30 @@ export interface NetBridge {
  * Claude for games: the request is the Messages API's own (model, system, tools, messages); the game's main process adds the
  * player's key and streams it. The answer is the API's message, or why there is none.
  */
-export type AiMode = 'auto' | 'api' | 'cli';
+export type AiMode = 'auto' | 'api' | 'cli' | 'openai' | 'gemini' | 'local';
 
 export interface AiBridge {
   /**
-   * hasKey: an API key is saved; cli: Claude Code is on this computer (the player's Claude subscription can answer, no key
-   * needed); mode: what the player chose ('auto' uses the key when there is one, else Claude Code); using: who will answer.
+   * hasKey: an Anthropic API key is saved; cli: Claude Code is on this computer (the player's Claude subscription can
+   * answer); mode: what the player chose ('auto' takes the first that is set up: an Anthropic key, Claude Code, an OpenAI
+   * key, a Gemini key, a model on this computer); using: who will answer; providers: the other providers' keys and models
+   * and the models on this computer (older engines say none of these after canStoreKey).
    */
-  status(): Promise<{ hasKey: boolean; canStoreKey: boolean; cli?: boolean; mode?: AiMode; using?: 'api' | 'cli' | null }>;
+  status(): Promise<{
+    hasKey: boolean;
+    canStoreKey: boolean;
+    cli?: boolean;
+    mode?: AiMode;
+    using?: 'api' | 'cli' | 'openai' | 'gemini' | 'local' | null;
+    providers?: { openai: { hasKey: boolean; model: string }; gemini: { hasKey: boolean; model: string }; local: { models: string[]; model: string } };
+  }>;
   /** Choose who answers (older engines have no such choice). */
   setMode?(mode: AiMode): Promise<void>;
-  setKey(key: string): Promise<void>;
-  clearKey(): Promise<void>;
+  /** The model OpenAI, Gemini or the local server uses ('' for its usual one). */
+  setModel?(provider: 'openai' | 'gemini' | 'local', model: string): Promise<void>;
+  /** Keep a key: Anthropic's, or OpenAI's or Gemini's when named (older engines take Anthropic's only). */
+  setKey(key: string, provider?: 'anthropic' | 'openai' | 'gemini'): Promise<void>;
+  clearKey(provider?: 'anthropic' | 'openai' | 'gemini'): Promise<void>;
   message(id: number, request: unknown): Promise<unknown>;
   cancel(id: number): Promise<void>;
 }

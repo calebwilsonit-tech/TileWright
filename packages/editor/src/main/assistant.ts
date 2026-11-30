@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Conversation, MAX_EXTRA_TOOLS, MAX_ATTACHMENT_BYTES, cleanSettings, cleanToolOutput, type AssistantSettings, type ExtraTool, type Mode, type ModelClient, type RunTool, type ToolOutput, type TurnResult, type Usage, userTurnText } from '@tilewright/assistant';
 import { createModelClient, friendlyError } from '@tilewright/assistant/src/sdk-client';
 import { createCliClient, findClaudeCli } from '@tilewright/assistant/src/cli-client';
+import { PROVIDERS, createOpenAiClient, localModels } from '@tilewright/assistant/src/openai-client';
 import { providerFetch, type ProviderFetchRequest } from './provider-fetch';
 import { cleanAttachments } from './attachments';
 
@@ -122,6 +123,13 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
     async stream(call) {
       // the person's Claude subscription, through Claude Code
       if (settings.backend === 'cli') return createCliClient().stream(call);
+      // OpenAI and Gemini by their own keys (kept with the picture providers' keys), or a model on this computer
+      if (settings.backend === 'openai' || settings.backend === 'gemini' || settings.backend === 'local') {
+        const p = settings.backend;
+        const model = settings.models[p] || (p === 'local' ? ((await localModels())[0] ?? '') : PROVIDERS[p].defaultModel);
+        const apiKey = p === 'local' ? undefined : (await readProviderKeys())[`ai:${p}`];
+        return createOpenAiClient({ provider: p, apiKey, model }).stream(call);
+      }
       const apiKey = await readKey();
       if (!apiKey) throw Object.assign(new Error('NO_KEY'), { noKey: true });
       return createModelClient({ apiKey, ...(BASE_URL ? { baseURL: BASE_URL } : {}) }).stream(call);
@@ -144,13 +152,14 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
   let extraTools: readonly ExtraTool[] = [];
   const conversation = new Conversation({ client, runTool, settings: () => settings, notes: () => notes, extraTools: () => extraTools });
 
-  async function status(): Promise<{ hasKey: boolean; canStoreKey: boolean; customEndpoint: boolean; busy: boolean; started: boolean; cli: string | null }> {
-    return { cli: findClaudeCli(), hasKey: (await readKey()) !== null, canStoreKey: safeStorage.isEncryptionAvailable(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
+  async function status(): Promise<{ hasKey: boolean; canStoreKey: boolean; customEndpoint: boolean; busy: boolean; started: boolean; cli: string | null; keys: { openai: boolean; gemini: boolean }; local: string[] }> {
+    const keys = await readProviderKeys();
+    return { keys: { openai: typeof keys['ai:openai'] === 'string', gemini: typeof keys['ai:gemini'] === 'string' }, local: await localModels(), cli: findClaudeCli(), hasKey: (await readKey()) !== null, canStoreKey: safeStorage.isEncryptionAvailable(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
   }
 
   async function turn(run: (signal: AbortSignal) => Promise<TurnResult>): Promise<{ started: boolean; reason?: string }> {
     if (busy) return { started: false, reason: 'Claude is still working on the last message.' };
-    if (settings.backend !== 'cli' && (await readKey()) === null) {
+    if (settings.backend === 'api' && (await readKey()) === null) {
       emit({ type: 'error', kind: 'key', retryable: false, message: 'Add your Anthropic API key in the Assistant settings first.' });
       return { started: false, reason: 'no key' };
     }

@@ -35,7 +35,7 @@ export function registerPreview(deps: Deps): void {
   registerGameIpc('preview:', (e) => running.get(e.sender.id)?.ctx ?? null);
   registerGameNet(ipcMain, 'preview:', (id) => running.get(id)?.ctx.name ?? null);
   // games run from the editor keep their Claude key in a folder of their own, apart from the editor's assistant key
-  registerGameAi(ipcMain, 'preview:', new GameAi({ safeStorage, userData: () => path.join(app.getPath('userData'), 'game-ai'), baseURL: process.env.TILEWRIGHT_AI_BASE_URL || undefined }), (id) => running.has(id));
+  registerGameAi(ipcMain, 'preview:', new GameAi({ safeStorage, userData: () => path.join(app.getPath('userData'), 'game-ai'), baseURL: process.env.TILEWRIGHT_AI_BASE_URL || undefined, localURL: process.env.TILEWRIGHT_LOCAL_AI_URL || undefined, providerURL: (p) => process.env[`TILEWRIGHT_${p.toUpperCase()}_BASE_URL`] || undefined }), (id) => running.has(id));
 
   ipcMain.handle('preview:open', async (_e, job: PreviewJob): Promise<{ windows: number }> => {
     const projectDir = deps.resolveInside(job.projectDir);

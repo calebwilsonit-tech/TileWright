@@ -1,3 +1,4 @@
+import type { Backend } from '@tilewright/assistant';
 import { useEffect, useRef, useState } from 'react';
 import { EFFORTS, EFFORT_LABELS, MAX_ATTACHMENTS, MODELS, MODE_LABELS, PERMISSIONS, PERMISSION_LABELS, compactDiff, diffStats, formatCost, type Effort, type Mode, type Permission } from '@tilewright/assistant';
 import { host } from '@tilewright/behaviors';
@@ -225,27 +226,87 @@ function Item({ item }: { item: ChatItem }) {
   }
 }
 
-/** Who answers: an API key, or the person's Claude subscription through Claude Code. */
+/** Who answers: Claude (an API key, or the person's subscription through Claude Code), OpenAI, Gemini, or a model on this computer. */
+const BACKEND_LABELS: [Backend, string][] = [
+  ['api', 'Claude, with an Anthropic API key'],
+  ['cli', 'Claude, with my Claude subscription (Claude Code)'],
+  ['openai', 'OpenAI, with an API key'],
+  ['gemini', 'Google Gemini, with an API key'],
+  ['local', 'A model on this computer (Ollama or LM Studio)'],
+];
+
+/** A key for OpenAI or Gemini, kept in the system keychain with the picture providers' keys. */
+function ProviderKeyBox({ provider }: { provider: 'openai' | 'gemini' }) {
+  const status = useAssistant((s) => s.status);
+  const models = useAssistant((s) => s.settings.models);
+  const [key, setKey] = useState('');
+  if (!status) return null;
+  const has = status.keys?.[provider];
+  const label = provider === 'openai' ? 'OpenAI' : 'Google Gemini';
+  return (
+    <div className="key-box" data-testid={`key-box-${provider}`}>
+      {has ? (
+        <div className="row key-row">
+          <span>Your {label} key is saved on this computer.</span>
+          <button onClick={() => void api().assistant.providerKey.clear(`ai:${provider}`).then(() => assistant.refreshStatus())}>Remove key</button>
+        </div>
+      ) : (
+        <div className="row">
+          <input data-testid={`key-input-${provider}`} type="password" autoComplete="off" spellCheck={false} placeholder={provider === 'openai' ? 'sk-...' : 'AIza...'} value={key} onChange={(e) => setKey(e.target.value)} aria-label={`${label} API key`} />
+          <button className="primary" disabled={!key.trim() || !status.canStoreKey} onClick={() => void api().assistant.providerKey.set(`ai:${provider}`, key.trim()).then(() => (setKey(''), assistant.refreshStatus()))}>
+            Save key
+          </button>
+        </div>
+      )}
+      <label className="row">
+        Model{' '}
+        <input data-testid={`model-${provider}`} value={models[provider] ?? ''} placeholder={provider === 'openai' ? 'gpt-5' : 'gemini-2.5-pro'} onChange={(e) => assistant.setSettings({ models: { ...models, [provider]: e.target.value } })} />
+      </label>
+    </div>
+  );
+}
+
 function BackendChoice() {
   const status = useAssistant((s) => s.status);
   const backend = useAssistant((s) => s.settings.backend);
+  const models = useAssistant((s) => s.settings.models);
   if (!status) return null;
   return (
     <div className="backend-choice" data-testid="backend-choice">
-      <div className="row" role="radiogroup" aria-label="Who answers">
-        <label>
-          <input type="radio" name="assistant-backend" data-testid="backend-api" checked={backend === 'api'} onChange={() => assistant.setSettings({ backend: 'api' })} /> An Anthropic API key
-        </label>
-        <label>
-          <input type="radio" name="assistant-backend" data-testid="backend-cli" checked={backend === 'cli'} onChange={() => assistant.setSettings({ backend: 'cli' })} /> My Claude subscription (Claude Code)
-        </label>
-      </div>
+      <label className="row">
+        Who answers{' '}
+        <select data-testid="backend-select" value={backend} onChange={(e) => (assistant.setSettings({ backend: e.target.value as Backend }), void assistant.refreshStatus())}>
+          {BACKEND_LABELS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
       {backend === 'cli' && (
         <p className={status.cli ? 'state' : 'state bad'} data-testid="cli-state">
           {status.cli
             ? 'Claude answers through Claude Code on this computer, with the Claude account it is signed in to: no API key and no API charges (the usage limits of your plan apply). If it is not signed in yet, run "claude" in a terminal once.'
             : 'Claude Code is not installed on this computer. Install it (claude.com/code), run "claude" once to sign in, then reopen this panel.'}
         </p>
+      )}
+      {(backend === 'openai' || backend === 'gemini') && <ProviderKeyBox provider={backend} />}
+      {backend === 'local' && (
+        <div data-testid="local-state">
+          {status.local?.length ? (
+            <label className="row">
+              Model{' '}
+              <select data-testid="model-local" value={models.local ?? status.local[0]} onChange={(e) => assistant.setSettings({ models: { ...models, local: e.target.value } })}>
+                {status.local.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="state bad">No model is running on this computer. Start Ollama (ollama.com) or LM Studio's server with a model, then reopen this panel.</p>
+          )}
+          <p className="state">Free and private, but a local model is much weaker than Claude at the assistant's many tools: good for questions and small changes, not for building a game.</p>
+        </div>
       )}
     </div>
   );
@@ -256,7 +317,7 @@ function KeyBox() {
   const backend = useAssistant((s) => s.settings.backend);
   const [key, setKey] = useState('');
   if (!status) return null;
-  if (backend === 'cli') return <BackendChoice />;
+  if (backend !== 'api') return <BackendChoice />;
   if (status.hasKey) {
     return (
       <>

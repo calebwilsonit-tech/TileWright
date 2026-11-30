@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createModelClient, friendlyError } from '@tilewright/assistant/src/sdk-client';
 import { createCliClient, findClaudeCli } from '@tilewright/assistant/src/cli-client';
-import type { ModelRequest } from '@tilewright/assistant/src/agent';
+import { PROVIDERS, createOpenAiClient, localModels, type ProviderId } from '@tilewright/assistant/src/openai-client';
+import type { ModelClient, ModelRequest } from '@tilewright/assistant/src/agent';
 
 /**
  * Claude for games: a game can ask Claude things (a dungeon master that narrates, characters that talk) with the player's own
@@ -15,7 +16,8 @@ import type { ModelRequest } from '@tilewright/assistant/src/agent';
  * another model when the first one declines (server-side fallback).
  */
 
-export type AiMode = 'auto' | 'api' | 'cli';
+export type AiMode = 'auto' | 'api' | 'cli' | 'openai' | 'gemini' | 'local';
+export type AiUsing = 'api' | 'cli' | 'openai' | 'gemini' | 'local' | null;
 
 export interface AiStatus {
   hasKey: boolean;
@@ -23,8 +25,10 @@ export interface AiStatus {
   /** Claude Code is on this computer: the player's Claude subscription can answer, with no API key. */
   cli: boolean;
   mode: AiMode;
-  /** Who answers now: the key, Claude Code, or nobody yet. */
-  using: 'api' | 'cli' | null;
+  /** Who answers now: an Anthropic key, Claude Code, OpenAI, Gemini, a model on this computer, or nobody yet. */
+  using: AiUsing;
+  /** The other providers: whether each has its key, the model each uses; the models on this computer. */
+  providers: { openai: { hasKey: boolean; model: string }; gemini: { hasKey: boolean; model: string }; local: { models: string[]; model: string } };
 }
 
 export type AiAnswer = { ok: true; message: Anthropic.Message } | { ok: false; kind: string; error: string; retryable: boolean };
@@ -37,6 +41,12 @@ export interface AiDeps {
   baseURL?: string;
   /** Where Claude Code is (tests use a stand-in; normally it is looked for). */
   cli?: () => { command: string; prefixArgs?: string[] } | null;
+  /** Where the model on this computer answers (tests use a stand-in; normally Ollama's address). */
+  localURL?: string;
+  /** The models on this computer (tests say; normally asked of the local server). */
+  localModels?: () => Promise<string[]>;
+  /** Another address for OpenAI or Gemini (tests). */
+  providerURL?: (p: 'openai' | 'gemini') => string | undefined;
 }
 
 const MAX_TOKENS = 64_000;
@@ -54,26 +64,34 @@ export function checkRequest(r: unknown): string | null {
   return null;
 }
 
+/** The providers that need a key, and what their keys look like. */
+const KEYED: Record<'anthropic' | 'openai' | 'gemini', { file: string; label: string; ok: RegExp; hint: string }> = {
+  anthropic: { file: 'ai-key.bin', label: 'Anthropic', ok: /^sk-ant-[A-Za-z0-9_-]{10,}$/, hint: 'it starts with "sk-ant-"' },
+  openai: { file: 'ai-key-openai.bin', label: 'OpenAI', ok: /^sk-[A-Za-z0-9_-]{16,}$/, hint: 'it starts with "sk-"' },
+  gemini: { file: 'ai-key-gemini.bin', label: 'Google Gemini', ok: /^[A-Za-z0-9_-]{30,}$/, hint: 'from Google AI Studio' },
+};
+type Keyed = keyof typeof KEYED;
+const MODES: readonly AiMode[] = ['auto', 'api', 'cli', 'openai', 'gemini', 'local'];
+
 export class GameAi {
-  private key: string | null | undefined;
+  private keys = new Map<Keyed, string | null>();
   private mode: AiMode | undefined;
+  private models: Partial<Record<ProviderId, string>> | undefined;
   private running = new Map<number, AbortController>();
 
   constructor(private readonly deps: AiDeps) {}
 
-  private file(): string {
-    return path.join(this.deps.userData(), 'ai-key.bin');
-  }
-
-  private async readKey(): Promise<string | null> {
-    if (this.key !== undefined) return this.key;
+  private async readKey(which: Keyed = 'anthropic'): Promise<string | null> {
+    if (this.keys.has(which)) return this.keys.get(which)!;
+    let key: string | null;
     try {
-      const bytes = await fs.readFile(this.file());
-      this.key = this.deps.safeStorage.isEncryptionAvailable() ? this.deps.safeStorage.decryptString(bytes) : null;
+      const bytes = await fs.readFile(path.join(this.deps.userData(), KEYED[which].file));
+      key = this.deps.safeStorage.isEncryptionAvailable() ? this.deps.safeStorage.decryptString(bytes) : null;
     } catch {
-      this.key = null;
+      key = null;
     }
-    return this.key;
+    this.keys.set(which, key);
+    return key;
   }
 
   private cliAt(): { command: string; prefixArgs?: string[] } | null {
@@ -85,63 +103,138 @@ export class GameAi {
   private async readMode(): Promise<AiMode> {
     if (this.mode) return this.mode;
     try {
-      const m = (await fs.readFile(path.join(this.deps.userData(), 'ai-mode.txt'), 'utf8')).trim();
-      this.mode = m === 'api' || m === 'cli' ? m : 'auto';
+      const m = (await fs.readFile(path.join(this.deps.userData(), 'ai-mode.txt'), 'utf8')).trim() as AiMode;
+      this.mode = MODES.includes(m) ? m : 'auto';
     } catch {
       this.mode = 'auto';
     }
     return this.mode;
   }
 
-  /** Who answers: the key, Claude Code (the player's subscription), or nobody. 'auto' prefers a saved key. */
-  private async using(): Promise<'api' | 'cli' | null> {
+  private async readModels(): Promise<Partial<Record<ProviderId, string>>> {
+    if (this.models) return this.models;
+    try {
+      this.models = JSON.parse(await fs.readFile(path.join(this.deps.userData(), 'ai-models.json'), 'utf8')) as Partial<Record<ProviderId, string>>;
+    } catch {
+      this.models = {};
+    }
+    return this.models;
+  }
+
+  /** The models on this computer (Ollama or LM Studio), asked quickly. */
+  private local(): Promise<string[]> {
+    return this.deps.localModels ? this.deps.localModels() : localModels(this.deps.localURL);
+  }
+
+  /** The model a provider uses: the one chosen, else its usual one (for a local server, the first it has). */
+  private async modelFor(p: ProviderId, local?: string[]): Promise<string> {
+    const chosen = (await this.readModels())[p];
+    if (chosen) return chosen;
+    if (p === 'local') return (local ?? (await this.local()))[0] ?? '';
+    return PROVIDERS[p].defaultModel;
+  }
+
+  /**
+   * Who answers. A choice made is kept to; 'auto' takes the first that is set up: an Anthropic key, Claude Code, an OpenAI
+   * key, a Gemini key, a model on this computer.
+   */
+  private async using(local?: string[]): Promise<AiUsing> {
     const mode = await this.readMode();
-    const key = !!(await this.readKey());
+    const has = async (k: Keyed) => !!(await this.readKey(k));
     const cli = !!this.cliAt();
-    if (mode === 'api') return key ? 'api' : null;
+    const localUp = async () => (local ?? (await this.local())).length > 0;
+    if (mode === 'api') return (await has('anthropic')) ? 'api' : null;
     if (mode === 'cli') return cli ? 'cli' : null;
-    return key ? 'api' : cli ? 'cli' : null;
+    if (mode === 'openai' || mode === 'gemini') return (await has(mode)) ? mode : null;
+    if (mode === 'local') return (await localUp()) ? 'local' : null;
+    if (await has('anthropic')) return 'api';
+    if (cli) return 'cli';
+    if (await has('openai')) return 'openai';
+    if (await has('gemini')) return 'gemini';
+    return (await localUp()) ? 'local' : null;
   }
 
   async status(): Promise<AiStatus> {
-    return { hasKey: !!(await this.readKey()), canStoreKey: this.deps.safeStorage.isEncryptionAvailable(), cli: !!this.cliAt(), mode: await this.readMode(), using: await this.using() };
+    const local = await this.local();
+    return {
+      hasKey: !!(await this.readKey()),
+      canStoreKey: this.deps.safeStorage.isEncryptionAvailable(),
+      cli: !!this.cliAt(),
+      mode: await this.readMode(),
+      using: await this.using(local),
+      providers: {
+        openai: { hasKey: !!(await this.readKey('openai')), model: await this.modelFor('openai') },
+        gemini: { hasKey: !!(await this.readKey('gemini')), model: await this.modelFor('gemini') },
+        local: { models: local, model: await this.modelFor('local', local) },
+      },
+    };
   }
 
   async setMode(mode: unknown): Promise<void> {
-    if (mode !== 'auto' && mode !== 'api' && mode !== 'cli') throw new Error('The choice is "auto", "api" or "cli".');
+    if (!MODES.includes(mode as AiMode)) throw new Error(`The choice is one of: ${MODES.join(', ')}.`);
     await fs.mkdir(this.deps.userData(), { recursive: true });
-    await fs.writeFile(path.join(this.deps.userData(), 'ai-mode.txt'), mode, 'utf8');
-    this.mode = mode;
+    await fs.writeFile(path.join(this.deps.userData(), 'ai-mode.txt'), String(mode), 'utf8');
+    this.mode = mode as AiMode;
   }
 
-  async setKey(key: unknown): Promise<void> {
-    if (typeof key !== 'string' || !/^sk-ant-[A-Za-z0-9_-]{10,}$/.test(key.trim())) throw new Error('That does not look like an Anthropic API key (it starts with "sk-ant-").');
+  /** The model another provider uses ('' for its usual one). */
+  async setModel(provider: unknown, model: unknown): Promise<void> {
+    if (provider !== 'openai' && provider !== 'gemini' && provider !== 'local') throw new Error('The provider is openai, gemini or local.');
+    if (typeof model !== 'string' || model.length > 120 || /[\s"'<>]/.test(model.trim())) throw new Error('That is not a model name.');
+    const models = { ...(await this.readModels()) };
+    if (model.trim()) models[provider] = model.trim();
+    else delete models[provider];
+    await fs.mkdir(this.deps.userData(), { recursive: true });
+    await fs.writeFile(path.join(this.deps.userData(), 'ai-models.json'), JSON.stringify(models), 'utf8');
+    this.models = models;
+  }
+
+  /** Keep a provider's key (Anthropic's when none is named) in the system keychain. */
+  async setKey(key: unknown, provider: unknown = 'anthropic'): Promise<void> {
+    const which = (provider ?? 'anthropic') as Keyed;
+    const k = KEYED[which];
+    if (!k) throw new Error('The provider is anthropic, openai or gemini.');
+    if (typeof key !== 'string' || !k.ok.test(key.trim())) throw new Error(`That does not look like a ${k.label} API key (${k.hint}).`);
     if (!this.deps.safeStorage.isEncryptionAvailable()) throw new Error('This computer has no secure place to keep the key (no system keychain), so it was not saved.');
     await fs.mkdir(this.deps.userData(), { recursive: true });
-    await fs.writeFile(this.file(), this.deps.safeStorage.encryptString(key.trim()));
-    this.key = key.trim();
+    await fs.writeFile(path.join(this.deps.userData(), k.file), this.deps.safeStorage.encryptString(key.trim()));
+    this.keys.set(which, key.trim());
   }
 
-  async clearKey(): Promise<void> {
-    await fs.rm(this.file(), { force: true });
-    this.key = null;
+  async clearKey(provider: unknown = 'anthropic'): Promise<void> {
+    const which = (provider ?? 'anthropic') as Keyed;
+    if (!KEYED[which]) return;
+    await fs.rm(path.join(this.deps.userData(), KEYED[which].file), { force: true });
+    this.keys.set(which, null);
   }
 
-  /** Ask Claude. `id` lets the page cancel it. */
+  /** Ask the AI the player chose (a Claude request; other providers get it translated). `id` lets the page cancel it. */
   async message(id: number, request: unknown): Promise<AiAnswer> {
     const why = checkRequest(request);
     if (why) return { ok: false, kind: 'request', error: why, retryable: false };
     const who = await this.using();
     if (!who) {
-      const error = (await this.readMode()) === 'cli' ? 'Claude Code is not installed on this computer. Install it (claude.com/code) and run "claude" once to sign in, or use an API key.' : 'There is no Anthropic API key yet. Add one in the game\'s settings, or install Claude Code to use your Claude subscription instead.';
+      const mode = await this.readMode();
+      const error =
+        mode === 'cli'
+          ? 'Claude Code is not installed on this computer. Install it (claude.com/code) and run "claude" once to sign in, or use an API key.'
+          : mode === 'openai' || mode === 'gemini'
+            ? `There is no ${KEYED[mode].label} API key yet. Add one in the game's settings.`
+            : mode === 'local'
+              ? 'No model is running on this computer. Start Ollama or LM Studio (with a model), then try again.'
+              : "No AI is set up yet. Add an API key in the game's settings (Anthropic, OpenAI or Gemini), install Claude Code to use your Claude subscription, or run a model on this computer.";
       return { ok: false, kind: 'key', error, retryable: false };
     }
-    const key = await this.readKey();
     const ctrl = new AbortController();
     this.running.set(id, ctrl);
     try {
-      const at = this.cliAt();
-      const client = who === 'cli' && at ? createCliClient(at) : createModelClient({ apiKey: key!, ...(this.deps.baseURL ? { baseURL: this.deps.baseURL } : {}) });
+      let client: ModelClient;
+      if (who === 'cli') client = createCliClient(this.cliAt()!);
+      else if (who === 'api') client = createModelClient({ apiKey: (await this.readKey())!, ...(this.deps.baseURL ? { baseURL: this.deps.baseURL } : {}) });
+      else {
+        const baseURL = who === 'local' ? this.deps.localURL : this.deps.providerURL?.(who);
+        client = createOpenAiClient({ provider: who, apiKey: who === 'local' ? undefined : ((await this.readKey(who)) ?? undefined), model: await this.modelFor(who), ...(baseURL ? { baseURL } : {}) });
+      }
       const message = await client.stream({ request: request as unknown as ModelRequest, signal: ctrl.signal, fallback: true, onText: () => undefined, onThinking: () => undefined });
       return { ok: true, message };
     } catch (e) {
@@ -168,9 +261,10 @@ export function registerGameAi(
     if (!allowed(id)) throw new Error('This window is not a game.');
   };
   ipc.handle(prefix + 'ai:status', (e) => (guard(e.sender.id), ai.status()));
-  ipc.handle(prefix + 'ai:set-key', (e, key) => (guard(e.sender.id), ai.setKey(key)));
+  ipc.handle(prefix + 'ai:set-key', (e, key, provider) => (guard(e.sender.id), ai.setKey(key, provider)));
+  ipc.handle(prefix + 'ai:set-model', (e, provider, model) => (guard(e.sender.id), ai.setModel(provider, model)));
   ipc.handle(prefix + 'ai:set-mode', (e, mode) => (guard(e.sender.id), ai.setMode(mode)));
-  ipc.handle(prefix + 'ai:clear-key', (e) => (guard(e.sender.id), ai.clearKey()));
+  ipc.handle(prefix + 'ai:clear-key', (e, provider) => (guard(e.sender.id), ai.clearKey(provider)));
   ipc.handle(prefix + 'ai:message', (e, id, request) => (guard(e.sender.id), ai.message(Number(id), request)));
   ipc.handle(prefix + 'ai:cancel', (e, id) => (guard(e.sender.id), ai.cancel(Number(id))));
 }
