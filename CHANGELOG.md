@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 (2026-11-30)
+
+- Tests catch up with the UI revamp: golden pictures with the two-line toolbar, the video settings explained, and the exported game checked for the editor's assistant (not its own AI clients)
+- The Panels menu lives in the status bar, so the toolbar keeps its one line
+- Docs: art scripts
+- Art scripts: sprites kept as their strokes, rebuilt and dyed into variants
+- Test: the manual's panel list reads the PANELS table
+- A closed panel can always come back: the Panels menu, Show panel commands, Reset layout
+- Test: Ollama's context and the fallback when graphics memory runs out
+- A model on this computer: Ollama's own chat, a 32K context, fewer layers on the graphics card when it runs out of memory
+- AI from OpenAI, Gemini or a model on this computer, beside Claude
+- Screen layers can bend the view of the world (worldView)
+- Claude through Claude Code, and painting in the sprite studio
+
 ## 0.7.0 (2026-11-29)
 
 - Sprites a plugin makes while the game runs (api.sprite)
