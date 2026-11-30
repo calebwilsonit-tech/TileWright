@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (2026-11-30)
+
+- Draw at the screen's own density, so pixel art stays sharp on scaled displays
+
 ## 0.8.0 (2026-11-30)
 
 - Tests catch up with the UI revamp: golden pictures with the two-line toolbar, the video settings explained, and the exported game checked for the editor's assistant (not its own AI clients)

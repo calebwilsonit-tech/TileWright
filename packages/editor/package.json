@@ -1,6 +1,6 @@
 {
   "name": "@tilewright/editor",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "license": "MIT",
   "private": true,
   "description": "Tilewright editor (Electron app)",
