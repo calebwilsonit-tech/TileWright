@@ -49,6 +49,14 @@ const door = {
     peers: () => invoke<string[]>('net:peers'),
     discover: (ms?: number) => invoke<{ name: string; game: string; address: string; port: number }[]>('net:discover', ms),
     addresses: () => invoke<string[]>('net:addresses'),
+    steam: {
+      status: () => invoke<unknown>('net:steam-status'),
+      hostLobby: (opts?: { tableName?: string; maxPlayers?: number; friendsOnly?: boolean }) => invoke<unknown>('net:steam-host', opts),
+      joinLobby: (lobbyId: string) => invoke<string>('net:steam-join', lobbyId),
+      invite: () => invoke<boolean>('net:steam-invite'),
+      friends: () => invoke<unknown[]>('net:steam-friends'),
+      lobbies: () => invoke<unknown[]>('net:steam-lobbies'),
+    },
     onEvent: (fn: (e: unknown) => void) => {
       const listener = (_e: unknown, ev: unknown): void => fn(ev);
       ipcRenderer.on(prefix + 'net:event', listener);

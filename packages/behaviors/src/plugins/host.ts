@@ -6,7 +6,7 @@ import type * as X from './extensions';
 import { ENGINE_VERSION, grants, parseManifest, worksWithEngine, type PluginManifest } from './manifest';
 
 /** What this engine can do for plugins beyond the first plugin platform (see PluginApi.features). */
-export const ENGINE_FEATURES: readonly string[] = ['sprite-display'];
+export const ENGINE_FEATURES: readonly string[] = ['sprite-display', 'steam-net'];
 import { satisfies } from './semver';
 import { addWhoFilter, removeWhoFilter, setGhostLayer } from '../builtins/filters';
 import { addEventEntry, removeEventEntry } from '../events/catalog';
@@ -214,7 +214,41 @@ export type NetEvent =
   | { type: 'peer-joined'; peer: string }
   | { type: 'peer-left'; peer: string }
   | { type: 'message'; from: string; text: string }
-  | { type: 'closed'; reason: string };
+  | { type: 'closed'; reason: string }
+  | { type: 'steam-invite'; lobbyId: string };
+
+export interface SteamLobbyInfo {
+  id: string;
+  name: string;
+  owner: string;
+  members: number;
+  maxMembers: number;
+}
+
+export interface SteamFriendInfo {
+  id: string;
+  name: string;
+  online: boolean;
+  inGame: boolean;
+}
+
+export interface SteamStatus {
+  available: boolean;
+  appId: number;
+  steamId?: string;
+  name?: string;
+  lobbyId?: string;
+  reason?: string;
+}
+
+export interface SteamNetBridge {
+  status(): Promise<SteamStatus>;
+  hostLobby(opts?: { tableName?: string; maxPlayers?: number; friendsOnly?: boolean }): Promise<SteamLobbyInfo>;
+  joinLobby(lobbyId: string): Promise<string>;
+  invite(): Promise<boolean>;
+  friends(): Promise<SteamFriendInfo[]>;
+  lobbies(): Promise<SteamLobbyInfo[]>;
+}
 
 /** Hosting and joining: one computer hosts and talks to everyone; the others join it and talk only to the host. */
 export interface NetBridge {
@@ -226,6 +260,8 @@ export interface NetBridge {
   peers(): Promise<string[]>;
   discover(ms?: number): Promise<{ name: string; game: string; address: string; port: number }[]>;
   addresses(): Promise<string[]>;
+  /** Online play through Steam (lobbies, invites, friends, P2P relay); absent on older engines. */
+  steam?: SteamNetBridge;
   /** Hear what happens; returns a function that stops listening. */
   onEvent(fn: (e: NetEvent) => void): () => void;
 }

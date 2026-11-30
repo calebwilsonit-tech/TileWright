@@ -1,6 +1,7 @@
 import dgram from 'node:dgram';
 import net from 'node:net';
 import os from 'node:os';
+import { SteamNetNode } from './game-steam';
 
 /**
  * The network door of a game: one computer hosts, the others on the same network join it. The host is the only one that
@@ -25,7 +26,8 @@ export type NetEvent =
   | { type: 'peer-joined'; peer: string }
   | { type: 'peer-left'; peer: string }
   | { type: 'message'; from: string; text: string }
-  | { type: 'closed'; reason: string };
+  | { type: 'closed'; reason: string }
+  | { type: 'steam-invite'; lobbyId: string };
 
 export interface FoundGame {
   name: string;
@@ -246,6 +248,7 @@ export function registerGameNet(
   gameNameFor: (senderId: number) => string | null,
 ): void {
   const nodes = new Map<number, NetNode>();
+  const steams = new Map<number, SteamNetNode>();
   const nodeFor = (sender: { id: number; send(channel: string, ...args: unknown[]): void; isDestroyed(): boolean; once(ev: 'destroyed', fn: () => void): void }): NetNode => {
     const name = gameNameFor(sender.id);
     if (name === null) throw new Error('This window is not a game.');
@@ -258,28 +261,75 @@ export function registerGameNet(
       sender.once('destroyed', () => {
         nodes.get(sender.id)?.leave();
         nodes.delete(sender.id);
+        steams.get(sender.id)?.dispose();
+        steams.delete(sender.id);
       });
     }
     return node;
   };
+  const steamFor = (sender: { id: number; send(channel: string, ...args: unknown[]): void; isDestroyed(): boolean; once(ev: 'destroyed', fn: () => void): void }): SteamNetNode => {
+    nodeFor(sender);
+    let s = steams.get(sender.id);
+    if (!s) {
+      const name = gameNameFor(sender.id) ?? 'Game';
+      s = new SteamNetNode((ev) => {
+        if (!sender.isDestroyed()) sender.send(prefix + 'net:event', ev);
+      }, { name });
+      steams.set(sender.id, s);
+    }
+    return s;
+  };
   const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 65536 ? v : fallback);
   ipc.handle(prefix + 'net:host', (e, opts) => {
+    steams.get(e.sender.id)?.leave();
     const o = (opts ?? {}) as { port?: unknown; tableName?: unknown };
     return nodeFor(e.sender).host({ port: num(o.port, DEFAULT_PORT), tableName: typeof o.tableName === 'string' ? o.tableName.slice(0, 80) : undefined });
   });
   ipc.handle(prefix + 'net:join', (e, address, port) => {
+    steams.get(e.sender.id)?.leave();
     if (typeof address !== 'string' || !/^[a-z0-9.:-]{1,255}$/i.test(address)) throw new Error('That is not an address.');
     return nodeFor(e.sender).join(address, num(port, DEFAULT_PORT));
   });
   ipc.handle(prefix + 'net:send', (e, to, text) => {
     if (typeof to !== 'string' || typeof text !== 'string') throw new Error('Send a peer name and a line of text.');
+    const s = steams.get(e.sender.id);
+    if (s?.active) {
+      s.send(to, text);
+      return;
+    }
     nodeFor(e.sender).send(to, text);
   });
-  ipc.handle(prefix + 'net:leave', (e) => nodeFor(e.sender).leave());
-  ipc.handle(prefix + 'net:peers', (e) => nodeFor(e.sender).peerList());
+  ipc.handle(prefix + 'net:leave', (e) => {
+    steams.get(e.sender.id)?.leave();
+    nodeFor(e.sender).leave();
+  });
+  ipc.handle(prefix + 'net:peers', (e) => {
+    const s = steams.get(e.sender.id);
+    if (s?.active) return s.peerList();
+    return nodeFor(e.sender).peerList();
+  });
   ipc.handle(prefix + 'net:discover', (e, ms) => {
     nodeFor(e.sender);
     return discover(Math.min(10_000, num(ms, 2500)));
   });
   ipc.handle(prefix + 'net:addresses', () => localAddresses());
+  // Steam online play (lobbies, invites, friends, P2P relay) alongside LAN
+  ipc.handle(prefix + 'net:steam-status', (e) => steamFor(e.sender).status());
+  ipc.handle(prefix + 'net:steam-host', (e, opts) => {
+    nodeFor(e.sender).leave();
+    const o = (opts ?? {}) as { tableName?: unknown; maxPlayers?: unknown; friendsOnly?: unknown };
+    return steamFor(e.sender).hostLobby({
+      tableName: typeof o.tableName === 'string' ? o.tableName.slice(0, 80) : undefined,
+      maxPlayers: typeof o.maxPlayers === 'number' ? o.maxPlayers : undefined,
+      friendsOnly: typeof o.friendsOnly === 'boolean' ? o.friendsOnly : undefined,
+    });
+  });
+  ipc.handle(prefix + 'net:steam-join', (e, lobbyId) => {
+    nodeFor(e.sender).leave();
+    if (typeof lobbyId !== 'string' || !/^[0-9]{1,32}$/.test(lobbyId)) throw new Error('That is not a Steam lobby id.');
+    return steamFor(e.sender).joinLobby(lobbyId);
+  });
+  ipc.handle(prefix + 'net:steam-invite', (e) => steamFor(e.sender).invite());
+  ipc.handle(prefix + 'net:steam-friends', (e) => steamFor(e.sender).friends());
+  ipc.handle(prefix + 'net:steam-lobbies', (e) => steamFor(e.sender).lobbies());
 }
