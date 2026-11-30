@@ -69,6 +69,24 @@ describe('other providers: OpenAI, Gemini, a model on this computer', () => {
     expect(friendlyError(off).message).toMatch(/Start Ollama/);
   });
 
+  it('asks Ollama on its own chat with a 32K context, and with fewer layers on the graphics card when loading runs out of memory', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push({ url, ...body });
+      const opts = body.options as { num_gpu?: number };
+      if (opts.num_gpu === undefined) return new Response(JSON.stringify({ error: 'llama-server reported out-of-memory during startup: CUDA error' }), { status: 500 });
+      return new Response(JSON.stringify({ message: { content: '', tool_calls: [{ function: { name: 'roll', arguments: { sides: 6 } } }] }, done_reason: 'stop', prompt_eval_count: 40, eval_count: 9 }));
+    }) as unknown as typeof fetch;
+    const m = await call(createOpenAiClient({ provider: 'local', model: 'moe-test:30b', fetch: f }));
+    expect(bodies.map((b) => (b.options as { num_gpu?: number }).num_gpu)).toEqual([undefined, 24]);
+    expect(bodies[0]).toMatchObject({ url: 'http://127.0.0.1:11434/api/chat', options: { num_ctx: 32768 } });
+    expect(m.content[0]).toMatchObject({ type: 'tool_use', name: 'roll', input: { sides: 6 } });
+    // what worked is kept for that model: straight to 24 layers next time
+    await call(createOpenAiClient({ provider: 'local', model: 'moe-test:30b', fetch: f }));
+    expect((bodies.at(-1)!.options as { num_gpu?: number }).num_gpu).toBe(24);
+  });
+
   it.skipIf(!process.env.LOCAL_AI_LIVE)('really asks the model on this computer, and it calls the tool', async () => {
     const models = await localModels();
     expect(models.length).toBeGreaterThan(0);
