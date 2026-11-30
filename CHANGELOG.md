@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.3 (2026-11-30)
+
+- Ignore games/nightgarden in engine repository
+- Bundle steamworks.js into Windows installer resources and exported games
+- Wire real steamworks.js optional dependency, P2PSessionRequest, Rich Presence, and BigInt lobby counts
+- Steam online play (lobbies, invites, friends, P2P relay) alongside LAN
+
 ## 0.8.2 (2026-11-30)
 
 - Plugins can ask what the engine can do (api.features), starting with sprite-display
