@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Rectangle, Sprite as PixiSprite, Text, Texture } from 'pixi.js';
+import { Application, Container, Graphics, Matrix, Rectangle, Sprite as PixiSprite, Text, Texture } from 'pixi.js';
 import { ANIMATOR, type Animator } from '../anim/animator';
 import { outlineEdges } from './outline';
 import type { CellMark } from '../story/cutscene';
@@ -993,6 +993,8 @@ export class IsoRenderer {
     const off = this.camera.offset;
     const jx = this.shake > 0 ? (Math.random() - 0.5) * 2 * this.shake : 0;
     const jy = this.shake > 0 ? (Math.random() - 0.5) * 2 * this.shake : 0;
+    this.world.rotation = 0;
+    this.world.skew.set(0, 0);
     this.world.position.set(Math.round(off.x + jx), Math.round(off.y + jy));
     this.world.scale.set(this.camera.zoom);
     this.syncScreenLayers();
@@ -1001,6 +1003,19 @@ export class IsoRenderer {
       if (data === undefined) layer.hide();
       else layer.update({ renderer: this.app.renderer, iso: this.iso, view: { x: Math.round(off.x), y: Math.round(off.y), zoom: this.camera.zoom }, width: this.app.screen.width, height: this.app.screen.height, data });
     }
+    // a layer may bend the view of the world (a tilt, a turn): its matrix on top of the camera's
+    let bent: ReturnType<NonNullable<ScreenLayer['worldView']>> = null;
+    for (const [id, { layer }] of this.screenLayers) {
+      if (this.layerData[id] === undefined) continue;
+      bent = layer.worldView?.() ?? null;
+      if (bent) break;
+    }
+    if (bent) {
+      const base = new Matrix(this.camera.zoom, 0, 0, this.camera.zoom, this.world.position.x, this.world.position.y);
+      const [a, b, c, d, tx, ty] = bent.matrix;
+      this.world.setFromMatrix(new Matrix(a, b, c, d, tx, ty).append(base));
+      this.world.alpha = Math.max(0, Math.min(1, bent.alpha ?? 1));
+    } else this.world.alpha = 1;
     const r0 = performance.now();
     this.app.renderer.render(this.app.stage);
     this.lastRenderMs = performance.now() - r0;

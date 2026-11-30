@@ -26,6 +26,12 @@ export interface ScreenLayer {
   /** A few words about what it drew, for the profiler line ("3 lights"). */
   stat?(): string;
   destroy?(): void;
+  /**
+   * Bend the view of the whole world this frame (asked after update): a screen-space matrix [a, b, c, d, tx, ty] applied
+   * on top of the camera, and how opaque the world is. For tilts, turns and transitions that move the real scene rather
+   * than a picture of it. Null (or no such method) leaves the world as the camera puts it. The first layer that bends wins.
+   */
+  worldView?(): { matrix: [number, number, number, number, number, number]; alpha?: number } | null;
 }
 
 export interface ScreenLayerFactory {
