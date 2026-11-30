@@ -4,6 +4,9 @@ import { registerAction, registerCondition, shelvedAction, shelvedCondition, unr
 import type { ComponentDef, DataEditorProps, EventDef, Extensions, ExtensionKind, InputActionDef, OwnedBy } from './extensions';
 import type * as X from './extensions';
 import { ENGINE_VERSION, grants, parseManifest, worksWithEngine, type PluginManifest } from './manifest';
+
+/** What this engine can do for plugins beyond the first plugin platform (see PluginApi.features). */
+export const ENGINE_FEATURES: readonly string[] = ['sprite-display'];
 import { satisfies } from './semver';
 import { addWhoFilter, removeWhoFilter, setGhostLayer } from '../builtins/filters';
 import { addEventEntry, removeEventEntry } from '../events/catalog';
@@ -194,6 +197,11 @@ export interface PluginApi {
    */
   sprite(data: SpriteData): void;
   removeSprite(name: string): void;
+  /**
+   * What this engine can do that older ones could not, by name, so a plugin can use it where it is and do without where it
+   * is not (an engine from before this list has none): 'sprite-display' (a sprite's meta.display shows it smaller than drawn).
+   */
+  readonly features: readonly string[];
 
   /** Take behaviours and event blocks the engine already defines into this plugin (used while the engine's own modules move into plugins). */
   adopt(members: { behaviors?: readonly string[]; conditions?: readonly string[]; actions?: readonly string[]; inputs?: Record<string, InputActionDef> }): void;
@@ -849,6 +857,7 @@ export class PluginHost {
       log(kind, text) {
         host.logSink(id, kind, text);
       },
+      features: ENGINE_FEATURES,
       sprite(data) {
         if (!data || typeof data.name !== 'string' || !data.name) throw new PluginError('A sprite needs a name.');
         host.putSprite(id, data.name, data);
