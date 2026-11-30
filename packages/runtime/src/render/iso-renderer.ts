@@ -47,6 +47,8 @@ export interface RendererOptions {
   width?: number;
   height?: number;
   antialias?: boolean;
+  /** Real pixels per layout pixel (default: the screen's own, so pixel art stays sharp on scaled displays). */
+  resolution?: number;
   /** Where the layers drawn over the world come from (the game host passes the plugins' layers). */
   layerSource?: () => Iterable<ScreenLayerFactory>;
 }
@@ -210,6 +212,10 @@ export class IsoRenderer {
       background: this.opts.background ?? 0x14161b,
       antialias: this.opts.antialias ?? true,
       resizeTo: parent,
+      // draw at the screen's own density (a laptop at 150% has 1.5 real pixels to a layout pixel): otherwise the browser
+      // stretches the picture and every pixel-art edge goes soft; layout sizes stay in layout pixels (autoDensity)
+      resolution: this.opts.resolution ?? (typeof window !== 'undefined' ? Math.min(3, window.devicePixelRatio || 1) : 1),
+      autoDensity: true,
     });
     this.world.sortableChildren = true;
     this.overlay.zIndex = 1e9;
