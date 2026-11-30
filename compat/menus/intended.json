@@ -43,5 +43,10 @@
     "step": "^controls: (opened|down)$",
     "note": "^rows new: Scroll up \\(menus, lists\\), Scroll down \\(menus, lists\\), Scroll left \\(menus, lists\\), Scroll right \\(menus, lists\\), Page up / a big step less, Page down / a big step more, Zoom a map in, Zoom a map out, Centre a map on where you are, Attack$",
     "why": "A project with uiScroll or uiControls (every new project) lists the buttons the new scrolling, sliders and maps use, so players can rebind them (D062)."
+  },
+  {
+    "step": ".*",
+    "note": "^setting (uiScale|resolution): undefined -> (1|\"auto\")$",
+    "why": "The video settings (interface scale and resolution) came after the old menus: every game now has them, at their defaults (scale 1, resolution auto)."
   }
 ]

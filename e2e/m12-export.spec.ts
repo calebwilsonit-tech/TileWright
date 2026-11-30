@@ -106,7 +106,9 @@ test('M12: export a game from the editor, run it with no editor, see its script 
   const shipped = walk(data).map((f) => path.relative(data, f).replace(/\\/g, '/'));
   expect(shipped.some((f) => f.endsWith('.ts') || f.startsWith('.') || f.startsWith('saves') || f.includes('autosave') || f === 'export-settings.json' || f === 'project-notes.md')).toBe(false);
   expect(fs.existsSync(path.join(folder, 'resources', 'app.asar'))).toBe(false); // none of the editor's code
-  expect(fs.readFileSync(path.join(folder, 'resources', 'app', 'game-main.mjs'), 'utf8')).not.toContain('assistant');
+  // the game carries the clients its own AI talks through (games/AI dungeon masters), but none of the editor's assistant: its tools and prompt stay home
+  const gameMain = fs.readFileSync(path.join(folder, 'resources', 'app', 'game-main.mjs'), 'utf8');
+  for (const editorOnly of ['place_objects', 'paint_tiles', 'set_event_sheet', 'submit_plan']) expect(gameMain).not.toContain(editorOnly);
   expect(fs.existsSync(path.join(projectDir, 'export-settings.json'))).toBe(true); // remembered for next time
   await page.getByTestId('export-close').click();
 
