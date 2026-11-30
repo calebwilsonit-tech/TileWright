@@ -60,6 +60,8 @@ interface SpriteSheetTextures {
   version: number;
   /** A tall prop whose upper part fades when something stands behind it: that part and the rest, as separate pictures per frame. */
   fade?: { top: (Texture | null)[]; bottom: (Texture | null)[]; splitY: number };
+  /** Shown at this size per pixel (meta.display). */
+  display: number;
 }
 
 interface EntityView {
@@ -1211,7 +1213,7 @@ export class IsoRenderer {
     const base = Texture.from(canvas);
     base.source.scaleMode = 'nearest';
     const textures = sheet.atlas.frames.map((f) => new Texture({ source: base.source, frame: new Rectangle(f.x, f.y, f.w, f.h) }));
-    const entry: SpriteSheetTextures = { atlas: sheet.atlas, textures, version: ++this.spriteVersion };
+    const entry: SpriteSheetTextures = { atlas: sheet.atlas, textures, version: ++this.spriteVersion, display: data.meta?.display ?? 1 };
     const fade = data.meta?.fade;
     if (fade) {
       // cut every frame in two at the row where the fading part ends
@@ -1264,11 +1266,15 @@ export class IsoRenderer {
           shadow.ellipse(0, 0, Math.max(6, s.w * this.iso.tileW * 0.3), Math.max(3, s.d * this.iso.tileH * 0.3)).fill({ color: 0x000000, alpha: 0.28 });
           node.addChild(shadow);
         }
-        node.addChild(spr);
+        // the picture at its display size (the shadow stays as it is)
+        const body = new Container();
+        body.scale.set(sheet.display);
+        body.addChild(spr);
+        node.addChild(body);
         v = { gfx: node, signature, spr, sheet, side };
         if (sheet.fade) {
           v.spr2 = new PixiSprite();
-          node.addChild(v.spr2);
+          body.addChild(v.spr2);
         }
       } else {
         const gfx = new Graphics();

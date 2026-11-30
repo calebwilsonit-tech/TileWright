@@ -82,6 +82,11 @@ export const SpriteMetaSchema = z.object({
   fade: z.object({ fromY: z.number().int().min(0), toY: z.number().int().min(1) }).nullable().default(null),
   /** Draw-order point as an offset in cells from the feet (0 = the feet). */
   sortOffset: z.number().default(0),
+  /**
+   * How big it is shown in the world, per pixel (1: as drawn). Below 1 lets a picture be made at a whole-number enlargement
+   * of its art (every art pixel the same size) and still stand at an in-between size: made at 3x, shown at 0.5.
+   */
+  display: z.number().min(0.05).max(8).optional(),
   /** Sways gently (trees, grass). */
   sway: z.boolean().default(false),
   /** Other sprites that can be used instead of this one, chosen at random by weight. */
