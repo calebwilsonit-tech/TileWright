@@ -31,6 +31,10 @@
       {
         "from": "dist/build-info.json",
         "to": "build-info.json"
+      },
+      {
+        "from": "../../node_modules/steamworks.js",
+        "to": "steamworks.js"
       }
     ],
     "win": {

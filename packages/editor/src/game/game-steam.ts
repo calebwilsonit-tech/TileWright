@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { MAX_MESSAGE, type NetEvent } from './game-net';
 
 /**
@@ -91,7 +92,14 @@ interface RawSteamClient {
 export function loadSteamworksBackend(appId: number): { backend: SteamBackend } | { reason: string } {
   try {
     const req = createRequire(import.meta.url);
-    const sw = req('steamworks.js') as { init(id: number): RawSteamClient };
+    let sw: { init(id: number): RawSteamClient };
+    try {
+      sw = req('steamworks.js') as { init(id: number): RawSteamClient };
+    } catch {
+      const resPath = (process as unknown as { resourcesPath?: string }).resourcesPath;
+      if (!resPath) throw new Error('Cannot find module steamworks.js');
+      sw = req(path.join(resPath, 'steamworks.js')) as { init(id: number): RawSteamClient };
+    }
     const client = sw.init(appId);
     const myId = client.localplayer?.getSteamId().steamId64.toString() ?? '';
     const myName = client.localplayer?.getName() ?? 'Steam Player';

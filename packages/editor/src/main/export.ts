@@ -158,6 +158,16 @@ export function registerExport(deps: Deps): void {
     await fs.copyFile(path.join(deps.distDir, 'game', 'game-main.mjs'), path.join(appDir, 'game-main.mjs'));
     await fs.copyFile(path.join(deps.distDir, 'game', 'game-preload.cjs'), path.join(appDir, 'game-preload.cjs'));
     await copyTree(path.join(deps.distDir, 'player'), path.join(appDir, 'player'));
+    // optional Steamworks runtime so exported games support Steam online play alongside LAN
+    for (const cand of [
+      path.join((process as unknown as { resourcesPath?: string }).resourcesPath ?? '', 'steamworks.js'),
+      path.join(deps.distDir, '..', '..', '..', 'node_modules', 'steamworks.js'),
+    ]) {
+      if (cand && (await fs.access(cand).then(() => true, () => false))) {
+        await copyTree(cand, path.join(appDir, 'node_modules', 'steamworks.js'));
+        break;
+      }
+    }
 
     // ---- the project's own files ----
     await copyData(path.join(appDir, 'data'));
