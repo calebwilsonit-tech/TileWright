@@ -32,7 +32,8 @@ const door = {
   },
   // asking Claude with the player's own key (see game-ai.ts); the player hands it only to plugins allowed "ai"
   ai: {
-    status: () => invoke<{ hasKey: boolean; canStoreKey: boolean }>('ai:status'),
+    status: () => invoke<{ hasKey: boolean; canStoreKey: boolean; cli: boolean; mode: 'auto' | 'api' | 'cli'; using: 'api' | 'cli' | null }>('ai:status'),
+    setMode: (mode: 'auto' | 'api' | 'cli') => invoke<void>('ai:set-mode', mode),
     setKey: (key: string) => invoke<void>('ai:set-key', key),
     clearKey: () => invoke<void>('ai:clear-key'),
     message: (id: number, request: unknown) => invoke<unknown>('ai:message', id, request),

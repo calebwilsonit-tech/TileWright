@@ -7,6 +7,7 @@ import { assetFs } from '../project/assetFs';
 import { studio } from '../studio/store';
 import { store } from '../app/store';
 import { ownTiles } from '../project/tiles';
+import { animateSprite, paintSprite, type PaintClip, type PaintFrame } from './painting';
 import { DrawProblem, buildSprite, fitSvgTo, withAlpha, type DrawLayer, type DrawSpec } from './drawing';
 import { browserRasterizeSvgAt } from './pictures-browser';
 import type { Raster } from './pictures';
@@ -149,6 +150,70 @@ async function drawSprite(input: Record<string, unknown>): Promise<Proposal> {
       await save.apply();
       openInStudio(name);
       return `Saved the sprite "${name}" (${width} x ${height}, ${sprite.layers.length} layer${sprite.layers.length === 1 ? '' : 's'}) and opened it in the sprite studio. It is in the sprite list; objects can use it as their picture.`;
+    },
+    undo: save.undo,
+  };
+}
+
+// ---------- painting stroke by stroke, and animating ----------
+
+async function paintSpriteTool(input: Record<string, unknown>): Promise<Proposal> {
+  const name = String(input.name).trim();
+  const replace = input.replace === true;
+  nameFor(name, replace);
+  let sprite: SpriteData;
+  try {
+    sprite = paintSprite({ name, width: Number(input.width), height: Number(input.height), palette: input.palette as string[], frames: input.frames as PaintFrame[], clips: input.clips as PaintClip[] | undefined, feet: input.feet as [number, number] | undefined });
+  } catch (e) {
+    if (e instanceof DrawProblem) return fail(e.message);
+    throw e;
+  }
+  const previous = replace ? await existingSpriteText(name) : null;
+  const save = saveWithUndo([sprite], new Map([[name, previous]]));
+  const strokes = (input.frames as PaintFrame[]).reduce((n, f) => n + (f.strokes?.length ?? 0), 0);
+  return {
+    tool: 'paint_sprite',
+    title: `${previous === null ? 'Paint' : 'Repaint'} the sprite "${name}"`,
+    lines: [
+      `${sprite.width} x ${sprite.height} pixels, ${sprite.palette.length - 1} colours, ${sprite.frames.length} frame${sprite.frames.length === 1 ? '' : 's'}, ${strokes} stroke${strokes === 1 ? '' : 's'} with the studio's tools.`,
+      ...(sprite.clips.length ? [`Animations: ${sprite.clips.map((c) => c.name).join(', ')}.`] : []),
+      ...(previous !== null ? ['It replaces the sprite that is there now.'] : []),
+      'It is opened in the sprite studio for touch-ups.',
+    ],
+    images: sprite.frames.slice(0, 4).map((_, i) => ({ name: `${name} frame ${i + 1}`, png: previewPng(sprite, i) })),
+    async apply() {
+      await save.apply();
+      openInStudio(name);
+      return `Saved the sprite "${name}" (${sprite.frames.length} frame${sprite.frames.length === 1 ? '' : 's'}${sprite.clips.length ? `, clips ${sprite.clips.map((c) => c.name).join(', ')}` : ''}) and opened it in the sprite studio.`;
+    },
+    undo: save.undo,
+  };
+}
+
+async function animateSpriteTool(input: Record<string, unknown>): Promise<Proposal> {
+  const name = String(input.name).trim();
+  const text = await existingSpriteText(name);
+  if (text === null) return fail(`There is no sprite called "${name}". Make it first (paint_sprite or draw_sprite).`);
+  const parsed = parseSprite(JSON.parse(text));
+  if (!parsed.ok) return fail(parsed.error);
+  let sprite: SpriteData;
+  try {
+    sprite = animateSprite(parsed.value, { frames: input.frames as PaintFrame[] | undefined, clips: input.clips as PaintClip[] | undefined, palette: input.palette as string[] | undefined, layer: input.layer as string | undefined });
+  } catch (e) {
+    if (e instanceof DrawProblem) return fail(e.message);
+    throw e;
+  }
+  const added = sprite.frames.length - parsed.value.frames.length;
+  const save = saveWithUndo([sprite], new Map([[name, text]]));
+  return {
+    tool: 'animate_sprite',
+    title: `Animate the sprite "${name}"`,
+    lines: [`${added} new frame${added === 1 ? '' : 's'} (${sprite.frames.length} in all).`, ...(sprite.clips.length ? [`Animations: ${sprite.clips.map((c) => `${c.name} (${c.all.length || Object.values(c.dirs).reduce((n, f) => n + (f?.length ?? 0), 0)} frames)`).join(', ')}.`] : [])],
+    images: Array.from({ length: Math.min(4, added) }, (_, i) => ({ name: `${name} frame ${parsed.value.frames.length + i + 1}`, png: previewPng(sprite, parsed.value.frames.length + i) })),
+    async apply() {
+      await save.apply();
+      openInStudio(name);
+      return `Saved "${name}" with ${sprite.frames.length} frames and opened it in the sprite studio.`;
     },
     undo: save.undo,
   };
@@ -401,6 +466,8 @@ function generateImage(input: Record<string, unknown>): Proposal {
 /** The tools that make pictures. Null when the name is not one of them. */
 export async function prepareImageAction(name: string, input: Record<string, unknown>): Promise<Proposal | null> {
   if (name === 'draw_sprite') return drawSprite(input);
+  if (name === 'paint_sprite') return paintSpriteTool(input);
+  if (name === 'animate_sprite') return animateSpriteTool(input);
   if (name === 'draw_tile') return drawTile(input);
   if (name === 'generate_image') return generateImage(input);
   return null;

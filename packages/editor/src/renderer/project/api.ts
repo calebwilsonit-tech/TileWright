@@ -6,6 +6,8 @@ export interface AssistantStatus {
   customEndpoint: boolean;
   busy: boolean;
   started: boolean;
+  /** Where Claude Code is on this computer (null: not installed), for using a Claude subscription instead of a key. */
+  cli: string | null;
 }
 
 export type AssistantEvent =

@@ -60,11 +60,15 @@ export interface AssistantSettings {
   permission: Permission;
   /** Most one run (one question and everything Claude does to answer it) may cost, in US dollars; 0 means no limit. */
   runLimit: number;
+  /** Who answers: an Anthropic API key, or the person's Claude subscription through Claude Code (the `claude` command). */
+  backend: Backend;
 }
+
+export type Backend = 'api' | 'cli';
 
 export const DEFAULT_RUN_LIMIT = 2;
 
-export const DEFAULT_SETTINGS: AssistantSettings = { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, fallback: true, permission: 'ask', runLimit: DEFAULT_RUN_LIMIT };
+export const DEFAULT_SETTINGS: AssistantSettings = { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, fallback: true, permission: 'ask', runLimit: DEFAULT_RUN_LIMIT, backend: 'api' };
 
 /** Make whatever was saved (possibly from an older version, possibly hand-edited) into valid settings. */
 export function cleanSettings(raw: unknown): AssistantSettings {
@@ -74,7 +78,8 @@ export function cleanSettings(raw: unknown): AssistantSettings {
   const fallback = typeof r.fallback === 'boolean' ? r.fallback : DEFAULT_SETTINGS.fallback;
   const permission = (PERMISSIONS as readonly unknown[]).includes(r.permission) ? (r.permission as Permission) : DEFAULT_SETTINGS.permission;
   const runLimit = typeof r.runLimit === 'number' && Number.isFinite(r.runLimit) && r.runLimit >= 0 ? Math.min(1000, r.runLimit) : DEFAULT_SETTINGS.runLimit;
-  return { model, effort, fallback, permission, runLimit };
+  const backend = r.backend === 'cli' ? 'cli' : 'api';
+  return { model, effort, fallback, permission, runLimit, backend };
 }
 
 export interface Usage {

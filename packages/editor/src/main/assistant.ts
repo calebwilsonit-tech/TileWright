@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Conversation, MAX_EXTRA_TOOLS, MAX_ATTACHMENT_BYTES, cleanSettings, cleanToolOutput, type AssistantSettings, type ExtraTool, type Mode, type ModelClient, type RunTool, type ToolOutput, type TurnResult, type Usage, userTurnText } from '@tilewright/assistant';
 import { createModelClient, friendlyError } from '@tilewright/assistant/src/sdk-client';
+import { createCliClient, findClaudeCli } from '@tilewright/assistant/src/cli-client';
 import { providerFetch, type ProviderFetchRequest } from './provider-fetch';
 import { cleanAttachments } from './attachments';
 
@@ -119,6 +120,8 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
 
   const client: ModelClient = {
     async stream(call) {
+      // the person's Claude subscription, through Claude Code
+      if (settings.backend === 'cli') return createCliClient().stream(call);
       const apiKey = await readKey();
       if (!apiKey) throw Object.assign(new Error('NO_KEY'), { noKey: true });
       return createModelClient({ apiKey, ...(BASE_URL ? { baseURL: BASE_URL } : {}) }).stream(call);
@@ -141,13 +144,13 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
   let extraTools: readonly ExtraTool[] = [];
   const conversation = new Conversation({ client, runTool, settings: () => settings, notes: () => notes, extraTools: () => extraTools });
 
-  async function status(): Promise<{ hasKey: boolean; canStoreKey: boolean; customEndpoint: boolean; busy: boolean; started: boolean }> {
-    return { hasKey: (await readKey()) !== null, canStoreKey: safeStorage.isEncryptionAvailable(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
+  async function status(): Promise<{ hasKey: boolean; canStoreKey: boolean; customEndpoint: boolean; busy: boolean; started: boolean; cli: string | null }> {
+    return { cli: findClaudeCli(), hasKey: (await readKey()) !== null, canStoreKey: safeStorage.isEncryptionAvailable(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
   }
 
   async function turn(run: (signal: AbortSignal) => Promise<TurnResult>): Promise<{ started: boolean; reason?: string }> {
     if (busy) return { started: false, reason: 'Claude is still working on the last message.' };
-    if ((await readKey()) === null) {
+    if (settings.backend !== 'cli' && (await readKey()) === null) {
       emit({ type: 'error', kind: 'key', retryable: false, message: 'Add your Anthropic API key in the Assistant settings first.' });
       return { started: false, reason: 'no key' };
     }

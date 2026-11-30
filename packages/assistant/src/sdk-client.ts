@@ -35,6 +35,9 @@ export interface Failure {
 
 /** Turn an error from the SDK into something to show. Most specific classes first. */
 export function friendlyError(e: unknown): Failure {
+  // Claude Code (see cli-client.ts) says what went wrong itself
+  const own = (e as { failure?: Failure } | null)?.failure;
+  if (own && typeof own.message === 'string') return own;
   if (e instanceof Anthropic.APIUserAbortError) return { kind: 'cancelled', message: 'Stopped.', retryable: false };
   if (e instanceof Anthropic.AuthenticationError) return { kind: 'key', message: 'Anthropic did not accept the API key. Check it in the Assistant settings (it should start with "sk-ant-").', retryable: false };
   if (e instanceof Anthropic.PermissionDeniedError) return { kind: 'permission', message: 'This API key is not allowed to use that model or feature. Pick another model in the settings, or check the key\'s permissions in the Anthropic console.', retryable: false };

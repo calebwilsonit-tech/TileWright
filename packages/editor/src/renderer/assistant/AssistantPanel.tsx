@@ -225,22 +225,54 @@ function Item({ item }: { item: ChatItem }) {
   }
 }
 
+/** Who answers: an API key, or the person's Claude subscription through Claude Code. */
+function BackendChoice() {
+  const status = useAssistant((s) => s.status);
+  const backend = useAssistant((s) => s.settings.backend);
+  if (!status) return null;
+  return (
+    <div className="backend-choice" data-testid="backend-choice">
+      <div className="row" role="radiogroup" aria-label="Who answers">
+        <label>
+          <input type="radio" name="assistant-backend" data-testid="backend-api" checked={backend === 'api'} onChange={() => assistant.setSettings({ backend: 'api' })} /> An Anthropic API key
+        </label>
+        <label>
+          <input type="radio" name="assistant-backend" data-testid="backend-cli" checked={backend === 'cli'} onChange={() => assistant.setSettings({ backend: 'cli' })} /> My Claude subscription (Claude Code)
+        </label>
+      </div>
+      {backend === 'cli' && (
+        <p className={status.cli ? 'state' : 'state bad'} data-testid="cli-state">
+          {status.cli
+            ? 'Claude answers through Claude Code on this computer, with the Claude account it is signed in to: no API key and no API charges (the usage limits of your plan apply). If it is not signed in yet, run "claude" in a terminal once.'
+            : 'Claude Code is not installed on this computer. Install it (claude.com/code), run "claude" once to sign in, then reopen this panel.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function KeyBox() {
   const status = useAssistant((s) => s.status);
+  const backend = useAssistant((s) => s.settings.backend);
   const [key, setKey] = useState('');
   if (!status) return null;
+  if (backend === 'cli') return <BackendChoice />;
   if (status.hasKey) {
     return (
+      <>
+      <BackendChoice />
       <div className="row key-row" data-testid="key-saved">
         <span>Your API key is saved on this computer (in the system keychain){status.customEndpoint ? ', and requests go to a custom address (test or proxy setup)' : ''}.</span>
         <button data-testid="key-remove" onClick={() => void assistant.clearKey()}>
           Remove key
         </button>
       </div>
+      </>
     );
   }
   return (
     <div className="key-box" data-testid="key-box">
+      <BackendChoice />
       <p>
         Claude needs your own Anthropic API key (make one in the Anthropic console, under API keys). It is kept only on this computer, in the system keychain, and is sent only to Anthropic. The rest of Tilewright works without it.
       </p>

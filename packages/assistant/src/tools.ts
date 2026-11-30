@@ -96,6 +96,28 @@ const drawLayer = z
     svg: z.string().max(60000).optional().describe('A drawing in SVG: it is drawn at the size of the picture and its colours snapped to the palette.'),
   })
   .describe('One layer, from the bottom up. Give rows, or shapes, or an svg (fills can go with rows, or alone on an empty layer).');
+const point = z.tuple([z.number(), z.number()]);
+const paintStroke = z.union([
+  z.object({ tool: z.literal('pencil'), color: z.number().int().min(1).max(255), points: z.array(point).min(1).max(2000), size: z.number().int().min(1).max(16).optional() }),
+  z.object({ tool: z.literal('line'), color: z.number().int().min(1).max(255), from: point, to: point, size: z.number().int().min(1).max(16).optional() }),
+  z.object({ tool: z.enum(['rect', 'ellipse']), color: z.number().int().min(1).max(255), from: point, to: point, outline: z.number().int().min(1).max(16).optional().describe('Leave out for a filled shape.') }),
+  z.object({ tool: z.literal('fill'), color: z.number().int().min(1).max(255), at: point }),
+  z.object({ tool: z.literal('erase'), points: z.array(point).max(2000).optional(), from: point.optional(), to: point.optional(), size: z.number().int().min(1).max(16).optional() }),
+]);
+const paintFrame = z.object({
+  from: z.number().int().min(1).optional().describe('Start as a copy of this frame (counting from 1); leave out for a blank frame.'),
+  moves: z.array(z.object({ area: z.tuple([z.number(), z.number(), z.number(), z.number()]).describe('x0, y0, x1, y1 (inclusive).'), dx: z.number(), dy: z.number() })).max(32).optional(),
+  flip: z.boolean().optional().describe('Mirror the copy left to right.'),
+  strokes: z.array(paintStroke).max(2000).optional(),
+  ms: z.number().int().min(20).max(5000).optional().describe('How long the frame shows (default 120).'),
+});
+const paintClip = z.object({
+  name: z.string().min(1).max(40),
+  frames: z.array(z.number().int().min(1)).max(64).optional().describe('Frame numbers (from 1) for every facing.'),
+  dirs: z.record(z.enum(['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE']), z.array(z.number().int().min(1)).max(64)).optional(),
+  loop: z.boolean().optional(),
+  mirror: z.boolean().optional(),
+});
 const paletteColors = z.array(z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/)).min(1).max(35).describe('Colours as "#rrggbb" (or "#rrggbbaa"). Colour 1 is the first.');
 const tileProps = z
   .object({
@@ -677,6 +699,33 @@ export const TOOLS: ToolSpec[] = [
       layers: z.array(drawLayer).max(12).optional(),
       frameMs: z.number().int().min(20).max(2000).optional().describe('How long each frame shows, in milliseconds (default 120).'),
       replace: z.boolean().optional().describe('True to replace an existing sprite of that name.'),
+    }),
+  },
+  {
+    name: 'paint_sprite',
+    kind: 'act',
+    description: 'Paint a sprite the way a person paints in the sprite studio, stroke by stroke with its own tools: "pencil" dots, "line" with a brush size, "rect" and "ellipse" filled (or outlined with "outline": width), "fill" (flood fill from a point) and "erase". Best for pixel art with a style: build each form from a few strokes, darkest colour on the shaded side, light from the upper left. Frames can start blank or as a copy of an earlier frame ("from": its number, counting from 1), with areas of it moved first ("moves": a body bobbing a pixel, an arm raised, a foot lifted) or mirrored ("flip"), then touched up with more strokes: that is how to animate. "clips" name the animations (idle, walk, attack...) with their frames for every facing, or per facing in "dirs" (E, SE, S, SW, W, NW, N, NE), and "mirror" to reuse the right-hand facings flipped for the left. "feet" is the point that stands on the ground. Up to 256 x 256 and 64 frames. The user sees the first frame before approving, and the sprite opens in the studio.',
+    schema: z.object({
+      name: z.string().min(1).max(40).describe('Letters, numbers, spaces, - and _.'),
+      width: z.number().int().min(1).max(256),
+      height: z.number().int().min(1).max(256),
+      palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/)).min(1).max(255).describe('Colours as "#rrggbb". Colour 1 is the first; 0 is clear.'),
+      frames: z.array(paintFrame).min(1).max(64),
+      clips: z.array(paintClip).max(24).optional(),
+      feet: point.optional().describe('Where the feet are, [x, y] (default: the middle of the bottom).'),
+      replace: z.boolean().optional().describe('True to replace an existing sprite of that name.'),
+    }),
+  },
+  {
+    name: 'animate_sprite',
+    kind: 'act',
+    description: 'Animate a sprite that is already in the project: add frames painted on copies of its frames ("from": a frame number, counting from 1, with "moves" of areas, "flip", and more strokes, the same as paint_sprite) or blank ones, after the frames it has, and set clips (a clip with the same name is replaced). Use read_project_file on the sprite first to see its size, palette and frames. New colours can be added to its palette with "palette" (they come after the ones it has). The user sees the new frames before approving.',
+    schema: z.object({
+      name: z.string().min(1).max(40).describe('The sprite to animate.'),
+      frames: z.array(paintFrame).max(64).optional(),
+      clips: z.array(paintClip).max(24).optional(),
+      palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/)).max(64).optional().describe('Colours to add to the end of its palette.'),
+      layer: z.string().optional().describe('The layer to paint (default the first).'),
     }),
   },
   {

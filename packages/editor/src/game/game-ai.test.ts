@@ -30,15 +30,15 @@ describe('Claude for games', () => {
 
   it('keeps the key in the keychain, never in plain text, and asks Claude with it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'game-ai-'));
-    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url });
-    expect(await ai.status()).toEqual({ hasKey: false, canStoreKey: true });
+    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url, cli: () => null });
+    expect(await ai.status()).toEqual({ hasKey: false, canStoreKey: true, cli: false, mode: 'auto', using: null });
     const none = await ai.message(1, ask);
     expect(none).toMatchObject({ ok: false, kind: 'key' });
     await expect(ai.setKey('not-a-key')).rejects.toThrow(/sk-ant-/);
     await ai.setKey(KEY);
     expect(fs.readFileSync(path.join(dir, 'ai-key.bin'), 'utf8')).not.toContain(KEY);
     // a new game process reads it back from the keychain
-    const again = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url });
+    const again = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url, cli: () => null });
     expect((await again.status()).hasKey).toBe(true);
     mock.enqueue({ content: [{ type: 'tool_use', id: 'tu1', name: 'narrate', input: { text: 'The torches gutter in the wind.' } }], stop: 'tool_use', usage: { input: 900, output: 40, cacheRead: 800 } });
     const r = await again.message(2, { ...ask, tools: [{ name: 'narrate', description: 'Say it', input_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false }, strict: true }] });
@@ -58,11 +58,47 @@ describe('Claude for games', () => {
 
   it('says plainly when the key is refused', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'game-ai-'));
-    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url });
+    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url, cli: () => null });
     await ai.setKey(KEY);
     mock.enqueue({ status: 401, message: 'invalid x-api-key' });
     const r = await ai.message(3, ask);
     expect(r).toMatchObject({ ok: false, kind: 'key', retryable: false });
+  });
+});
+
+describe('Claude for games through Claude Code (no API key)', () => {
+  /** A stand-in for `claude -p`: answers with the model it was asked for. */
+  const fake = (): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-'));
+    const file = path.join(dir, 'claude.mjs');
+    fs.writeFileSync(file, "let i='';process.stdin.on('data',(d)=>(i+=d));process.stdin.on('end',()=>{const a=process.argv.slice(2);console.log(JSON.stringify({type:'result',is_error:false,usage:{input_tokens:1,output_tokens:2},structured_output:{text:'The torches gutter. ('+a[a.indexOf('--model')+1]+')',tool_calls:[]}}));});");
+    return file;
+  };
+
+  it("answers with the player's Claude subscription when there is no key, and keeps the choice", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'game-ai-'));
+    const cli = { command: process.execPath, prefixArgs: [fake()] };
+    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url, cli: () => cli });
+    expect(await ai.status()).toMatchObject({ hasKey: false, cli: true, mode: 'auto', using: 'cli' });
+    const r = await ai.message(1, ask);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect((r.message.content[0] as { text: string }).text).toBe('The torches gutter. (claude-opus-5-5)');
+    // a saved key wins in "auto"; "cli" keeps the subscription even then
+    await ai.setKey(KEY);
+    expect((await ai.status()).using).toBe('api');
+    await ai.setMode('cli');
+    const again = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, baseURL: mock.url, cli: () => cli });
+    expect(await again.status()).toMatchObject({ mode: 'cli', using: 'cli' });
+    await expect(again.setMode('free')).rejects.toThrow();
+  });
+
+  it('says what to do when Claude Code was chosen and is not there', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'game-ai-'));
+    const ai = new GameAi({ safeStorage: fakeKeychain, userData: () => dir, cli: () => null });
+    await ai.setMode('cli');
+    const r = await ai.message(2, ask);
+    expect(r).toMatchObject({ ok: false, kind: 'key' });
+    if (!r.ok) expect(r.error).toContain('Claude Code is not installed');
   });
 });
 

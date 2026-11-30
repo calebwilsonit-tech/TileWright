@@ -212,8 +212,9 @@ class AssistantStore {
 
   async send(text: string, mode: Mode = this.state.mode, opts: { keepPlan?: boolean } = {}): Promise<void> {
     if (!text.trim() || this.state.busy) return;
-    if (!this.state.status?.hasKey) {
-      this.set({ draft: text.trim(), mode, error: { message: 'Add your Anthropic API key above, then press Send.', retryable: false, kind: 'key' } });
+    const viaCli = this.state.settings.backend === 'cli';
+    if (viaCli ? !this.state.status?.cli : !this.state.status?.hasKey) {
+      this.set({ draft: text.trim(), mode, error: { message: viaCli ? 'Claude Code is not installed on this computer. Install it (claude.com/code) and sign in by running "claude" once, or switch to an API key above.' : 'Add your Anthropic API key above, then press Send.', retryable: false, kind: 'key' } });
       return;
     }
     // after a roll back to a step, Claude is told so with the person's next words

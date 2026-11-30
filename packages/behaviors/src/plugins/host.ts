@@ -226,8 +226,16 @@ export interface NetBridge {
  * Claude for games: the request is the Messages API's own (model, system, tools, messages); the game's main process adds the
  * player's key and streams it. The answer is the API's message, or why there is none.
  */
+export type AiMode = 'auto' | 'api' | 'cli';
+
 export interface AiBridge {
-  status(): Promise<{ hasKey: boolean; canStoreKey: boolean }>;
+  /**
+   * hasKey: an API key is saved; cli: Claude Code is on this computer (the player's Claude subscription can answer, no key
+   * needed); mode: what the player chose ('auto' uses the key when there is one, else Claude Code); using: who will answer.
+   */
+  status(): Promise<{ hasKey: boolean; canStoreKey: boolean; cli?: boolean; mode?: AiMode; using?: 'api' | 'cli' | null }>;
+  /** Choose who answers (older engines have no such choice). */
+  setMode?(mode: AiMode): Promise<void>;
   setKey(key: string): Promise<void>;
   clearKey(): Promise<void>;
   message(id: number, request: unknown): Promise<unknown>;

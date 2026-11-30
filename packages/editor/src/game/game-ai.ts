@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createModelClient, friendlyError } from '@tilewright/assistant/src/sdk-client';
+import { createCliClient, findClaudeCli } from '@tilewright/assistant/src/cli-client';
 import type { ModelRequest } from '@tilewright/assistant/src/agent';
 
 /**
@@ -14,9 +15,16 @@ import type { ModelRequest } from '@tilewright/assistant/src/agent';
  * another model when the first one declines (server-side fallback).
  */
 
+export type AiMode = 'auto' | 'api' | 'cli';
+
 export interface AiStatus {
   hasKey: boolean;
   canStoreKey: boolean;
+  /** Claude Code is on this computer: the player's Claude subscription can answer, with no API key. */
+  cli: boolean;
+  mode: AiMode;
+  /** Who answers now: the key, Claude Code, or nobody yet. */
+  using: 'api' | 'cli' | null;
 }
 
 export type AiAnswer = { ok: true; message: Anthropic.Message } | { ok: false; kind: string; error: string; retryable: boolean };
@@ -27,6 +35,8 @@ export interface AiDeps {
   userData: () => string;
   /** Tests point the SDK at a stand-in server. */
   baseURL?: string;
+  /** Where Claude Code is (tests use a stand-in; normally it is looked for). */
+  cli?: () => { command: string; prefixArgs?: string[] } | null;
 }
 
 const MAX_TOKENS = 64_000;
@@ -46,6 +56,7 @@ export function checkRequest(r: unknown): string | null {
 
 export class GameAi {
   private key: string | null | undefined;
+  private mode: AiMode | undefined;
   private running = new Map<number, AbortController>();
 
   constructor(private readonly deps: AiDeps) {}
@@ -65,8 +76,42 @@ export class GameAi {
     return this.key;
   }
 
+  private cliAt(): { command: string; prefixArgs?: string[] } | null {
+    if (this.deps.cli) return this.deps.cli();
+    const command = findClaudeCli();
+    return command ? { command } : null;
+  }
+
+  private async readMode(): Promise<AiMode> {
+    if (this.mode) return this.mode;
+    try {
+      const m = (await fs.readFile(path.join(this.deps.userData(), 'ai-mode.txt'), 'utf8')).trim();
+      this.mode = m === 'api' || m === 'cli' ? m : 'auto';
+    } catch {
+      this.mode = 'auto';
+    }
+    return this.mode;
+  }
+
+  /** Who answers: the key, Claude Code (the player's subscription), or nobody. 'auto' prefers a saved key. */
+  private async using(): Promise<'api' | 'cli' | null> {
+    const mode = await this.readMode();
+    const key = !!(await this.readKey());
+    const cli = !!this.cliAt();
+    if (mode === 'api') return key ? 'api' : null;
+    if (mode === 'cli') return cli ? 'cli' : null;
+    return key ? 'api' : cli ? 'cli' : null;
+  }
+
   async status(): Promise<AiStatus> {
-    return { hasKey: !!(await this.readKey()), canStoreKey: this.deps.safeStorage.isEncryptionAvailable() };
+    return { hasKey: !!(await this.readKey()), canStoreKey: this.deps.safeStorage.isEncryptionAvailable(), cli: !!this.cliAt(), mode: await this.readMode(), using: await this.using() };
+  }
+
+  async setMode(mode: unknown): Promise<void> {
+    if (mode !== 'auto' && mode !== 'api' && mode !== 'cli') throw new Error('The choice is "auto", "api" or "cli".');
+    await fs.mkdir(this.deps.userData(), { recursive: true });
+    await fs.writeFile(path.join(this.deps.userData(), 'ai-mode.txt'), mode, 'utf8');
+    this.mode = mode;
   }
 
   async setKey(key: unknown): Promise<void> {
@@ -86,12 +131,17 @@ export class GameAi {
   async message(id: number, request: unknown): Promise<AiAnswer> {
     const why = checkRequest(request);
     if (why) return { ok: false, kind: 'request', error: why, retryable: false };
+    const who = await this.using();
+    if (!who) {
+      const error = (await this.readMode()) === 'cli' ? 'Claude Code is not installed on this computer. Install it (claude.com/code) and run "claude" once to sign in, or use an API key.' : 'There is no Anthropic API key yet. Add one in the game\'s settings, or install Claude Code to use your Claude subscription instead.';
+      return { ok: false, kind: 'key', error, retryable: false };
+    }
     const key = await this.readKey();
-    if (!key) return { ok: false, kind: 'key', error: 'There is no Anthropic API key yet. Add one in the game\'s settings.', retryable: false };
     const ctrl = new AbortController();
     this.running.set(id, ctrl);
     try {
-      const client = createModelClient({ apiKey: key, ...(this.deps.baseURL ? { baseURL: this.deps.baseURL } : {}) });
+      const at = this.cliAt();
+      const client = who === 'cli' && at ? createCliClient(at) : createModelClient({ apiKey: key!, ...(this.deps.baseURL ? { baseURL: this.deps.baseURL } : {}) });
       const message = await client.stream({ request: request as unknown as ModelRequest, signal: ctrl.signal, fallback: true, onText: () => undefined, onThinking: () => undefined });
       return { ok: true, message };
     } catch (e) {
@@ -119,6 +169,7 @@ export function registerGameAi(
   };
   ipc.handle(prefix + 'ai:status', (e) => (guard(e.sender.id), ai.status()));
   ipc.handle(prefix + 'ai:set-key', (e, key) => (guard(e.sender.id), ai.setKey(key)));
+  ipc.handle(prefix + 'ai:set-mode', (e, mode) => (guard(e.sender.id), ai.setMode(mode)));
   ipc.handle(prefix + 'ai:clear-key', (e) => (guard(e.sender.id), ai.clearKey()));
   ipc.handle(prefix + 'ai:message', (e, id, request) => (guard(e.sender.id), ai.message(Number(id), request)));
   ipc.handle(prefix + 'ai:cancel', (e, id) => (guard(e.sender.id), ai.cancel(Number(id))));
