@@ -8,6 +8,7 @@ import { CommandPalette, NewSceneDialog, RecoveryDialog, ShortcutsDialog, Status
 import { ViewportPanel } from '../panels/ViewportPanel';
 import { SceneTreePanel } from '../panels/SceneTreePanel';
 import { MocapStudioView } from '../mocap/MocapStudioView';
+import { Animator3DView } from '../mocap/Animator3DView';
 import { ModelImporterModal } from '../panels/ModelImporterModal';
 import { ToolsPanel } from '../panels/ToolsPanel';
 import { TilesPanel } from '../panels/TilesPanel';
@@ -220,6 +221,9 @@ function Toolbar() {
         <button data-testid="btn-ws-mocap" className={ws === 'mocap' ? 'on' : ''} aria-pressed={ws === 'mocap'} onClick={() => store.set({ workspace: 'mocap' })} title="Record and live-stream AI Face & Body Motion Capture">
           AI Mocap
         </button>
+        <button data-testid="btn-ws-anim3d" className={ws === 'anim3d' ? 'on' : ''} aria-pressed={ws === 'anim3d'} onClick={() => store.set({ workspace: 'anim3d' })} title="Create 3D keyframe animations (Aim Gun, Sword, Walk, Idle) with sliders or webcam pose stamping">
+          3D Anim
+        </button>
         <button data-testid="btn-ws-sprites" className={ws === 'sprites' ? 'on' : ''} aria-pressed={ws === 'sprites'} onClick={() => store.set({ workspace: 'sprites' })} title="Draw and animate sprites (Ctrl+2)" disabled={mode === 'play'}>
           Sprites
         </button>
@@ -403,6 +407,7 @@ export function EditorShell() {
         <DockviewReact className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
       </div>
       {ws === 'mocap' && <MocapStudioView />}
+      {ws === 'anim3d' && <Animator3DView />}
       {ws === 'sprites' && <StudioView />}
       {ws === 'ui' && <UiDesigner />}
       {ws === 'code' && (

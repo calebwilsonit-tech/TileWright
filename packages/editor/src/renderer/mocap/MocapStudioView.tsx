@@ -51,6 +51,8 @@ export function MocapStudioView() {
   const [smoothing, setSmoothing] = useState(mocapHub.tracker.options.smoothing);
   const [headSensitivity, setHeadSensitivity] = useState(mocapHub.tracker.options.headSensitivity);
   const [depthTracking, setDepthTracking] = useState(mocapHub.tracker.options.depthTracking);
+  const [armDepthGain, setArmDepthGain] = useState(mocapHub.tracker.options.armDepthGain);
+  const [stability, setStability] = useState(mocapHub.tracker.options.stability);
   const [avatarPresetKey, setAvatarPresetKey] = useState<string>('cyber');
   const [previewAppearance, setPreviewAppearance] = useState<Partial<HumanoidAppearance>>(AVATAR_PRESETS.cyber!.appearance);
 
@@ -81,7 +83,9 @@ export function MocapStudioView() {
     mocapHub.tracker.options.smoothing = smoothing;
     mocapHub.tracker.options.headSensitivity = headSensitivity;
     mocapHub.tracker.options.depthTracking = depthTracking;
-  }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing, headSensitivity, depthTracking]);
+    mocapHub.tracker.options.armDepthGain = armDepthGain;
+    mocapHub.tracker.options.stability = stability;
+  }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing, headSensitivity, depthTracking, armDepthGain, stability]);
 
   // Enumerate cameras
   useEffect(() => {
@@ -569,6 +573,14 @@ export function MocapStudioView() {
           <label className="field">
             <span>Head Tracking Sensitivity (far-range boost): {headSensitivity.toFixed(2)}×</span>
             <input type="range" min={0.5} max={3.0} step={0.1} value={headSensitivity} onChange={(e) => setHeadSensitivity(Number(e.target.value))} />
+          </label>
+          <label className="field">
+            <span>Arm Forward/Back Depth Boost: {armDepthGain.toFixed(2)}×</span>
+            <input type="range" min={0.5} max={2.5} step={0.1} value={armDepthGain} onChange={(e) => setArmDepthGain(Number(e.target.value))} />
+          </label>
+          <label className="field">
+            <span>Anti-Jitter Stability (spike rejection): {Math.round(stability * 100)}%</span>
+            <input type="range" min={0} max={1} step={0.05} value={stability} onChange={(e) => setStability(Number(e.target.value))} />
           </label>
           <label className="field">
             <span>One-Euro Smoothing: {Math.round(smoothing * 100)}%</span>

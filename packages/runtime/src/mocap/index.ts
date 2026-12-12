@@ -4,3 +4,4 @@ export * from './retarget';
 export * from './player';
 export * from './tracker';
 export * from './hub';
+export * from './poses';

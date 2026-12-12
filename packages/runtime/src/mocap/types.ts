@@ -60,6 +60,10 @@ export interface MocapTrackOptions {
   headSensitivity: number;
   /** Track forward/back & side-to-side movement using scale-normalized depth estimation. */
   depthTracking: boolean;
+  /** Forward/back arm depth amplification using 2D foreshortening reconstruction (0.5..2.5, default 1.65). */
+  armDepthGain: number;
+  /** Anti-jitter stability strength (0 = raw .. 1 = rock-steady spike rejection & deadzone, default 0.6). */
+  stability: number;
   /** Base URL for local MediaPipe WASM and .task models (default "./mediapipe"). */
   modelBasePath?: string;
 }
@@ -74,6 +78,8 @@ export function defaultMocapOptions(partial: Partial<MocapTrackOptions> = {}): M
     smoothing: 0.45,
     headSensitivity: 1.35,
     depthTracking: true,
+    armDepthGain: 1.65,
+    stability: 0.6,
     modelBasePath: './mediapipe',
     ...partial,
   };

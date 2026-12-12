@@ -81,6 +81,10 @@ export interface RetargetInput {
   headSensitivity?: number;
   /** Enable scale-normalized forward/back & side-to-side depth tracking (default true). */
   depthTracking?: boolean;
+  /** Forward/back arm depth amplification via foreshortening reconstruction (0.5..2.5, default 1.65). */
+  armDepthGain?: number;
+  /** Anti-jitter stability strength (0..1, default 0.6). */
+  stability?: number;
 }
 
 interface CalibrationState {
@@ -98,6 +102,7 @@ interface CalibrationState {
  */
 export class MocapRetargeter {
   private readonly boneSmoothers = new Map<HumanoidBoneName, QuatSmoother>();
+  private readonly rawLimbQuats = new Map<HumanoidBoneName, THREE.Quaternion>();
   private readonly bsFilters = new Map<string, OneEuroFilter>();
   private calibration: CalibrationState | null = null;
   private lastHeadEuler = new THREE.Euler();
@@ -122,6 +127,7 @@ export class MocapRetargeter {
 
   reset(): void {
     this.boneSmoothers.clear();
+    this.rawLimbQuats.clear();
     this.bsFilters.clear();
     this.hipFilterX.reset();
     this.hipFilterY.reset();
@@ -145,13 +151,74 @@ export class MocapRetargeter {
     this.calibration = null;
   }
 
-  private smoothBone(name: HumanoidBoneName, q: THREE.Quaternion, t: number, smoothing: number): THREE.Quaternion {
+  private smoothBone(
+    name: HumanoidBoneName,
+    q: THREE.Quaternion,
+    t: number,
+    smoothing: number,
+    stability = 0.6,
+    confidence = 1,
+  ): THREE.Quaternion {
     let s = this.boneSmoothers.get(name);
     if (!s) {
       s = new QuatSmoother();
       this.boneSmoothers.set(name, s);
     }
-    return s.filter(q, t, smoothing);
+    return s.filter(q, t, { smoothing, stability, confidence });
+  }
+
+  /**
+   * Reconstruct true forward/back Z-depth for an arm (shoulder -> elbow -> wrist) by fusing:
+   * 1) MediaPipe world Z + 2D relative Z (pose2d.z is negative when reaching toward camera!)
+   * 2) 2D Foreshortening Law: when an arm reaches forward/back, its 2D projected length shrinks
+   *    relative to apparent shoulder width, revealing exact |dZ| = sqrt(L^2 - len2D^2)!
+   */
+  private enhanceArmDepth(
+    vS: THREE.Vector3,
+    vE: THREE.Vector3,
+    vW: THREE.Vector3,
+    s2: Landmark3D | undefined,
+    e2: Landmark3D | undefined,
+    w2: Landmark3D | undefined,
+    shoulderW2d: number,
+    depthGain: number,
+  ): void {
+    if (depthGain <= 0.05) return;
+    const ref2d = Math.max(0.06, shoulderW2d);
+
+    // Upper arm: expected 2D length ~ 0.88 * shoulderWidth
+    const uVec = vE.clone().sub(vS);
+    const uLen3 = Math.max(0.18, uVec.length());
+    let uZ = uVec.z * depthGain;
+    if (s2 && e2) {
+      const len2d = Math.hypot(e2.x - s2.x, e2.y - s2.y);
+      const ratio = clamp(len2d / (ref2d * 0.88), 0, 1);
+      const foreshortZ = Math.sqrt(Math.max(0, 1 - ratio * ratio)) * uLen3;
+      // pose2d.z is negative when closer to camera -> forward (+Z in avatar space)
+      const z2dCue = -(e2.z - s2.z);
+      const signHint = z2dCue * 2.2 + uVec.z;
+      // Default to forward reach when strongly foreshortened in front of torso
+      const dirSign = signHint >= -0.04 ? 1 : -1;
+      const blendedMag = Math.max(Math.abs(uZ), foreshortZ * 0.85 * Math.min(1.35, depthGain * 0.72));
+      uZ = dirSign * clamp(blendedMag, 0, uLen3 * 0.98);
+    }
+    vE.z = vS.z + uZ;
+
+    // Forearm: expected 2D length ~ 0.80 * shoulderWidth
+    const fVec = vW.clone().sub(vE);
+    const fLen3 = Math.max(0.16, fVec.length());
+    let fZ = fVec.z * depthGain;
+    if (e2 && w2) {
+      const len2d = Math.hypot(w2.x - e2.x, w2.y - e2.y);
+      const ratio = clamp(len2d / (ref2d * 0.8), 0, 1);
+      const foreshortZ = Math.sqrt(Math.max(0, 1 - ratio * ratio)) * fLen3;
+      const z2dCue = -(w2.z - e2.z);
+      const signHint = z2dCue * 2.5 + fVec.z;
+      const dirSign = signHint >= -0.03 ? 1 : -1;
+      const blendedMag = Math.max(Math.abs(fZ), foreshortZ * 0.92 * Math.min(1.4, depthGain * 0.78));
+      fZ = dirSign * clamp(blendedMag, 0, fLen3 * 0.99);
+    }
+    vW.z = vE.z + fZ;
   }
 
   private smoothBlendshape(name: string, val: number, t: number, smoothing: number): number {
@@ -253,7 +320,10 @@ export class MocapRetargeter {
       const hipFwd = new THREE.Vector3().crossVectors(hipLeft, spineDir).normalize();
       const hipRightOrtho = new THREE.Vector3().crossVectors(spineDir, hipFwd).normalize();
       const hipsMat = new THREE.Matrix4().makeBasis(hipRightOrtho, spineDir, hipFwd);
-      const hipsWorldQ = this.smoothBone('hips', new THREE.Quaternion().setFromRotationMatrix(hipsMat), t, smoothing);
+      const stability = input.stability ?? 0.6;
+      const armDepthGain = input.armDepthGain ?? 1.65;
+      const hipsVis = Math.min(pw[iLH]?.visibility ?? 0.8, pw[iRH]?.visibility ?? 0.8);
+      const hipsWorldQ = this.smoothBone('hips', new THREE.Quaternion().setFromRotationMatrix(hipsMat), t, smoothing, stability, Math.max(0.5, hipsVis));
       worldQuats.set('hips', hipsWorldQ);
       bones.hips = toQuatTuple(hipsWorldQ);
 
@@ -264,55 +334,93 @@ export class MocapRetargeter {
       const chestMat = new THREE.Matrix4().makeBasis(chestLeftOrtho, spineDir, chestFwd);
       const chestTargetWorldQ = new THREE.Quaternion().setFromRotationMatrix(chestMat);
       const torsoDelta = hipsWorldQ.clone().invert().multiply(chestTargetWorldQ);
-      const spineLocal = this.smoothBone('spine', new THREE.Quaternion().slerp(torsoDelta, 0.45), t, smoothing);
-      const chestLocal = this.smoothBone('chest', new THREE.Quaternion().slerp(torsoDelta, 0.55), t, smoothing);
+      const spineLocal = this.smoothBone('spine', new THREE.Quaternion().slerp(torsoDelta, 0.45), t, smoothing, stability, 0.9);
+      const chestLocal = this.smoothBone('chest', new THREE.Quaternion().slerp(torsoDelta, 0.55), t, smoothing, stability, 0.9);
       bones.spine = toQuatTuple(spineLocal);
       bones.chest = toQuatTuple(chestLocal);
       const chestWorldQ = hipsWorldQ.clone().multiply(spineLocal).multiply(chestLocal);
       worldQuats.set('chest', chestWorldQ);
 
-      // Helper for limb segments hanging along DOWN (0, -1, 0) in rest pose
+      // Enhance forward/back arm depth perception using 2D foreshortening + pose2d.z!
+      const p2 = input.pose2d;
+      const shW2d = p2 && p2[iLS] && p2[iRS] ? Math.hypot(p2[iLS]!.x - p2[iRS]!.x, p2[iLS]!.y - p2[iRS]!.y) : 0.24;
+      this.enhanceArmDepth(vLS, vLE, vLW, p2?.[iLS], p2?.[iLE], p2?.[iLW], shW2d, armDepthGain);
+      this.enhanceArmDepth(vRS, vRE, vRW, p2?.[iRS], p2?.[iRE], p2?.[iRW], shW2d, armDepthGain);
+      lWristRel = vLW.clone().sub(vLS);
+      rWristRel = vRW.clone().sub(vRS);
+
+      // Continuity-preserving limb swing solver: eliminates the 180° overhead singularity flip & gates by visibility!
       const solveLimb = (
         name: HumanoidBoneName,
         parentWorldQ: THREE.Quaternion,
         fromV: THREE.Vector3,
         toV: THREE.Vector3,
+        jointConf: number,
         restAxis = DOWN,
       ): THREE.Quaternion => {
         const dirWorld = toV.clone().sub(fromV);
-        if (dirWorld.lengthSq() < 1e-6) return parentWorldQ.clone();
+        if (dirWorld.lengthSq() < 1e-6) {
+          const prevSmoothed = this.boneSmoothers.get(name)?.current ?? new THREE.Quaternion();
+          bones[name] = toQuatTuple(prevSmoothed);
+          return parentWorldQ.clone().multiply(prevSmoothed);
+        }
         dirWorld.normalize();
         const dirInParent = dirWorld.clone().applyQuaternion(parentWorldQ.clone().invert()).normalize();
-        const localQ = new THREE.Quaternion().setFromUnitVectors(restAxis, dirInParent);
-        const smoothed = this.smoothBone(name, localQ, t, smoothing);
+
+        // Compute minimal swing from previous bone direction so overhead arms NEVER flip 180°!
+        let localQ: THREE.Quaternion;
+        const prevRaw = this.rawLimbQuats.get(name);
+        if (prevRaw) {
+          const prevDir = restAxis.clone().applyQuaternion(prevRaw).normalize();
+          const dot = prevDir.dot(dirInParent);
+          if (dot > -0.985) {
+            const delta = new THREE.Quaternion().setFromUnitVectors(prevDir, dirInParent);
+            localQ = delta.multiply(prevRaw).normalize();
+          } else {
+            localQ = new THREE.Quaternion().setFromUnitVectors(restAxis, dirInParent);
+          }
+        } else {
+          localQ = new THREE.Quaternion().setFromUnitVectors(restAxis, dirInParent);
+        }
+        // Gently anchor toward minimal twist when well away from the 180° antipode so limbs don't wind up
+        if (restAxis.dot(dirInParent) > -0.82) {
+          const directQ = new THREE.Quaternion().setFromUnitVectors(restAxis, dirInParent);
+          if (localQ.dot(directQ) < 0) directQ.set(-directQ.x, -directQ.y, -directQ.z, -directQ.w);
+          localQ.slerp(directQ, 0.22).normalize();
+        }
+        this.rawLimbQuats.set(name, localQ.clone());
+
+        const smoothed = this.smoothBone(name, localQ, t, smoothing, stability, jointConf);
         bones[name] = toQuatTuple(smoothed);
         const wq = parentWorldQ.clone().multiply(smoothed);
         worldQuats.set(name, wq);
         return wq;
       };
 
-      // Arms
-      const lUpperW = solveLimb('leftUpperArm', chestWorldQ, vLS, vLE);
-      const lLowerW = solveLimb('leftLowerArm', lUpperW, vLE, vLW);
-      solveLimb('leftHand', lLowerW, vLW, vLI);
+      const confOf = (a: number, b: number): number => Math.min(pw[a]?.visibility ?? 0.9, pw[b]?.visibility ?? 0.9);
 
-      const rUpperW = solveLimb('rightUpperArm', chestWorldQ, vRS, vRE);
-      const rLowerW = solveLimb('rightLowerArm', rUpperW, vRE, vRW);
-      solveLimb('rightHand', rLowerW, vRW, vRI);
+      // Arms (with visibility gating + enhanced forward/back depth!)
+      const lUpperW = solveLimb('leftUpperArm', chestWorldQ, vLS, vLE, confOf(iLS, iLE));
+      const lLowerW = solveLimb('leftLowerArm', lUpperW, vLE, vLW, confOf(iLE, iLW));
+      solveLimb('leftHand', lLowerW, vLW, vLI, confOf(iLW, iLI));
+
+      const rUpperW = solveLimb('rightUpperArm', chestWorldQ, vRS, vRE, confOf(iRS, iRE));
+      const rLowerW = solveLimb('rightLowerArm', rUpperW, vRE, vRW, confOf(iRE, iRW));
+      solveLimb('rightHand', rLowerW, vRW, vRI, confOf(iRW, iRI));
 
       // Legs (skip or keep neutral when upperBodyOnly is enabled)
       if (!upperBodyOnly) {
         const legVisL = Math.min(pw[iLK]?.visibility ?? 0, pw[iLA]?.visibility ?? 0);
         const legVisR = Math.min(pw[iRK]?.visibility ?? 0, pw[iRA]?.visibility ?? 0);
-        if (legVisL > 0.3) {
-          const lThighW = solveLimb('leftUpperLeg', hipsWorldQ, vLH, vLK);
-          const lShinW = solveLimb('leftLowerLeg', lThighW, vLK, vLA);
-          solveLimb('leftFoot', lShinW, vLA, vLF, FORWARD);
+        if (legVisL > 0.35) {
+          const lThighW = solveLimb('leftUpperLeg', hipsWorldQ, vLH, vLK, confOf(iLH, iLK));
+          const lShinW = solveLimb('leftLowerLeg', lThighW, vLK, vLA, confOf(iLK, iLA));
+          solveLimb('leftFoot', lShinW, vLA, vLF, confOf(iLA, iLF), FORWARD);
         }
-        if (legVisR > 0.3) {
-          const rThighW = solveLimb('rightUpperLeg', hipsWorldQ, vRH, vRK);
-          const rShinW = solveLimb('rightLowerLeg', rThighW, vRK, vRA);
-          solveLimb('rightFoot', rShinW, vRA, vRF, FORWARD);
+        if (legVisR > 0.35) {
+          const rThighW = solveLimb('rightUpperLeg', hipsWorldQ, vRH, vRK, confOf(iRH, iRK));
+          const rShinW = solveLimb('rightLowerLeg', rThighW, vRK, vRA, confOf(iRK, iRA));
+          solveLimb('rightFoot', rShinW, vRA, vRF, confOf(iRA, iRF), FORWARD);
         }
       }
 

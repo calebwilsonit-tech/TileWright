@@ -196,7 +196,7 @@ export interface ViewOptions {
 }
 
 export type Mode = 'edit' | 'play';
-export type Workspace = 'world' | 'sprites' | 'code' | 'ui' | 'mocap';
+export type Workspace = 'world' | 'sprites' | 'code' | 'ui' | 'mocap' | 'anim3d';
 export type RenderMode = '3d' | '2d';
 export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
 

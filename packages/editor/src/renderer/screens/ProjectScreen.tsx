@@ -34,6 +34,13 @@ export function ProjectScreen() {
           >
             🎥 Launch AI Mocap Studio
           </button>
+          <button
+            data-testid="btn-standalone-anim3d"
+            onClick={() => store.set({ workspace: 'anim3d' })}
+            title="Create 3D keyframe animations (Aim Gun, Sword, Walk, Idle) with sliders or webcam pose stamping"
+          >
+            🎬 3D Keyframe Animator
+          </button>
           <button data-testid="btn-access" onClick={() => document.dispatchEvent(new CustomEvent('tw:accessibility'))} title="Accessibility: text size, colour-blind-safe colours, less motion">
             Aa Accessibility
           </button>

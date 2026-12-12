@@ -6,6 +6,7 @@ import { useApp, store } from './app/store';
 import { EditorShell } from './app/EditorShell';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { MocapStudioView } from './mocap/MocapStudioView';
+import { Animator3DView } from './mocap/Animator3DView';
 import { ModelImporterModal } from './panels/ModelImporterModal';
 import { AccessibilityDialog } from './app/AccessibilityDialog';
 import { AutotileDialog } from './app/AutotileDialog';
@@ -106,14 +107,16 @@ export function App() {
     );
   }
   if (!ready) return <main className="welcome" data-testid="welcome"><h1>Tilewright 3D</h1></main>;
-  if (screen === 'projects' && workspace === 'mocap') {
+  if (screen === 'projects' && (workspace === 'mocap' || workspace === 'anim3d')) {
     return (
       <div className="shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
         <header className="toolbar">
-          <strong className="brand">Tilewright 3D · AI Mocap Studio</strong>
+          <strong className="brand">Tilewright 3D · {workspace === 'mocap' ? 'AI Mocap Studio' : '3D Keyframe Animator'}</strong>
           <button onClick={() => store.set({ workspace: 'world' })}>← Back to Projects</button>
+          <button className={workspace === 'mocap' ? 'on' : ''} onClick={() => store.set({ workspace: 'mocap' })}>🎥 AI Mocap</button>
+          <button className={workspace === 'anim3d' ? 'on' : ''} onClick={() => store.set({ workspace: 'anim3d' })}>🎬 3D Anim</button>
         </header>
-        <MocapStudioView />
+        {workspace === 'mocap' ? <MocapStudioView /> : <Animator3DView />}
         <ModelImporterModal />
       </div>
     );

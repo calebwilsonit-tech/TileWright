@@ -380,6 +380,8 @@ export class MocapTracker {
       smoothing: this.options.smoothing,
       headSensitivity: this.options.headSensitivity,
       depthTracking: this.options.depthTracking,
+      armDepthGain: this.options.armDepthGain,
+      stability: this.options.stability,
     });
   }
 

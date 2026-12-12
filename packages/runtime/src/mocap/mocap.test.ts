@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { OneEuroFilter } from './filters';
+import { OneEuroFilter, QuatSmoother } from './filters';
 import { MocapRetargeter } from './retarget';
 import { MocapClipPlayer, sampleMocapClip } from './player';
+import { ANIMATION_TEMPLATES, POSE_PRESETS, eulerPoseToHumanoidPose, humanoidPoseToEulerPose, keyframesToMocapClip, mirrorEulerPose } from './poses';
 import { MocapClipSchema, type Landmark3D } from './types';
 import { buildDemoMocapFrame } from './tracker';
 import { MocapHub } from './hub';
@@ -46,6 +47,78 @@ describe('OneEuroFilter', () => {
     // Big step responds quickly
     const jump = f.filter(1.0, 3 / 30);
     expect(jump).toBeGreaterThan(0.25);
+  });
+
+  it('rejects 1-frame AI glitch spikes and holds pose steady when joint confidence drops', () => {
+    const qs = new QuatSmoother();
+    const neutral = new THREE.Quaternion();
+    const glitch = new THREE.Quaternion().setFromEuler(new THREE.Euler(2.1, 0, 0)); // sudden 120° glitch!
+
+    qs.filter(neutral, 0, { smoothing: 0.4, stability: 0.7, confidence: 0.95 });
+    // Single-frame glitch spike should be rejected!
+    const afterGlitch = qs.filter(glitch, 1 / 30, { smoothing: 0.4, stability: 0.7, confidence: 0.95 });
+    expect(afterGlitch.angleTo(neutral)).toBeLessThan(0.05);
+
+    // Low-confidence occluded joint should hold steady!
+    const lowConf = qs.filter(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.8, 0, 0)), 2 / 30, {
+      smoothing: 0.4,
+      stability: 0.7,
+      confidence: 0.2,
+    });
+    expect(lowConf.angleTo(neutral)).toBeLessThan(0.05);
+  });
+});
+
+describe('Arm Forward/Back Foreshortening Depth & 3D Keyframe Animator', () => {
+  it('reconstructs forward arm reach (Z-depth) when pointing toward the webcam', () => {
+    const retargeter = new MocapRetargeter();
+    const pw = makeStandingLandmarks();
+    // Simulate pointing right arm straight forward toward camera: small 2D shoulder-to-elbow-to-wrist length + negative pose2d.z!
+    pw[14] = { x: -0.2, y: -0.44, z: -0.1, visibility: 0.95 }; // right elbow slightly forward
+    pw[16] = { x: -0.2, y: -0.44, z: -0.22, visibility: 0.95 }; // right wrist forward
+
+    const p2: Landmark3D[] = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.95 }));
+    p2[11] = { x: 0.62, y: 0.4, z: 0, visibility: 0.95 }; // shoulder width = 0.24
+    p2[12] = { x: 0.38, y: 0.4, z: 0, visibility: 0.95 };
+    // Right elbow & wrist heavily foreshortened right over shoulder in 2D with negative z (closer to camera!)
+    p2[14] = { x: 0.38, y: 0.42, z: -0.18, visibility: 0.95 };
+    p2[16] = { x: 0.38, y: 0.43, z: -0.35, visibility: 0.95 };
+    p2[23] = { x: 0.58, y: 0.7, z: 0, visibility: 0.95 };
+    p2[24] = { x: 0.42, y: 0.7, z: 0, visibility: 0.95 };
+
+    const frame = retargeter.retarget({
+      t: 0.1,
+      poseWorld: pw,
+      pose2d: p2,
+      mirror: false,
+      upperBodyOnly: true,
+      smoothing: 0,
+      stability: 0,
+      armDepthGain: 1.7,
+    });
+
+    // Right upper arm should rotate strongly forward (+Z direction from rest DOWN (0,-1,0))!
+    const qArm = new THREE.Quaternion(...frame.pose.bones.rightUpperArm!);
+    const armDir = new THREE.Vector3(0, -1, 0).applyQuaternion(qArm);
+    expect(armDir.z).toBeGreaterThan(0.65);
+  });
+
+  it('compiles 3D keyframe animations (Aim Rifle, Walk) into valid MocapClips and round-trips poses', () => {
+    const clip = keyframesToMocapClip('rifle-fire', ANIMATION_TEMPLATES.aimFireRifle!.keyframes, { loop: true });
+    expect(clip.frames.length).toBe(4);
+    expect(clip.duration).toBeGreaterThan(0.5);
+
+    const sampled = sampleMocapClip(clip, 0.14);
+    expect(sampled.bones.rightUpperArm).toBeDefined();
+
+    // Round-trip Euler -> Quaternion -> Euler for Webcam Pose Stamping
+    const rifleQ = eulerPoseToHumanoidPose(POSE_PRESETS.aimRifle!.pose);
+    const backEuler = humanoidPoseToEulerPose(rifleQ);
+    expect(Math.abs(backEuler.bones.rightUpperArm![0] - POSE_PRESETS.aimRifle!.pose.bones.rightUpperArm![0])).toBeLessThan(4);
+
+    // Mirror pose swaps left and right arm rotations cleanly
+    const mirrored = mirrorEulerPose(POSE_PRESETS.aimPistol!.pose);
+    expect(mirrored.bones.leftUpperArm![0]).toBe(POSE_PRESETS.aimPistol!.pose.bones.rightUpperArm![0]);
   });
 });
 
