@@ -4,7 +4,7 @@
 
 An event sheet is a list of rows, each reading like a line of instructions: **when** its conditions hold, **do** its actions. Rows can have sub-events that run only while the row holds. Objects are chosen as "the player", "anything tagged ...", or a particular object. See [logic.md](logic.md).
 
-There are 31 conditions and 65 actions.
+There are 34 conditions and 74 actions.
 
 ## Conditions
 
@@ -74,7 +74,7 @@ Id: `onEvent`.
 
 | Parameter | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
-| What happens | `name` | select | "pickup" | `pushed`, `landed`, `gravity-changed`, `block-placed`, `block-broken`, `fell`, `floor-fell`, `spawned`, `anim-event`, `portal`, `map-marker-highlighted`, `map-marker-chosen`, `map-area-revealed`, `ui-slider-changed`, `ui-choice`, `ui-scroll-bottom`, `ui-field-committed`, `projectile-hit`, `damaged`, `died`, `attack`, `dodge`, `pickup`, `item-given`, `dialogue-started`, `dialogue-ended`, `minigame-started`, `minigame-ended`, `cutscene-started`, `cutscene-ended`, `noticed`, `lost`, `state-changed`, `boss-phase`, `boss-defeated`, `echo-made`, `sentence-changed`, `text-formatted`, `lantern-lit`, `rested`, `battle-started`, `turn-start`, `turn-end`, `round-start`, `battle-won`, `unit-moved`, `unit-attacked`, `building-placed`, `orders-given`, `click-move`, `hotspot-used`, `path-end`, `wave-started`, `wave-cleared`, `waves-done`, `produced`, `new-day`, `night-start`, `day-start`, `new-season`, `activity-done` |
+| What happens | `name` | select | "pickup" | `pushed`, `landed`, `gravity-changed`, `block-placed`, `block-broken`, `fell`, `floor-fell`, `spawned`, `anim-event`, `portal`, `map-marker-highlighted`, `map-marker-chosen`, `map-area-revealed`, `ui-slider-changed`, `ui-choice`, `ui-scroll-bottom`, `ui-field-committed`, `mocap-gesture`, `projectile-hit`, `damaged`, `died`, `attack`, `dodge`, `pickup`, `item-given`, `dialogue-started`, `dialogue-ended`, `minigame-started`, `minigame-ended`, `cutscene-started`, `cutscene-ended`, `noticed`, `lost`, `state-changed`, `boss-phase`, `boss-defeated`, `echo-made`, `sentence-changed`, `text-formatted`, `lantern-lit`, `rested`, `battle-started`, `turn-start`, `turn-end`, `round-start`, `battle-won`, `unit-moved`, `unit-attacked`, `building-placed`, `orders-given`, `click-move`, `hotspot-used`, `path-end`, `wave-started`, `wave-cleared`, `waves-done`, `produced`, `new-day`, `night-start`, `day-start`, `new-season`, `activity-done` |
 
 ### Time
 
@@ -155,7 +155,7 @@ Id: `entityEvent`.
 | Parameter | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
 | Object | `who` | entity | (empty) |  |
-| What happens to it | `name` | select | "died" | `landed`, `gravity-changed`, `damaged`, `died`, `pickup`, `noticed`, `state-changed`, `boss-defeated`, `turn-start`, `turn-end`, `unit-moved`, `hotspot-used` |
+| What happens to it | `name` | select | "died" | `landed`, `gravity-changed`, `mocap-gesture`, `damaged`, `died`, `pickup`, `noticed`, `state-changed`, `boss-defeated`, `turn-start`, `turn-end`, `unit-moved`, `hotspot-used` |
 
 #### An object's health compares
 
@@ -177,6 +177,32 @@ Id: `action`.
 | --- | --- | --- | --- | --- |
 | Button | `name` | action | "interact" |  |
 | When it is | `mode` | select | "pressed" | `pressed`, `held`, `released` |
+
+### 3D & Mocap
+
+#### AI Mocap detects gesture
+
+Id: `mocapGesture`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Gesture / Expression | `gesture` | select | "smile" | `smile`, `jawOpen`, `blinkLeft`, `blinkRight`, `browRaise`, `handsUp`, `waveLeft`, `waveRight`, `crouch`, `jump`, `leanLeft`, `leanRight`, `tPose`, `headNod`, `headShake`, `punchLeft`, `punchRight` |
+
+#### AI Face expression value
+
+Id: `mocapBlendshape`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Expression | `name` | select | "jawOpen" | `jawOpen`, `mouthSmileLeft`, `mouthSmileRight`, `mouthFrownLeft`, `mouthFrownRight`, `mouthPucker`, `mouthFunnel`, `eyeBlinkLeft`, `eyeBlinkRight`, `eyeWideLeft`, `eyeWideRight`, `browInnerUp`, `browOuterUpLeft`, `browOuterUpRight`, `browDownLeft`, `browDownRight`, `cheekPuff`, `noseSneerLeft`, `noseSneerRight` |
+| Comparison | `op` | select | ">" | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| Threshold (0..1) | `value` | number | 0.45 | 0 to 1 |
+
+#### AI Mocap tracking is active
+
+Id: `mocapTrackingActive`.
+
+No parameters.
 
 ### Story
 
@@ -743,6 +769,91 @@ Id: `hitStop`.
 | Parameter | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
 | Seconds (0.05 is a good hit) | `seconds` | number | 0.08 | 0 to 0.2 |
+
+### 3D & Mocap
+
+#### Play AI Mocap clip on 3D character
+
+Id: `mocapPlayClip`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Character | `target` | entity | "player" |  |
+| Clip name | `clip` | text | (empty) |  |
+| Loop | `loop` | boolean | true |  |
+| Speed | `speed` | number | 1 | 0.1 to 3 |
+
+#### Stop AI Mocap clip
+
+Id: `mocapStopClip`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Character | `target` | entity | "player" |  |
+
+#### Start AI Webcam Face & Body Tracking
+
+Id: `mocapStartWebcam`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Use demo if no camera | `demoFallback` | boolean | true |  |
+
+#### Stop AI Webcam Tracking
+
+Id: `mocapStopWebcam`.
+
+No parameters.
+
+#### Set 3D rotation
+
+Id: `setRotation3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Rot X (deg) | `rx` | number | 0 |  |
+| Rot Y (deg) | `ry` | number | 0 |  |
+| Rot Z (deg) | `rz` | number | 0 |  |
+
+#### Set 3D scale
+
+Id: `setScale3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Scale X | `sx` | number | 1 | 0.01 to 50 |
+| Scale Y | `sy` | number | 1 | 0.01 to 50 |
+| Scale Z | `sz` | number | 1 | 0.01 to 50 |
+
+#### Set 3D material colour
+
+Id: `setColor3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Hex colour (e.g. #38bdf8) | `color` | text | "#38bdf8" |  |
+
+#### Set 3D light intensity
+
+Id: `setLight3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Light | `target` | entity | "player" |  |
+| Intensity | `intensity` | number | 3 | 0 to 20 |
+| Enabled | `enabled` | boolean | true |  |
+
+#### Set 3D face count / mesh quality
+
+Id: `setMeshQuality3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Face quality (0.1 low - 1.0 full) | `quality` | number | 0.5 | 0.1 to 1 |
 
 ### Combat
 

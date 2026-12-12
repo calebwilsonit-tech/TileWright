@@ -5,6 +5,7 @@ import { startMultilevelRoom, type M2Handle } from '../../../../samples/m2-multi
 import { useApp, store } from './app/store';
 import { EditorShell } from './app/EditorShell';
 import { ProjectScreen } from './screens/ProjectScreen';
+import { MocapStudioView } from './mocap/MocapStudioView';
 import { AccessibilityDialog } from './app/AccessibilityDialog';
 import { AutotileDialog } from './app/AutotileDialog';
 import { ProjectSettingsDialog } from './app/ProjectSettingsDialog';
@@ -81,6 +82,7 @@ function SampleView({ start, title, help }: { start: Starter; title: string; hel
 export function App() {
   const hash = useHash();
   const screen = useApp((s) => s.screen);
+  const workspace = useApp((s) => s.workspace);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -102,7 +104,18 @@ export function App() {
       />
     );
   }
-  if (!ready) return <main className="welcome" data-testid="welcome"><h1>Tilewright</h1></main>;
+  if (!ready) return <main className="welcome" data-testid="welcome"><h1>Tilewright 3D</h1></main>;
+  if (screen === 'projects' && workspace === 'mocap') {
+    return (
+      <div className="shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+        <header className="toolbar">
+          <strong className="brand">Tilewright 3D · AI Mocap Studio</strong>
+          <button onClick={() => store.set({ workspace: 'world' })}>← Back to Projects</button>
+        </header>
+        <MocapStudioView />
+      </div>
+    );
+  }
   return (
     <>
       {screen === 'editor' ? <EditorShell /> : <ProjectScreen />}

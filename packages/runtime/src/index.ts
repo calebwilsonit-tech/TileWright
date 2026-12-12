@@ -49,3 +49,5 @@ export * from './ui/layout';
 export * from './core/profiler';
 export * from './core/crash';
 export * from './core/clock';
+export * from './render3d';
+export * from './mocap';

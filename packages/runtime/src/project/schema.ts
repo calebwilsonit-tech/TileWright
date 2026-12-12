@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Environment3DSchema } from '../render3d/types';
 
 /**
  * Project and scene file formats. Everything on disk is plain JSON with a `schemaVersion`,
@@ -220,6 +221,8 @@ export const SceneSchema = z.object({
   gravityTurn: z.number().min(0).max(5).optional(),
   /** Opt in: the game itself may place and break blocks while it runs (up to `limit` edits a run). */
   blocks: z.object({ runtime: z.boolean().default(false), limit: z.number().int().min(1).max(100000).default(200) }).optional(),
+  /** Optional 3D scene environment (sky, fog, sun, shadows, grid). Presence or enabled=true opens the scene in 3D mode. */
+  env3d: Environment3DSchema.optional(),
 });
 export type SceneData = z.infer<typeof SceneSchema>;
 
@@ -308,6 +311,8 @@ export const ProjectSchema = z.object({
   compat: z.record(z.string(), z.boolean()).optional(),
   /** The oldest Tilewright (a release such as "0.1.0") this project works with: an older one says so when the project is opened, instead of playing it wrongly. */
   engine: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
+  /** Default renderer mode for this project ('3d' for Tilewright 3D projects, '2d' for classic isometric projects). */
+  renderMode: z.enum(['2d', '3d']).optional(),
 });
 export type ProjectData = z.infer<typeof ProjectSchema>;
 

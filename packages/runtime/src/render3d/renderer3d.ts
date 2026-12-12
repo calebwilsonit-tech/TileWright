@@ -1,0 +1,1658 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { C, LABEL, type Label, type Sprite, type TransformIso } from '../scene/components';
+import type { Entity, World } from '../scene/world';
+import { FLAG, SLOPE, type TileMap, type TileSet } from '../tilemap/tilemap';
+import {
+  C3D,
+  LEVEL_HEIGHT_3D,
+  defaultEnvironment3D,
+  defaultOptimization3D,
+  makeHumanoidAppearance,
+  makeMaterial3D,
+  type Camera3D,
+  type Environment3D,
+  type Light3D,
+  type Material3D,
+  type Mesh3D,
+  type MeshLodConfig,
+  type Optimization3D,
+  type Particles3D,
+  type RenderStats3D,
+  type Transform3D,
+} from './types';
+import {
+  GltfHumanoidAdapter,
+  ProceduralHumanoidAvatar,
+  type HumanoidPoseData,
+  type HumanoidPoseTarget,
+} from './humanoid-rig';
+import {
+  SoftwareOcclusionCuller,
+  countGeometryTriangles,
+  countObjectTriangles,
+  simplifyGeometry,
+  simplifyObject3D,
+} from './optimize';
+
+const DEG2RAD = Math.PI / 180;
+
+export interface Renderer3DOptions {
+  antialias?: boolean;
+  /** Optional loader returning raw bytes for a relative asset path (e.g. "assets/models/hero.glb"). */
+  loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
+}
+
+export type LodTier = 'high' | 'medium' | 'low';
+
+export interface EntityMeshStats {
+  fullTris: number;
+  activeTris: number;
+  tier: LodTier;
+  culled: 'none' | 'frustum' | 'distance' | 'occlusion';
+}
+
+interface EntityNode3D {
+  group: THREE.Group;
+  visual?: THREE.Object3D;
+  /** Three LOD visual tiers (medium & low auto-generated for distance triangle reduction). */
+  lodHigh?: THREE.Object3D;
+  lodMedium?: THREE.Object3D;
+  lodLow?: THREE.Object3D;
+  activeTier: LodTier;
+  /** Full un-simplified triangle count vs per-tier triangle counts for live perf stats. */
+  fullTris: number;
+  tierTris: { high: number; medium: number; low: number };
+  lodCfg?: MeshLodConfig;
+  meshVisible: boolean;
+  culledBy: 'none' | 'frustum' | 'distance' | 'occlusion';
+  /** Cached local bounding box for fast frustum & occlusion culling without recomputing every frame. */
+  localBox: THREE.Box3;
+  avatar?: HumanoidPoseTarget;
+  mixer?: THREE.AnimationMixer;
+  light?: THREE.Light;
+  label?: THREE.Sprite;
+  particles?: ParticlePool3D;
+  meshSig: string;
+  lightSig: string;
+  labelSig: string;
+  modelLoading?: string;
+}
+
+interface MapChunk3D {
+  group: THREE.Group;
+  bounds: THREE.Box3;
+  center: THREE.Vector3;
+  tris: number;
+}
+
+class ParticlePool3D {
+  readonly points: THREE.Points;
+  private readonly max: number;
+  private readonly positions: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly velocities: Float32Array;
+  private readonly ages: Float32Array;
+  private readonly lifetimes: Float32Array;
+  private readonly alive: Uint8Array;
+  private readonly geom: THREE.BufferGeometry;
+  private readonly mat: THREE.PointsMaterial;
+  private accum = 0;
+
+  constructor(maxCount: number, size: number) {
+    this.max = Math.max(8, Math.min(2000, maxCount));
+    this.positions = new Float32Array(this.max * 3);
+    this.colors = new Float32Array(this.max * 3);
+    this.velocities = new Float32Array(this.max * 3);
+    this.ages = new Float32Array(this.max);
+    this.lifetimes = new Float32Array(this.max);
+    this.alive = new Uint8Array(this.max);
+    this.geom = new THREE.BufferGeometry();
+    this.geom.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geom.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    this.mat = new THREE.PointsMaterial({
+      size,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.points = new THREE.Points(this.geom, this.mat);
+    this.points.frustumCulled = false;
+  }
+
+  update(dt: number, cfg: Particles3D): void {
+    this.mat.size = cfg.size;
+    const cStart = new THREE.Color(cfg.color);
+    const cEnd = new THREE.Color(cfg.endColor);
+
+    if (cfg.enabled && cfg.rate > 0) {
+      this.accum += dt * cfg.rate;
+      while (this.accum >= 1) {
+        this.accum -= 1;
+        this.spawn(cfg, cStart);
+      }
+    }
+
+    for (let i = 0; i < this.max; i++) {
+      if (!this.alive[i]) {
+        this.positions[i * 3 + 1] = -9999;
+        continue;
+      }
+      this.ages[i]! += dt;
+      const t = this.ages[i]! / Math.max(0.05, this.lifetimes[i]!);
+      if (t >= 1) {
+        this.alive[i] = 0;
+        this.positions[i * 3 + 1] = -9999;
+        continue;
+      }
+      this.velocities[i * 3 + 1]! += cfg.gravity * dt;
+      this.positions[i * 3]! += this.velocities[i * 3]! * dt;
+      this.positions[i * 3 + 1]! += this.velocities[i * 3 + 1]! * dt;
+      this.positions[i * 3 + 2]! += this.velocities[i * 3 + 2]! * dt;
+
+      this.colors[i * 3] = cStart.r + (cEnd.r - cStart.r) * t;
+      this.colors[i * 3 + 1] = cStart.g + (cEnd.g - cStart.g) * t;
+      this.colors[i * 3 + 2] = cStart.b + (cEnd.b - cStart.b) * t;
+    }
+
+    this.geom.attributes.position!.needsUpdate = true;
+    this.geom.attributes.color!.needsUpdate = true;
+  }
+
+  private spawn(cfg: Particles3D, cStart: THREE.Color): void {
+    for (let i = 0; i < this.max; i++) {
+      if (this.alive[i]) continue;
+      this.alive[i] = 1;
+      this.ages[i] = 0;
+      this.lifetimes[i] = cfg.lifetime * (0.7 + Math.random() * 0.6);
+      this.positions[i * 3] = (Math.random() - 0.5) * 0.2;
+      this.positions[i * 3 + 1] = 0.05;
+      this.positions[i * 3 + 2] = (Math.random() - 0.5) * 0.2;
+      this.velocities[i * 3] = (Math.random() - 0.5) * cfg.spread * cfg.speed;
+      this.velocities[i * 3 + 1] = (0.5 + Math.random() * 0.7) * cfg.speed;
+      this.velocities[i * 3 + 2] = (Math.random() - 0.5) * cfg.spread * cfg.speed;
+      this.colors[i * 3] = cStart.r;
+      this.colors[i * 3 + 1] = cStart.g;
+      this.colors[i * 3 + 2] = cStart.b;
+      return;
+    }
+  }
+
+  dispose(): void {
+    this.geom.dispose();
+    this.mat.dispose();
+  }
+}
+
+function makeLabelSprite(label: Label): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const weight = label.bold ? 'bold ' : '';
+    const style = label.italic ? 'italic ' : '';
+    ctx.font = `${style}${weight}${Math.max(18, Math.round(label.size * 2.2))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const text = label.text || '';
+    const metrics = ctx.measureText(text);
+    const padX = 18;
+    const boxW = Math.min(500, metrics.width + padX * 2);
+    ctx.fillStyle = 'rgba(12, 16, 24, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect((512 - boxW) / 2, 34, boxW, 60, 12);
+    ctx.fill();
+    ctx.fillStyle = `#${label.color.toString(16).padStart(6, '0')}`;
+    ctx.fillText(text, 256, 65, 480);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const spr = new THREE.Sprite(mat);
+  spr.scale.set(2.4, 0.6, 1);
+  return spr;
+}
+
+function createMaterial3D(m: Material3D): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: m.color,
+    emissive: m.emissive,
+    emissiveIntensity: m.emissiveIntensity,
+    roughness: m.roughness,
+    metalness: m.metalness,
+    opacity: m.opacity,
+    transparent: m.transparent || m.opacity < 0.999,
+    wireframe: m.wireframe,
+    flatShading: m.flatShading,
+    side: m.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+  });
+}
+
+/**
+ * Create a primitive geometry scaled cleanly by `quality` (0.08..1.0) so reducing quality or
+ * switching to Medium/Low LOD dramatically lowers triangle count while preserving silhouette!
+ */
+function createPrimitiveGeometry(mesh: Mesh3D, quality = 1.0): THREE.BufferGeometry {
+  const q = Math.max(0.08, Math.min(1, quality));
+  const baseSeg = Math.max(6, Math.min(64, Math.round(mesh.segments || 24)));
+  const seg = Math.max(4, Math.round(baseSeg * Math.sqrt(q)));
+
+  switch (mesh.shape) {
+    case 'sphere': {
+      const wSeg = Math.max(5, seg);
+      const hSeg = Math.max(4, Math.round(wSeg * 0.75));
+      return new THREE.SphereGeometry(mesh.radius || 0.5, wSeg, hSeg);
+    }
+    case 'cylinder':
+      return new THREE.CylinderGeometry(mesh.radius || 0.5, mesh.radius || 0.5, mesh.h || 1, Math.max(5, seg));
+    case 'capsule': {
+      const capSeg = Math.max(2, Math.round(8 * Math.sqrt(q)));
+      return new THREE.CapsuleGeometry(
+        mesh.radius || 0.35,
+        Math.max(0.1, (mesh.h || 1.4) - (mesh.radius || 0.35) * 2),
+        capSeg,
+        Math.max(5, seg),
+      );
+    }
+    case 'cone':
+      return new THREE.ConeGeometry(mesh.radius || 0.5, mesh.h || 1, Math.max(4, seg));
+    case 'plane': {
+      const g = new THREE.PlaneGeometry(mesh.w || 2, mesh.d || 2);
+      g.rotateX(-Math.PI / 2);
+      return g;
+    }
+    case 'torus': {
+      const radSeg = Math.max(4, Math.round(14 * Math.sqrt(q)));
+      return new THREE.TorusGeometry(mesh.radius || 0.5, Math.max(0.05, (mesh.w || 0.3) * 0.3), radSeg, Math.max(6, seg));
+    }
+    case 'box':
+    default:
+      return new THREE.BoxGeometry(mesh.w || 1, mesh.h || 1, mesh.d || 1);
+  }
+}
+
+/** Build simplified Medium & Low-poly Humanoid proxies so distant characters cost a tiny fraction of triangles! */
+function buildLowPolyHumanoidProxy(appearance: Mesh3D['humanoid'], tier: 'medium' | 'low', entityId: number): THREE.Group {
+  const a = makeHumanoidAppearance(appearance);
+  const g = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: a.skinColor, roughness: 0.65 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: a.shirtColor, roughness: 0.7 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: a.pantsColor, roughness: 0.75 });
+
+  if (tier === 'low') {
+    // Ultra-low-poly silhouette (~36 triangles total!)
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.32, 0.24), shirtMat);
+    body.position.y = 0.66;
+    body.castShadow = true;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), skinMat);
+    head.position.y = 1.52;
+    g.add(body, head);
+  } else {
+    // Medium LOD: crisp blocky limbs (~96 triangles vs ~2,400 full expressive avatar!)
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.85, 0.2), pantsMat);
+    legs.position.y = 0.425;
+    legs.castShadow = true;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.56, 0.22), shirtMat);
+    torso.position.y = 1.12;
+    torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), skinMat);
+    head.position.y = 1.56;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.11), shirtMat);
+    armL.position.set(0.26, 1.08, 0);
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.11), shirtMat);
+    armR.position.set(-0.26, 1.08, 0);
+    g.add(legs, torso, head, armL, armR);
+  }
+
+  g.traverse((o) => {
+    o.userData = { entityId };
+  });
+  return g;
+}
+
+function disposeObject3D(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.geometry?.dispose();
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) m?.dispose();
+    }
+    const spr = child as THREE.Sprite;
+    if (spr.isSprite) {
+      spr.material.map?.dispose();
+      spr.material.dispose();
+    }
+  });
+}
+
+// Shared LOD Heatmap debug materials (Green = High, Amber = Medium, Red = Low)
+const HEATMAP_MATS: Record<LodTier, THREE.MeshBasicMaterial> = {
+  high: new THREE.MeshBasicMaterial({ color: 0x22c55e, wireframe: false }),
+  medium: new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: false }),
+  low: new THREE.MeshBasicMaterial({ color: 0xef4444, wireframe: false }),
+};
+
+const _frustum = new THREE.Frustum();
+const _projScreenMat = new THREE.Matrix4();
+const _worldBox = new THREE.Box3();
+const _camPos = new THREE.Vector3();
+const _objPos = new THREE.Vector3();
+
+/**
+ * Full Three.js WebGL2 3D Renderer for Tilewright 3D with built-in Godot/Unreal-grade optimization:
+ * - Spatial Chunked TileMap with per-chunk Frustum & Distance Culling
+ * - Configurable 3-Tier LOD (High / Medium / Low) + per-object Face Reduction slider
+ * - Automatic Geometry Simplification for primitives, humanoids, and imported GLB/GLTF/VRM models
+ * - Frustum Culling + Distance Culling + Conservative Software Occlusion Culling
+ * - Interactive LOD Heatmap & Frozen Culling Camera debug views + real-time Performance Telemetry
+ */
+export class Renderer3D {
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly orthoCamera: THREE.OrthographicCamera;
+  activeCamera: THREE.Camera;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly mapGroup = new THREE.Group();
+  readonly entitiesGroup = new THREE.Group();
+  readonly overlayGroup = new THREE.Group();
+
+  private readonly ambientLight = new THREE.AmbientLight(0x9bb8e0, 0.65);
+  private readonly hemiLight = new THREE.HemisphereLight(0x8bb6eb, 0x28323e, 0.55);
+  private readonly sunLight = new THREE.DirectionalLight(0xfff4df, 1.6);
+  private readonly gridHelper = new THREE.GridHelper(64, 64, 0x4b5c78, 0x283244);
+  private readonly skyMesh: THREE.Mesh;
+  private readonly skyMat: THREE.ShaderMaterial;
+
+  private readonly nodes = new Map<number, EntityNode3D>();
+  private readonly sceneIdToEntityId = new Map<string, number>();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly gltfLoader = new GLTFLoader();
+  private readonly occlusionCuller = new SoftwareOcclusionCuller();
+  private readonly loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
+
+  private env: Environment3D = defaultEnvironment3D();
+  private opt: Optimization3D = defaultOptimization3D();
+  private chunks: MapChunk3D[] = [];
+  private lastMapSig = '';
+  private waterMeshes: THREE.Mesh[] = [];
+  private selectionBox: THREE.BoxHelper | null = null;
+  private elapsed = 0;
+  private disposed = false;
+
+  // Optimization debug tools
+  private lodHeatmap = false;
+  private originalMats = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private frozenCullCamera: THREE.PerspectiveCamera | null = null;
+  private frozenFrustumHelper: THREE.CameraHelper | null = null;
+
+  // Live performance stats
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private currentFps = 60;
+  private lastFrameMs = 16.6;
+  private stats: RenderStats3D = {
+    fps: 60,
+    frameMs: 16.6,
+    drawCalls: 0,
+    triangles: 0,
+    fullTriangles: 0,
+    savedTriangles: 0,
+    savedPercent: 0,
+    totalEntities: 0,
+    visibleEntities: 0,
+    frustumCulled: 0,
+    distanceCulled: 0,
+    occlusionCulled: 0,
+    totalChunks: 0,
+    visibleChunks: 0,
+    culledChunks: 0,
+    lodCounts: { high: 0, medium: 0, low: 0 },
+  };
+
+  /** Map entity id -> latest mocap pose applied by MocapAvatar behavior or live preview. */
+  private readonly pendingPoses = new Map<number, { pose: HumanoidPoseData; body: boolean; face: boolean; rootMotion: boolean }>();
+
+  constructor(options: Renderer3DOptions = {}) {
+    this.loadAssetBytes = options.loadAssetBytes;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: options.antialias ?? true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 400);
+    this.camera.position.set(16, 13, 24);
+    this.camera.lookAt(8, 0, 8);
+
+    this.orthoCamera = new THREE.OrthographicCamera(-12, 12, 8, -8, -100, 300);
+    this.orthoCamera.position.set(22, 22, 22);
+    this.orthoCamera.lookAt(8, 0, 8);
+    this.activeCamera = this.camera;
+
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(this.env.skyColor) },
+        horizonColor: { value: new THREE.Color(this.env.horizonColor) },
+        bottomColor: { value: new THREE.Color(this.env.groundColor) },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 bottomColor;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = normalize(vWorldPos).y;
+          vec3 col = h >= 0.0
+            ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55))
+            : mix(horizonColor, bottomColor, pow(clamp(-h, 0.0, 1.0), 0.5));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(220, 24, 16), this.skyMat);
+    this.scene.add(this.skyMesh);
+
+    this.scene.add(this.ambientLight);
+    this.scene.add(this.hemiLight);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(this.opt.shadowMapSize, this.opt.shadowMapSize);
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 110;
+    const d = 28;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0008;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.gridHelper.position.set(16, -0.005, 16);
+    this.scene.add(this.gridHelper);
+
+    this.mapGroup.name = 'TileMap3D';
+    this.entitiesGroup.name = 'Entities3D';
+    this.overlayGroup.name = 'Overlay3D';
+    this.scene.add(this.mapGroup);
+    this.scene.add(this.entitiesGroup);
+    this.scene.add(this.overlayGroup);
+
+    this.applyEnvironment(this.env);
+  }
+
+  get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  get optimization(): Optimization3D {
+    return this.opt;
+  }
+
+  /** Live real-time rendering & culling telemetry (triangles saved, culled objects, draw calls, FPS). */
+  getStats(): RenderStats3D {
+    return { ...this.stats, lodCounts: { ...this.stats.lodCounts } };
+  }
+
+  /** Get live triangle & LOD info for a specific entity (shown in the Inspector). */
+  getEntityMeshStats(entityId: number): EntityMeshStats | null {
+    const node = this.nodes.get(entityId);
+    if (!node) return null;
+    return {
+      fullTris: node.fullTris,
+      activeTris: node.culledBy === 'none' ? node.tierTris[node.activeTier] : 0,
+      tier: node.activeTier,
+      culled: node.culledBy,
+    };
+  }
+
+  /** Toggle LOD Heatmap debug visualization (Green = High, Amber = Medium, Red = Low). */
+  setLodHeatmap(enabled: boolean): void {
+    if (this.lodHeatmap === enabled) return;
+    this.lodHeatmap = enabled;
+    if (!enabled) {
+      // Restore original PBR materials
+      for (const node of this.nodes.values()) {
+        for (const tierObj of [node.lodHigh, node.lodMedium, node.lodLow]) {
+          tierObj?.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh && this.originalMats.has(m)) {
+              m.material = this.originalMats.get(m)!;
+            }
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * Freeze the culling camera at the current viewpoint so you can fly around and visually confirm
+   * that everything outside the frustum or behind walls is NOT being rendered!
+   */
+  setFreezeCulling(freeze: boolean): void {
+    if (this.frozenFrustumHelper) {
+      this.overlayGroup.remove(this.frozenFrustumHelper);
+      this.frozenFrustumHelper.dispose();
+      this.frozenFrustumHelper = null;
+    }
+    if (!freeze) {
+      this.frozenCullCamera = null;
+      return;
+    }
+    const snap = this.camera.clone();
+    snap.updateMatrixWorld(true);
+    snap.updateProjectionMatrix();
+    this.frozenCullCamera = snap;
+    this.frozenFrustumHelper = new THREE.CameraHelper(snap);
+    this.overlayGroup.add(this.frozenFrustumHelper);
+  }
+
+  mount(parent: HTMLElement): void {
+    const w = Math.max(1, parent.clientWidth);
+    const h = Math.max(1, parent.clientHeight);
+    this.resize(w, h);
+    this.canvas.style.display = 'block';
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
+    parent.appendChild(this.canvas);
+  }
+
+  resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.renderer.setSize(width, height, false);
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+    const viewSize = 14;
+    this.orthoCamera.left = -viewSize * aspect;
+    this.orthoCamera.right = viewSize * aspect;
+    this.orthoCamera.top = viewSize;
+    this.orthoCamera.bottom = -viewSize;
+    this.orthoCamera.updateProjectionMatrix();
+  }
+
+  applyEnvironment(env?: Partial<Environment3D>): void {
+    const prevQuality = this.opt.globalMeshQuality;
+    const prevChunk = this.opt.chunkSize;
+    const prevShadowSize = this.opt.shadowMapSize;
+
+    this.env = defaultEnvironment3D(env);
+    this.opt = defaultOptimization3D(this.env.optimization);
+
+    this.skyMat.uniforms.topColor!.value.setHex(this.env.skyColor);
+    this.skyMat.uniforms.horizonColor!.value.setHex(this.env.horizonColor);
+    this.skyMat.uniforms.bottomColor!.value.setHex(this.env.groundColor);
+    this.scene.background = new THREE.Color(this.env.skyColor);
+    this.scene.fog = this.env.fogEnabled ? new THREE.Fog(this.env.fogColor, this.env.fogNear, this.env.fogFar) : null;
+    this.ambientLight.color.setHex(this.env.ambientColor);
+    this.ambientLight.intensity = this.env.ambientIntensity;
+    this.hemiLight.color.setHex(this.env.horizonColor);
+    this.hemiLight.groundColor.setHex(this.env.groundColor);
+    this.sunLight.color.setHex(this.env.sunColor);
+    this.sunLight.intensity = this.env.sunIntensity;
+    this.sunLight.position.set(this.env.sunX, this.env.sunY, this.env.sunZ);
+    this.sunLight.castShadow = this.env.shadows;
+    this.renderer.shadowMap.enabled = this.env.shadows;
+    this.renderer.toneMappingExposure = this.env.exposure;
+    this.gridHelper.visible = this.env.gridVisible;
+
+    // Apply pixel ratio & shadow resolution optimization settings
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
+    if (prevShadowSize !== this.opt.shadowMapSize) {
+      this.sunLight.shadow.mapSize.set(this.opt.shadowMapSize, this.opt.shadowMapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    if (prevChunk !== this.opt.chunkSize) {
+      this.lastMapSig = '';
+    }
+    if (Math.abs(prevQuality - this.opt.globalMeshQuality) > 0.001) {
+      for (const n of this.nodes.values()) n.meshSig = '';
+    }
+  }
+
+  setGridVisible(visible: boolean): void {
+    this.gridHelper.visible = visible;
+  }
+
+  setWireframe(wireframe: boolean): void {
+    this.mapGroup.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m) && 'wireframe' in m) (m as THREE.MeshStandardMaterial).wireframe = wireframe;
+    });
+  }
+
+  /**
+   * Rebuild 3D TileMap + Voxel Stack into spatial chunks (`chunkSize × chunkSize`) so frustum
+   * and distance culling automatically skip off-screen parts of large worlds!
+   */
+  syncMap(map: TileMap, tileset?: TileSet, force = false): void {
+    const chunkSize = Math.max(4, Math.min(32, this.opt.chunkSize || 8));
+    const sig = `${map.width}x${map.height}:${chunkSize}:${map.stacks.size}:${this.hashMapQuick(map)}`;
+    if (!force && sig === this.lastMapSig) return;
+    this.lastMapSig = sig;
+
+    while (this.mapGroup.children.length > 0) {
+      const ch = this.mapGroup.children[0]!;
+      this.mapGroup.remove(ch);
+      disposeObject3D(ch);
+    }
+    this.chunks = [];
+    this.waterMeshes = [];
+
+    type BoxInst = { x: number; y: number; z: number; sx: number; sy: number; sz: number; rotY?: number; shape?: 'cube' | 'ramp' | 'stairs' };
+
+    const colorOf = (tileId: number, fallback = 0x556b4d): number => {
+      const def = tileset?.[tileId];
+      return def ? def.top : fallback;
+    };
+
+    const dummy = new THREE.Object3D();
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const rampShape = new THREE.Shape();
+    rampShape.moveTo(-0.5, -0.5);
+    rampShape.lineTo(0.5, -0.5);
+    rampShape.lineTo(0.5, 0.5);
+    rampShape.closePath();
+    const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: 1, bevelEnabled: false });
+    rampGeo.translate(0, 0, -0.5);
+    rampGeo.rotateY(Math.PI / 2);
+
+    const chunksX = Math.ceil(map.width / chunkSize);
+    const chunksZ = Math.ceil(map.height / chunkSize);
+
+    for (let czIdx = 0; czIdx < chunksZ; czIdx++) {
+      for (let cxIdx = 0; cxIdx < chunksX; cxIdx++) {
+        const x0 = cxIdx * chunkSize;
+        const z0 = czIdx * chunkSize;
+        const x1 = Math.min(map.width, x0 + chunkSize);
+        const z1 = Math.min(map.height, z0 + chunkSize);
+
+        const byColor = new Map<number, BoxInst[]>();
+        const waterCells: { x: number; y: number; z: number }[] = [];
+        let maxY = 0.5;
+        let minY = -1;
+
+        const pushBox = (color: number, inst: BoxInst): void => {
+          let arr = byColor.get(color);
+          if (!arr) {
+            arr = [];
+            byColor.set(color, arr);
+          }
+          arr.push(inst);
+          const top = inst.y + inst.sy * 0.5;
+          const bot = inst.y - inst.sy * 0.5;
+          if (top > maxY) maxY = top;
+          if (bot < minY) minY = bot;
+        };
+
+        for (let gy = z0; gy < z1; gy++) {
+          for (let gx = x0; gx < x1; gx++) {
+            const flags = map.flags[gy * map.width + gx] ?? 0;
+            if (flags & FLAG.PIT) continue;
+
+            const stack = map.getStack(gx, gy);
+            if (stack) {
+              const floorH = Math.max(0.25, (stack.floor + 1) * LEVEL_HEIGHT_3D);
+              pushBox(colorOf(map.getTile(gx, gy), 0x4b5563), {
+                x: gx + 0.5,
+                y: floorH / 2 - LEVEL_HEIGHT_3D,
+                z: gy + 0.5,
+                sx: 1,
+                sy: floorH,
+                sz: 1,
+              });
+              for (const b of stack.blocks) {
+                const col = colorOf(b.tile, 0x7c8798);
+                const cy = b.z * LEVEL_HEIGHT_3D + LEVEL_HEIGHT_3D * 0.5;
+                if (b.shape === 'ramp' || b.shape === 'stairs') {
+                  pushBox(col, {
+                    x: gx + 0.5,
+                    y: cy,
+                    z: gy + 0.5,
+                    sx: 1,
+                    sy: LEVEL_HEIGHT_3D,
+                    sz: 1,
+                    rotY: ((b.rot ?? 0) * Math.PI) / 2,
+                    shape: b.shape,
+                  });
+                } else {
+                  pushBox(col, { x: gx + 0.5, y: cy, z: gy + 0.5, sx: 1, sy: LEVEL_HEIGHT_3D, sz: 1 });
+                }
+              }
+              continue;
+            }
+
+            const tileId = map.getTile(gx, gy);
+            const h = map.getHeight(gx, gy);
+            const slope = map.getSlope(gx, gy);
+            const isWater = (flags & FLAG.WATER) !== 0;
+
+            if (isWater) {
+              waterCells.push({ x: gx + 0.5, y: h * LEVEL_HEIGHT_3D - 0.12, z: gy + 0.5 });
+              pushBox(0x1e3a5f, { x: gx + 0.5, y: h * LEVEL_HEIGHT_3D - 0.55, z: gy + 0.5, sx: 1, sy: 0.4, sz: 1 });
+              continue;
+            }
+
+            const col = colorOf(tileId, tileId === 1 ? 0x4d7c4f : 0x6b7280);
+            const slabH = Math.max(LEVEL_HEIGHT_3D, (h + 1) * LEVEL_HEIGHT_3D);
+            pushBox(col, {
+              x: gx + 0.5,
+              y: h * LEVEL_HEIGHT_3D - slabH * 0.5,
+              z: gy + 0.5,
+              sx: 1,
+              sy: slabH,
+              sz: 1,
+            });
+
+            if (slope) {
+              const rotMap: Record<number, number> = {
+                [SLOPE.N]: 0,
+                [SLOPE.E]: -Math.PI / 2,
+                [SLOPE.S]: Math.PI,
+                [SLOPE.W]: Math.PI / 2,
+              };
+              pushBox(col, {
+                x: gx + 0.5,
+                y: (h + 0.5) * LEVEL_HEIGHT_3D,
+                z: gy + 0.5,
+                sx: 1,
+                sy: LEVEL_HEIGHT_3D,
+                sz: 1,
+                rotY: rotMap[slope.dir] ?? 0,
+                shape: 'ramp',
+              });
+            }
+
+            const deckH = map.decks[gy * map.width + gx] ?? 0;
+            if (deckH > 0) {
+              const dt = map.deckTiles[gy * map.width + gx] || tileId;
+              pushBox(colorOf(dt, 0x8b6343), {
+                x: gx + 0.5,
+                y: deckH * LEVEL_HEIGHT_3D - 0.1,
+                z: gy + 0.5,
+                sx: 1,
+                sy: 0.2,
+                sz: 1,
+              });
+            }
+          }
+        }
+
+        if (byColor.size === 0 && waterCells.length === 0) continue;
+
+        const chunkGroup = new THREE.Group();
+        chunkGroup.name = `Chunk_${cxIdx}_${czIdx}`;
+        let chunkTris = 0;
+
+        for (const [color, items] of byColor) {
+          const cubes = items.filter((i) => !i.shape || i.shape === 'cube');
+          const ramps = items.filter((i) => i.shape === 'ramp' || i.shape === 'stairs');
+
+          if (cubes.length > 0) {
+            const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.04 });
+            const inst = new THREE.InstancedMesh(boxGeo.clone(), mat, cubes.length);
+            inst.castShadow = true;
+            inst.receiveShadow = true;
+            inst.frustumCulled = false; // Handled at chunk level so InstancedMesh never pops erroneously!
+            cubes.forEach((b, idx) => {
+              dummy.position.set(b.x, b.y, b.z);
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(b.sx, b.sy, b.sz);
+              dummy.updateMatrix();
+              inst.setMatrixAt(idx, dummy.matrix);
+            });
+            inst.instanceMatrix.needsUpdate = true;
+            inst.userData = { isTileMap: true };
+            chunkGroup.add(inst);
+            chunkTris += cubes.length * 12;
+          }
+
+          if (ramps.length > 0) {
+            const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.05 });
+            const inst = new THREE.InstancedMesh(rampGeo.clone(), mat, ramps.length);
+            inst.castShadow = true;
+            inst.receiveShadow = true;
+            inst.frustumCulled = false;
+            ramps.forEach((b, idx) => {
+              dummy.position.set(b.x, b.y, b.z);
+              dummy.rotation.set(0, b.rotY ?? 0, 0);
+              dummy.scale.set(b.sx, b.sy, b.sz);
+              dummy.updateMatrix();
+              inst.setMatrixAt(idx, dummy.matrix);
+            });
+            inst.instanceMatrix.needsUpdate = true;
+            inst.userData = { isTileMap: true };
+            chunkGroup.add(inst);
+            chunkTris += ramps.length * countGeometryTriangles(rampGeo);
+          }
+        }
+
+        if (waterCells.length > 0) {
+          const wGeo = new THREE.BoxGeometry(1, 0.16, 1);
+          const wMat = new THREE.MeshStandardMaterial({
+            color: 0x2563eb,
+            roughness: 0.15,
+            metalness: 0.35,
+            transparent: true,
+            opacity: 0.78,
+          });
+          const wInst = new THREE.InstancedMesh(wGeo, wMat, waterCells.length);
+          wInst.receiveShadow = true;
+          wInst.frustumCulled = false;
+          waterCells.forEach((c, idx) => {
+            dummy.position.set(c.x, c.y, c.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            wInst.setMatrixAt(idx, dummy.matrix);
+          });
+          wInst.instanceMatrix.needsUpdate = true;
+          chunkGroup.add(wInst);
+          this.waterMeshes.push(wInst);
+          chunkTris += waterCells.length * 12;
+        }
+
+        const bounds = new THREE.Box3(new THREE.Vector3(x0, minY, z0), new THREE.Vector3(x1, maxY, z1));
+        const center = new THREE.Vector3();
+        bounds.getCenter(center);
+        this.mapGroup.add(chunkGroup);
+        this.chunks.push({ group: chunkGroup, bounds, center, tris: chunkTris });
+      }
+    }
+
+    boxGeo.dispose();
+    rampGeo.dispose();
+
+    const cx = map.width / 2;
+    const cz = map.height / 2;
+    this.gridHelper.position.set(cx, 0.004, cz);
+    this.sunLight.target.position.set(cx, 0, cz);
+    this.sunLight.position.set(cx + this.env.sunX, this.env.sunY, cz + this.env.sunZ);
+  }
+
+  private hashMapQuick(map: TileMap): number {
+    let h = 2166136261;
+    const mix = (n: number): void => {
+      h ^= n;
+      h = Math.imul(h, 16777619);
+    };
+    const step = Math.max(1, Math.floor((map.width * map.height) / 512));
+    for (let i = 0; i < map.tiles.length; i += step) {
+      mix(map.tiles[i]!);
+      mix(map.heights[i]!);
+      mix(map.slopes[i]!);
+      mix(map.flags[i]!);
+      mix(map.decks[i]!);
+    }
+    for (const s of map.stacks.values()) {
+      mix(s.floor);
+      mix(s.blocks.length);
+      for (const b of s.blocks) {
+        mix(b.z);
+        mix(b.tile);
+      }
+    }
+    return h >>> 0;
+  }
+
+  applyMocapPose(entityId: number, pose: HumanoidPoseData, options?: { body?: boolean; face?: boolean; rootMotion?: boolean }): void {
+    this.pendingPoses.set(entityId, {
+      pose,
+      body: options?.body !== false,
+      face: options?.face !== false,
+      rootMotion: options?.rootMotion !== false,
+    });
+    const node = this.nodes.get(entityId);
+    if (node?.avatar) {
+      node.avatar.applyPose(pose, options);
+    }
+  }
+
+  getEntityObject(entityId: number): THREE.Group | undefined {
+    return this.nodes.get(entityId)?.group;
+  }
+
+  setSelection(entityId: number | null): void {
+    if (this.selectionBox) {
+      this.overlayGroup.remove(this.selectionBox);
+      this.selectionBox.dispose();
+      this.selectionBox = null;
+    }
+    if (entityId === null) return;
+    const node = this.nodes.get(entityId);
+    if (!node) return;
+    this.selectionBox = new THREE.BoxHelper(node.group, 0x38bdf8);
+    this.overlayGroup.add(this.selectionBox);
+  }
+
+  syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
+    this.elapsed += dt;
+    this.lastFrameMs = dt * 1000;
+    this.fpsAccum += dt;
+    this.fpsFrames++;
+    if (this.fpsAccum >= 0.35) {
+      this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+      this.fpsAccum = 0;
+      this.fpsFrames = 0;
+    }
+
+    const aliveIds = new Set<number>();
+    this.sceneIdToEntityId.clear();
+
+    for (const e of world.all()) {
+      aliveIds.add(e.id);
+      const meta = e.get<{ sceneId?: string }>('meta');
+      if (meta?.sceneId) this.sceneIdToEntityId.set(meta.sceneId, e.id);
+    }
+
+    for (const [id, node] of this.nodes) {
+      if (!aliveIds.has(id)) {
+        node.group.parent?.remove(node.group);
+        this.clearVisual(node);
+        node.particles?.dispose();
+        disposeObject3D(node.group);
+        this.nodes.delete(id);
+        this.pendingPoses.delete(id);
+      }
+    }
+
+    for (const e of world.all()) {
+      let node = this.nodes.get(e.id);
+      if (!node) {
+        const group = new THREE.Group();
+        group.name = e.name || `Entity_${e.id}`;
+        group.userData = { entityId: e.id };
+        this.entitiesGroup.add(group);
+        node = {
+          group,
+          activeTier: 'high',
+          fullTris: 0,
+          tierTris: { high: 0, medium: 0, low: 0 },
+          meshVisible: true,
+          culledBy: 'none',
+          localBox: new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)),
+          meshSig: '',
+          lightSig: '',
+          labelSig: '',
+        };
+        this.nodes.set(e.id, node);
+      }
+      this.syncEntityVisual(e, node);
+      this.syncEntityLight(e, node);
+      this.syncEntityLabel(e, node);
+      this.syncEntityParticles(e, node, dt);
+      node.mixer?.update(dt);
+
+      const pending = this.pendingPoses.get(e.id);
+      if (pending && node.avatar && node.activeTier === 'high') {
+        node.avatar.applyPose(pending.pose, pending);
+      }
+    }
+
+    // Resolve hierarchical parent/child transforms
+    for (const e of world.all()) {
+      const node = this.nodes.get(e.id);
+      if (!node) continue;
+      const t3 = e.get<Transform3D>(C3D.Transform3D);
+      const tIso = e.get<TransformIso>(C.Transform);
+
+      const parentId = t3?.parent ? this.sceneIdToEntityId.get(t3.parent) : undefined;
+      const desiredParent = parentId !== undefined && parentId !== e.id ? (this.nodes.get(parentId)?.group ?? this.entitiesGroup) : this.entitiesGroup;
+      if (node.group.parent !== desiredParent) {
+        desiredParent.add(node.group);
+      }
+
+      if (t3) {
+        if (useSceneCamera && tIso && !t3.parent && e.has(C.Body)) {
+          node.group.position.set(tIso.x, tIso.h * LEVEL_HEIGHT_3D, tIso.y);
+          t3.x = tIso.x;
+          t3.y = tIso.h * LEVEL_HEIGHT_3D;
+          t3.z = tIso.y;
+        } else {
+          node.group.position.set(t3.x, t3.y, t3.z);
+        }
+        node.group.rotation.set(t3.rx * DEG2RAD, t3.ry * DEG2RAD, t3.rz * DEG2RAD);
+        node.group.scale.set(t3.sx || 1, t3.sy || 1, t3.sz || 1);
+      } else if (tIso) {
+        node.group.position.set(tIso.x, tIso.h * LEVEL_HEIGHT_3D, tIso.y);
+        const yaw = ((2 - tIso.facing) * Math.PI) / 4;
+        node.group.rotation.set(0, yaw, 0);
+        node.group.scale.set(1, 1, 1);
+      }
+    }
+
+    for (const w of this.waterMeshes) {
+      w.position.y = Math.sin(this.elapsed * 2.1) * 0.02;
+    }
+
+    if (this.selectionBox) {
+      this.selectionBox.update();
+    }
+
+    if (useSceneCamera) {
+      this.updatePlayCamera(world, dt);
+    }
+  }
+
+  private setTierObjects(
+    node: EntityNode3D,
+    high: THREE.Object3D,
+    medium: THREE.Object3D | undefined,
+    low: THREE.Object3D | undefined,
+    fullTris: number,
+  ): void {
+    node.lodHigh = high;
+    node.lodMedium = medium;
+    node.lodLow = low;
+    node.visual = high;
+    node.fullTris = Math.max(fullTris, countObjectTriangles(high));
+    node.tierTris = {
+      high: countObjectTriangles(high),
+      medium: medium ? countObjectTriangles(medium) : countObjectTriangles(high),
+      low: low ? countObjectTriangles(low) : medium ? countObjectTriangles(medium) : countObjectTriangles(high),
+    };
+    node.group.add(high);
+    if (medium) {
+      medium.visible = false;
+      node.group.add(medium);
+    }
+    if (low) {
+      low.visible = false;
+      node.group.add(low);
+    }
+    node.activeTier = 'high';
+    node.localBox.setFromObject(high);
+    if (node.localBox.isEmpty()) {
+      node.localBox.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+    }
+  }
+
+  private syncEntityVisual(e: Entity, node: EntityNode3D): void {
+    const mesh3d = e.get<Mesh3D>(C3D.Mesh3D);
+    const sprite = e.get<Sprite>(C.Sprite);
+
+    if (mesh3d) {
+      node.lodCfg = mesh3d.lod;
+      node.meshVisible = mesh3d.visible !== false;
+      const effectiveQ = Math.max(0.08, Math.min(1, (mesh3d.meshQuality ?? 1) * this.opt.globalMeshQuality));
+      const medQ = Math.max(0.08, Math.min(0.95, (mesh3d.lod?.mediumQuality ?? 0.45) * effectiveQ));
+      const lowQ = Math.max(0.06, Math.min(0.75, (mesh3d.lod?.lowQuality ?? 0.18) * effectiveQ));
+
+      const sig = JSON.stringify({
+        shape: mesh3d.shape,
+        w: mesh3d.w,
+        h: mesh3d.h,
+        d: mesh3d.d,
+        radius: mesh3d.radius,
+        segments: mesh3d.segments,
+        visible: mesh3d.visible,
+        modelAsset: mesh3d.modelAsset,
+        mat: mesh3d.material,
+        hum: mesh3d.humanoid,
+        q: Math.round(effectiveQ * 100),
+        mq: Math.round(medQ * 100),
+        lq: Math.round(lowQ * 100),
+      });
+      if (sig === node.meshSig) return;
+      node.meshSig = sig;
+      this.clearVisual(node);
+
+      if (!mesh3d.visible || mesh3d.shape === 'empty') {
+        node.fullTris = 0;
+        node.tierTris = { high: 0, medium: 0, low: 0 };
+        return;
+      }
+
+      if (mesh3d.shape === 'humanoid') {
+        const avatar = new ProceduralHumanoidAvatar(mesh3d.humanoid);
+        avatar.root.traverse((o) => {
+          o.userData = { entityId: e.id };
+        });
+        node.avatar = avatar;
+        const medProxy = buildLowPolyHumanoidProxy(mesh3d.humanoid, 'medium', e.id);
+        const lowProxy = buildLowPolyHumanoidProxy(mesh3d.humanoid, 'low', e.id);
+        this.setTierObjects(node, avatar.root, medProxy, lowProxy, countObjectTriangles(avatar.root));
+        return;
+      }
+
+      if (mesh3d.shape === 'gltf' && mesh3d.modelAsset) {
+        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ);
+        return;
+      }
+
+      const fullGeo = createPrimitiveGeometry(mesh3d, 1.0);
+      const fullTris = countGeometryTriangles(fullGeo);
+      fullGeo.dispose();
+
+      const makeTierMesh = (q: number): THREE.Mesh => {
+        let geo = createPrimitiveGeometry(mesh3d, q);
+        if (q < 0.9 && countGeometryTriangles(geo) > 24 && (mesh3d.shape === 'box' || mesh3d.shape === 'plane')) {
+          const simp = simplifyGeometry(geo, q);
+          geo.dispose();
+          geo = simp;
+        }
+        const mat = createMaterial3D(makeMaterial3D(mesh3d.material));
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = mesh3d.material.castShadow;
+        m.receiveShadow = mesh3d.material.receiveShadow;
+        if (mesh3d.shape !== 'plane' && mesh3d.shape !== 'torus') {
+          const halfH = mesh3d.shape === 'sphere' ? mesh3d.radius || 0.5 : (mesh3d.h || 1) * 0.5;
+          m.position.y = halfH;
+        } else if (mesh3d.shape === 'torus') {
+          m.position.y = (mesh3d.radius || 0.5) + 0.15;
+        }
+        m.userData = { entityId: e.id };
+        return m;
+      };
+
+      const highMesh = makeTierMesh(effectiveQ);
+      const medMesh = makeTierMesh(medQ);
+      const lowMesh = makeTierMesh(lowQ);
+      this.setTierObjects(node, highMesh, medMesh, lowMesh, fullTris);
+      return;
+    }
+
+    if (sprite) {
+      node.meshVisible = sprite.visible;
+      const sig = `sprite:${sprite.shape}:${sprite.color}:${sprite.w}:${sprite.d}:${sprite.height}:${sprite.visible}:${sprite.alpha ?? 1}`;
+      if (sig === node.meshSig) return;
+      node.meshSig = sig;
+      this.clearVisual(node);
+      if (!sprite.visible) return;
+      const h3 = Math.max(0.2, sprite.height * LEVEL_HEIGHT_3D);
+      const geo =
+        sprite.shape === 'diamond'
+          ? new THREE.OctahedronGeometry(Math.max(sprite.w, sprite.d) * 0.45)
+          : new THREE.BoxGeometry(sprite.w || 0.6, h3, sprite.d || 0.6);
+      const mat = new THREE.MeshStandardMaterial({
+        color: sprite.color,
+        roughness: 0.6,
+        metalness: 0.08,
+        transparent: (sprite.alpha ?? 1) < 1,
+        opacity: sprite.alpha ?? 1,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = h3 * 0.5;
+      mesh.castShadow = !sprite.noShadow;
+      mesh.receiveShadow = true;
+      mesh.userData = { entityId: e.id };
+      this.setTierObjects(node, mesh, undefined, undefined, countGeometryTriangles(geo));
+    }
+  }
+
+  private clearVisual(node: EntityNode3D): void {
+    for (const tier of [node.lodHigh, node.lodMedium, node.lodLow]) {
+      if (!tier) continue;
+      node.group.remove(tier);
+      if (tier === node.avatar?.root) {
+        node.avatar.dispose();
+        node.avatar = undefined;
+      } else {
+        disposeObject3D(tier);
+      }
+    }
+    node.lodHigh = undefined;
+    node.lodMedium = undefined;
+    node.lodLow = undefined;
+    node.visual = undefined;
+    node.mixer = undefined;
+  }
+
+  private loadGltfIntoNode(
+    entityId: number,
+    node: EntityNode3D,
+    assetPath: string,
+    clipName: string | undefined,
+    highQ: number,
+    medQ: number,
+    lowQ: number,
+  ): void {
+    const placeholder = new THREE.Mesh(
+      new THREE.BoxGeometry(0.7, 1.4, 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, wireframe: true }),
+    );
+    placeholder.position.y = 0.7;
+    placeholder.userData = { entityId };
+    node.lodHigh = placeholder;
+    node.visual = placeholder;
+    node.group.add(placeholder);
+    node.modelLoading = assetPath;
+
+    const onLoaded = (gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
+      if (this.disposed || node.modelLoading !== assetPath) return;
+      this.clearVisual(node);
+      const rootObj = gltf.scene;
+      rootObj.traverse((o) => {
+        o.userData = { entityId };
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      });
+
+      const fullTris = countObjectTriangles(rootObj);
+      // Apply face reduction to static GLTF meshes if meshQuality < 0.98
+      if (highQ < 0.98) {
+        rootObj.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && m.geometry && countGeometryTriangles(m.geometry) > 16) {
+            const simp = simplifyGeometry(m.geometry, highQ);
+            m.geometry.dispose();
+            m.geometry = simp;
+          }
+        });
+      }
+
+      const adapter = new GltfHumanoidAdapter(rootObj);
+      node.avatar = adapter;
+
+      // Auto-generate Medium & Low LOD simplified clones for imported 3D models!
+      const medClone = simplifyObject3D(rootObj, medQ).group;
+      const lowClone = simplifyObject3D(rootObj, lowQ).group;
+      for (const grp of [medClone, lowClone]) {
+        grp.traverse((o) => {
+          o.userData = { entityId };
+        });
+      }
+
+      this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
+
+      if (gltf.animations.length > 0) {
+        node.mixer = new THREE.AnimationMixer(rootObj);
+        const clip = (clipName ? gltf.animations.find((c) => c.name === clipName) : gltf.animations[0]) ?? gltf.animations[0];
+        if (clip && clipName) {
+          node.mixer.clipAction(clip).play();
+        }
+      }
+    };
+
+    if (this.loadAssetBytes) {
+      void this.loadAssetBytes(assetPath).then((bytes) => {
+        if (!bytes || this.disposed) return;
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        this.gltfLoader.parse(copy.buffer, '', onLoaded, () => undefined);
+      });
+    } else {
+      this.gltfLoader.load(assetPath, onLoaded, undefined, () => undefined);
+    }
+  }
+
+  private syncEntityLight(e: Entity, node: EntityNode3D): void {
+    const l = e.get<Light3D>(C3D.Light3D);
+    if (!l || !l.enabled) {
+      if (node.light) {
+        node.group.remove(node.light);
+        node.light = undefined;
+        node.lightSig = '';
+      }
+      return;
+    }
+    const sig = JSON.stringify(l);
+    if (sig === node.lightSig) return;
+    node.lightSig = sig;
+    if (node.light) node.group.remove(node.light);
+
+    let light: THREE.Light;
+    switch (l.kind) {
+      case 'directional':
+        light = new THREE.DirectionalLight(l.color, l.intensity);
+        light.castShadow = l.castShadow;
+        break;
+      case 'spot': {
+        const sl = new THREE.SpotLight(l.color, l.intensity, l.distance, l.angle * DEG2RAD, l.penumbra, l.decay);
+        sl.castShadow = l.castShadow;
+        light = sl;
+        break;
+      }
+      case 'hemisphere':
+        light = new THREE.HemisphereLight(l.color, l.groundColor, l.intensity);
+        break;
+      case 'ambient':
+        light = new THREE.AmbientLight(l.color, l.intensity);
+        break;
+      case 'point':
+      default: {
+        const pl = new THREE.PointLight(l.color, l.intensity, l.distance, l.decay);
+        pl.castShadow = l.castShadow;
+        light = pl;
+        break;
+      }
+    }
+    light.position.set(0, 0.5, 0);
+    node.light = light;
+    node.group.add(light);
+  }
+
+  private syncEntityLabel(e: Entity, node: EntityNode3D): void {
+    const lbl = e.get<Label>(LABEL);
+    if (!lbl || !lbl.text) {
+      if (node.label) {
+        node.group.remove(node.label);
+        disposeObject3D(node.label);
+        node.label = undefined;
+        node.labelSig = '';
+      }
+      return;
+    }
+    const sig = JSON.stringify(lbl);
+    if (sig === node.labelSig) return;
+    node.labelSig = sig;
+    if (node.label) {
+      node.group.remove(node.label);
+      disposeObject3D(node.label);
+    }
+    const spr = makeLabelSprite(lbl);
+    spr.position.set(0, 1.9 + (lbl.lift ?? 0.4), 0);
+    node.label = spr;
+    node.group.add(spr);
+  }
+
+  private syncEntityParticles(e: Entity, node: EntityNode3D, dt: number): void {
+    const p = e.get<Particles3D>(C3D.Particles3D);
+    if (!p) {
+      if (node.particles) {
+        node.group.remove(node.particles.points);
+        node.particles.dispose();
+        node.particles = undefined;
+      }
+      return;
+    }
+    if (!node.particles) {
+      node.particles = new ParticlePool3D(p.maxCount, p.size);
+      node.group.add(node.particles.points);
+    }
+    node.particles.update(dt, p);
+  }
+
+  private updatePlayCamera(world: World, dt: number): void {
+    let camEntity: Entity | undefined;
+    let camCfg: Camera3D | undefined;
+    for (const e of world.all()) {
+      const c = e.get<Camera3D>(C3D.Camera3D);
+      if (c && c.active) {
+        camEntity = e;
+        camCfg = c;
+        break;
+      }
+    }
+
+    const alpha = Math.min(1, dt * (camCfg?.smoothing ?? 8));
+    const targetEntity = world.withTag(camCfg?.targetTag || 'player')[0];
+    const targetNode = targetEntity ? this.nodes.get(targetEntity.id) : undefined;
+
+    if (camCfg && camEntity) {
+      if (camCfg.projection === 'orthographic') {
+        this.orthoCamera.zoom = camCfg.zoom || 1;
+        this.orthoCamera.updateProjectionMatrix();
+        this.activeCamera = this.orthoCamera;
+      } else {
+        if (this.camera.fov !== camCfg.fov) {
+          this.camera.fov = camCfg.fov;
+          this.camera.updateProjectionMatrix();
+        }
+        this.activeCamera = this.camera;
+      }
+
+      const cam = this.activeCamera;
+      if (camCfg.followMode === 'fixed') {
+        const cn = this.nodes.get(camEntity.id);
+        if (cn) {
+          cam.position.copy(cn.group.position);
+          cam.rotation.copy(cn.group.rotation);
+        }
+        return;
+      }
+
+      if (targetNode) {
+        const tp = targetNode.group.position;
+        if (camCfg.followMode === 'firstPerson') {
+          const desired = new THREE.Vector3(tp.x, tp.y + 1.55, tp.z);
+          cam.position.lerp(desired, alpha);
+          const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(targetNode.group.quaternion);
+          cam.lookAt(tp.x + forward.x * 5, tp.y + 1.55, tp.z + forward.z * 5);
+        } else {
+          const desired = new THREE.Vector3(tp.x + camCfg.offsetX, tp.y + camCfg.offsetY, tp.z + camCfg.offsetZ);
+          cam.position.lerp(desired, alpha);
+          cam.lookAt(tp.x, tp.y + camCfg.lookAtHeight, tp.z);
+        }
+      }
+      return;
+    }
+
+    if (targetNode) {
+      this.activeCamera = this.camera;
+      const tp = targetNode.group.position;
+      const desired = new THREE.Vector3(tp.x, tp.y + 6.5, tp.z + 9.5);
+      this.camera.position.lerp(desired, alpha);
+      this.camera.lookAt(tp.x, tp.y + 1.1, tp.z);
+    }
+  }
+
+  /**
+   * Run Frustum Culling, Distance Culling, Software Occlusion Culling, and 3-Tier LOD selection
+   * right before rendering so anything you aren't looking at is NOT rendered and distant meshes
+   * automatically use fewer triangles!
+   */
+  private applyCullingAndLod(): void {
+    const cullCam = this.frozenCullCamera ?? this.activeCamera;
+    cullCam.updateMatrixWorld();
+    _projScreenMat.multiplyMatrices(cullCam.projectionMatrix, cullCam.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projScreenMat);
+    cullCam.getWorldPosition(_camPos);
+
+    const opt = this.opt;
+    const maxDist = opt.maxDrawDistance;
+
+    // 1. Chunk-level Frustum & Distance Culling for TileMap
+    let visibleChunks = 0;
+    let culledChunks = 0;
+    let fullTris = 0;
+    let renderedTris = 0;
+
+    for (const chunk of this.chunks) {
+      fullTris += chunk.tris;
+      const dist = chunk.center.distanceTo(_camPos);
+      const inDist = maxDist <= 0 || dist <= maxDist + opt.chunkSize;
+      const inFrustum = !opt.frustumCulling || _frustum.intersectsBox(chunk.bounds);
+      const show = inDist && inFrustum;
+      chunk.group.visible = show;
+      if (show) {
+        visibleChunks++;
+        renderedTris += chunk.tris;
+      } else {
+        culledChunks++;
+      }
+    }
+
+    // 2. Register opaque occluders (entities marked isOccluder or large opaque boxes)
+    this.occlusionCuller.beginFrame(cullCam);
+    if (opt.occlusionCulling) {
+      for (const node of this.nodes.values()) {
+        if (!node.meshVisible || !node.lodCfg?.isOccluder) continue;
+        node.group.updateWorldMatrix(true, false);
+        _worldBox.copy(node.localBox).applyMatrix4(node.group.matrixWorld);
+        if (_frustum.intersectsBox(_worldBox)) {
+          this.occlusionCuller.addOccluderBox(_worldBox);
+        }
+      }
+    }
+
+    // 3. Per-Entity Frustum, Distance, Occlusion Culling + 3-Tier LOD selection
+    let totalEntities = 0;
+    let visibleEntities = 0;
+    let frustumCulled = 0;
+    let distanceCulled = 0;
+    let occlusionCulled = 0;
+    const lodCounts = { high: 0, medium: 0, low: 0 };
+
+    for (const node of this.nodes.values()) {
+      if (!node.lodHigh) continue;
+      totalEntities++;
+      fullTris += node.fullTris;
+
+      if (!node.meshVisible) {
+        node.group.visible = false;
+        node.culledBy = 'none';
+        continue;
+      }
+
+      node.group.updateWorldMatrix(true, false);
+      node.group.getWorldPosition(_objPos);
+      const dist = _objPos.distanceTo(_camPos);
+
+      const entityCullDist = node.lodCfg?.cullDistance !== undefined ? node.lodCfg.cullDistance : maxDist;
+      if (entityCullDist > 0 && dist > entityCullDist) {
+        node.group.visible = false;
+        node.culledBy = 'distance';
+        distanceCulled++;
+        continue;
+      }
+
+      _worldBox.copy(node.localBox).applyMatrix4(node.group.matrixWorld);
+
+      if (opt.frustumCulling && node.lodCfg?.frustumCull !== false && !_frustum.intersectsBox(_worldBox)) {
+        node.group.visible = false;
+        node.culledBy = 'frustum';
+        frustumCulled++;
+        continue;
+      }
+
+      if (opt.occlusionCulling && !node.lodCfg?.isOccluder && this.occlusionCuller.isOccluded(_worldBox)) {
+        node.group.visible = false;
+        node.culledBy = 'occlusion';
+        occlusionCulled++;
+        continue;
+      }
+
+      // Visible! Choose LOD tier (High / Medium / Low)
+      node.group.visible = true;
+      node.culledBy = 'none';
+      visibleEntities++;
+
+      const lodOn = opt.lodEnabled && node.lodCfg?.enabled !== false;
+      const medDist = (node.lodCfg?.mediumDistance ?? opt.lodMediumDistance) * opt.lodBias;
+      const lowDist = (node.lodCfg?.lowDistance ?? opt.lodLowDistance) * opt.lodBias;
+
+      let tier: LodTier = 'high';
+      if (lodOn) {
+        if (dist >= lowDist && node.lodLow) tier = 'low';
+        else if (dist >= medDist && node.lodMedium) tier = 'medium';
+      }
+
+      node.activeTier = tier;
+      if (node.lodHigh) node.lodHigh.visible = tier === 'high';
+      if (node.lodMedium) node.lodMedium.visible = tier === 'medium';
+      if (node.lodLow) node.lodLow.visible = tier === 'low';
+
+      lodCounts[tier]++;
+      renderedTris += node.tierTris[tier];
+
+      // Optional LOD Heatmap debug tinting
+      if (this.lodHeatmap) {
+        const activeObj = tier === 'high' ? node.lodHigh : tier === 'medium' ? node.lodMedium : node.lodLow;
+        activeObj?.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          if (!this.originalMats.has(m)) this.originalMats.set(m, m.material);
+          m.material = HEATMAP_MATS[tier];
+        });
+      }
+    }
+
+    const savedTriangles = Math.max(0, fullTris - renderedTris);
+    this.stats = {
+      fps: this.currentFps,
+      frameMs: Math.round(this.lastFrameMs * 10) / 10,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: renderedTris,
+      fullTriangles: fullTris,
+      savedTriangles,
+      savedPercent: fullTris > 0 ? Math.round((savedTriangles / fullTris) * 100) : 0,
+      totalEntities,
+      visibleEntities,
+      frustumCulled,
+      distanceCulled,
+      occlusionCulled,
+      totalChunks: this.chunks.length,
+      visibleChunks,
+      culledChunks,
+      lodCounts,
+    };
+  }
+
+  pickEntity(ndcX: number, ndcY: number): number | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.activeCamera);
+    const hits = this.raycaster.intersectObjects(this.entitiesGroup.children, true);
+    for (const hit of hits) {
+      let obj: THREE.Object3D | null = hit.object;
+      while (obj) {
+        if (typeof obj.userData?.entityId === 'number') return obj.userData.entityId as number;
+        obj = obj.parent;
+      }
+    }
+    return null;
+  }
+
+  pickWorldPoint(ndcX: number, ndcY: number): { x: number; y: number; z: number; normal?: THREE.Vector3 } | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.activeCamera);
+    const hits = this.raycaster.intersectObjects(this.mapGroup.children, true);
+    if (hits.length > 0) {
+      const h = hits[0]!;
+      return { x: h.point.x, y: h.point.y, z: h.point.z, normal: h.face?.normal.clone() };
+    }
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const pt = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(plane, pt)) {
+      return { x: pt.x, y: 0, z: pt.z, normal: new THREE.Vector3(0, 1, 0) };
+    }
+    return null;
+  }
+
+  render(): void {
+    if (this.disposed) return;
+    this.applyCullingAndLod();
+    this.renderer.render(this.scene, this.activeCamera);
+    this.stats.drawCalls = this.renderer.info.render.calls;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const node of this.nodes.values()) {
+      this.clearVisual(node);
+      node.particles?.dispose();
+      disposeObject3D(node.group);
+    }
+    this.nodes.clear();
+    disposeObject3D(this.mapGroup);
+    this.skyMesh.geometry.dispose();
+    this.skyMat.dispose();
+    this.selectionBox?.dispose();
+    this.frozenFrustumHelper?.dispose();
+    this.renderer.dispose();
+    this.canvas.remove();
+  }
+}

@@ -4,8 +4,9 @@
 
 A behaviour is ready-made logic you add to an object in the Inspector (**Behaviours -> Add**). Its settings appear as fields; its signals can be joined to other objects with the Wire tool. Each behaviour has an id (the key under which it is saved) shown in `code`.
 
-There are 59 behaviours. Behaviours made by scripts (see [code-window.md](code-window.md)) appear in the same list under "Scripts".
+There are 65 behaviours. Behaviours made by scripts (see [code-window.md](code-window.md)) appear in the same list under "Scripts".
 
+- [3D & Mocap](#3d-mocap) (AI Face & Body Mocap Avatar, AI Gesture / Expression Trigger, 3D Character Controller, 3D Spinner, 3D Hover & Lift, 3D Look At)
 - [AI](#ai) (Vision Cone, Chase, Patrol, Boss Phases, Behaviour Tree, State Machine)
 - [Combat](#combat) (Health, Damage on Touch, Melee Attack (quill), Ranged Attack, Dodge)
 - [Control schemes](#control-schemes) (Direct Control, Click to Move, Hotspot, Grid Cursor, Commandable Unit, RTS Control, Camera Rig, Builder, Room Camera)
@@ -20,6 +21,116 @@ There are 59 behaviours. Behaviours made by scripts (see [code-window.md](code-w
 - [Story puzzles](#story-puzzles) (Sentence Stone, Formattable Text Block)
 - [Turn-based](#turn-based) (Turn Taker, Unit AI)
 - [World](#world) (Spawner, Moving Platform, Falling Floor, Follow Camera, Projectile, Pickup)
+
+## 3D & Mocap
+
+### 3D Character Controller
+
+Id: `controller3d`. Each update it moves things (runs first).
+
+Godot-style 3D movement: WASD moves in 3D space, Shift runs, Space jumps, and optionally reacts to real-life jumps from AI body tracking.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Walk speed | `speed` | number | 4.8 | 0.5 to 30 |
+| Run speed | `runSpeed` | number | 8 | 1 to 40 |
+| Jump velocity | `jumpSpeed` | number | 6.2 | 0 to 25 |
+| Gravity | `gravity` | number | 16.5 | 0 to 50 |
+| Turn smoothing | `turnSpeed` | number | 10 | 1 to 30 |
+| Base floor height Y | `floorY` | number | 0 | -20 to 50 |
+| Jump when I jump on camera | `mocapJump` | boolean | true |  |
+
+Sends: **Moving** (`moving`); **On ground** (`grounded`).
+
+Adds automatically: `transform3d`.
+
+### 3D Hover & Lift
+
+Id: `bob3d`. Each update it reacts to signals (runs last).
+
+Makes a 3D object gently hover, and smoothly lifts it upward when its Lift wire turns on (great for magic gates or floating crystals!).
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Hover height | `amplitudeY` | number | 0.2 | 0 to 5 |
+| Hover speed | `speed` | number | 2.2 | 0 to 15 |
+| Extra lift when wired | `liftOnSignal` | number | 2.4 | -10 to 20 |
+
+Receives: **Lift** (`lift`).
+
+Adds automatically: `transform3d`.
+
+### 3D Look At
+
+Id: `lookAt3d`. Each update it reacts to signals (runs last).
+
+Smoothly turns this 3D object to face the nearest object with a tag (such as "player").
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Target tag | `targetTag` | text | "player" |  |
+| Turn speed | `smoothing` | number | 6 | 0.5 to 30 |
+
+Adds automatically: `transform3d`.
+
+### 3D Spinner
+
+Id: `rotator3d`. Each update it reacts to signals (runs last).
+
+Smoothly spins a 3D object around X, Y, and Z axes (optionally only while its Active wire is on).
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Spin X (deg/sec) | `speedX` | number | 0 | -720 to 720 |
+| Spin Y (deg/sec) | `speedY` | number | 60 | -720 to 720 |
+| Spin Z (deg/sec) | `speedZ` | number | 0 | -720 to 720 |
+| Only spin when wired signal is on | `requireSignal` | boolean | false |  |
+
+Receives: **Active** (`active`).
+
+Adds automatically: `transform3d`.
+
+### AI Face & Body Mocap Avatar
+
+Id: `mocapAvatar`. Each update it reacts to signals (runs last).
+
+Drives this 3D character with real-time AI webcam face + body tracking or a recorded motion-capture clip.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Motion source | `source` | select | "live" | `live`, `clip`, `demo` |
+| Clip name | `clipName` | text | (empty) | Name of a clip saved in the Mocap Studio. |
+| Track body (33-joint 3D) | `trackBody` | boolean | true |  |
+| Track face (52 expressions + head) | `trackFace` | boolean | true |  |
+| Track hands | `trackHands` | boolean | false |  |
+| Mirror camera | `mirror` | boolean | true |  |
+| Upper body only (seated) | `upperBodyOnly` | boolean | false |  |
+| Allow crouch / jump / lean hips | `rootMotion` | boolean | true |  |
+| Motion smoothing | `smoothing` | number | 0.45 | 0 to 0.9 |
+| Loop clip | `loop` | boolean | true |  |
+| Playback speed | `playbackSpeed` | number | 1 | 0.1 to 3 |
+| Auto-start webcam on Play | `autoStartCamera` | boolean | false |  |
+
+Receives: **Play clip** (`play`, Starts playing the configured mocap clip.); **Stop clip** (`stop`, Stops clip playback.).
+
+Sends: **Smiling** (`smiling`, Turns on while you smile on camera.); **Mouth open** (`jawOpen`, Turns on while your mouth is open.); **Hands up** (`handsUp`, Turns on while both hands are raised.); **Waving** (`waving`, Turns on while waving a hand.); **Crouching** (`crouching`, Turns on while crouching.); **Jumping** (`jumping`, Turns on while jumping.).
+
+Adds automatically: `transform3d`, `mesh3d`.
+
+### AI Gesture / Expression Trigger
+
+Id: `mocapGestureTrigger`. Each update it makes signals.
+
+Sends a wire signal whenever the AI tracker sees a facial expression or body gesture (smile, wave, hands up, nod, crouch...).
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Gesture or expression | `gesture` | select | "smile" | `smile`, `jawOpen`, `blinkLeft`, `blinkRight`, `browRaise`, `handsUp`, `waveLeft`, `waveRight`, `crouch`, `jump`, `leanLeft`, `leanRight`, `tPose`, `headNod`, `headShake`, `punchLeft`, `punchRight` |
+| Sensitivity (0.1 easy - 0.9 strict) | `threshold` | number | 0.45 | 0.1 to 0.95 |
+| Hold time (seconds) | `holdSeconds` | number | 0.1 | 0 to 3 |
+| Optional message when triggered | `message` | text | (empty) |  |
+
+Sends: **Triggered** (`triggered`, On while the gesture or expression is held.).
 
 ## AI
 

@@ -2,7 +2,9 @@ import {
   CURRENT_SCHEMA_VERSION,
   GeneratorSpecSchema,
   TileMap,
+  defaultEnvironment3D,
   groundHeightAt,
+  type Environment3D,
   type GeneratorSpec,
   type Generated,
   around,
@@ -150,6 +152,8 @@ export class EditorDoc {
   gravityTurn: number | undefined = undefined;
   /** May the game place and break blocks while it runs, and how many edits one run may make. */
   blockRules: { runtime: boolean; limit: number } = { runtime: false, limit: 200 };
+  /** 3D environment settings for this scene (sky, fog, sun, shadows, grid). */
+  env3d: Environment3D | undefined = undefined;
   /** Returns false to refuse a change to a cell (a locked layer). */
   cellGuard: ((before: CellData, after: CellData) => boolean) | null = null;
 
@@ -177,6 +181,7 @@ export class EditorDoc {
     doc.gravity = copy.gravity ?? '-z';
     doc.gravityTurn = copy.gravityTurn;
     doc.blockRules = { runtime: copy.blocks?.runtime ?? false, limit: copy.blocks?.limit ?? 200 };
+    doc.env3d = copy.env3d ? defaultEnvironment3D(copy.env3d) : undefined;
     return doc;
   }
 
@@ -199,6 +204,25 @@ export class EditorDoc {
       ...(this.gravity !== '-z' ? { gravity: this.gravity } : {}),
       ...(this.gravityTurn !== undefined ? { gravityTurn: this.gravityTurn } : {}),
       ...(this.blockRules.runtime ? { blocks: this.blockRules } : {}),
+      ...(this.env3d ? { env3d: this.env3d } : {}),
+    });
+  }
+
+  /** Update 3D environment settings (sky, fog, sun, shadows, grid) as an undoable step. */
+  setEnv3D(patch: Partial<Environment3D>, label = 'Edit 3D environment'): void {
+    const before = this.env3d ? structuredClone(this.env3d) : undefined;
+    const after = defaultEnvironment3D({ ...(before ?? {}), ...patch });
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.run({
+      label,
+      redo: () => {
+        this.env3d = structuredClone(after);
+        this.emit({ type: 'meta' });
+      },
+      undo: () => {
+        this.env3d = before ? structuredClone(before) : undefined;
+        this.emit({ type: 'meta' });
+      },
     });
   }
 

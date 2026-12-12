@@ -9,6 +9,7 @@ import { QuickActionsSection } from './LogicEditors';
 import { AttachSection } from './AttachSection';
 import { SoundField } from './SoundField';
 import { PrefabBanner, WiresSection } from './LogicSections';
+import { Inspector3DSection, SceneEnvironment3DSection } from './Inspector3DSection';
 import { studio, useStudio } from '../studio/store';
 import { useApp, store } from '../app/store';
 import { copySelection, deleteSelection, pasteClipboard, rotateSelection } from '../app/commands';
@@ -21,7 +22,7 @@ const SHAPES = [
   { value: 'box', label: 'Box' },
   { value: 'diamond', label: 'Flat diamond' },
 ];
-const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals']);
+const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals', 'transform3d', 'mesh3d', 'light3d', 'camera3d', 'particles3d', 'body3d']);
 const isHidden = (k: string): boolean => KNOWN.has(k) || k.startsWith('state:') || behaviorList().some((b) => b.id === k);
 
 function comp<T extends Rec>(e: EntityData, name: string): T | undefined {
@@ -187,6 +188,7 @@ function EntityInspector({ ids }: { ids: string[] }) {
           <NumberField label="Jump speed (0 = no jump)" step={0.5} min={0} max={30} value={pc.jumpSpeed} onCommit={(v) => setC('playerController', 'jumpSpeed', v, 'Change jump')} />
         </fieldset>
       )}
+      <Inspector3DSection entity={e} edit={edit} />
       <BehaviorsSection entity={e} edit={edit} />
       <PluginComponentsSection entity={e} edit={edit} />
       <AttachSection entity={e} />
@@ -242,6 +244,7 @@ function SceneInspector() {
     <div data-testid="inspector-scene">
       <h3>Scene</h3>
       <TextField label="Scene name" value={doc.name} onCommit={(v) => doc.rename(v.trim() || doc.name)} />
+      <SceneEnvironment3DSection />
       <fieldset>
         <legend>Map size (cells)</legend>
         <NumberField testId="scene-w" label="Width" min={4} max={256} value={doc.map.width} onCommit={(v) => resize(Math.round(v), doc.map.height)} />

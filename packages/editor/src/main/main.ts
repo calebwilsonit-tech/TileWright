@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -237,7 +237,7 @@ function createWindow(): BrowserWindow {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'Tilewright',
+    title: 'Tilewright 3D',
     backgroundColor: '#1b1d23',
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
@@ -263,6 +263,10 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(() => {
+  // Allow local webcam access for the built-in AI Face & Body Mocap Studio
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(permission === 'media' || permission === 'clipboard-read' || permission === 'clipboard-sanitized-write');
+  });
   registerIpc();
   createWindow();
   app.on('activate', () => {

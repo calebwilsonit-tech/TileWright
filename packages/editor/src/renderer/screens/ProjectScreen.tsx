@@ -23,9 +23,17 @@ export function ProjectScreen() {
   return (
     <main className="projects" data-testid="project-screen">
       <header>
-        <h1>Tilewright</h1>
-        <p>Make isometric games without writing code.</p>
+        <h1>Tilewright 3D</h1>
+        <p>Make 3D &amp; isometric games without writing code — with built-in AI Face &amp; Body Motion Capture.</p>
         <div className="row">
+          <button
+            data-testid="btn-standalone-mocap"
+            className="primary"
+            onClick={() => store.set({ workspace: 'mocap' })}
+            title="Launch the AI Face & Body Motion Capture Studio right now"
+          >
+            🎥 Launch AI Mocap Studio
+          </button>
           <button data-testid="btn-access" onClick={() => document.dispatchEvent(new CustomEvent('tw:accessibility'))} title="Accessibility: text size, colour-blind-safe colours, less motion">
             Aa Accessibility
           </button>

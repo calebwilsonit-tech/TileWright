@@ -6,6 +6,8 @@ import { useApp, store } from './store';
 import { COMMANDS, viewportRef } from './commands';
 import { CommandPalette, NewSceneDialog, RecoveryDialog, ShortcutsDialog, StatusBar, Toasts, useKeyDispatcher, useShortcuts } from './Chrome';
 import { ViewportPanel } from '../panels/ViewportPanel';
+import { SceneTreePanel } from '../panels/SceneTreePanel';
+import { MocapStudioView } from '../mocap/MocapStudioView';
 import { ToolsPanel } from '../panels/ToolsPanel';
 import { TilesPanel } from '../panels/TilesPanel';
 import { InspectorPanel } from '../panels/InspectorPanel';
@@ -34,6 +36,7 @@ import { PluginPanelView, syncPluginPanels } from '../plugins/PluginPanel';
 
 const components: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
   viewport: () => <ViewportPanel />,
+  sceneTree: () => <SceneTreePanel />,
   tools: () => <ToolsPanel />,
   tiles: () => <TilesPanel />,
   assets: () => <AssetsPanel />,
@@ -59,7 +62,7 @@ const components: Record<string, React.FunctionComponent<IDockviewPanelProps>> =
 
 const CodeView = lazy(() => import('../code/CodeView'));
 
-const LAYOUT_VERSION = 13;
+const LAYOUT_VERSION = 14;
 
 /**
  * Every panel of the world workspace and its usual place: next to (`ref`, `dir`) another panel, the first that is open of
@@ -67,8 +70,9 @@ const LAYOUT_VERSION = 13;
  */
 export const PANELS: { id: string; title: string; ref?: string[]; dir?: 'left' | 'right' | 'below' | 'within'; size?: number }[] = [
   { id: 'viewport', title: 'Viewport' },
-  { id: 'tools', title: 'Tools', ref: ['viewport'], dir: 'left', size: 250 },
-  { id: 'tiles', title: 'Tiles', ref: ['tools'], dir: 'below', size: 230 },
+  { id: 'sceneTree', title: '3D Scene Tree', ref: ['viewport'], dir: 'left', size: 260 },
+  { id: 'tools', title: 'Tools', ref: ['sceneTree', 'viewport'], dir: 'within', size: 260 },
+  { id: 'tiles', title: 'Tiles', ref: ['sceneTree', 'tools'], dir: 'below', size: 230 },
   { id: 'assets', title: 'Assets', ref: ['tiles', 'tools'], dir: 'within' },
   { id: 'inspector', title: 'Inspector', ref: ['viewport'], dir: 'right', size: 340 },
   { id: 'layers', title: 'Layers', ref: ['inspector', 'history', 'assistant'], dir: 'within' },
@@ -109,6 +113,7 @@ function placePanel(api: DockviewApi, id: string): void {
 
 function buildDefault(api: DockviewApi): void {
   for (const p of PANELS) placePanel(api, p.id);
+  api.getPanel('sceneTree')?.api.setActive();
   api.getPanel('tiles')?.api.setActive();
   api.getPanel('inspector')?.api.setActive();
   api.getPanel('problems')?.api.setActive();
@@ -191,7 +196,7 @@ function Toolbar() {
   return (
     <header className="toolbar" data-testid="toolbar">
       <strong className="brand" title="Back to the project list" onClick={() => void store.closeProject()}>
-        Tilewright
+        Tilewright 3D
       </strong>
       {build.text && (
         <button
@@ -208,8 +213,11 @@ function Toolbar() {
         {project?.project.name}
       </span>
       <nav className="workspaces" aria-label="Editors">
-        <button data-testid="btn-ws-world" className={ws === 'world' ? 'on' : ''} aria-pressed={ws === 'world'} onClick={() => store.set({ workspace: 'world' })} title="Build the world (Ctrl+1)" disabled={mode === 'play'}>
+        <button data-testid="btn-ws-world" className={ws === 'world' ? 'on' : ''} aria-pressed={ws === 'world'} onClick={() => store.set({ workspace: 'world' })} title="Build the 3D/2D world (Ctrl+1)" disabled={mode === 'play'}>
           World
+        </button>
+        <button data-testid="btn-ws-mocap" className={ws === 'mocap' ? 'on' : ''} aria-pressed={ws === 'mocap'} onClick={() => store.set({ workspace: 'mocap' })} title="Record and live-stream AI Face & Body Motion Capture">
+          AI Mocap
         </button>
         <button data-testid="btn-ws-sprites" className={ws === 'sprites' ? 'on' : ''} aria-pressed={ws === 'sprites'} onClick={() => store.set({ workspace: 'sprites' })} title="Draw and animate sprites (Ctrl+2)" disabled={mode === 'play'}>
           Sprites
@@ -393,6 +401,7 @@ export function EditorShell() {
       <div className="dock" style={ws === 'world' ? undefined : { display: 'none' }}>
         <DockviewReact className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
       </div>
+      {ws === 'mocap' && <MocapStudioView />}
       {ws === 'sprites' && <StudioView />}
       {ws === 'ui' && <UiDesigner />}
       {ws === 'code' && (
