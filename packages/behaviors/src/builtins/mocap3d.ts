@@ -58,8 +58,12 @@ function ensureTransform3D(e: Entity): Transform3D {
 export interface MocapAvatarSettings {
   /** 'live' reads webcam AI tracking; 'clip' plays a saved .mocap.json clip; 'demo' runs synthetic mocap. */
   source: 'live' | 'clip' | 'demo';
-  /** Name of the recorded .mocap.json clip (when source is 'clip'). */
+  /** Name of the recorded full or body .mocap.json clip (when source is 'clip'). */
   clipName: string;
+  /** Optional separate Face + Voice / Monologue clip layered on top of the body clip or live body! */
+  faceClipName?: string;
+  /** Automatically play the clip's attached voice/monologue audio file when triggered. */
+  playClipAudio?: boolean;
   trackBody: boolean;
   trackFace: boolean;
   trackHands: boolean;
@@ -76,11 +80,13 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
   id: 'mocapAvatar',
   name: 'AI Face & Body Mocap Avatar',
   category: '3D & Mocap',
-  description: 'Drives this 3D character with real-time AI webcam face + body tracking or a recorded motion-capture clip.',
+  description: 'Drives this 3D character with live AI webcam tracking, a Body clip, a Face+Voice monologue clip, or both layered together.',
   phase: 'actuator',
   defaults: {
     source: 'live',
     clipName: '',
+    faceClipName: '',
+    playClipAudio: true,
     trackBody: true,
     trackFace: true,
     trackHands: false,
@@ -99,11 +105,13 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
       type: 'select',
       options: [
         { value: 'live', label: 'Live Webcam AI Tracking' },
-        { value: 'clip', label: 'Recorded Mocap Clip' },
+        { value: 'clip', label: 'Recorded / Animated Clip' },
         { value: 'demo', label: 'Built-in Demo Animation' },
       ],
     },
-    { key: 'clipName', label: 'Clip name', type: 'text', showWhen: { key: 'source', is: ['clip'] }, help: 'Name of a clip saved in the Mocap Studio.' },
+    { key: 'clipName', label: 'Body / Full clip name', type: 'text', showWhen: { key: 'source', is: ['clip'] }, help: 'Full mocap clip, Body-Only clip, or 3D Animator clip.' },
+    { key: 'faceClipName', label: 'Face + Voice clip (optional layer)', type: 'text', help: 'Optional close-up Face/Monologue clip layered on top of the body (also triggered by the Speak wire!).' },
+    { key: 'playClipAudio', label: 'Play attached voice/monologue audio', type: 'boolean' },
     { key: 'trackBody', label: 'Track body (33-joint 3D)', type: 'boolean' },
     { key: 'trackFace', label: 'Track face (52 expressions + head)', type: 'boolean' },
     { key: 'trackHands', label: 'Track hands', type: 'boolean' },
@@ -111,13 +119,14 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     { key: 'upperBodyOnly', label: 'Upper body only (seated)', type: 'boolean' },
     { key: 'rootMotion', label: 'Allow crouch / jump / lean hips', type: 'boolean' },
     { key: 'smoothing', label: 'Motion smoothing', type: 'number', min: 0, max: 0.9, step: 0.05 },
-    { key: 'loop', label: 'Loop clip', type: 'boolean', showWhen: { key: 'source', is: ['clip'] } },
+    { key: 'loop', label: 'Loop body clip', type: 'boolean', showWhen: { key: 'source', is: ['clip'] } },
     { key: 'playbackSpeed', label: 'Playback speed', type: 'number', min: 0.1, max: 3, step: 0.1, showWhen: { key: 'source', is: ['clip'] } },
     { key: 'autoStartCamera', label: 'Auto-start webcam on Play', type: 'boolean', showWhen: { key: 'source', is: ['live'] } },
   ],
   inputs: [
-    { name: 'play', label: 'Play clip', help: 'Starts playing the configured mocap clip.' },
-    { name: 'stop', label: 'Stop clip', help: 'Stops clip playback.' },
+    { name: 'play', label: 'Play clip', help: 'Starts playing the configured body/full mocap clip.' },
+    { name: 'speak', label: 'Speak (Face + Voice)', help: 'Triggers a one-off Face + Voice monologue clip on top of the current body animation!' },
+    { name: 'stop', label: 'Stop clip', help: 'Stops clip playback and voice audio.' },
   ],
   outputs: [
     { name: 'smiling', label: 'Smiling', help: 'Turns on while you smile on camera.' },
@@ -126,6 +135,7 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     { name: 'waving', label: 'Waving', help: 'Turns on while waving a hand.' },
     { name: 'crouching', label: 'Crouching', help: 'Turns on while crouching.' },
     { name: 'jumping', label: 'Jumping', help: 'Turns on while jumping.' },
+    { name: 'speaking', label: 'Speaking', help: 'Turns on while a one-off Face + Voice monologue is playing.' },
   ],
   requires: {
     [C3D.Transform3D]: makeTransform3D(),
@@ -135,6 +145,7 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     const st = stateOf(e, 'mocapAvatar', () => ({
       started: false,
       prevPlay: false,
+      prevSpeak: false,
       prevStop: false,
       clipStartedFor: '',
     }));
@@ -142,10 +153,16 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     // Handle wire inputs
     const pIn = input(e, 'play');
     if (pIn && !st.prevPlay && s.clipName) {
-      mocapHub.playClipOnEntity(e.id, s.clipName, { loop: s.loop, speed: s.playbackSpeed });
+      mocapHub.playClipOnEntity(e.id, s.clipName, { loop: s.loop, speed: s.playbackSpeed, playAudio: s.playClipAudio !== false });
       st.clipStartedFor = s.clipName;
     }
     st.prevPlay = pIn;
+
+    const spIn = input(e, 'speak');
+    if (spIn && !st.prevSpeak && s.faceClipName) {
+      mocapHub.playFaceVoiceOnEntity(e.id, s.faceClipName, { loop: false, speed: s.playbackSpeed, playAudio: s.playClipAudio !== false });
+    }
+    st.prevSpeak = spIn;
 
     const sIn = input(e, 'stop');
     if (sIn && !st.prevStop) {
@@ -165,21 +182,30 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
         mocapHub.tracker.options.upperBodyOnly = s.upperBodyOnly;
         mocapHub.tracker.options.smoothing = s.smoothing;
         void mocapHub.tracker.startWebcam().catch(() => {
-          // Graceful fallback if no webcam is available
           mocapHub.tracker.startDemoMode();
         });
       }
+      if (s.source === 'clip' && s.faceClipName) {
+        mocapHub.playFaceVoiceOnEntity(e.id, s.faceClipName, { loop: false, speed: s.playbackSpeed, playAudio: s.playClipAudio !== false });
+      }
     }
 
-    // 1. Check clip playback first (either source='clip' or triggered via action/script)
+    // 1. Auto-start configured Body/Full clip
     if (s.source === 'clip' && s.clipName && st.clipStartedFor !== s.clipName) {
-      mocapHub.playClipOnEntity(e.id, s.clipName, { loop: s.loop, speed: s.playbackSpeed });
+      mocapHub.playClipOnEntity(e.id, s.clipName, {
+        loop: s.loop,
+        speed: s.playbackSpeed,
+        playAudio: s.faceClipName ? false : s.playClipAudio !== false,
+      });
       st.clipStartedFor = s.clipName;
     }
 
-    const clipPose = mocapHub.stepEntityClip(e.id, ctx.dt);
-    if (clipPose) {
-      mocapHub.pushEntityPose(e.id, clipPose, {
+    const liveFrame = s.source === 'live' || s.source === 'demo' ? mocapHub.latestFrame : null;
+    const layeredPose = mocapHub.stepEntityClip(e.id, ctx.dt, liveFrame?.pose ?? null);
+    setOutput(e, 'speaking', mocapHub.isFaceVoicePlaying(e.id));
+
+    if (layeredPose) {
+      mocapHub.pushEntityPose(e.id, layeredPose, {
         body: s.trackBody,
         face: s.trackFace,
         rootMotion: s.rootMotion,
@@ -196,24 +222,27 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
       mocapHub.tracker.options.upperBodyOnly = s.upperBodyOnly;
       mocapHub.tracker.options.smoothing = s.smoothing;
 
-      const frame = mocapHub.latestFrame;
-      if (frame) {
-        mocapHub.pushEntityPose(e.id, frame.pose, {
+      if (liveFrame) {
+        mocapHub.pushEntityPose(e.id, liveFrame.pose, {
           body: s.trackBody,
           face: s.trackFace,
           rootMotion: s.rootMotion,
         });
-        setOutput(e, 'smiling', frame.gestures.smile);
-        setOutput(e, 'jawOpen', frame.gestures.jawOpen);
-        setOutput(e, 'handsUp', frame.gestures.handsUp);
-        setOutput(e, 'waving', frame.gestures.waveLeft || frame.gestures.waveRight);
-        setOutput(e, 'crouching', frame.gestures.crouch);
-        setOutput(e, 'jumping', frame.gestures.jump);
+        setOutput(e, 'smiling', liveFrame.gestures.smile);
+        setOutput(e, 'jawOpen', liveFrame.gestures.jawOpen);
+        setOutput(e, 'handsUp', liveFrame.gestures.handsUp);
+        setOutput(e, 'waving', liveFrame.gestures.waveLeft || liveFrame.gestures.waveRight);
+        setOutput(e, 'crouching', liveFrame.gestures.crouch);
+        setOutput(e, 'jumping', liveFrame.gestures.jump);
       }
     }
   },
   summary(s) {
-    if (s.source === 'clip') return `Plays mocap clip "${s.clipName || '(none)'}"`;
+    if (s.source === 'clip') {
+      return s.faceClipName
+        ? `Plays Body "${s.clipName || '(none)'}" + Face/Voice "${s.faceClipName}"`
+        : `Plays mocap clip "${s.clipName || '(none)'}"`;
+    }
     if (s.source === 'demo') return 'Animated by built-in AI mocap demo';
     return `Live AI webcam tracking (${[s.trackBody && 'Body', s.trackFace && 'Face', s.trackHands && 'Hands'].filter(Boolean).join(' + ') || 'off'})`;
   },
@@ -533,6 +562,51 @@ registerAction({
     if (!clip) return;
     for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
       mocapHub.playClipOnEntity(e.id, clip, { loop: Boolean(p.loop ?? true), speed: num(p, 'speed', 1) });
+    }
+  },
+});
+
+registerAction({
+  id: 'mocapPlayFaceVoice',
+  label: 'Play 3D Face + Voice line / monologue (keeps body moving)',
+  category: '3D & Mocap',
+  params: [
+    entityParam('target', 'Character'),
+    { key: 'clip', label: 'Face + Voice clip name', type: 'text', default: '' },
+    { key: 'loop', label: 'Loop', type: 'boolean', default: false },
+    { key: 'speed', label: 'Speed', type: 'number', default: 1, min: 0.2, max: 3, step: 0.1 },
+  ],
+  describe: (p, n) => `speak Face+Voice clip "${str(p, 'clip')}" on ${describeRef(str(p, 'target'), n)}`,
+  run: (ctx, p, row) => {
+    const clip = str(p, 'clip');
+    if (!clip) return;
+    for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
+      mocapHub.playFaceVoiceOnEntity(e.id, clip, { loop: Boolean(p.loop ?? false), speed: num(p, 'speed', 1), playAudio: true });
+    }
+  },
+});
+
+registerAction({
+  id: 'mocapPlayLayered',
+  label: 'Play separate Body + Face clips together',
+  category: '3D & Mocap',
+  params: [
+    entityParam('target', 'Character'),
+    { key: 'bodyClip', label: 'Body clip name', type: 'text', default: '' },
+    { key: 'faceClip', label: 'Face / Voice clip name', type: 'text', default: '' },
+    { key: 'bodyLoop', label: 'Loop body', type: 'boolean', default: true },
+    { key: 'faceLoop', label: 'Loop face', type: 'boolean', default: false },
+  ],
+  describe: (p, n) => `play body "${str(p, 'bodyClip')}" + face "${str(p, 'faceClip')}" on ${describeRef(str(p, 'target'), n)}`,
+  run: (ctx, p, row) => {
+    for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
+      mocapHub.playLayeredOnEntity(e.id, {
+        bodyClip: str(p, 'bodyClip') || undefined,
+        faceClip: str(p, 'faceClip') || undefined,
+        bodyLoop: Boolean(p.bodyLoop ?? true),
+        faceLoop: Boolean(p.faceLoop ?? false),
+        playAudio: true,
+      });
     }
   },
 });

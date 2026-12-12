@@ -194,6 +194,18 @@ async function boot(): Promise<void> {
   const scene = await loadScene(assetFs, root, scenePath);
   const tileset = tilesetFromList(project.tileset);
 
+  // Resolve attached voice/monologue audio clips inside exported games too!
+  mocapHub.setAudioResolver(async (relPath) => {
+    try {
+      const bytes = await assetFs.readBinary(joinPath(root, ...relPath.split('/')));
+      const ext = relPath.split('.').pop()?.toLowerCase();
+      const mime = ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : 'audio/webm';
+      return URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+    } catch {
+      return null;
+    }
+  });
+
   // Load any saved AI motion-capture clips bundled with the exported game
   try {
     const mocapDir = joinPath(root, 'assets', 'mocap');

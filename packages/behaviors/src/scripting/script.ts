@@ -408,6 +408,9 @@ class GameView implements ScriptGame {
       gesture: (name: string) => mocapHub.isGestureActive(name as MocapGestureName),
       gestureScore: (name: string) => mocapHub.getGestureScore(name as MocapGestureName),
       playClip: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }) => mocapHub.playClipOnEntity(target.id, clipName, opts),
+      playFaceVoice: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }) => mocapHub.playFaceVoiceOnEntity(target.id, clipName, opts),
+      playLayered: (target: ScriptEntity, opts: { bodyClip?: string; faceClip?: string; bodyLoop?: boolean; faceLoop?: boolean; speed?: number }) => mocapHub.playLayeredOnEntity(target.id, opts),
+      isSpeaking: (target: ScriptEntity) => mocapHub.isFaceVoicePlaying(target.id),
       stopClip: (target: ScriptEntity) => mocapHub.stopClipOnEntity(target.id),
       startWebcam: () => {
         void mocapHub.tracker.startWebcam().catch(() => undefined);

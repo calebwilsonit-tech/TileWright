@@ -94,12 +94,14 @@ Adds automatically: `transform3d`.
 
 Id: `mocapAvatar`. Each update it reacts to signals (runs last).
 
-Drives this 3D character with real-time AI webcam face + body tracking or a recorded motion-capture clip.
+Drives this 3D character with live AI webcam tracking, a Body clip, a Face+Voice monologue clip, or both layered together.
 
 | Setting | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
 | Motion source | `source` | select | "live" | `live`, `clip`, `demo` |
-| Clip name | `clipName` | text | (empty) | Name of a clip saved in the Mocap Studio. |
+| Body / Full clip name | `clipName` | text | (empty) | Full mocap clip, Body-Only clip, or 3D Animator clip. |
+| Face + Voice clip (optional layer) | `faceClipName` | text | (empty) | Optional close-up Face/Monologue clip layered on top of the body (also triggered by the Speak wire!). |
+| Play attached voice/monologue audio | `playClipAudio` | boolean | true |  |
 | Track body (33-joint 3D) | `trackBody` | boolean | true |  |
 | Track face (52 expressions + head) | `trackFace` | boolean | true |  |
 | Track hands | `trackHands` | boolean | false |  |
@@ -107,13 +109,13 @@ Drives this 3D character with real-time AI webcam face + body tracking or a reco
 | Upper body only (seated) | `upperBodyOnly` | boolean | false |  |
 | Allow crouch / jump / lean hips | `rootMotion` | boolean | true |  |
 | Motion smoothing | `smoothing` | number | 0.45 | 0 to 0.9 |
-| Loop clip | `loop` | boolean | true |  |
+| Loop body clip | `loop` | boolean | true |  |
 | Playback speed | `playbackSpeed` | number | 1 | 0.1 to 3 |
 | Auto-start webcam on Play | `autoStartCamera` | boolean | false |  |
 
-Receives: **Play clip** (`play`, Starts playing the configured mocap clip.); **Stop clip** (`stop`, Stops clip playback.).
+Receives: **Play clip** (`play`, Starts playing the configured body/full mocap clip.); **Speak (Face + Voice)** (`speak`, Triggers a one-off Face + Voice monologue clip on top of the current body animation!); **Stop clip** (`stop`, Stops clip playback and voice audio.).
 
-Sends: **Smiling** (`smiling`, Turns on while you smile on camera.); **Mouth open** (`jawOpen`, Turns on while your mouth is open.); **Hands up** (`handsUp`, Turns on while both hands are raised.); **Waving** (`waving`, Turns on while waving a hand.); **Crouching** (`crouching`, Turns on while crouching.); **Jumping** (`jumping`, Turns on while jumping.).
+Sends: **Smiling** (`smiling`, Turns on while you smile on camera.); **Mouth open** (`jawOpen`, Turns on while your mouth is open.); **Hands up** (`handsUp`, Turns on while both hands are raised.); **Waving** (`waving`, Turns on while waving a hand.); **Crouching** (`crouching`, Turns on while crouching.); **Jumping** (`jumping`, Turns on while jumping.); **Speaking** (`speaking`, Turns on while a one-off Face + Voice monologue is playing.).
 
 Adds automatically: `transform3d`, `mesh3d`.
 

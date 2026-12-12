@@ -8,12 +8,15 @@ import {
   MocapClipPlayer,
   MocapTracker,
   ProceduralHumanoidAvatar,
+  mergeMocapClips,
   mocapHub,
   type HumanoidAppearance,
+  type MocapCaptureMode,
   type MocapClip,
   type MocapFrame,
   type TrackerStatus,
 } from '@tilewright/runtime';
+import { resolveProjectAudioUrl } from '../project/mocap';
 import { store, useApp } from '../app/store';
 
 /**
@@ -31,6 +34,7 @@ export function MocapStudioView() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const mocapClips = useApp((s) => s.mocapClips);
+  const audioAssets = useApp((s) => s.audioAssets);
   const selection = useApp((s) => s.selection);
 
   const [status, setStatus] = useState<TrackerStatus>(mocapHub.status);
@@ -41,6 +45,23 @@ export function MocapStudioView() {
   const [recording, setRecording] = useState(false);
   const [recDuration, setRecDuration] = useState(0);
   const [recFrames, setRecFrames] = useState(0);
+
+  // 3 dedicated capture mechanics: Full (Face+Body), Body Only (step back), Face + Voice (close up)
+  const [captureMode, setCaptureMode] = useState<MocapCaptureMode>(mocapHub.tracker.captureMode);
+  const [recordMicAudio, setRecordMicAudio] = useState(false);
+  const [pendingAudioBlob, setPendingAudioBlob] = useState<Blob | null>(null);
+  const [pendingAudioPreviewUrl, setPendingAudioPreviewUrl] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Right column tab: Live AI Telemetry vs Track Merger (Combine Body + Face + Audio)
+  const [rightTab, setRightTab] = useState<'telemetry' | 'merge'>('telemetry');
+  const [mergeBodyClip, setMergeBodyClip] = useState('');
+  const [mergeFaceClip, setMergeFaceClip] = useState('');
+  const [mergeName, setMergeName] = useState('merged-performance');
+  const [mergeFaceOffset, setMergeFaceOffset] = useState(0);
+  const [mergeLoopBody, setMergeLoopBody] = useState(true);
+  const [mergeFaceHead, setMergeFaceHead] = useState(true);
+  const [mergeAudioOverride, setMergeAudioOverride] = useState('');
 
   // Tracking options
   const [trackBody, setTrackBody] = useState(mocapHub.tracker.options.trackBody);
@@ -242,34 +263,94 @@ export function MocapStudioView() {
     mocapHub.tracker.startDemoMode();
   };
 
+  const selectCaptureMode = (mode: MocapCaptureMode): void => {
+    setCaptureMode(mode);
+    mocapHub.tracker.setCaptureMode(mode);
+    if (mode === 'body') {
+      setTrackBody(true);
+      setTrackFace(false);
+      setRecordMicAudio(false);
+    } else if (mode === 'face') {
+      setTrackBody(false);
+      setTrackFace(true);
+      setRecordMicAudio(true);
+    } else {
+      setTrackBody(true);
+      setTrackFace(true);
+    }
+  };
+
+  const stopPreviewAudio = (): void => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+  };
+
+  const playPreviewAudioForClip = async (clip: MocapClip, localUrl?: string | null): Promise<void> => {
+    stopPreviewAudio();
+    let url = localUrl ?? null;
+    if (!url && clip.audioAsset) {
+      if (clip.audioAsset.startsWith('blob:') || clip.audioAsset.startsWith('data:')) {
+        url = clip.audioAsset;
+      } else if (store.state.project) {
+        url = await resolveProjectAudioUrl(store.state.project.dir, clip.audioAsset);
+      }
+    }
+    if (!url) return;
+    try {
+      const a = new Audio(url);
+      a.playbackRate = clipSpeed;
+      previewAudioRef.current = a;
+      void a.play().catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const stopTracking = (): void => {
+    stopPreviewAudio();
     if (recording) {
-      const clip = mocapHub.tracker.stopRecording(clipName);
-      setRecording(false);
-      loadClipForPreview(clip);
+      void mocapHub.tracker.stopRecordingWithAudio(clipName).then(({ clip, audioBlob }) => {
+        setRecording(false);
+        setPendingAudioBlob(audioBlob);
+        const blobUrl = audioBlob ? URL.createObjectURL(audioBlob) : null;
+        setPendingAudioPreviewUrl(blobUrl);
+        loadClipForPreview(clip, blobUrl);
+      });
     }
     mocapHub.tracker.stop();
   };
 
-  const toggleRecord = (): void => {
+  const toggleRecord = async (): Promise<void> => {
     if (recording) {
-      const clip = mocapHub.tracker.stopRecording(clipName);
+      const { clip, audioBlob } = await mocapHub.tracker.stopRecordingWithAudio(clipName);
       setRecording(false);
-      loadClipForPreview(clip);
-      store.notify('info', `Recorded ${clip.frames.length} AI mocap frames (${clip.duration.toFixed(1)}s). Click "Save Clip" to add it to your project!`);
+      setPendingAudioBlob(audioBlob);
+      if (pendingAudioPreviewUrl) URL.revokeObjectURL(pendingAudioPreviewUrl);
+      const blobUrl = audioBlob ? URL.createObjectURL(audioBlob) : null;
+      setPendingAudioPreviewUrl(blobUrl);
+      loadClipForPreview(clip, blobUrl);
+      store.notify(
+        'info',
+        `Recorded ${clip.frames.length} ${clip.captureMode.toUpperCase()} frames (${clip.duration.toFixed(1)}s)${audioBlob ? ' + synced voice audio!' : ''}. Click "Save Clip" to keep it!`,
+      );
     } else {
+      stopPreviewAudio();
       if (!mocapHub.isTracking) {
         startDemo();
       }
       setClipPlaying(false);
-      mocapHub.tracker.startRecording();
+      setPendingAudioBlob(null);
+      mocapHub.tracker.startRecording({ recordAudio: recordMicAudio });
       setRecDuration(0);
       setRecFrames(0);
       setRecording(true);
     }
   };
 
-  const loadClipForPreview = (clip: MocapClip): void => {
+  const loadClipForPreview = (clip: MocapClip, localAudioUrl?: string | null): void => {
     setActiveClip(clip);
     setClipName(clip.name);
     setClipLoop(clip.loop);
@@ -278,6 +359,7 @@ export function MocapStudioView() {
     playerRef.current = p;
     setClipTime(0);
     setClipPlaying(true);
+    void playPreviewAudioForClip(clip, localAudioUrl);
   };
 
   const handleVideoImport = async (file: File): Promise<void> => {
@@ -295,17 +377,60 @@ export function MocapStudioView() {
     }
   };
 
-  const saveActiveClip = async (): Promise<void> => {
-    if (!activeClip) return;
-    const toSave: MocapClip = { ...activeClip, name: clipName.trim() || activeClip.name, loop: clipLoop };
+  const saveActiveClip = async (): Promise<MocapClip | null> => {
+    if (!activeClip) return null;
+    const finalName = clipName.trim() || activeClip.name;
+    let audioAsset = activeClip.audioAsset;
+    if (pendingAudioBlob) {
+      const savedAudio = await store.saveMocapAudio(finalName, pendingAudioBlob);
+      if (savedAudio) audioAsset = savedAudio;
+      setPendingAudioBlob(null);
+    }
+    const toSave: MocapClip = { ...activeClip, name: finalName, loop: clipLoop, ...(audioAsset ? { audioAsset } : {}) };
     const saved = await store.saveMocapClip(toSave);
     if (saved) setActiveClip(saved);
+    return saved;
   };
 
   const sendClipToGame = async (): Promise<void> => {
     if (!activeClip) return;
-    await saveActiveClip();
-    store.attachMocapToSelection({ source: 'clip', clipName: clipName.trim() || activeClip.name });
+    const saved = await saveActiveClip();
+    if (!saved) return;
+    if (saved.captureMode === 'face') {
+      store.attachMocapToSelection({ source: 'clip', faceClipName: saved.name });
+    } else {
+      store.attachMocapToSelection({ source: 'clip', clipName: saved.name });
+    }
+  };
+
+  const attachVoiceFileToActive = async (): Promise<void> => {
+    if (!activeClip) return;
+    const rel = await store.importVoiceAudio();
+    if (!rel) return;
+    const updated: MocapClip = { ...activeClip, audioAsset: rel };
+    setActiveClip(updated);
+    setPendingAudioBlob(null);
+    void playPreviewAudioForClip(updated);
+  };
+
+  const runMergeClips = (): void => {
+    const b = mocapHub.getClip(mergeBodyClip);
+    const f = mocapHub.getClip(mergeFaceClip);
+    if (!b || !f) {
+      store.notify('warn', 'Pick both a Body clip and a Face clip to merge.');
+      return;
+    }
+    const merged = mergeMocapClips(b, f, {
+      name: mergeName.trim() || `${b.name}+${f.name}`,
+      faceOffset: mergeFaceOffset,
+      loopBodyToMatch: mergeLoopBody,
+      faceControlsHead: mergeFaceHead,
+      audioAsset: mergeAudioOverride || f.audioAsset || b.audioAsset,
+      loop: false,
+    });
+    setPendingAudioBlob(null);
+    loadClipForPreview(merged);
+    store.notify('info', `Merged Body ("${b.name}") + Face ("${f.name}") into "${merged.name}" (${merged.duration.toFixed(1)}s)! Click Save Clip to keep it.`);
   };
 
   const sendLiveToGame = (): void => {
@@ -514,6 +639,53 @@ export function MocapStudioView() {
           </select>
         )}
 
+        {/* 3 Dedicated Capture Mechanics: Full, Body Only, Face + Voice */}
+        <div
+          data-testid="mocap-capture-modes"
+          style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}
+        >
+          <button
+            data-testid="btn-mode-full"
+            className={captureMode === 'full' ? 'primary' : ''}
+            style={{ fontSize: 11.5, padding: '5px 4px' }}
+            onClick={() => selectCaptureMode('full')}
+            title="Track both full body and facial expressions at the same time"
+          >
+            ⚡ Full Both
+          </button>
+          <button
+            data-testid="btn-mode-body"
+            className={captureMode === 'body' ? 'primary' : ''}
+            style={{ fontSize: 11.5, padding: '5px 4px' }}
+            onClick={() => selectCaptureMode('body')}
+            title="Body-only mode: step far back for full-body motion capture at max FPS, then merge with a Face take!"
+          >
+            🧍 Body Only
+          </button>
+          <button
+            data-testid="btn-mode-face"
+            className={captureMode === 'face' ? 'primary' : ''}
+            style={{ fontSize: 11.5, padding: '5px 4px' }}
+            onClick={() => selectCaptureMode('face')}
+            title="Face + Voice mode: sit close for razor-sharp 52-blendshape lip-sync + mic monologue recording!"
+          >
+            😊 Face+Voice
+          </button>
+        </div>
+
+        <div style={{ fontSize: 11.5, opacity: 0.78, padding: '0 2px' }}>
+          {captureMode === 'body'
+            ? '🧍 Step back so your whole body fits in frame — merge with a Face+Voice monologue later!'
+            : captureMode === 'face'
+              ? '😊 Sit close to the camera & mic to record razor-sharp lip-sync + a voice line or monologue!'
+              : '⚡ Captures both body motion and face expressions together in one take.'}
+        </div>
+
+        <label className="field check" style={{ margin: 0 }}>
+          <input data-testid="chk-record-mic" type="checkbox" checked={recordMicAudio} onChange={(e) => setRecordMicAudio(e.target.checked)} />
+          <span>🎙 Record microphone audio (monologue / voice line)</span>
+        </label>
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
           <button data-testid="btn-mocap-webcam" className="primary" onClick={() => void startWebcam()} disabled={status === 'loading'}>
             ▶ Start Webcam AI
@@ -524,9 +696,9 @@ export function MocapStudioView() {
           <button
             data-testid="btn-mocap-record"
             style={recording ? { background: '#dc2626', color: '#fff', borderColor: '#ef4444' } : undefined}
-            onClick={toggleRecord}
+            onClick={() => void toggleRecord()}
           >
-            {recording ? '■ Stop Recording' : '● Record Take'}
+            {recording ? '■ Stop Recording' : recordMicAudio ? '● Record + Mic' : '● Record Take'}
           </button>
           <button onClick={stopTracking} disabled={status === 'idle'}>
             ■ Stop Camera
@@ -649,7 +821,20 @@ export function MocapStudioView() {
               placeholder="Clip name..."
               style={{ width: 170 }}
             />
-            <button disabled={!activeClip} onClick={() => setClipPlaying((p) => !p)}>
+            <button
+              disabled={!activeClip}
+              onClick={() => {
+                if (clipPlaying) {
+                  setClipPlaying(false);
+                  stopPreviewAudio();
+                } else if (activeClip) {
+                  if (playerRef.current) playerRef.current.time = 0;
+                  setClipTime(0);
+                  setClipPlaying(true);
+                  void playPreviewAudioForClip(activeClip, pendingAudioPreviewUrl);
+                }
+              }}
+            >
               {clipPlaying ? '❚❚ Pause' : '▶ Play Clip'}
             </button>
             <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
@@ -689,24 +874,51 @@ export function MocapStudioView() {
           </div>
 
           {activeClip ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 12, minWidth: 70, fontVariantNumeric: 'tabular-nums' }}>
-                {clipTime.toFixed(2)}s / {activeClip.duration.toFixed(2)}s
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0.05, activeClip.duration)}
-                step={0.01}
-                value={clipTime}
-                onChange={(e) => {
-                  setClipPlaying(false);
-                  scrub(Number(e.target.value));
-                }}
-                style={{ flex: 1 }}
-              />
-              <span style={{ fontSize: 11.5, opacity: 0.75 }}>{activeClip.frames.length} frames</span>
-            </div>
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 12, minWidth: 70, fontVariantNumeric: 'tabular-nums' }}>
+                  {clipTime.toFixed(2)}s / {activeClip.duration.toFixed(2)}s
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.05, activeClip.duration)}
+                  step={0.01}
+                  value={clipTime}
+                  onChange={(e) => {
+                    setClipPlaying(false);
+                    stopPreviewAudio();
+                    scrub(Number(e.target.value));
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <span style={{ fontSize: 11.5, opacity: 0.75 }}>{activeClip.frames.length} frames</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
+                <span style={{ padding: '1px 6px', borderRadius: 6, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                  {activeClip.captureMode === 'body' ? '🧍 Body Only' : activeClip.captureMode === 'face' ? '😊 Face + Voice' : '⚡ Full Body+Face'}
+                </span>
+                <span style={{ opacity: 0.85 }}>
+                  🔊 Audio: <strong>{pendingAudioBlob ? '(Recorded mic — unsaved)' : activeClip.audioAsset ? activeClip.audioAsset.split('/').pop() : 'None'}</strong>
+                </span>
+                <button className="small" onClick={() => void attachVoiceFileToActive()}>
+                  🎵 Attach Voice / Monologue Audio…
+                </button>
+                {audioAssets.length > 0 && (
+                  <select
+                    aria-label="Pick project audio"
+                    style={{ fontSize: 11 }}
+                    value={activeClip.audioAsset ?? ''}
+                    onChange={(e) => setActiveClip({ ...activeClip, audioAsset: e.target.value || undefined })}
+                  >
+                    <option value="">(No audio)</option>
+                    {audioAssets.map((a) => (
+                      <option key={a} value={a}>{a.split('/').pop()}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </>
           ) : (
             <div style={{ fontSize: 12, opacity: 0.7 }}>
               Record a take with your webcam (or Demo Mode / Video File) to scrub, preview, save, and assign it to any 3D character!
@@ -715,8 +927,79 @@ export function MocapStudioView() {
         </div>
       </div>
 
-      {/* RIGHT COLUMN: Live AI Gestures + 52 Blendshapes + Project Clips */}
+      {/* RIGHT COLUMN: Live AI Telemetry OR Body+Face+Voice Track Merger + Project Clips */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', paddingRight: 4 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <button className={rightTab === 'telemetry' ? 'primary small' : 'small'} onClick={() => setRightTab('telemetry')}>
+            📊 Live AI &amp; Face
+          </button>
+          <button data-testid="btn-tab-merge" className={rightTab === 'merge' ? 'primary small' : 'small'} onClick={() => setRightTab('merge')}>
+            🧬 Merge Body + Face
+          </button>
+        </div>
+
+        {rightTab === 'merge' ? (
+          <fieldset data-testid="mocap-merger-panel" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <legend>🧬 Merge Body + Face &amp; Voice</legend>
+            <p className="hint" style={{ margin: 0 }}>
+              Combine any <strong>Body-Only / 3D Animator clip</strong> with any close-up <strong>Face + Voice monologue clip</strong> into one performance — or layer them live on a character!
+            </p>
+            <label className="field">
+              <span>🧍 Body Track (mocap or 3D Anim)</span>
+              <select value={mergeBodyClip} onChange={(e) => setMergeBodyClip(e.target.value)}>
+                <option value="">(Pick Body clip…)</option>
+                {mocapClips.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>😊 Face + Voice Track</span>
+              <select value={mergeFaceClip} onChange={(e) => setMergeFaceClip(e.target.value)}>
+                <option value="">(Pick Face / Monologue clip…)</option>
+                {mocapClips.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>🔊 Audio Override (optional)</span>
+              <select value={mergeAudioOverride} onChange={(e) => setMergeAudioOverride(e.target.value)}>
+                <option value="">(Use Face clip's attached voice audio)</option>
+                {audioAssets.map((a) => (
+                  <option key={a} value={a}>{a.split('/').pop()}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Merged clip name</span>
+              <input type="text" value={mergeName} onChange={(e) => setMergeName(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Face start delay: {mergeFaceOffset.toFixed(2)}s</span>
+              <input type="range" min={0} max={5} step={0.05} value={mergeFaceOffset} onChange={(e) => setMergeFaceOffset(Number(e.target.value))} />
+            </label>
+            <label className="field check"><input type="checkbox" checked={mergeLoopBody} onChange={(e) => setMergeLoopBody(e.target.checked)} /><span>Loop body clip to match monologue length</span></label>
+            <label className="field check"><input type="checkbox" checked={mergeFaceHead} onChange={(e) => setMergeFaceHead(e.target.checked)} /><span>Face track drives head &amp; neck rotation</span></label>
+            <button data-testid="btn-run-merge" className="primary" onClick={runMergeClips} disabled={!mergeBodyClip || !mergeFaceClip}>
+              🧬 Merge &amp; Preview Together
+            </button>
+            <button
+              disabled={!mergeBodyClip && !mergeFaceClip}
+              onClick={() =>
+                store.attachMocapToSelection({
+                  source: 'clip',
+                  clipName: mergeBodyClip || undefined,
+                  faceClipName: mergeFaceClip || undefined,
+                })
+              }
+              title="Keep Body and Face separate on the character so Event Sheets or the Speak wire can trigger the voice line anytime!"
+            >
+              ⚡ Assign Layered (Triggerable Voice)
+            </button>
+          </fieldset>
+        ) : (
+          <>
         <fieldset style={{ margin: 0 }}>
           <legend>⚡ Live AI Gesture Triggers</legend>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -762,22 +1045,25 @@ export function MocapStudioView() {
             })}
           </div>
         </fieldset>
+          </>
+        )}
 
         <fieldset style={{ margin: 0, flex: 1 }}>
           <legend>🎬 Project Mocap Clips ({mocapClips.length})</legend>
           {mocapClips.length === 0 ? (
-            <p className="hint">No saved clips yet. Record a take and click "Save Clip".</p>
+            <p className="hint">No saved clips yet. Record a Body, Face+Voice, or Full take and click "Save Clip".</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {mocapClips.map((name) => {
                 const c = mocapHub.getClip(name);
+                const badge = c?.captureMode === 'body' ? '🧍' : c?.captureMode === 'face' ? '😊' : '⚡';
                 return (
                   <div
                     key={name}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 6,
+                      gap: 5,
                       padding: '5px 7px',
                       borderRadius: 6,
                       background: activeClip?.name === name ? 'rgba(56,189,248,0.16)' : 'rgba(30,41,59,0.5)',
@@ -785,15 +1071,19 @@ export function MocapStudioView() {
                     }}
                   >
                     <button
-                      style={{ flex: 1, textAlign: 'left', fontSize: 12, padding: '2px 4px' }}
+                      style={{ flex: 1, textAlign: 'left', fontSize: 12, padding: '2px 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                       onClick={() => c && loadClipForPreview(c)}
                     >
-                      ▶ {name} {c ? `(${c.duration.toFixed(1)}s)` : ''}
+                      {badge} {name} {c?.audioAsset ? '🔊' : ''} {c ? `(${c.duration.toFixed(1)}s)` : ''}
                     </button>
                     <button
-                      title="Assign clip to character in scene"
+                      title={c?.captureMode === 'face' ? 'Assign as Face+Voice overlay on selected character' : 'Assign clip to character in scene'}
                       style={{ fontSize: 11, padding: '2px 6px' }}
-                      onClick={() => store.attachMocapToSelection({ source: 'clip', clipName: name })}
+                      onClick={() =>
+                        c?.captureMode === 'face'
+                          ? store.attachMocapToSelection({ source: 'clip', faceClipName: name })
+                          : store.attachMocapToSelection({ source: 'clip', clipName: name })
+                      }
                     >
                       Use
                     </button>

@@ -4,7 +4,7 @@
 
 An event sheet is a list of rows, each reading like a line of instructions: **when** its conditions hold, **do** its actions. Rows can have sub-events that run only while the row holds. Objects are chosen as "the player", "anything tagged ...", or a particular object. See [logic.md](logic.md).
 
-There are 34 conditions and 74 actions.
+There are 34 conditions and 76 actions.
 
 ## Conditions
 
@@ -782,6 +782,29 @@ Id: `mocapPlayClip`.
 | Clip name | `clip` | text | (empty) |  |
 | Loop | `loop` | boolean | true |  |
 | Speed | `speed` | number | 1 | 0.1 to 3 |
+
+#### Play 3D Face + Voice line / monologue (keeps body moving)
+
+Id: `mocapPlayFaceVoice`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Character | `target` | entity | "player" |  |
+| Face + Voice clip name | `clip` | text | (empty) |  |
+| Loop | `loop` | boolean | false |  |
+| Speed | `speed` | number | 1 | 0.2 to 3 |
+
+#### Play separate Body + Face clips together
+
+Id: `mocapPlayLayered`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Character | `target` | entity | "player" |  |
+| Body clip name | `bodyClip` | text | (empty) |  |
+| Face / Voice clip name | `faceClip` | text | (empty) |  |
+| Loop body | `bodyLoop` | boolean | true |  |
+| Loop face | `faceLoop` | boolean | false |  |
 
 #### Stop AI Mocap clip
 

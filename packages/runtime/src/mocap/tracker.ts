@@ -7,6 +7,7 @@ import {
   emptyGestureScores,
   emptyGestures,
   type Landmark3D,
+  type MocapCaptureMode,
   type MocapClip,
   type MocapClipFrame,
   type MocapFrame,
@@ -69,6 +70,11 @@ export class MocapTracker {
   private _recording = false;
   private recStartSec = 0;
   private recFrames: MocapClipFrame[] = [];
+  private recMode: MocapCaptureMode = 'full';
+  private audioStream: MediaStream | null = null;
+  private mediaRecorder: MediaRecorder | null = null;
+  private audioChunks: Blob[] = [];
+  private lastRecordedAudioBlob: Blob | null = null;
 
   constructor(options: Partial<MocapTrackOptions> = {}) {
     this.options = defaultMocapOptions(options);
@@ -84,6 +90,31 @@ export class MocapTracker {
 
   get recordedDuration(): number {
     return this.recFrames.length > 0 ? this.recFrames[this.recFrames.length - 1]!.t : 0;
+  }
+
+  get recordedAudioBlob(): Blob | null {
+    return this.lastRecordedAudioBlob;
+  }
+
+  /** Convenience helper to configure the 3 capture mechanics: Body Only, Face + Voice, or Full (Face + Body). */
+  setCaptureMode(mode: MocapCaptureMode): void {
+    this.recMode = mode;
+    if (mode === 'body') {
+      this.options.trackBody = true;
+      this.options.trackFace = false;
+    } else if (mode === 'face') {
+      this.options.trackBody = false;
+      this.options.trackFace = true;
+    } else {
+      this.options.trackBody = true;
+      this.options.trackFace = true;
+    }
+  }
+
+  get captureMode(): MocapCaptureMode {
+    if (this.options.trackBody && !this.options.trackFace) return 'body';
+    if (!this.options.trackBody && this.options.trackFace) return 'face';
+    return 'full';
   }
 
   get currentFrame(): MocapFrame | null {
@@ -309,6 +340,7 @@ export class MocapTracker {
       return {
         schemaVersion: 1,
         name: clipName || 'video-mocap',
+        captureMode: this.captureMode,
         fps: sampleFps,
         duration: Math.round(duration * 1000) / 1000,
         hasBody: this.options.trackBody,
@@ -317,6 +349,7 @@ export class MocapTracker {
         loop: true,
         trimStart: 0,
         trimEnd: Math.round(duration * 1000) / 1000,
+        audioOffset: 0,
         createdAt: new Date().toISOString(),
         frames,
       };
@@ -419,31 +452,106 @@ export class MocapTracker {
     for (const fn of this.listeners) fn(frame);
   }
 
-  startRecording(): void {
+  startRecording(opts?: { recordAudio?: boolean }): void {
     this.recFrames = [];
     this.recStartSec = this.latest?.t ?? 0;
+    this.recMode = this.captureMode;
+    this.lastRecordedAudioBlob = null;
+    this.audioChunks = [];
     this._recording = true;
+
+    if (opts?.recordAudio && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      void navigator.mediaDevices
+        .getUserMedia({ audio: true, video: false })
+        .then((aStream) => {
+          if (!this._recording) {
+            for (const tr of aStream.getTracks()) tr.stop();
+            return;
+          }
+          this.audioStream = aStream;
+          const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : MediaRecorder.isTypeSupported('audio/webm')
+              ? 'audio/webm'
+              : '';
+          const rec = mime ? new MediaRecorder(aStream, { mimeType: mime }) : new MediaRecorder(aStream);
+          rec.ondataavailable = (ev) => {
+            if (ev.data.size > 0) this.audioChunks.push(ev.data);
+          };
+          rec.start(100);
+          this.mediaRecorder = rec;
+        })
+        .catch(() => {
+          // No microphone or mic denied: continue recording facial/body motion cleanly
+        });
+    }
+  }
+
+  private buildRecordedClip(name: string): MocapClip {
+    const duration = this.recFrames.length > 0 ? this.recFrames[this.recFrames.length - 1]!.t : 0;
+    const fps = duration > 0.1 ? Math.max(10, Math.min(60, Math.round(this.recFrames.length / duration))) : 30;
+    return {
+      schemaVersion: 1,
+      name,
+      captureMode: this.recMode,
+      fps,
+      duration,
+      hasBody: this.recMode !== 'face',
+      hasFace: this.recMode !== 'body',
+      hasHands: this.options.trackHands,
+      loop: this.recMode === 'body',
+      trimStart: 0,
+      trimEnd: duration,
+      audioOffset: 0,
+      createdAt: new Date().toISOString(),
+      frames: this.recFrames.slice(),
+    };
   }
 
   stopRecording(name = 'mocap-take'): MocapClip {
     this._recording = false;
-    const duration = this.recFrames.length > 0 ? this.recFrames[this.recFrames.length - 1]!.t : 0;
-    const fps = duration > 0.1 ? Math.max(10, Math.min(60, Math.round(this.recFrames.length / duration))) : 30;
-    const clip: MocapClip = {
-      schemaVersion: 1,
-      name,
-      fps,
-      duration,
-      hasBody: this.options.trackBody,
-      hasFace: this.options.trackFace,
-      hasHands: this.options.trackHands,
-      loop: true,
-      trimStart: 0,
-      trimEnd: duration,
-      createdAt: new Date().toISOString(),
-      frames: this.recFrames.slice(),
-    };
-    return clip;
+    this.cleanupAudioRecorder();
+    return this.buildRecordedClip(name);
+  }
+
+  /** Stop recording and finalize any synchronized microphone voice/monologue audio blob! */
+  async stopRecordingWithAudio(name = 'mocap-take'): Promise<{ clip: MocapClip; audioBlob: Blob | null }> {
+    this._recording = false;
+    const clip = this.buildRecordedClip(name);
+    const rec = this.mediaRecorder;
+    if (!rec || rec.state === 'inactive') {
+      this.cleanupAudioRecorder();
+      return { clip, audioBlob: null };
+    }
+    const blob = await new Promise<Blob | null>((resolve) => {
+      rec.onstop = () => {
+        const b = this.audioChunks.length > 0 ? new Blob(this.audioChunks, { type: rec.mimeType || 'audio/webm' }) : null;
+        resolve(b);
+      };
+      try {
+        rec.stop();
+      } catch {
+        resolve(null);
+      }
+    });
+    this.cleanupAudioRecorder();
+    this.lastRecordedAudioBlob = blob;
+    return { clip, audioBlob: blob };
+  }
+
+  private cleanupAudioRecorder(): void {
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.mediaRecorder = null;
+    if (this.audioStream) {
+      for (const tr of this.audioStream.getTracks()) tr.stop();
+      this.audioStream = null;
+    }
   }
 
   stop(): void {

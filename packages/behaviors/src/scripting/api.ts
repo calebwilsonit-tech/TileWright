@@ -161,6 +161,11 @@ export interface ScriptGame {
     gesture(name: string): boolean;
     gestureScore(name: string): number;
     playClip(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }): boolean;
+    /** Play a one-off Face + Voice monologue clip on top of whatever body animation is running! */
+    playFaceVoice(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }): boolean;
+    /** Play separate Body and Face+Voice clips together on a 3D character. */
+    playLayered(target: ScriptEntity, opts: { bodyClip?: string; faceClip?: string; bodyLoop?: boolean; faceLoop?: boolean; speed?: number }): boolean;
+    isSpeaking(target: ScriptEntity): boolean;
     stopClip(target: ScriptEntity): void;
     startWebcam(): void;
     startDemo(): void;

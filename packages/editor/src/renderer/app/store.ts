@@ -27,9 +27,13 @@ import {
   deleteMocapClip as deleteMocapClipFile,
   importModel3DFile,
   importModel3DFromUrl as importModel3DFromUrlFile,
+  importVoiceAudioFile,
+  listAudioAssets,
   listModels3D,
   loadMocapClips as loadMocapClipFiles,
+  resolveProjectAudioUrl,
   saveAvatarFacePhoto,
+  saveMocapAudioBlob,
   saveMocapClip as saveMocapClipFile,
   saveModel3DBytes,
 } from '../project/mocap';
@@ -279,6 +283,8 @@ export interface AppState {
   mocapClips: string[];
   /** Imported 3D models (.glb/.gltf/.vrm) in assets/models/. */
   models3d: string[];
+  /** Voice / monologue audio files in assets/audio/. */
+  audioAssets: string[];
 }
 
 const initial: AppState = {
@@ -352,6 +358,7 @@ const initial: AppState = {
   gizmoSpace: 'world',
   mocapClips: [],
   models3d: [],
+  audioAssets: [],
 };
 
 export const realFs: ProjectFs = {
@@ -1577,9 +1584,32 @@ class AppStore {
   async loadMocapAssets(): Promise<void> {
     const p = this.state.project;
     if (!p) return;
-    const [clips, models] = await Promise.all([loadMocapClipFiles(p.dir), listModels3D(p.dir)]);
+    mocapHub.setAudioResolver((relPath) => resolveProjectAudioUrl(p.dir, relPath));
+    const [clips, models, audio] = await Promise.all([
+      loadMocapClipFiles(p.dir),
+      listModels3D(p.dir),
+      listAudioAssets(p.dir),
+    ]);
     mocapHub.setClips(clips);
-    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models });
+    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio });
+  }
+
+  async saveMocapAudio(clipName: string, blob: Blob): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) return URL.createObjectURL(blob);
+    const rel = await saveMocapAudioBlob(p.dir, clipName, blob);
+    await this.loadMocapAssets();
+    return rel;
+  }
+
+  async importVoiceAudio(): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) return null;
+    const rel = await importVoiceAudioFile(p.dir);
+    if (!rel) return null;
+    await this.loadMocapAssets();
+    this.notify('info', `Imported voice audio: ${rel}`);
+    return rel;
   }
 
   async saveMocapClip(clip: MocapClip): Promise<MocapClip | null> {
@@ -1766,8 +1796,8 @@ class AppStore {
     return created ?? null;
   }
 
-  /** Attach live or clip-based AI Face & Body Mocap directly onto the selected 3D character. */
-  attachMocapToSelection(opts: { source: 'live' | 'clip' | 'demo'; clipName?: string }): boolean {
+  /** Attach live, full clip, or layered Body + Face+Voice clips directly onto the selected 3D character. */
+  attachMocapToSelection(opts: { source: 'live' | 'clip' | 'demo'; clipName?: string; faceClipName?: string }): boolean {
     const doc = this.doc;
     if (!doc) return false;
     let targetId = this.state.selection[0];
@@ -1795,14 +1825,23 @@ class AppStore {
         smoothing: 0.45,
         loop: true,
         playbackSpeed: 1,
+        playClipAudio: true,
         autoStartCamera: opts.source === 'live',
         ...prev,
         source: opts.source,
         clipName: opts.clipName ?? (prev.clipName as string) ?? '',
+        faceClipName: opts.faceClipName ?? (prev.faceClipName as string) ?? '',
       };
     });
     this.set({ renderMode: '3d', workspace: 'world' });
-    this.notify('info', opts.source === 'clip' ? `Assigned mocap clip "${opts.clipName}" to character.` : 'Attached Live AI Face & Body Tracking to character!');
+    this.notify(
+      'info',
+      opts.faceClipName
+        ? `Assigned layered Body ("${opts.clipName || 'live'}") + Face/Voice ("${opts.faceClipName}") to character!`
+        : opts.source === 'clip'
+          ? `Assigned mocap clip "${opts.clipName}" to character.`
+          : 'Attached Live AI Face & Body Tracking to character!',
+    );
     return true;
   }
 }

@@ -124,3 +124,104 @@ export class MocapClipPlayer {
     return sampleMocapClip(this.clip, this.time, this.loop);
   }
 }
+
+/**
+ * Composite a Body pose (torso, arms, legs, hipsOffset) with a Face pose (head, neck, 52 ARKit blendshapes).
+ * Lets a character walk, idle, or aim a weapon while simultaneously delivering a lip-synced monologue or one-off voice line!
+ */
+export function mergeMocapPoses(
+  bodyPose: HumanoidPoseData | null | undefined,
+  facePose: HumanoidPoseData | null | undefined,
+  opts: { faceControlsHead?: boolean } = {},
+): HumanoidPoseData {
+  const faceControlsHead = opts.faceControlsHead !== false;
+  const bones: Partial<Record<HumanoidBoneName, QuatTuple>> = {
+    ...(bodyPose?.bones ?? {}),
+  };
+  if (facePose && faceControlsHead) {
+    if (facePose.bones.neck) bones.neck = [...facePose.bones.neck];
+    if (facePose.bones.head) bones.head = [...facePose.bones.head];
+  }
+  const blendshapes: Record<string, number> = {
+    ...(bodyPose?.blendshapes ?? {}),
+    ...(facePose?.blendshapes ?? {}),
+  };
+  return {
+    bones,
+    hipsOffset: bodyPose?.hipsOffset ? [...bodyPose.hipsOffset] : facePose?.hipsOffset ? [...facePose.hipsOffset] : undefined,
+    blendshapes,
+  };
+}
+
+export interface MergeClipsOptions {
+  name: string;
+  /** Seconds to delay the face/voice track relative to the body track. */
+  faceOffset?: number;
+  /** Keep looping the body clip to cover the entire duration of a longer face monologue. Default true. */
+  loopBodyToMatch?: boolean;
+  /** Let the face clip drive head & neck rotation (recommended for close-up face takes). Default true. */
+  faceControlsHead?: boolean;
+  /** Override output audioAsset (defaults to faceClip.audioAsset ?? bodyClip.audioAsset). */
+  audioAsset?: string;
+  fps?: number;
+  loop?: boolean;
+}
+
+/**
+ * Merge a separate Body-Only mocap/animation clip and a Face+Voice mocap clip into one unified
+ * full-performance `.mocap.json` clip with synchronized audio metadata!
+ */
+export function mergeMocapClips(
+  bodyClip: MocapClip,
+  faceClip: MocapClip,
+  options: MergeClipsOptions,
+): MocapClip {
+  const fps = Math.max(10, Math.min(60, options.fps ?? Math.max(bodyClip.fps, faceClip.fps, 30)));
+  const faceOffset = options.faceOffset ?? 0;
+  const loopBody = options.loopBodyToMatch !== false;
+  const faceControlsHead = options.faceControlsHead !== false;
+
+  const bodyDur = Math.max(0.05, bodyClip.duration);
+  const faceDur = Math.max(0.05, faceClip.duration);
+  const totalDur = Math.max(bodyDur, faceDur + Math.max(0, faceOffset));
+  const step = 1 / fps;
+  const frames: MocapClipFrame[] = [];
+
+  for (let t = 0; t <= totalDur + 1e-4; t += step) {
+    const clampedT = Math.min(totalDur, t);
+    const bodyPose = sampleMocapClip(bodyClip, clampedT, loopBody);
+    const faceLocalT = clampedT - faceOffset;
+    const facePose =
+      faceLocalT >= 0 && faceLocalT <= faceDur
+        ? sampleMocapClip(faceClip, faceLocalT, false)
+        : faceLocalT < 0
+          ? sampleMocapClip(faceClip, 0, false)
+          : sampleMocapClip(faceClip, faceDur, false);
+
+    const merged = mergeMocapPoses(bodyPose, facePose, { faceControlsHead });
+    frames.push({
+      t: Math.round(clampedT * 1000) / 1000,
+      bones: merged.bones as Record<string, QuatTuple>,
+      hipsOffset: merged.hipsOffset,
+      blendshapes: merged.blendshapes,
+    });
+  }
+
+  return {
+    schemaVersion: 1,
+    name: options.name.trim() || `${bodyClip.name}+${faceClip.name}`,
+    captureMode: 'full',
+    fps,
+    duration: Math.round(totalDur * 1000) / 1000,
+    hasBody: true,
+    hasFace: true,
+    hasHands: bodyClip.hasHands || faceClip.hasHands,
+    loop: options.loop ?? false,
+    trimStart: 0,
+    trimEnd: Math.round(totalDur * 1000) / 1000,
+    audioAsset: options.audioAsset ?? faceClip.audioAsset ?? bodyClip.audioAsset,
+    audioOffset: faceOffset + (faceClip.audioOffset ?? 0),
+    createdAt: new Date().toISOString(),
+    frames,
+  };
+}

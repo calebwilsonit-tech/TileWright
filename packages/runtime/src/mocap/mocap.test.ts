@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { OneEuroFilter, QuatSmoother } from './filters';
 import { MocapRetargeter } from './retarget';
-import { MocapClipPlayer, sampleMocapClip } from './player';
+import { MocapClipPlayer, mergeMocapClips, sampleMocapClip } from './player';
 import { ANIMATION_TEMPLATES, POSE_PRESETS, eulerPoseToHumanoidPose, humanoidPoseToEulerPose, keyframesToMocapClip, mirrorEulerPose } from './poses';
 import { MocapClipSchema, type Landmark3D } from './types';
-import { buildDemoMocapFrame } from './tracker';
+import { MocapTracker, buildDemoMocapFrame } from './tracker';
 import { MocapHub } from './hub';
 import { AVATAR_PRESETS, GltfHumanoidAdapter, ProceduralHumanoidAvatar, defaultEnvironment3D, makeMesh3D, makeTransform3D } from '../render3d';
 
@@ -278,6 +278,85 @@ describe('MocapClip sampling, Zod schema & MocapHub', () => {
     expect(hub.listClipNames()).toEqual(['wave-hello']);
     expect(hub.playClipOnEntity(42, 'wave-hello')).toBe(true);
     expect(hub.stepEntityClip(42, 0.5)?.blendshapes?.jawOpen).toBeCloseTo(0.5, 2);
+  });
+
+  it('merges separate Body-Only and Face+Voice clips and supports layered one-off monologue playback', () => {
+    const qArm = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.2, 0, 0));
+    const qHead = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.4, 0));
+
+    const bodyClip = MocapClipSchema.parse({
+      name: 'body-aim',
+      captureMode: 'body',
+      fps: 30,
+      duration: 1.0,
+      hasBody: true,
+      hasFace: false,
+      loop: true,
+      frames: [
+        { t: 0, bones: { rightUpperArm: [qArm.x, qArm.y, qArm.z, qArm.w] } },
+        { t: 1, bones: { rightUpperArm: [qArm.x, qArm.y, qArm.z, qArm.w] } },
+      ],
+    });
+
+    const faceClip = MocapClipSchema.parse({
+      name: 'monologue-1',
+      captureMode: 'face',
+      fps: 30,
+      duration: 2.0,
+      hasBody: false,
+      hasFace: true,
+      loop: false,
+      audioAsset: 'assets/audio/monologue-1.webm',
+      frames: [
+        { t: 0, bones: { head: [qHead.x, qHead.y, qHead.z, qHead.w] }, blendshapes: { jawOpen: 0.1 } },
+        { t: 1, bones: { head: [qHead.x, qHead.y, qHead.z, qHead.w] }, blendshapes: { jawOpen: 0.85 } },
+        { t: 2, bones: { head: [qHead.x, qHead.y, qHead.z, qHead.w] }, blendshapes: { jawOpen: 0.05 } },
+      ],
+    });
+
+    // 1. Offline merge of Body + Face + Voice audio
+    const merged = mergeMocapClips(bodyClip, faceClip, {
+      name: 'aim-and-speak',
+      faceOffset: 0.2,
+      loopBodyToMatch: true,
+      faceControlsHead: true,
+    });
+    expect(merged.captureMode).toBe('full');
+    expect(merged.audioAsset).toBe('assets/audio/monologue-1.webm');
+    expect(merged.duration).toBeCloseTo(2.2, 1);
+    const midPose = sampleMocapClip(merged, 1.2, false);
+    expect(midPose.bones.rightUpperArm).toBeDefined();
+    expect(midPose.bones.head).toBeDefined();
+    expect(midPose.blendshapes?.jawOpen).toBeGreaterThan(0.75);
+
+    // 2. Runtime dual-layer playback: looping Body + one-off Face monologue overlay
+    const hub = new MocapHub();
+    hub.registerClip(bodyClip);
+    hub.registerClip(faceClip);
+    hub.playLayeredOnEntity(99, { bodyClip: 'body-aim', faceClip: 'monologue-1', bodyLoop: true, faceLoop: false, playAudio: false });
+    expect(hub.isFaceVoicePlaying(99)).toBe(true);
+    const speakingPose = hub.stepEntityClip(99, 1.0)!;
+    expect(speakingPose.bones.rightUpperArm).toBeDefined();
+    expect(speakingPose.blendshapes?.jawOpen).toBeCloseTo(0.85, 2);
+
+    // Finish the one-off monologue -> face overlay ends automatically while body keeps running!
+    hub.stepEntityClip(99, 1.2);
+    expect(hub.isFaceVoicePlaying(99)).toBe(false);
+    const afterDone = hub.stepEntityClip(99, 0.2)!;
+    expect(afterDone.bones.rightUpperArm).toBeDefined();
+
+    // 3. Verify 3 capture modes on MocapTracker
+    const tr = new MocapTracker();
+    tr.setCaptureMode('body');
+    expect(tr.captureMode).toBe('body');
+    expect(tr.options.trackBody).toBe(true);
+    expect(tr.options.trackFace).toBe(false);
+    tr.setCaptureMode('face');
+    expect(tr.captureMode).toBe('face');
+    expect(tr.options.trackBody).toBe(false);
+    expect(tr.options.trackFace).toBe(true);
+    tr.setCaptureMode('full');
+    expect(tr.captureMode).toBe('full');
   });
 
   it('provides valid 3D component defaults', () => {

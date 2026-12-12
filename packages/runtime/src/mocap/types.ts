@@ -94,9 +94,13 @@ export const MocapClipFrameSchema = z.object({
   blendshapes: z.record(z.string(), z.number()).optional(),
 });
 
+export type MocapCaptureMode = 'full' | 'body' | 'face';
+
 export const MocapClipSchema = z.object({
   schemaVersion: z.number().int().min(1).default(1),
   name: z.string().min(1),
+  /** Whether this clip was captured as Full (Face+Body), Body Only (far-range), or Face + Voice (close-up). */
+  captureMode: z.enum(['full', 'body', 'face']).default('full'),
   fps: z.number().min(1).max(120).default(30),
   duration: z.number().min(0).default(0),
   hasBody: z.boolean().default(true),
@@ -105,6 +109,10 @@ export const MocapClipSchema = z.object({
   loop: z.boolean().default(true),
   trimStart: z.number().min(0).default(0),
   trimEnd: z.number().min(0).default(0),
+  /** Optional relative path to a recorded or imported voice/monologue audio file (e.g. "assets/audio/intro.webm"). */
+  audioAsset: z.string().optional(),
+  /** Optional audio sync offset in seconds (positive delays audio slightly relative to face motion). */
+  audioOffset: z.number().default(0),
   createdAt: z.string().optional(),
   frames: z.array(MocapClipFrameSchema).default([]),
 });

@@ -155,6 +155,7 @@ export function keyframesToMocapClip(
   return {
     schemaVersion: 1,
     name: name.trim() || 'custom-3d-anim',
+    captureMode: 'full',
     fps,
     duration: Math.round(duration * 1000) / 1000,
     hasBody: true,
@@ -163,6 +164,7 @@ export function keyframesToMocapClip(
     loop,
     trimStart: 0,
     trimEnd: Math.round(duration * 1000) / 1000,
+    audioOffset: 0,
     createdAt: new Date().toISOString(),
     frames,
   };
