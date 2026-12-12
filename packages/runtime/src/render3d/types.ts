@@ -77,6 +77,8 @@ export type Mesh3DShape =
   | 'gltf'
   | 'empty';
 
+export type HairStyle3D = 'swept' | 'short' | 'bob' | 'spiky' | 'hoodie' | 'visor';
+
 export interface HumanoidAppearance {
   skinColor: number;
   shirtColor: number;
@@ -84,6 +86,9 @@ export interface HumanoidAppearance {
   hairColor: number;
   accentColor: number;
   eyeColor: number;
+  hairStyle?: HairStyle3D;
+  /** Optional relative asset path or data URL of a webcam face portrait ("Put Myself in the Game"). */
+  faceTexture?: string;
 }
 
 export interface MeshLodConfig {
@@ -310,15 +315,91 @@ export function makeMaterial3D(partial: Partial<Material3D> = {}): Material3D {
 
 export function makeHumanoidAppearance(partial: Partial<HumanoidAppearance> = {}): HumanoidAppearance {
   return {
-    skinColor: 0xf1c29b,
-    shirtColor: 0x3b82f6,
-    pantsColor: 0x25324a,
-    hairColor: 0x2a1d17,
-    accentColor: 0xf59e0b,
-    eyeColor: 0x1e293b,
+    skinColor: 0xf2c5a0,
+    shirtColor: 0x2563eb,
+    pantsColor: 0x1e293b,
+    hairColor: 0x261c17,
+    accentColor: 0x38bdf8,
+    eyeColor: 0x2563eb,
+    hairStyle: 'swept',
     ...partial,
   };
 }
+
+export const AVATAR_PRESETS: Record<string, { label: string; appearance: HumanoidAppearance }> = {
+  cyber: {
+    label: 'Cyber Runner',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xf1c29b,
+      shirtColor: 0x1e3a5f,
+      pantsColor: 0x111827,
+      hairColor: 0x1e1b24,
+      accentColor: 0x38bdf8,
+      eyeColor: 0x06b6d4,
+      hairStyle: 'swept',
+    }),
+  },
+  explorer: {
+    label: 'Cozy Explorer',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xe8b48a,
+      shirtColor: 0x15803d,
+      pantsColor: 0x453226,
+      hairColor: 0x5c3621,
+      accentColor: 0xf59e0b,
+      eyeColor: 0x166534,
+      hairStyle: 'short',
+    }),
+  },
+  streetwear: {
+    label: 'Streetwear',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xd99b72,
+      shirtColor: 0xdc2626,
+      pantsColor: 0x1f2937,
+      hairColor: 0x171412,
+      accentColor: 0xfef3c7,
+      eyeColor: 0x3b281c,
+      hairStyle: 'hoodie',
+    }),
+  },
+  knight: {
+    label: 'Starlight Knight',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xf3cab0,
+      shirtColor: 0x475569,
+      pantsColor: 0x334155,
+      hairColor: 0xe2e8f0,
+      accentColor: 0xfacc15,
+      eyeColor: 0x38bdf8,
+      hairStyle: 'visor',
+    }),
+  },
+  artist: {
+    label: 'Neon Artist',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xf5ceb2,
+      shirtColor: 0x7c3aed,
+      pantsColor: 0x1e1b4b,
+      hairColor: 0xec4899,
+      accentColor: 0xfb7185,
+      eyeColor: 0xa855f7,
+      hairStyle: 'bob',
+    }),
+  },
+  hero: {
+    label: 'Anime Hero',
+    appearance: makeHumanoidAppearance({
+      skinColor: 0xf6cfb3,
+      shirtColor: 0x0f172a,
+      pantsColor: 0x1e293b,
+      hairColor: 0x1d4ed8,
+      accentColor: 0xf97316,
+      eyeColor: 0xf59e0b,
+      hairStyle: 'spiky',
+    }),
+  },
+};
 
 export function makeMesh3D(partial: Partial<Mesh3D> = {}): Mesh3D {
   const { material, humanoid, ...rest } = partial;

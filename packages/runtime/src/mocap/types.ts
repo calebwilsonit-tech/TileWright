@@ -56,6 +56,10 @@ export interface MocapTrackOptions {
   upperBodyOnly: boolean;
   /** Smoothing factor 0 (raw) .. 1 (very smooth). Default 0.45. */
   smoothing: number;
+  /** Multiplier for head yaw/pitch/roll & lean responsiveness (0.5..3.0, default 1.35). */
+  headSensitivity: number;
+  /** Track forward/back & side-to-side movement using scale-normalized depth estimation. */
+  depthTracking: boolean;
   /** Base URL for local MediaPipe WASM and .task models (default "./mediapipe"). */
   modelBasePath?: string;
 }
@@ -68,6 +72,8 @@ export function defaultMocapOptions(partial: Partial<MocapTrackOptions> = {}): M
     mirror: true,
     upperBodyOnly: false,
     smoothing: 0.45,
+    headSensitivity: 1.35,
+    depthTracking: true,
     modelBasePath: './mediapipe',
     ...partial,
   };

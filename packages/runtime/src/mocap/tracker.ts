@@ -139,9 +139,9 @@ export class MocapTracker {
             baseOptions: { modelAssetPath: `${base}/models/pose_landmarker_lite.task`, delegate },
             runningMode: 'VIDEO',
             numPoses: 1,
-            minPoseDetectionConfidence: 0.45,
-            minPosePresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+            minPoseDetectionConfidence: 0.35,
+            minPosePresenceConfidence: 0.35,
+            minTrackingConfidence: 0.35,
           }),
         ),
         loadWithFallback((delegate) =>
@@ -151,9 +151,9 @@ export class MocapTracker {
             numFaces: 1,
             outputFaceBlendshapes: true,
             outputFacialTransformationMatrixes: true,
-            minFaceDetectionConfidence: 0.45,
-            minFacePresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+            minFaceDetectionConfidence: 0.22,
+            minFacePresenceConfidence: 0.22,
+            minTrackingConfidence: 0.22,
           }),
         ),
         loadWithFallback((delegate) =>
@@ -378,6 +378,8 @@ export class MocapTracker {
       mirror: this.options.mirror,
       upperBodyOnly: this.options.upperBodyOnly,
       smoothing: this.options.smoothing,
+      headSensitivity: this.options.headSensitivity,
+      depthTracking: this.options.depthTracking,
     });
   }
 

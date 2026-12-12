@@ -1125,7 +1125,16 @@ export class Renderer3D {
       }
 
       if (mesh3d.shape === 'humanoid') {
-        const avatar = new ProceduralHumanoidAvatar(mesh3d.humanoid);
+        const hum = mesh3d.humanoid;
+        const inlineFace = hum?.faceTexture?.startsWith('data:') || hum?.faceTexture?.startsWith('blob:') ? hum.faceTexture : undefined;
+        const avatar = new ProceduralHumanoidAvatar(hum ? { ...hum, faceTexture: inlineFace } : undefined);
+        if (hum?.faceTexture && !inlineFace && this.loadAssetBytes) {
+          void this.loadAssetBytes(hum.faceTexture).then((bytes) => {
+            if (!bytes || this.disposed || node.avatar !== avatar) return;
+            const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' }));
+            avatar.setFacePhotoTexture(url);
+          });
+        }
         avatar.root.traverse((o) => {
           o.userData = { entityId: e.id };
         });

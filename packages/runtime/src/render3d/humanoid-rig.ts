@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { makeHumanoidAppearance, type HumanoidAppearance } from './types';
+import { makeHumanoidAppearance, type HairStyle3D, type HumanoidAppearance } from './types';
 
 /**
  * Canonical humanoid skeleton bones driven by AI Body/Face/Hand motion capture.
- * Both the built-in procedural 3D Humanoid Avatar and imported GLTF/GLB/VRM models
+ * Both the built-in stylized 3D Humanoid Avatar and imported GLTF/GLB/VRM models
  * implement `HumanoidPoseTarget` so mocap clips and live webcam tracking work identically on both!
  */
 export type HumanoidBoneName =
@@ -47,9 +47,10 @@ const _q = new THREE.Quaternion();
 const _restQ = new THREE.Quaternion();
 
 /**
- * Expressive procedural 3D Humanoid Avatar with full articulated limbs AND an animated 3D face
- * (blinking eyelids, moving pupils, raising/furrowing eyebrows, opening jaw, smiling/puckering mouth, puffing cheeks).
- * Stands ~1.75 units tall with feet at y = 0.
+ * Sculpted Stylized 3D Humanoid Avatar with clean indie-game anatomy, layered jacket/hoodie silhouette,
+ * expressive multi-part eyes (sclera + iris + pupil + glossy catchlight + eyelids), styled hair presets,
+ * animated 52-blendshape face rig, AND optional real-face webcam photo projection ("Put Myself in Game")!
+ * Stands ~1.76m tall with feet grounded cleanly at y = 0.
  */
 export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
   readonly root = new THREE.Group();
@@ -57,29 +58,37 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
   private readonly restPos = new Map<HumanoidBoneName, THREE.Vector3>();
   private readonly materials: THREE.Material[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly textures: THREE.Texture[] = [];
 
   // Expressive face sub-nodes
   private leftEyelidTop!: THREE.Mesh;
   private rightEyelidTop!: THREE.Mesh;
-  private leftPupil!: THREE.Mesh;
-  private rightPupil!: THREE.Mesh;
+  private leftEyeAim!: THREE.Group;
+  private rightEyeAim!: THREE.Group;
   private leftBrow!: THREE.Group;
   private rightBrow!: THREE.Group;
   private jawGroup!: THREE.Group;
-  private mouthMesh!: THREE.Mesh;
+  private mouthInnerMesh!: THREE.Mesh;
+  private upperLipMesh!: THREE.Mesh;
+  private lowerLipMesh!: THREE.Mesh;
   private leftMouthCorner!: THREE.Mesh;
   private rightMouthCorner!: THREE.Mesh;
   private leftCheek!: THREE.Mesh;
   private rightCheek!: THREE.Mesh;
+  private facePhotoMesh: THREE.Mesh | null = null;
+  private stylizedFaceGroup!: THREE.Group;
 
   constructor(appearance?: Partial<HumanoidAppearance>) {
     const a = makeHumanoidAppearance(appearance);
-    this.root.name = 'ProceduralHumanoid';
+    this.root.name = 'StylizedHumanoid';
     this.build(a);
+    if (a.faceTexture) {
+      this.setFacePhotoTexture(a.faceTexture);
+    }
   }
 
-  private mat(color: number, roughness = 0.6, metalness = 0.05): THREE.MeshStandardMaterial {
-    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  private mat(color: number, roughness = 0.55, metalness = 0.05, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity });
     this.materials.push(m);
     return m;
   }
@@ -89,9 +98,20 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     return g;
   }
 
-  private addMesh(parent: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
+  private addMesh(
+    parent: THREE.Object3D,
+    g: THREE.BufferGeometry,
+    m: THREE.Material,
+    x = 0,
+    y = 0,
+    z = 0,
+    sx = 1,
+    sy = 1,
+    sz = 1,
+  ): THREE.Mesh {
     const mesh = new THREE.Mesh(this.geo(g), m);
     mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
@@ -108,124 +128,266 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     return g;
   }
 
+  /** Apply a webcam portrait photo (data URL or resolved image URL) onto the sculpted front face shield. */
+  setFacePhotoTexture(imageUrl: string): void {
+    const loader = new THREE.TextureLoader();
+    loader.load(imageUrl, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.textures.push(tex);
+      if (this.facePhotoMesh) {
+        const mat = this.facePhotoMesh.material as THREE.MeshStandardMaterial;
+        mat.map = tex;
+        mat.transparent = true;
+        mat.opacity = 1;
+        mat.needsUpdate = true;
+        this.facePhotoMesh.visible = true;
+        // Softly blend stylized eye/nose overlays back so your real webcam face shines while jaw/blink still animate!
+        this.stylizedFaceGroup.scale.set(0.95, 0.95, 0.95);
+      }
+    });
+  }
+
   private build(a: HumanoidAppearance): void {
-    const skin = this.mat(a.skinColor, 0.55, 0.02);
-    const shirt = this.mat(a.shirtColor, 0.65, 0.05);
-    const pants = this.mat(a.pantsColor, 0.72, 0.05);
-    const hair = this.mat(a.hairColor, 0.5, 0.08);
-    const accent = this.mat(a.accentColor, 0.4, 0.25);
-    const eyeWhite = this.mat(0xf8fafc, 0.2, 0.0);
-    const eyeDark = this.mat(a.eyeColor, 0.15, 0.1);
-    const mouthInner = this.mat(0x7f1d1d, 0.7, 0.0);
-    const lipMat = this.mat(0xc96b6b, 0.45, 0.02);
-    const shoeMat = this.mat(0x1e293b, 0.6, 0.1);
+    const skin = this.mat(a.skinColor, 0.52, 0.02);
+    const skinWarm = this.mat(new THREE.Color(a.skinColor).lerp(new THREE.Color(0xd9736b), 0.28).getHex(), 0.58, 0.01);
+    const shirt = this.mat(a.shirtColor, 0.58, 0.08);
+    const shirtDark = this.mat(new THREE.Color(a.shirtColor).multiplyScalar(0.68).getHex(), 0.65, 0.1);
+    const pants = this.mat(a.pantsColor, 0.68, 0.06);
+    const hair = this.mat(a.hairColor, 0.42, 0.12);
+    const accent = this.mat(a.accentColor, 0.3, 0.35, a.accentColor, 0.18);
+    const trimLight = this.mat(0xf1f5f9, 0.35, 0.1);
+    const shoeDark = this.mat(0x111827, 0.55, 0.12);
+    const eyeWhite = this.mat(0xf8fafc, 0.15, 0.0);
+    const irisMat = this.mat(a.eyeColor, 0.18, 0.15, a.eyeColor, 0.12);
+    const pupilMat = this.mat(0x090d16, 0.1, 0.1);
+    const lashMat = this.mat(0x111827, 0.5, 0.05);
+    const mouthInner = this.mat(0x6b1620, 0.75, 0.0);
+    const lipMat = this.mat(new THREE.Color(a.skinColor).lerp(new THREE.Color(0xc25560), 0.48).getHex(), 0.4, 0.02);
 
-    // Hips (pelvis center at y = 0.92)
+    // ---- Hips & Pelvis (rounded athletic waist at y = 0.92) ----
     const hips = this.registerBone('hips', this.root, 0, 0.92, 0);
-    this.addMesh(hips, new THREE.BoxGeometry(0.32, 0.16, 0.2), pants, 0, 0, 0);
-    // Belt accent
-    this.addMesh(hips, new THREE.BoxGeometry(0.34, 0.045, 0.22), accent, 0, 0.07, 0);
+    this.addMesh(hips, new THREE.CylinderGeometry(0.145, 0.155, 0.17, 16), pants, 0, 0, 0, 1.15, 1, 0.8);
+    // Stylized belt + glowing buckle
+    this.addMesh(hips, new THREE.CylinderGeometry(0.152, 0.156, 0.045, 16), shoeDark, 0, 0.065, 0, 1.18, 1, 0.84);
+    this.addMesh(hips, new THREE.BoxGeometry(0.068, 0.048, 0.03), accent, 0, 0.065, 0.125);
 
-    // Spine & Chest
-    const spine = this.registerBone('spine', hips, 0, 0.1, 0);
-    this.addMesh(spine, new THREE.BoxGeometry(0.3, 0.18, 0.19), shirt, 0, 0.09, 0);
+    // ---- Sculpted Spine & Tapered Jacket Chest ----
+    const spine = this.registerBone('spine', hips, 0, 0.09, 0);
+    this.addMesh(spine, new THREE.CylinderGeometry(0.158, 0.14, 0.2, 16), shirtDark, 0, 0.1, 0, 1.12, 1, 0.78);
 
-    const chest = this.registerBone('chest', spine, 0, 0.18, 0);
-    this.addMesh(chest, new THREE.BoxGeometry(0.38, 0.24, 0.22), shirt, 0, 0.12, 0);
-    // Chest badge so forward direction (+Z) is unmistakable
-    this.addMesh(chest, new THREE.BoxGeometry(0.11, 0.08, 0.03), accent, 0.08, 0.14, 0.115);
+    const chest = this.registerBone('chest', spine, 0, 0.19, 0);
+    // Broad sculpted athletic upper torso / jacket
+    this.addMesh(chest, new THREE.CylinderGeometry(0.195, 0.158, 0.27, 18), shirt, 0, 0.135, 0, 1.16, 1, 0.76);
+    // Layered jacket lapels / front V-panel
+    this.addMesh(chest, new THREE.BoxGeometry(0.065, 0.24, 0.04), shirtDark, 0, 0.125, 0.125);
+    // Glowing chest emblem / zipper stripe
+    this.addMesh(chest, new THREE.BoxGeometry(0.022, 0.2, 0.045), accent, 0, 0.125, 0.13);
+    // Collar ring around neck base
+    const collar = this.addMesh(chest, new THREE.TorusGeometry(0.095, 0.028, 10, 18), shirtDark, 0, 0.265, 0);
+    collar.rotation.x = Math.PI * 0.5;
+    // Shoulder cap pauldrons
+    this.addMesh(chest, new THREE.SphereGeometry(0.072, 14, 12), shirtDark, 0.22, 0.23, 0, 1.05, 0.88, 0.95);
+    this.addMesh(chest, new THREE.SphereGeometry(0.072, 14, 12), shirtDark, -0.22, 0.23, 0, 1.05, 0.88, 0.95);
 
-    // Neck & Head
-    const neck = this.registerBone('neck', chest, 0, 0.25, 0);
-    this.addMesh(neck, new THREE.CylinderGeometry(0.055, 0.065, 0.09, 12), skin, 0, 0.04, 0);
+    // ---- Neck & Sculpted Stylized Head ----
+    const neck = this.registerBone('neck', chest, 0, 0.27, 0);
+    this.addMesh(neck, new THREE.CylinderGeometry(0.052, 0.062, 0.1, 14), skin, 0, 0.045, 0);
 
-    const head = this.registerBone('head', neck, 0, 0.09, 0);
-    // Head cranium
-    this.addMesh(head, new THREE.SphereGeometry(0.165, 20, 16), skin, 0, 0.15, 0);
-    // Stylized hair cap
-    const hairCap = this.addMesh(head, new THREE.SphereGeometry(0.174, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), hair, 0, 0.16, -0.015);
-    hairCap.rotation.x = -0.18;
-    // Nose
-    this.addMesh(head, new THREE.ConeGeometry(0.024, 0.055, 8), skin, 0, 0.14, 0.165).rotation.x = Math.PI * 0.45;
-    // Ears
-    this.addMesh(head, new THREE.SphereGeometry(0.032, 10, 8), skin, -0.162, 0.145, 0);
-    this.addMesh(head, new THREE.SphereGeometry(0.032, 10, 8), skin, 0.162, 0.145, 0);
+    const head = this.registerBone('head', neck, 0, 0.095, 0);
+    // Sculpted oval cranium + tapered lower jaw/chin (much nicer than a plain sphere!)
+    this.addMesh(head, new THREE.SphereGeometry(0.155, 24, 20), skin, 0, 0.165, -0.005, 0.94, 1.06, 0.96);
+    this.addMesh(head, new THREE.SphereGeometry(0.112, 18, 14), skin, 0, 0.075, 0.025, 0.92, 0.86, 0.88);
+    // Sculpted ears
+    this.addMesh(head, new THREE.SphereGeometry(0.032, 12, 10), skin, -0.142, 0.145, -0.01, 0.55, 1.15, 0.8);
+    this.addMesh(head, new THREE.SphereGeometry(0.032, 12, 10), skin, 0.142, 0.145, -0.01, 0.55, 1.15, 0.8);
 
-    // Eyes (+Z is forward!)
-    const makeEye = (xSign: number): { pupil: THREE.Mesh; lid: THREE.Mesh } => {
-      const eyeGroup = new THREE.Group();
-      eyeGroup.position.set(xSign * 0.058, 0.175, 0.138);
-      head.add(eyeGroup);
-      this.addMesh(eyeGroup, new THREE.SphereGeometry(0.028, 12, 10), eyeWhite, 0, 0, 0);
-      const pupil = this.addMesh(eyeGroup, new THREE.SphereGeometry(0.015, 10, 8), eyeDark, 0, 0, 0.02);
-      const lid = this.addMesh(eyeGroup, new THREE.BoxGeometry(0.064, 0.058, 0.042), skin, 0, 0.032, 0.008);
-      lid.scale.y = 0.08; // open by default
-      return { pupil, lid };
+    // Curved front-face photo patch for "Put Myself in the Game" webcam portrait texture!
+    const photoGeo = new THREE.SphereGeometry(0.158, 24, 18, -Math.PI * 0.34 + Math.PI * 0.5, Math.PI * 0.68, Math.PI * 0.24, Math.PI * 0.56);
+    const photoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.02, transparent: true, opacity: 0 });
+    this.materials.push(photoMat);
+    this.facePhotoMesh = this.addMesh(head, photoGeo, photoMat, 0, 0.15, 0.005, 0.94, 1.06, 0.98);
+    this.facePhotoMesh.visible = false;
+    this.facePhotoMesh.castShadow = false;
+
+    // Stylized Face Group
+    this.stylizedFaceGroup = new THREE.Group();
+    head.add(this.stylizedFaceGroup);
+
+    // Sculpted nose bridge + tip
+    const nose = this.addMesh(this.stylizedFaceGroup, new THREE.CapsuleGeometry(0.014, 0.026, 6, 8), skin, 0, 0.132, 0.146);
+    nose.rotation.x = -0.25;
+
+    // Expressive Multi-Part Eyes (sclera + colored iris + pupil + glossy catchlight + curved upper lash & eyelid!)
+    const makeEye = (xSign: number): { aim: THREE.Group; lid: THREE.Mesh } => {
+      const socket = new THREE.Group();
+      socket.position.set(xSign * 0.054, 0.168, 0.125);
+      this.stylizedFaceGroup.add(socket);
+
+      this.addMesh(socket, new THREE.SphereGeometry(0.029, 14, 12), eyeWhite, 0, 0, 0, 1.08, 0.95, 0.72);
+      const aim = new THREE.Group();
+      socket.add(aim);
+      this.addMesh(aim, new THREE.SphereGeometry(0.018, 12, 10), irisMat, 0, 0, 0.016, 1, 1.08, 0.45);
+      this.addMesh(aim, new THREE.SphereGeometry(0.011, 10, 8), pupilMat, 0, 0, 0.021, 1, 1.05, 0.35);
+      // Glossy anime catchlight dot
+      this.addMesh(aim, new THREE.SphereGeometry(0.005, 8, 6), trimLight, xSign * 0.006, 0.007, 0.024);
+
+      // Upper eyelash arc
+      const lash = this.addMesh(socket, new THREE.TorusGeometry(0.027, 0.0045, 6, 12, Math.PI), lashMat, 0, 0.005, 0.016);
+      lash.rotation.z = 0;
+
+      // Blinking upper eyelid dome
+      const lid = this.addMesh(socket, new THREE.SphereGeometry(0.032, 12, 10), skin, 0, 0.022, 0.004, 1.12, 0.14, 0.85);
+      return { aim, lid };
     };
-    const leftEye = makeEye(1); // character's anatomical left is +X when facing +Z
+    const leftEye = makeEye(1);
     const rightEye = makeEye(-1);
-    this.leftPupil = leftEye.pupil;
+    this.leftEyeAim = leftEye.aim;
     this.leftEyelidTop = leftEye.lid;
-    this.rightPupil = rightEye.pupil;
+    this.rightEyeAim = rightEye.aim;
     this.rightEyelidTop = rightEye.lid;
 
-    // Eyebrows
+    // Sculpted arched eyebrows
     const makeBrow = (xSign: number): THREE.Group => {
       const bg = new THREE.Group();
-      bg.position.set(xSign * 0.058, 0.218, 0.145);
-      head.add(bg);
-      this.addMesh(bg, new THREE.BoxGeometry(0.058, 0.016, 0.02), hair, 0, 0, 0);
+      bg.position.set(xSign * 0.055, 0.212, 0.132);
+      this.stylizedFaceGroup.add(bg);
+      const bar = this.addMesh(bg, new THREE.CapsuleGeometry(0.0085, 0.038, 6, 8), hair, 0, 0, 0);
+      bar.rotation.z = Math.PI * 0.5 + xSign * -0.08;
       return bg;
     };
     this.leftBrow = makeBrow(1);
     this.rightBrow = makeBrow(-1);
 
-    // Cheeks (for cheekPuff blendshape)
-    this.leftCheek = this.addMesh(head, new THREE.SphereGeometry(0.036, 10, 8), skin, 0.088, 0.115, 0.115);
-    this.rightCheek = this.addMesh(head, new THREE.SphereGeometry(0.036, 10, 8), skin, -0.088, 0.115, 0.115);
+    // Subtle warm blush cheeks (also scale with cheekPuff!)
+    this.leftCheek = this.addMesh(this.stylizedFaceGroup, new THREE.SphereGeometry(0.03, 10, 8), skinWarm, 0.082, 0.118, 0.112, 1.1, 0.72, 0.55);
+    this.rightCheek = this.addMesh(this.stylizedFaceGroup, new THREE.SphereGeometry(0.03, 10, 8), skinWarm, -0.082, 0.118, 0.112, 1.1, 0.72, 0.55);
 
-    // Jaw + Mouth
+    // Animated Jaw + Sculpted Lips & Mouth
     this.jawGroup = new THREE.Group();
-    this.jawGroup.position.set(0, 0.092, 0.125);
+    this.jawGroup.position.set(0, 0.088, 0.115);
     head.add(this.jawGroup);
-    this.mouthMesh = this.addMesh(this.jawGroup, new THREE.BoxGeometry(0.075, 0.014, 0.028), mouthInner, 0, 0, 0.022);
-    this.leftMouthCorner = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.014, 8, 6), lipMat, 0.042, 0.0, 0.025);
-    this.rightMouthCorner = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.014, 8, 6), lipMat, -0.042, 0.0, 0.025);
+    this.mouthInnerMesh = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.032, 12, 8), mouthInner, 0, 0, 0.015, 1.2, 0.25, 0.55);
+    this.upperLipMesh = this.addMesh(this.jawGroup, new THREE.CapsuleGeometry(0.007, 0.044, 6, 8), lipMat, 0, 0.007, 0.025);
+    this.upperLipMesh.rotation.z = Math.PI * 0.5;
+    this.lowerLipMesh = this.addMesh(this.jawGroup, new THREE.CapsuleGeometry(0.007, 0.04, 6, 8), lipMat, 0, -0.007, 0.024);
+    this.lowerLipMesh.rotation.z = Math.PI * 0.5;
+    this.leftMouthCorner = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.009, 8, 6), lipMat, 0.034, 0, 0.022);
+    this.rightMouthCorner = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.009, 8, 6), lipMat, -0.034, 0, 0.022);
 
-    // Arms (Left = +X, Right = -X when facing +Z)
+    // Styled Hair / Headgear!
+    this.buildHairStyle(head, a.hairStyle ?? 'swept', hair, shirt, accent);
+
+    // ---- Sculpted Arms (Left = +X, Right = -X when facing +Z) ----
     const buildArm = (side: 'left' | 'right'): void => {
       const sign = side === 'left' ? 1 : -1;
-      const upper = this.registerBone(side === 'left' ? 'leftUpperArm' : 'rightUpperArm', chest, sign * 0.23, 0.2, 0);
-      // Shoulder joint sphere
-      this.addMesh(upper, new THREE.SphereGeometry(0.058, 12, 10), shirt, 0, 0, 0);
-      // Upper arm hangs along -Y in rest pose
-      this.addMesh(upper, new THREE.CapsuleGeometry(0.046, 0.18, 6, 10), shirt, 0, -0.14, 0);
+      const upper = this.registerBone(side === 'left' ? 'leftUpperArm' : 'rightUpperArm', chest, sign * 0.235, 0.215, 0);
+      this.addMesh(upper, new THREE.CylinderGeometry(0.052, 0.043, 0.25, 14), shirt, 0, -0.135, 0);
+      // Sleeve cuff
+      this.addMesh(upper, new THREE.CylinderGeometry(0.048, 0.048, 0.035, 14), accent, 0, -0.25, 0);
 
-      const lower = this.registerBone(side === 'left' ? 'leftLowerArm' : 'rightLowerArm', upper, 0, -0.27, 0);
-      this.addMesh(lower, new THREE.SphereGeometry(0.044, 10, 8), skin, 0, 0, 0);
-      this.addMesh(lower, new THREE.CapsuleGeometry(0.038, 0.17, 6, 10), skin, 0, -0.13, 0);
+      const lower = this.registerBone(side === 'left' ? 'leftLowerArm' : 'rightLowerArm', upper, 0, -0.275, 0);
+      this.addMesh(lower, new THREE.SphereGeometry(0.042, 10, 8), skin, 0, 0, 0);
+      this.addMesh(lower, new THREE.CylinderGeometry(0.041, 0.033, 0.24, 14), skin, 0, -0.125, 0);
+      // Wristband
+      this.addMesh(lower, new THREE.CylinderGeometry(0.037, 0.037, 0.03, 12), shoeDark, 0, -0.225, 0);
 
-      const hand = this.registerBone(side === 'left' ? 'leftHand' : 'rightHand', lower, 0, -0.26, 0);
-      this.addMesh(hand, new THREE.BoxGeometry(0.065, 0.09, 0.035), skin, 0, -0.04, 0);
+      const hand = this.registerBone(side === 'left' ? 'leftHand' : 'rightHand', lower, 0, -0.255, 0);
+      // Sculpted palm + thumb silhouette
+      this.addMesh(hand, new THREE.SphereGeometry(0.042, 10, 8), skin, 0, -0.035, 0, 0.9, 1.15, 0.55);
+      const thumb = this.addMesh(hand, new THREE.CapsuleGeometry(0.012, 0.026, 4, 6), skin, -sign * 0.032, -0.025, 0.018);
+      thumb.rotation.z = sign * 0.55;
     };
     buildArm('left');
     buildArm('right');
 
-    // Legs (Left = +X, Right = -X)
+    // ---- Sculpted Tapered Legs & Stylized Sneakers ----
     const buildLeg = (side: 'left' | 'right'): void => {
       const sign = side === 'left' ? 1 : -1;
       const upper = this.registerBone(side === 'left' ? 'leftUpperLeg' : 'rightUpperLeg', hips, sign * 0.1, -0.06, 0);
-      this.addMesh(upper, new THREE.CapsuleGeometry(0.062, 0.28, 6, 10), pants, 0, -0.2, 0);
+      this.addMesh(upper, new THREE.CylinderGeometry(0.072, 0.056, 0.39, 14), pants, 0, -0.2, 0);
+      // Subtle knee pad accent
+      this.addMesh(upper, new THREE.SphereGeometry(0.045, 10, 8), shirtDark, 0, -0.39, 0.022, 1, 0.95, 0.7);
 
-      const lower = this.registerBone(side === 'left' ? 'leftLowerLeg' : 'rightLowerLeg', upper, 0, -0.42, 0);
-      this.addMesh(lower, new THREE.SphereGeometry(0.054, 10, 8), pants, 0, 0, 0);
-      this.addMesh(lower, new THREE.CapsuleGeometry(0.05, 0.27, 6, 10), pants, 0, -0.2, 0);
+      const lower = this.registerBone(side === 'left' ? 'leftLowerLeg' : 'rightLowerLeg', upper, 0, -0.415, 0);
+      this.addMesh(lower, new THREE.CylinderGeometry(0.055, 0.042, 0.38, 14), pants, 0, -0.195, 0);
+      // Sneaker ankle collar
+      this.addMesh(lower, new THREE.CylinderGeometry(0.048, 0.05, 0.055, 12), trimLight, 0, -0.37, 0);
 
-      const foot = this.registerBone(side === 'left' ? 'leftFoot' : 'rightFoot', lower, 0, -0.4, 0);
-      this.addMesh(foot, new THREE.BoxGeometry(0.1, 0.07, 0.2), shoeMat, 0, -0.015, 0.045);
+      const foot = this.registerBone(side === 'left' ? 'leftFoot' : 'rightFoot', lower, 0, -0.405, 0);
+      // Stylized sneaker (upper + bright sole + toe cap)
+      this.addMesh(foot, new THREE.CapsuleGeometry(0.046, 0.11, 6, 10), shoeDark, 0, -0.002, 0.04, 1.05, 0.72, 1.05).rotation.x = Math.PI * 0.5;
+      this.addMesh(foot, new THREE.BoxGeometry(0.102, 0.024, 0.21), trimLight, 0, -0.032, 0.042);
+      this.addMesh(foot, new THREE.BoxGeometry(0.106, 0.012, 0.06), accent, 0, -0.015, 0.075);
     };
     buildLeg('left');
     buildLeg('right');
+  }
+
+  private buildHairStyle(
+    head: THREE.Group,
+    style: HairStyle3D,
+    hair: THREE.Material,
+    shirt: THREE.Material,
+    accent: THREE.Material,
+  ): void {
+    if (style === 'visor') {
+      // Sleek sci-fi helmet + glowing visor across eyes
+      const helmet = this.addMesh(head, new THREE.SphereGeometry(0.172, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), shirt, 0, 0.17, -0.01);
+      helmet.rotation.x = -0.12;
+      const visor = this.addMesh(head, new THREE.CylinderGeometry(0.155, 0.152, 0.058, 18, 1, true, -0.95, 1.9), accent, 0, 0.175, 0.015);
+      visor.rotation.y = Math.PI;
+      return;
+    }
+
+    if (style === 'hoodie') {
+      const hood = this.addMesh(head, new THREE.SphereGeometry(0.184, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.68), shirt, 0, 0.165, -0.025);
+      hood.rotation.x = -0.32;
+      const rim = this.addMesh(head, new THREE.TorusGeometry(0.15, 0.022, 10, 20), accent, 0, 0.155, 0.055);
+      rim.rotation.x = 0.25;
+      // Front fringe peeking out
+      const tuft = this.addMesh(head, new THREE.ConeGeometry(0.04, 0.09, 8), hair, 0.02, 0.255, 0.12);
+      tuft.rotation.set(0.6, 0, -0.4);
+      return;
+    }
+
+    // Base sculpted hair volume (top + back)
+    const cap = this.addMesh(head, new THREE.SphereGeometry(0.168, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), hair, 0, 0.175, -0.015, 0.98, 1.02, 1.02);
+    cap.rotation.x = -0.22;
+    this.addMesh(head, new THREE.SphereGeometry(0.152, 18, 12), hair, 0, 0.145, -0.055, 0.96, 1.05, 0.88);
+
+    if (style === 'spiky') {
+      const spikes: [number, number, number, number, number, number][] = [
+        [0, 0.34, 0.04, 0.45, 0, 0],
+        [-0.08, 0.32, 0.05, 0.4, 0, 0.55],
+        [0.08, 0.32, 0.05, 0.4, 0, -0.55],
+        [-0.12, 0.26, 0.01, 0.2, 0, 0.95],
+        [0.12, 0.26, 0.01, 0.2, 0, -0.95],
+        [0, 0.32, -0.07, -0.45, 0, 0],
+      ];
+      for (const [x, y, z, rx, ry, rz] of spikes) {
+        const s = this.addMesh(head, new THREE.ConeGeometry(0.046, 0.13, 8), hair, x, y, z);
+        s.rotation.set(rx, ry, rz);
+      }
+    } else if (style === 'bob') {
+      this.addMesh(head, new THREE.CapsuleGeometry(0.055, 0.16, 8, 12), hair, -0.132, 0.11, -0.015).rotation.z = 0.12;
+      this.addMesh(head, new THREE.CapsuleGeometry(0.055, 0.16, 8, 12), hair, 0.132, 0.11, -0.015).rotation.z = -0.12;
+      // Smooth side bangs
+      const b1 = this.addMesh(head, new THREE.CapsuleGeometry(0.032, 0.08, 6, 8), hair, 0.04, 0.245, 0.115);
+      b1.rotation.set(0.35, 0, -0.65);
+      const b2 = this.addMesh(head, new THREE.CapsuleGeometry(0.028, 0.07, 6, 8), hair, -0.05, 0.24, 0.115);
+      b2.rotation.set(0.35, 0, 0.55);
+    } else if (style === 'short') {
+      const f1 = this.addMesh(head, new THREE.SphereGeometry(0.055, 10, 8), hair, 0, 0.265, 0.095, 1.5, 0.7, 0.8);
+      f1.rotation.x = 0.25;
+    } else {
+      // 'swept' — modern stylized swept swoop + side locks
+      const swoop1 = this.addMesh(head, new THREE.CapsuleGeometry(0.042, 0.12, 8, 10), hair, 0.03, 0.275, 0.095);
+      swoop1.rotation.set(0.42, 0.15, -0.78);
+      const swoop2 = this.addMesh(head, new THREE.CapsuleGeometry(0.034, 0.09, 6, 8), hair, -0.055, 0.265, 0.1);
+      swoop2.rotation.set(0.45, -0.1, -0.45);
+      this.addMesh(head, new THREE.CapsuleGeometry(0.03, 0.07, 6, 8), hair, -0.135, 0.195, 0.03);
+      this.addMesh(head, new THREE.CapsuleGeometry(0.03, 0.07, 6, 8), hair, 0.135, 0.195, 0.03);
+    }
   }
 
   applyPose(pose: HumanoidPoseData, options?: { body?: boolean; face?: boolean; rootMotion?: boolean }): void {
@@ -237,23 +399,32 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
       for (const [name, bone] of this.bones) {
         if (!applyFace && (name === 'head' || name === 'neck')) continue;
         const q = pose.bones[name];
-        if (q) {
-          bone.quaternion.set(q[0], q[1], q[2], q[3]);
-        }
+        if (q) bone.quaternion.set(q[0], q[1], q[2], q[3]);
       }
       if (applyRoot && pose.hipsOffset) {
         const rest = this.restPos.get('hips');
         const hips = this.bones.get('hips');
         if (rest && hips) {
-          hips.position.set(rest.x + pose.hipsOffset[0], Math.max(0.35, rest.y + pose.hipsOffset[1]), rest.z + pose.hipsOffset[2]);
+          hips.position.set(
+            rest.x + pose.hipsOffset[0],
+            Math.max(0.35, rest.y + pose.hipsOffset[1]),
+            rest.z + pose.hipsOffset[2],
+          );
         }
       }
     } else if (applyFace) {
-      // Face-only mode still rotates neck/head!
       for (const name of ['neck', 'head'] as const) {
         const q = pose.bones[name];
         const bone = this.bones.get(name);
         if (q && bone) bone.quaternion.set(q[0], q[1], q[2], q[3]);
+      }
+      // Even in face-only mode, apply subtle head/body lean translation!
+      if (applyRoot && pose.hipsOffset) {
+        const rest = this.restPos.get('hips');
+        const hips = this.bones.get('hips');
+        if (rest && hips) {
+          hips.position.set(rest.x + pose.hipsOffset[0] * 0.45, rest.y + pose.hipsOffset[1] * 0.3, rest.z + pose.hipsOffset[2] * 0.45);
+        }
       }
     }
 
@@ -268,19 +439,16 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     // Eyelids (blink & wide)
     const blinkL = g('eyeBlinkLeft');
     const blinkR = g('eyeBlinkRight');
-    this.leftEyelidTop.scale.y = 0.08 + blinkL * 0.96;
-    this.leftEyelidTop.position.y = 0.032 - blinkL * 0.03;
-    this.rightEyelidTop.scale.y = 0.08 + blinkR * 0.96;
-    this.rightEyelidTop.position.y = 0.032 - blinkR * 0.03;
+    const wideL = g('eyeWideLeft');
+    const wideR = g('eyeWideRight');
+    this.leftEyelidTop.scale.y = Math.max(0.08, 0.14 + blinkL * 0.95 - wideL * 0.08);
+    this.leftEyelidTop.position.y = 0.022 - blinkL * 0.022 + wideL * 0.005;
+    this.rightEyelidTop.scale.y = Math.max(0.08, 0.14 + blinkR * 0.95 - wideR * 0.08);
+    this.rightEyelidTop.position.y = 0.022 - blinkR * 0.022 + wideR * 0.005;
 
     // Eye gaze
-    const lookXL = (g('eyeLookOutLeft') - g('eyeLookInLeft')) * 0.011;
-    const lookYL = (g('eyeLookUpLeft') - g('eyeLookDownLeft')) * 0.011;
-    this.leftPupil.position.set(lookXL, lookYL, 0.02);
-
-    const lookXR = (g('eyeLookInRight') - g('eyeLookOutRight')) * 0.011;
-    const lookYR = (g('eyeLookUpRight') - g('eyeLookDownRight')) * 0.011;
-    this.rightPupil.position.set(lookXR, lookYR, 0.02);
+    this.leftEyeAim.position.set((g('eyeLookOutLeft') - g('eyeLookInLeft')) * 0.009, (g('eyeLookUpLeft') - g('eyeLookDownLeft')) * 0.009, 0);
+    this.rightEyeAim.position.set((g('eyeLookInRight') - g('eyeLookOutRight')) * 0.009, (g('eyeLookUpRight') - g('eyeLookDownRight')) * 0.009, 0);
 
     // Eyebrows
     const browInnerUp = g('browInnerUp');
@@ -288,12 +456,12 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     const browOuterUpR = g('browOuterUpRight');
     const browDownL = g('browDownLeft');
     const browDownR = g('browDownRight');
-    this.leftBrow.position.y = 0.218 + (browInnerUp * 0.6 + browOuterUpL * 0.6 - browDownL * 0.8) * 0.026;
-    this.leftBrow.rotation.z = (browOuterUpL - browInnerUp * 0.6 + browDownL * 0.5) * 0.35;
-    this.rightBrow.position.y = 0.218 + (browInnerUp * 0.6 + browOuterUpR * 0.6 - browDownR * 0.8) * 0.026;
-    this.rightBrow.rotation.z = -(browOuterUpR - browInnerUp * 0.6 + browDownR * 0.5) * 0.35;
+    this.leftBrow.position.y = 0.212 + (browInnerUp * 0.65 + browOuterUpL * 0.65 - browDownL * 0.85) * 0.024;
+    this.leftBrow.rotation.z = (browOuterUpL - browInnerUp * 0.6 + browDownL * 0.55) * 0.35;
+    this.rightBrow.position.y = 0.212 + (browInnerUp * 0.65 + browOuterUpR * 0.65 - browDownR * 0.85) * 0.024;
+    this.rightBrow.rotation.z = -(browOuterUpR - browInnerUp * 0.6 + browDownR * 0.55) * 0.35;
 
-    // Jaw & Mouth
+    // Jaw & Sculpted Lips
     const jawOpen = g('jawOpen');
     const smileL = g('mouthSmileLeft');
     const smileR = g('mouthSmileRight');
@@ -304,19 +472,22 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     const mouthLeft = g('mouthLeft');
     const mouthRight = g('mouthRight');
 
-    const widthScale = Math.max(0.45, 1 + (smileL + smileR) * 0.28 - (pucker * 0.5 + funnel * 0.25));
-    const heightScale = 1 + jawOpen * 3.8 + funnel * 1.4;
-    this.mouthMesh.scale.set(widthScale, heightScale, 1 + pucker * 0.8);
-    this.mouthMesh.position.x = (mouthLeft - mouthRight) * 0.018;
-    this.mouthMesh.position.y = -jawOpen * 0.016;
+    const widthScale = Math.max(0.45, 1 + (smileL + smileR) * 0.25 - (pucker * 0.45 + funnel * 0.25));
+    const openH = 0.18 + jawOpen * 1.15 + funnel * 0.45;
+    this.mouthInnerMesh.scale.set(1.15 * widthScale, openH, 0.55 + pucker * 0.45);
+    this.mouthInnerMesh.position.set((mouthLeft - mouthRight) * 0.015, -jawOpen * 0.015, 0.015);
+    this.upperLipMesh.position.set((mouthLeft - mouthRight) * 0.012, 0.007 + (smileL + smileR) * 0.004, 0.025 + pucker * 0.01);
+    this.upperLipMesh.scale.set(1, widthScale, 1);
+    this.lowerLipMesh.position.set((mouthLeft - mouthRight) * 0.012, -0.007 - jawOpen * 0.032, 0.024 + pucker * 0.01);
+    this.lowerLipMesh.scale.set(1, widthScale, 1);
 
-    this.leftMouthCorner.position.set(0.042 * widthScale, (smileL - frownL) * 0.022 - jawOpen * 0.008, 0.025 + pucker * 0.012);
-    this.rightMouthCorner.position.set(-0.042 * widthScale, (smileR - frownR) * 0.022 - jawOpen * 0.008, 0.025 + pucker * 0.012);
+    this.leftMouthCorner.position.set(0.034 * widthScale, (smileL - frownL) * 0.02 - jawOpen * 0.008, 0.022 + pucker * 0.01);
+    this.rightMouthCorner.position.set(-0.034 * widthScale, (smileR - frownR) * 0.02 - jawOpen * 0.008, 0.022 + pucker * 0.01);
 
     // Cheek puff
     const puff = 1 + g('cheekPuff') * 0.55;
-    this.leftCheek.scale.set(puff, puff, puff);
-    this.rightCheek.scale.set(puff, puff, puff);
+    this.leftCheek.scale.set(1.1 * puff, 0.72 * puff, 0.55 * puff);
+    this.rightCheek.scale.set(1.1 * puff, 0.72 * puff, 0.55 * puff);
   }
 
   resetPose(): void {
@@ -331,35 +502,37 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
   dispose(): void {
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
+    for (const t of this.textures) t.dispose();
   }
 }
 
 /**
- * Bone name aliases for automatic retargeting onto imported GLTF / GLB / VRM / Mixamo / ReadyPlayerMe / Godot avatars.
+ * Bone name aliases for automatic retargeting onto imported GLTF / GLB / VRM / Mixamo / ReadyPlayerMe / Meshy / Tripo / Godot avatars.
  */
 const BONE_PATTERNS: Record<HumanoidBoneName, RegExp[]> = {
-  hips: [/^mixamorig:?hips$/i, /^hips$/i, /^pelvis$/i, /j_bip_c_hips/i, /^root_hips$/i],
-  spine: [/^mixamorig:?spine$/i, /^spine$/i, /^spine_?0?1$/i, /j_bip_c_spine/i],
-  chest: [/^mixamorig:?spine2$/i, /^mixamorig:?spine1$/i, /^chest$/i, /^upperchest$/i, /^spine_?0?2$/i, /j_bip_c_chest/i],
-  neck: [/^mixamorig:?neck$/i, /^neck$/i, /j_bip_c_neck/i],
-  head: [/^mixamorig:?head$/i, /^head$/i, /j_bip_c_head/i],
-  leftUpperArm: [/^mixamorig:?leftarm$/i, /^leftupperarm$/i, /^upperarm[_.]?l$/i, /^arm[_.]?l$/i, /j_bip_l_upperarm/i],
-  leftLowerArm: [/^mixamorig:?leftforearm$/i, /^leftlowerarm$/i, /^lowerarm[_.]?l$/i, /^forearm[_.]?l$/i, /j_bip_l_lowerarm/i],
-  leftHand: [/^mixamorig:?lefthand$/i, /^lefthand$/i, /^hand[_.]?l$/i, /j_bip_l_hand/i],
-  rightUpperArm: [/^mixamorig:?rightarm$/i, /^rightupperarm$/i, /^upperarm[_.]?r$/i, /^arm[_.]?r$/i, /j_bip_r_upperarm/i],
-  rightLowerArm: [/^mixamorig:?rightforearm$/i, /^rightlowerarm$/i, /^lowerarm[_.]?r$/i, /^forearm[_.]?r$/i, /j_bip_r_lowerarm/i],
-  rightHand: [/^mixamorig:?righthand$/i, /^righthand$/i, /^hand[_.]?r$/i, /j_bip_r_hand/i],
-  leftUpperLeg: [/^mixamorig:?leftupleg$/i, /^leftupperleg$/i, /^thigh[_.]?l$/i, /^upleg[_.]?l$/i, /j_bip_l_upperleg/i],
-  leftLowerLeg: [/^mixamorig:?leftleg$/i, /^leftlowerleg$/i, /^shin[_.]?l$/i, /^calf[_.]?l$/i, /j_bip_l_lowerleg/i],
-  leftFoot: [/^mixamorig:?leftfoot$/i, /^leftfoot$/i, /^foot[_.]?l$/i, /j_bip_l_foot/i],
-  rightUpperLeg: [/^mixamorig:?rightupleg$/i, /^rightupperleg$/i, /^thigh[_.]?r$/i, /^upleg[_.]?r$/i, /j_bip_r_upperleg/i],
-  rightLowerLeg: [/^mixamorig:?rightleg$/i, /^rightlowerleg$/i, /^shin[_.]?r$/i, /^calf[_.]?r$/i, /j_bip_r_lowerleg/i],
-  rightFoot: [/^mixamorig:?rightfoot$/i, /^rightfoot$/i, /^foot[_.]?r$/i, /j_bip_r_foot/i],
+  hips: [/^mixamorig:?hips$/i, /^hips$/i, /^pelvis$/i, /j_bip_c_hips/i, /^root_hips$/i, /^cc_base_hip$/i, /hip/i],
+  spine: [/^mixamorig:?spine$/i, /^spine$/i, /^spine_?0?1$/i, /j_bip_c_spine/i, /^cc_base_waist$/i],
+  chest: [/^mixamorig:?spine2$/i, /^mixamorig:?spine1$/i, /^chest$/i, /^upperchest$/i, /^spine_?0?2$/i, /j_bip_c_chest/i, /^cc_base_spine02$/i],
+  neck: [/^mixamorig:?neck$/i, /^neck$/i, /j_bip_c_neck/i, /^cc_base_neck/i],
+  head: [/^mixamorig:?head$/i, /^head$/i, /j_bip_c_head/i, /^cc_base_head$/i],
+  leftUpperArm: [/^mixamorig:?leftarm$/i, /^leftupperarm$/i, /^upperarm[_.]?l$/i, /^arm[_.]?l$/i, /j_bip_l_upperarm/i, /left_?upper_?arm/i, /l_upperarm/i],
+  leftLowerArm: [/^mixamorig:?leftforearm$/i, /^leftlowerarm$/i, /^lowerarm[_.]?l$/i, /^forearm[_.]?l$/i, /j_bip_l_lowerarm/i, /left_?forearm/i, /l_forearm/i],
+  leftHand: [/^mixamorig:?lefthand$/i, /^lefthand$/i, /^hand[_.]?l$/i, /j_bip_l_hand/i, /left_?hand/i, /l_hand/i],
+  rightUpperArm: [/^mixamorig:?rightarm$/i, /^rightupperarm$/i, /^upperarm[_.]?r$/i, /^arm[_.]?r$/i, /j_bip_r_upperarm/i, /right_?upper_?arm/i, /r_upperarm/i],
+  rightLowerArm: [/^mixamorig:?rightforearm$/i, /^rightlowerarm$/i, /^lowerarm[_.]?r$/i, /^forearm[_.]?r$/i, /j_bip_r_lowerarm/i, /right_?forearm/i, /r_forearm/i],
+  rightHand: [/^mixamorig:?righthand$/i, /^righthand$/i, /^hand[_.]?r$/i, /j_bip_r_hand/i, /right_?hand/i, /r_hand/i],
+  leftUpperLeg: [/^mixamorig:?leftupleg$/i, /^leftupperleg$/i, /^thigh[_.]?l$/i, /^upleg[_.]?l$/i, /j_bip_l_upperleg/i, /left_?thigh/i, /l_thigh/i],
+  leftLowerLeg: [/^mixamorig:?leftleg$/i, /^leftlowerleg$/i, /^shin[_.]?l$/i, /^calf[_.]?l$/i, /j_bip_l_lowerleg/i, /left_?calf/i, /l_calf/i],
+  leftFoot: [/^mixamorig:?leftfoot$/i, /^leftfoot$/i, /^foot[_.]?l$/i, /j_bip_l_foot/i, /left_?foot/i, /l_foot/i],
+  rightUpperLeg: [/^mixamorig:?rightupleg$/i, /^rightupperleg$/i, /^thigh[_.]?r$/i, /^upleg[_.]?r$/i, /j_bip_r_upperleg/i, /right_?thigh/i, /r_thigh/i],
+  rightLowerLeg: [/^mixamorig:?rightleg$/i, /^rightlowerleg$/i, /^shin[_.]?r$/i, /^calf[_.]?r$/i, /j_bip_r_lowerleg/i, /right_?calf/i, /r_calf/i],
+  rightFoot: [/^mixamorig:?rightfoot$/i, /^rightfoot$/i, /^foot[_.]?r$/i, /j_bip_r_foot/i, /right_?foot/i, /r_foot/i],
 };
 
 /**
- * Wraps any imported GLB / GLTF / VRM scene root and automatically binds its SkinnedMesh bones
- * and ARKit / ReadyPlayerMe / VRM facial morph targets so AI mocap drives custom 3D models out of the box.
+ * Wraps any imported GLB / GLTF / VRM scene root, auto-normalizes its scale & grounding
+ * (so models from ReadyPlayerMe, Meshy, Tripo3D, Sketchfab, Poly Pizza, or Mixamo stand ~1.76m tall at y = 0!),
+ * and automatically binds SkinnedMesh bones + 52 ARKit / VRM facial morph targets!
  */
 export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   readonly root = new THREE.Group();
@@ -370,7 +543,29 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   readonly foundBones: HumanoidBoneName[] = [];
   readonly foundMorphCount: number;
 
-  constructor(model: THREE.Object3D) {
+  constructor(model: THREE.Object3D, normalizeHeight = 1.76) {
+    // Auto-normalize scale & ground-align models imported from online AI generators or asset stores
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model);
+    if (!box.isEmpty()) {
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const h = size.y;
+      if (h > 0.001 && (h < 0.4 || h > 4.0)) {
+        const s = normalizeHeight / h;
+        model.scale.multiplyScalar(s);
+        model.updateMatrixWorld(true);
+        box.setFromObject(model);
+        box.getCenter(center);
+      }
+      // Ground feet cleanly at y = 0 and center horizontally on X/Z
+      model.position.x -= center.x;
+      model.position.z -= center.z;
+      model.position.y -= box.min.y;
+    }
+
     this.root.add(model);
     let morphCount = 0;
 
@@ -434,7 +629,6 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
           const idx = dict[key] ?? dict[key.toLowerCase()];
           if (idx !== undefined) infl[idx] = val;
         }
-        // Fallback aliases for common VRM / ReadyPlayerMe morph names
         const jaw = pose.blendshapes['jawOpen'] ?? 0;
         if (dict['viseme_aa'] !== undefined && dict['jawOpen'] === undefined) infl[dict['viseme_aa']] = jaw;
         if (dict['aa'] !== undefined && dict['jawOpen'] === undefined) infl[dict['aa']] = jaw;

@@ -6,6 +6,7 @@ import { useApp, store } from './app/store';
 import { EditorShell } from './app/EditorShell';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { MocapStudioView } from './mocap/MocapStudioView';
+import { ModelImporterModal } from './panels/ModelImporterModal';
 import { AccessibilityDialog } from './app/AccessibilityDialog';
 import { AutotileDialog } from './app/AutotileDialog';
 import { ProjectSettingsDialog } from './app/ProjectSettingsDialog';
@@ -113,6 +114,7 @@ export function App() {
           <button onClick={() => store.set({ workspace: 'world' })}>← Back to Projects</button>
         </header>
         <MocapStudioView />
+        <ModelImporterModal />
       </div>
     );
   }

@@ -1,0 +1,403 @@
+import { useEffect, useState } from 'react';
+import { AVATAR_PRESETS, C3D, makeMesh3D, type HumanoidAppearance } from '@tilewright/runtime';
+import { api } from '../project/api';
+import { store, useApp } from '../app/store';
+
+interface MakerCard {
+  name: string;
+  tag: string;
+  desc: string;
+  how: string;
+  url: string;
+}
+
+const AI_MODEL_MAKERS: MakerCard[] = [
+  {
+    name: 'Ready Player Me',
+    tag: 'Selfie → Full 3D Avatar (Best for Mocap)',
+    desc: 'Take a selfie and generate a fully rigged 3D avatar in ~30 seconds.',
+    how: 'Copy your avatar .glb link and paste it in the "URL / Drop" tab — Tilewright 3D automatically requests all 52 ARKit face blendshapes!',
+    url: 'https://readyplayer.me/avatar',
+  },
+  {
+    name: 'Avaturn',
+    tag: 'Realistic Selfie → Rigged .GLB',
+    desc: 'Turns 3 quick selfies into a lifelike full-body 3D character with facial blendshapes.',
+    how: 'Export as .glb, then drag & drop the file straight onto the 3D Viewport.',
+    url: 'https://avaturn.me',
+  },
+  {
+    name: 'Meshy AI',
+    tag: 'Text / Photo → 3D Model + Auto-Rig',
+    desc: 'Generate stylized or realistic 3D characters, monsters, props, and buildings with AI.',
+    how: 'Download as .glb (enable Auto-Rig for characters) and drop into Tilewright 3D.',
+    url: 'https://www.meshy.ai',
+  },
+  {
+    name: 'Tripo3D',
+    tag: 'Fast Image / Prompt → 3D .GLB',
+    desc: 'Generate clean game-ready 3D meshes and rigged characters from a photo or prompt.',
+    how: 'Download .glb and drop it directly onto the 3D Viewport.',
+    url: 'https://www.tripo3d.ai',
+  },
+  {
+    name: 'Hyper3D Rodin',
+    tag: 'High-Detail AI 3D Generator',
+    desc: 'High-detail AI 3D character and prop generation from single images or text.',
+    how: 'Export as .glb and drop in Tilewright 3D — use our Face Count slider to optimize polys!',
+    url: 'https://hyper3d.ai',
+  },
+  {
+    name: 'Poly Pizza',
+    tag: 'Free CC0 Low-Poly 3D Models',
+    desc: 'Thousands of free, lightweight .glb models (trees, cars, castles, characters).',
+    how: 'Download any .glb (or copy its download link) and drop/paste into Tilewright 3D.',
+    url: 'https://poly.pizza',
+  },
+  {
+    name: 'Mixamo',
+    tag: 'Free Auto-Rigger for Any Humanoid',
+    desc: 'Have a static AI character mesh? Upload it to Mixamo to auto-rig a full skeleton in 1 minute.',
+    how: 'Export as .glb (or convert via Blender/online) and Tilewright auto-maps all Mixamo bones!',
+    url: 'https://www.mixamo.com',
+  },
+  {
+    name: 'VRoid Hub',
+    tag: 'Anime / Stylized .VRM Avatars',
+    desc: 'Free stylized & anime-style 3D avatars with full skeletons and facial expressions.',
+    how: 'Download .vrm and drop it straight onto Tilewright 3D — VRM is glTF-compatible!',
+    url: 'https://hub.vroid.com',
+  },
+];
+
+/**
+ * Intuitive "Get 3D Models & Put Yourself in the Game" modal.
+ * Supports pasting ANY online .glb/.gltf/.vrm URL, drag-and-drop local files,
+ * launching AI 3D model / selfie avatar makers, picking upgraded stylized presets,
+ * or jumping into Webcam Face Scan ("Put Myself in Game").
+ */
+export function ModelImporterModal() {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'import' | 'ai' | 'presets'>('import');
+  const [url, setUrl] = useState('');
+  const [attachMocap, setAttachMocap] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const models3d = useApp((s) => s.models3d);
+
+  useEffect(() => {
+    const onOpen = (): void => {
+      setErr('');
+      setOpen(true);
+    };
+    document.addEventListener('tw:open-model-hub', onOpen);
+    return () => document.removeEventListener('tw:open-model-hub', onOpen);
+  }, []);
+
+  if (!open) return null;
+
+  const handleDownloadUrl = async (): Promise<void> => {
+    if (!url.trim()) return;
+    setErr('');
+    setBusy(true);
+    try {
+      await store.importModel3DFromUrl(url.trim(), { spawnInScene: true, attachMocap });
+      setUrl('');
+      setOpen(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBrowse = async (): Promise<void> => {
+    setErr('');
+    setBusy(true);
+    try {
+      const rel = await store.importModel3D();
+      if (rel) {
+        store.setRenderMode('3d');
+        const created = store.add3DNode('gltf', { modelAsset: rel });
+        if (created && attachMocap) store.attachMocapToSelection({ source: 'live' });
+        setOpen(false);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent): Promise<void> => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    setErr('');
+    setBusy(true);
+    try {
+      await store.importDroppedModel3D(file, { spawnInScene: true, attachMocap });
+      setOpen(false);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyPreset = (label: string, appearance: HumanoidAppearance): void => {
+    const doc = store.doc;
+    if (!doc) return;
+    store.setRenderMode('3d');
+    const selId = store.state.selection[0];
+    if (selId) {
+      doc.updateEntities([selId], `Apply ${label} avatar`, (ent) => {
+        ent.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid', humanoid: appearance });
+      });
+      if (attachMocap) store.attachMocapToSelection({ source: 'live' });
+    } else {
+      const created = store.add3DNode('humanoid', { name: label, mocap: attachMocap });
+      if (created) {
+        doc.updateEntities([created.id], `Style ${label}`, (ent) => {
+          ent.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid', humanoid: appearance });
+        });
+      }
+    }
+    setOpen(false);
+  };
+
+  const openExternal = (targetUrl: string): void => {
+    if (api().openExternal) {
+      void api().openExternal!(targetUrl);
+    } else {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  return (
+    <div
+      data-testid="model-importer-modal"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 200,
+        background: 'rgba(5, 8, 16, 0.72)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+      }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setOpen(false);
+      }}
+    >
+      <div
+        style={{
+          width: 'min(780px, 95vw)',
+          maxHeight: '88vh',
+          display: 'flex',
+          flexDirection: 'column',
+          background: 'var(--bg-2, #161b26)',
+          color: 'var(--fg, #e2e8f0)',
+          border: '1px solid var(--line, #334155)',
+          borderRadius: 12,
+          overflow: 'hidden',
+          boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #2a3444' }}>
+          <div>
+            <strong style={{ fontSize: 15.5 }}>🌐 3D Models &amp; Put Yourself in the Game</strong>
+            <div style={{ fontSize: 12, opacity: 0.75 }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
+          </div>
+          <button onClick={() => setOpen(false)}>✕ Close</button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid #2a3444', flexWrap: 'wrap' }}>
+          <button className={tab === 'import' ? 'primary' : ''} onClick={() => setTab('import')}>
+            📥 Paste URL / Drop File
+          </button>
+          <button className={tab === 'ai' ? 'primary' : ''} onClick={() => setTab('ai')}>
+            🤖 AI 3D Model &amp; Selfie Makers
+          </button>
+          <button className={tab === 'presets' ? 'primary' : ''} onClick={() => setTab('presets')}>
+            🎭 Built-in Stylized Avatars
+          </button>
+          <button
+            className="primary"
+            style={{ marginLeft: 'auto' }}
+            onClick={() => {
+              setOpen(false);
+              store.set({ workspace: 'mocap' });
+            }}
+          >
+            📸 Put Myself In Game (Webcam Scan)
+          </button>
+        </div>
+
+        <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {err && (
+            <div style={{ padding: 10, borderRadius: 6, background: 'rgba(220,38,38,0.2)', border: '1px solid #ef4444', color: '#fecaca', fontSize: 12.5 }}>
+              {err}
+            </div>
+          )}
+
+          {tab === 'import' && (
+            <>
+              {/* Online URL Downloader */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.55)', border: '1px solid #334155' }}>
+                <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm)</strong>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    data-testid="input-model-url"
+                    type="url"
+                    placeholder="https://models.readyplayer.me/your-avatar.glb  (or Meshy / Poly Pizza / GitHub .glb link)"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    style={{ flex: 1 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleDownloadUrl();
+                    }}
+                  />
+                  <button data-testid="btn-download-model-url" className="primary" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
+                    {busy ? 'Downloading…' : '⬇ Import into Game'}
+                  </button>
+                </div>
+                <label className="field check" style={{ margin: 0 }}>
+                  <input type="checkbox" checked={attachMocap} onChange={(e) => setAttachMocap(e.target.checked)} />
+                  <span>Auto-wire AI Face &amp; Body Mocap (auto-rigs Mixamo / ReadyPlayerMe / VRM / Meshy skeletons &amp; 52 ARKit blendshapes)</span>
+                </label>
+              </div>
+
+              {/* Drag and Drop Zone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => void handleDrop(e)}
+                style={{
+                  border: `2px dashed ${dragOver ? '#38bdf8' : '#475569'}`,
+                  background: dragOver ? 'rgba(56,189,248,0.12)' : 'rgba(15,23,42,0.35)',
+                  borderRadius: 10,
+                  padding: '26px 16px',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 28 }}>📦</div>
+                <strong style={{ fontSize: 13.5 }}>Drag &amp; Drop any .GLB, .GLTF, or .VRM file here</strong>
+                <div style={{ fontSize: 12, opacity: 0.75 }}>
+                  Tilewright 3D automatically scales it to human height, grounds its feet at Y = 0, and maps its bones + face blendshapes.
+                </div>
+                <button disabled={busy} onClick={() => void handleBrowse()}>
+                  Browse Computer for .GLB / .GLTF / .VRM…
+                </button>
+              </div>
+
+              {/* Project models already imported */}
+              {models3d.length > 0 && (
+                <div>
+                  <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>Already in this Project ({models3d.length})</strong>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {models3d.map((rel) => (
+                      <button
+                        key={rel}
+                        onClick={() => {
+                          store.setRenderMode('3d');
+                          const created = store.add3DNode('gltf', { modelAsset: rel });
+                          if (created && attachMocap) store.attachMocapToSelection({ source: 'live' });
+                          setOpen(false);
+                        }}
+                      >
+                        🗿 Place {rel.split('/').pop()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'ai' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              {AI_MODEL_MAKERS.map((m) => (
+                <div
+                  key={m.name}
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    background: 'rgba(15,23,42,0.55)',
+                    border: '1px solid #334155',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
+                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                      {m.tag}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, opacity: 0.88 }}>{m.desc}</div>
+                  <div style={{ fontSize: 11.5, opacity: 0.7 }}>{m.how}</div>
+                  <div style={{ marginTop: 'auto', paddingTop: 4 }}>
+                    <button className="small primary" onClick={() => openExternal(m.url)}>
+                      Open {m.name} ↗
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'presets' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+              {Object.entries(AVATAR_PRESETS).map(([key, p]) => (
+                <button
+                  key={key}
+                  onClick={() => applyPreset(p.label, p.appearance)}
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    textAlign: 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    background: 'rgba(15,23,42,0.55)',
+                    border: '1px solid #334155',
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                    {[p.appearance.shirtColor, p.appearance.accentColor, p.appearance.hairColor, p.appearance.skinColor].map((c, i) => (
+                      <span
+                        key={i}
+                        style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: '50%',
+                          background: `#${c.toString(16).padStart(6, '0')}`,
+                          border: '1px solid rgba(255,255,255,0.25)',
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <strong style={{ fontSize: 13 }}>{p.label}</strong>
+                  <span style={{ fontSize: 11, opacity: 0.72 }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

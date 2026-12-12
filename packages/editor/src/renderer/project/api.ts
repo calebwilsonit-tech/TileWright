@@ -34,6 +34,8 @@ export interface TilewrightApi {
   info(): Promise<{ version: string; userData: string; library: string; testMode: boolean; platform: string; commit?: string; release?: boolean; builtAt?: string }>;
   chooseFolder(title: string): Promise<string | null>;
   importFile(title: string, extensions: string[]): Promise<{ name: string; bytes: Uint8Array } | null>;
+  downloadModelUrl?(url: string): Promise<{ name: string; bytes: Uint8Array }>;
+  openExternal?(url: string): Promise<void>;
   /** Pick where to save a text file (an asset pack); returns where it went, or null when cancelled. */
   saveFile(title: string, suggested: string, text: string): Promise<string | null>;
   /** A request to an asset hub, made by the main process. */

@@ -8,6 +8,7 @@ import { CommandPalette, NewSceneDialog, RecoveryDialog, ShortcutsDialog, Status
 import { ViewportPanel } from '../panels/ViewportPanel';
 import { SceneTreePanel } from '../panels/SceneTreePanel';
 import { MocapStudioView } from '../mocap/MocapStudioView';
+import { ModelImporterModal } from '../panels/ModelImporterModal';
 import { ToolsPanel } from '../panels/ToolsPanel';
 import { TilesPanel } from '../panels/TilesPanel';
 import { InspectorPanel } from '../panels/InspectorPanel';
@@ -417,6 +418,7 @@ export function EditorShell() {
       <RecoveryDialog />
       <ConnectDialog />
       <ExportDialog />
+      <ModelImporterModal />
       <TutorialCard />
     </div>
   );

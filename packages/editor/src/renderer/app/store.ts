@@ -6,6 +6,7 @@ import {
   engineTooOld,
   extractPrefab,
   makeCamera3D,
+  makeHumanoidAppearance,
   makeLight3D,
   makeMesh3D,
   makeParticles3D,
@@ -22,7 +23,16 @@ import {
   type SceneData,
   type SlopeDir,
 } from '@tilewright/runtime';
-import { deleteMocapClip as deleteMocapClipFile, importModel3DFile, listModels3D, loadMocapClips as loadMocapClipFiles, saveMocapClip as saveMocapClipFile } from '../project/mocap';
+import {
+  deleteMocapClip as deleteMocapClipFile,
+  importModel3DFile,
+  importModel3DFromUrl as importModel3DFromUrlFile,
+  listModels3D,
+  loadMocapClips as loadMocapClipFiles,
+  saveAvatarFacePhoto,
+  saveMocapClip as saveMocapClipFile,
+  saveModel3DBytes,
+} from '../project/mocap';
 import { EditorDoc } from '../model/doc';
 import { isWallTile } from '../model/layers';
 import { cubeSlot, type HotbarSlot } from '../tools/block-edit';
@@ -1600,6 +1610,93 @@ class AppStore {
     await this.loadMocapAssets();
     this.notify('info', `Imported 3D model: ${rel}`);
     return rel;
+  }
+
+  /** Download a .glb / .gltf / .vrm 3D model directly from an online HTTPS URL (ReadyPlayerMe, Meshy, Tripo3D, Poly Pizza, GitHub...). */
+  async importModel3DFromUrl(url: string, opts?: { spawnInScene?: boolean; attachMocap?: boolean; name?: string }): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) {
+      this.notify('warn', 'Open or create a project first to save imported 3D models.');
+      return null;
+    }
+    const rel = await importModel3DFromUrlFile(p.dir, url);
+    await this.loadMocapAssets();
+    this.notify('info', `Downloaded 3D model into project: ${rel}`);
+    if (opts?.spawnInScene !== false && this.doc) {
+      this.setRenderMode('3d');
+      const created = this.add3DNode('gltf', { modelAsset: rel, name: opts?.name });
+      if (created && opts?.attachMocap) {
+        this.attachMocapToSelection({ source: 'live' });
+      }
+    }
+    return rel;
+  }
+
+  /** Drag-and-drop import for local .glb / .gltf / .vrm files dropped straight onto Tilewright 3D. */
+  async importDroppedModel3D(file: File, opts?: { spawnInScene?: boolean; attachMocap?: boolean }): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) {
+      this.notify('warn', 'Open or create a project first to drop 3D models.');
+      return null;
+    }
+    if (!/\.(glb|gltf|vrm)$/i.test(file.name)) {
+      this.notify('warn', `Unsupported 3D file "${file.name}". Drop a .glb, .gltf, or .vrm file.`);
+      return null;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const rel = await saveModel3DBytes(p.dir, file.name, bytes);
+    await this.loadMocapAssets();
+    this.notify('info', `Imported 3D model: ${file.name}`);
+    if (opts?.spawnInScene !== false && this.doc) {
+      this.setRenderMode('3d');
+      const created = this.add3DNode('gltf', { modelAsset: rel, name: file.name.replace(/\.(glb|gltf|vrm)$/i, '') });
+      if (created && opts?.attachMocap) {
+        this.attachMocapToSelection({ source: 'live' });
+      }
+    }
+    return rel;
+  }
+
+  /**
+   * "Put Myself in the Game": saves a captured webcam face portrait + auto-sampled skin/hair/shirt colors
+   * and applies them to the selected 3D character (or spawns a brand-new AI Mocap Hero with your face!).
+   */
+  async applyWebcamSelfAvatar(params: {
+    facePngDataUrl: string;
+    skinColor: number;
+    hairColor: number;
+    shirtColor: number;
+    name?: string;
+  }): Promise<void> {
+    const p = this.state.project;
+    let faceRef = params.facePngDataUrl;
+    if (p) {
+      faceRef = await saveAvatarFacePhoto(p.dir, params.name || 'my-face', params.facePngDataUrl);
+    }
+    const doc = this.doc;
+    if (!doc) return;
+    let targetId = this.state.selection[0];
+    if (!targetId) {
+      const player = doc.entities.find((e) => e.tags.includes('player'));
+      targetId = player?.id ?? this.add3DNode('humanoid', { name: params.name || 'Me (AI Mocap)', mocap: true })?.id;
+    }
+    if (!targetId) return;
+    doc.updateEntities([targetId], 'Put myself in the game', (e) => {
+      const prev = (e.components[C3D.Mesh3D] as Record<string, unknown> | undefined) ?? {};
+      const prevHum = (prev.humanoid as Record<string, unknown> | undefined) ?? {};
+      e.components[C3D.Mesh3D] = makeMesh3D({
+        shape: 'humanoid',
+        humanoid: makeHumanoidAppearance({
+          ...(prevHum as Partial<ReturnType<typeof makeHumanoidAppearance>>),
+          skinColor: params.skinColor,
+          hairColor: params.hairColor,
+          shirtColor: params.shirtColor,
+          faceTexture: faceRef,
+        }),
+      });
+    });
+    this.attachMocapToSelection({ source: 'live' });
+    this.notify('info', 'Put your face & colors onto your 3D character with live AI tracking!');
   }
 
   /** Spawn a Godot-style 3D node into the open scene with full undo/redo support. */

@@ -1,4 +1,5 @@
 import {
+  AVATAR_PRESETS,
   C3D,
   OPTIMIZATION_PRESETS,
   defaultEnvironment3D,
@@ -14,6 +15,7 @@ import {
   type Camera3D,
   type Camera3DFollowMode,
   type EntityData,
+  type HairStyle3D,
   type Light3D,
   type Light3DKind,
   type Mesh3D,
@@ -146,14 +148,48 @@ export function Inspector3DSection({
                   options={[{ value: '', label: '(none — import below)' }, ...models3d.map((m) => ({ value: m, label: m.split('/').pop() || m }))]}
                   onChange={(v) => edit('Select 3D model', (x) => (ensureMesh(x).modelAsset = v))}
                 />
-                <div className="row">
-                  <button onClick={() => void importAndAssignModel()}>Import .GLB / .GLTF / .VRM…</button>
+                <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+                  <button onClick={() => void importAndAssignModel()}>Import File (.GLB/.VRM)…</button>
+                  <button className="primary" onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>🌐 Online / AI Model…</button>
                 </div>
               </>
             )}
 
             {mesh.shape === 'humanoid' && (
               <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                  {Object.entries(AVATAR_PRESETS).map(([k, p]) => (
+                    <button
+                      key={k}
+                      className="small"
+                      onClick={() =>
+                        edit(`Use ${p.label} preset`, (x) => {
+                          ensureMesh(x).humanoid = { ...p.appearance };
+                        })
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <SelectField<HairStyle3D>
+                  label="Hair / Headgear"
+                  value={makeHumanoidAppearance(mesh.humanoid).hairStyle ?? 'swept'}
+                  options={[
+                    { value: 'swept', label: 'Stylized Swept' },
+                    { value: 'short', label: 'Short' },
+                    { value: 'bob', label: 'Bob Cut' },
+                    { value: 'spiky', label: 'Spiky Hero' },
+                    { value: 'hoodie', label: 'Streetwear Hoodie' },
+                    { value: 'visor', label: 'Sci-Fi Visor Helmet' },
+                  ]}
+                  onChange={(v) =>
+                    edit('Change hair style', (x) => {
+                      const m = ensureMesh(x);
+                      m.humanoid = { ...makeHumanoidAppearance(m.humanoid), hairStyle: v };
+                    })
+                  }
+                />
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                   {(['skinColor', 'shirtColor', 'pantsColor', 'hairColor', 'accentColor'] as const).map((k) => {
                     const hum = makeHumanoidAppearance(mesh.humanoid);
@@ -174,9 +210,12 @@ export function Inspector3DSection({
                     );
                   })}
                 </div>
-                <div className="row" style={{ marginTop: 6 }}>
+                <div className="row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 4 }}>
                   <button className="primary" onClick={() => store.set({ workspace: 'mocap' })}>
-                    🎥 Open AI Mocap Studio
+                    📸 Put Myself / Mocap Studio
+                  </button>
+                  <button onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>
+                    🌐 Online / AI Model…
                   </button>
                 </div>
               </>

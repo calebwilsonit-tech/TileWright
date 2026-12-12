@@ -6,7 +6,7 @@ import { MocapClipPlayer, sampleMocapClip } from './player';
 import { MocapClipSchema, type Landmark3D } from './types';
 import { buildDemoMocapFrame } from './tracker';
 import { MocapHub } from './hub';
-import { ProceduralHumanoidAvatar, defaultEnvironment3D, makeMesh3D, makeTransform3D } from '../render3d';
+import { AVATAR_PRESETS, GltfHumanoidAdapter, ProceduralHumanoidAvatar, defaultEnvironment3D, makeMesh3D, makeTransform3D } from '../render3d';
 
 function makeStandingLandmarks(): Landmark3D[] {
   const lms: Landmark3D[] = Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0, visibility: 0.99 }));
@@ -82,6 +82,82 @@ describe('MocapRetargeter & Gestures', () => {
     expect(frame.gestures.smile).toBe(true);
     expect(frame.gestures.jawOpen).toBe(true);
     expect(frame.gestures.handsUp).toBe(true);
+  });
+
+  it('tracks side-to-side yaw, forward/back pitch, and depth lean even from far away without FaceLandmarker', () => {
+    const retargeter = new MocapRetargeter();
+    const pw = makeStandingLandmarks();
+
+    // Neutral far-away frame (apparent shoulder width = 0.14 = ~3m away from camera!)
+    const makePose2d = (noseOffsetX: number, noseOffsetY: number, scale: number, centerX = 0.5): Landmark3D[] => {
+      const p2: Landmark3D[] = Array.from({ length: 33 }, () => ({ x: centerX, y: 0.5, z: 0, visibility: 0.99 }));
+      p2[0] = { x: centerX + noseOffsetX, y: 0.25 + noseOffsetY, z: 0, visibility: 0.99 }; // nose
+      p2[2] = { x: centerX + scale * 0.1, y: 0.23, z: 0, visibility: 0.99 }; // left eye
+      p2[5] = { x: centerX - scale * 0.1, y: 0.23, z: 0, visibility: 0.99 }; // right eye
+      p2[7] = { x: centerX + scale * 0.22, y: 0.24, z: 0, visibility: 0.99 }; // left ear
+      p2[8] = { x: centerX - scale * 0.22, y: 0.24, z: 0, visibility: 0.99 }; // right ear
+      p2[9] = { x: centerX + scale * 0.08, y: 0.28, z: 0, visibility: 0.99 };
+      p2[10] = { x: centerX - scale * 0.08, y: 0.28, z: 0, visibility: 0.99 };
+      p2[11] = { x: centerX + scale * 0.5, y: 0.36, z: 0, visibility: 0.99 }; // left shoulder
+      p2[12] = { x: centerX - scale * 0.5, y: 0.36, z: 0, visibility: 0.99 }; // right shoulder
+      p2[23] = { x: centerX + scale * 0.3, y: 0.62, z: 0, visibility: 0.99 };
+      p2[24] = { x: centerX - scale * 0.3, y: 0.62, z: 0, visibility: 0.99 };
+      return p2;
+    };
+
+    // Frame 1: auto-calibrates neutral distance & center
+    retargeter.retarget({
+      t: 0.0,
+      poseWorld: pw,
+      pose2d: makePose2d(0, 0, 0.14, 0.5),
+      mirror: true,
+      upperBodyOnly: false,
+      smoothing: 0,
+      headSensitivity: 1.5,
+      depthTracking: true,
+    });
+
+    // Frame 2: turn head strongly to the side, lean closer (+scale), and shift right
+    const moved = retargeter.retarget({
+      t: 0.1,
+      poseWorld: pw,
+      pose2d: makePose2d(0.028, 0.025, 0.2, 0.58),
+      mirror: true,
+      upperBodyOnly: false,
+      smoothing: 0,
+      headSensitivity: 1.5,
+      depthTracking: true,
+    });
+
+    expect(moved.pose.bones.head).toBeDefined();
+    const headEuler = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...moved.pose.bones.head!), 'YXZ');
+    expect(Math.abs(headEuler.y)).toBeGreaterThan(0.25); // crisp side-to-side head yaw even at 3m!
+    expect(moved.pose.hipsOffset![2]).toBeGreaterThan(0.15); // forward depth Z tracking!
+    expect(Math.abs(moved.pose.hipsOffset![0])).toBeGreaterThan(0.1); // side-to-side X tracking!
+  });
+
+  it('builds all 6 stylized avatar presets and auto-normalizes oversized imported GLTF models', () => {
+    for (const preset of Object.values(AVATAR_PRESETS)) {
+      const av = new ProceduralHumanoidAvatar(preset.appearance);
+      const demo = buildDemoMocapFrame(0.5);
+      av.applyPose(demo.pose);
+      av.dispose();
+    }
+
+    // Oversized 180-unit centimeter-scale model floating at y = 50 -> auto-normalized to ~1.76m grounded at y = 0!
+    const huge = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(60, 180, 40), new THREE.MeshStandardMaterial());
+    mesh.position.set(25, 140, -10);
+    huge.add(mesh);
+
+    const adapter = new GltfHumanoidAdapter(huge);
+    adapter.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(adapter.root);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    expect(size.y).toBeCloseTo(1.76, 1);
+    expect(Math.abs(box.min.y)).toBeLessThan(0.05);
+    adapter.dispose();
   });
 
   it('applies pose cleanly to ProceduralHumanoidAvatar without NaN', () => {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -125,6 +125,50 @@ function registerIpc(): void {
     const stat = await fs.stat(file);
     if (stat.size > 32 * 1024 * 1024) throw new Error('That file is larger than 32 MB, which is too big to import.');
     return { name: path.basename(file), bytes: new Uint8Array(await fs.readFile(file)) };
+  });
+
+  /**
+   * Download an online 3D model (.glb / .gltf / .vrm) from an HTTPS URL (ReadyPlayerMe, Meshy, Tripo3D, Poly Pizza, GitHub, etc.).
+   * Automatically requests ARKit facial morph targets for ReadyPlayerMe URLs so AI face tracking works out of the box!
+   */
+  ipcMain.handle('models:downloadUrl', async (_e, rawUrl: string) => {
+    let url: URL;
+    try {
+      url = new URL(rawUrl.trim());
+    } catch {
+      throw new Error('Please enter a valid https:// URL to a .glb, .gltf, or .vrm 3D model.');
+    }
+    const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+      throw new Error('Model URLs must start with https://');
+    }
+    // Auto-enable 52 ARKit face blendshapes on ReadyPlayerMe avatar URLs!
+    if (url.hostname.endsWith('readyplayer.me') && url.pathname.endsWith('.glb') && !url.searchParams.has('morphTargets')) {
+      url.searchParams.set('morphTargets', 'ARKit');
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 35_000);
+    try {
+      const res = await fetch(url, { signal: ctl.signal, redirect: 'follow' });
+      if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}). Check that the link is a direct .glb / .vrm download URL.`);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength === 0) throw new Error('The downloaded file was empty.');
+      if (buf.byteLength > 64 * 1024 * 1024) throw new Error('That 3D model is over 64 MB, which is too large for fast game performance.');
+      // Derive clean filename
+      let base = path.basename(url.pathname) || 'online-model.glb';
+      if (!/\.(glb|gltf|vrm)$/i.test(base)) base = `${base}.glb`;
+      return { name: base, bytes: buf };
+    } catch (e) {
+      throw new Error(ctl.signal.aborted ? 'Download timed out after 35 seconds.' : e instanceof Error ? e.message : String(e), { cause: e });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  ipcMain.handle('shell:openExternal', async (_e, rawUrl: string) => {
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'https:') throw new Error('Only https:// links can be opened.');
+    await shell.openExternal(url.toString());
   });
 
   /**

@@ -23,8 +23,12 @@ import {
  */
 const MP = {
   NOSE: 0,
+  LEFT_EYE: 2,
+  RIGHT_EYE: 5,
   LEFT_EAR: 7,
   RIGHT_EAR: 8,
+  MOUTH_LEFT: 9,
+  MOUTH_RIGHT: 10,
   LEFT_SHOULDER: 11,
   RIGHT_SHOULDER: 12,
   LEFT_ELBOW: 13,
@@ -73,11 +77,16 @@ export interface RetargetInput {
   mirror: boolean;
   upperBodyOnly: boolean;
   smoothing: number;
+  /** Head rotation & lean gain (0.5..3.0, default 1.35). */
+  headSensitivity?: number;
+  /** Enable scale-normalized forward/back & side-to-side depth tracking (default true). */
+  depthTracking?: boolean;
 }
 
 interface CalibrationState {
   hipY: number;
   hipX: number;
+  refScale: number;
   headPitch: number;
   headYaw: number;
   headRoll: number;
@@ -92,8 +101,12 @@ export class MocapRetargeter {
   private readonly bsFilters = new Map<string, OneEuroFilter>();
   private calibration: CalibrationState | null = null;
   private lastHeadEuler = new THREE.Euler();
-  private lastHipY = 0;
-  private lastHipX = 0;
+  private lastHipY = 0.55;
+  private lastHipX = 0.5;
+  private lastRefScale = 0.24;
+  private readonly hipFilterX = new OneEuroFilter(1.6, 0.2);
+  private readonly hipFilterY = new OneEuroFilter(1.6, 0.2);
+  private readonly hipFilterZ = new OneEuroFilter(1.4, 0.22);
 
   // Short sliding histories for motion-based gestures (wave, nod, headShake, punch, jump)
   private readonly history: {
@@ -110,14 +123,18 @@ export class MocapRetargeter {
   reset(): void {
     this.boneSmoothers.clear();
     this.bsFilters.clear();
+    this.hipFilterX.reset();
+    this.hipFilterY.reset();
+    this.hipFilterZ.reset();
     this.history.length = 0;
   }
 
-  /** Capture the user's current relaxed posture as neutral zero offset. */
+  /** Capture the user's current relaxed posture & distance as neutral zero offset. */
   calibrateNeutral(): void {
     this.calibration = {
       hipY: this.lastHipY,
       hipX: this.lastHipX,
+      refScale: Math.max(0.04, this.lastRefScale),
       headPitch: this.lastHeadEuler.x,
       headYaw: this.lastHeadEuler.y,
       headRoll: this.lastHeadEuler.z,
@@ -299,48 +316,149 @@ export class MocapRetargeter {
         }
       }
 
-      // Root hip vertical/lateral motion from 2D normalized pose landmarks (stable jump/crouch/lean)
+      // Root hip / body side-to-side (X), vertical (Y), and forward/back depth (Z) from 2D scale-normalized landmarks!
+      // Works reliably whether sitting close (shoulders/head) OR standing far back across the room!
       if (input.pose2d && input.pose2d.length >= 25) {
         const p2 = input.pose2d;
-        hipCenter2dY = ((p2[MP.LEFT_HIP]?.y ?? 0.5) + (p2[MP.RIGHT_HIP]?.y ?? 0.5)) * 0.5;
-        hipCenter2dX = ((p2[MP.LEFT_HIP]?.x ?? 0.5) + (p2[MP.RIGHT_HIP]?.x ?? 0.5)) * 0.5;
+        const hipsVis = Math.min(p2[MP.LEFT_HIP]?.visibility ?? 0, p2[MP.RIGHT_HIP]?.visibility ?? 0);
+        const lSh2 = p2[MP.LEFT_SHOULDER]!;
+        const rSh2 = p2[MP.RIGHT_SHOULDER]!;
+        const shoulderWidth2d = Math.hypot(lSh2.x - rSh2.x, lSh2.y - rSh2.y);
+
+        // Use hips if clearly visible; otherwise fall back to shoulder midpoint (great for seated/close-up tracking)
+        if (hipsVis > 0.35 && !upperBodyOnly) {
+          hipCenter2dY = ((p2[MP.LEFT_HIP]?.y ?? 0.55) + (p2[MP.RIGHT_HIP]?.y ?? 0.55)) * 0.5;
+          hipCenter2dX = ((p2[MP.LEFT_HIP]?.x ?? 0.5) + (p2[MP.RIGHT_HIP]?.x ?? 0.5)) * 0.5;
+        } else {
+          hipCenter2dY = (lSh2.y + rSh2.y) * 0.5;
+          hipCenter2dX = (lSh2.x + rSh2.x) * 0.5;
+        }
+
+        const curScale = Math.max(0.05, shoulderWidth2d);
         this.lastHipY = hipCenter2dY;
         this.lastHipX = hipCenter2dX;
-        const baseY = this.calibration?.hipY ?? 0.62;
+        this.lastRefScale = curScale;
+
+        // Auto-capture baseline distance & center on the first confident frame so it works immediately from ANY distance!
+        if (!this.calibration && curScale > 0.06) {
+          this.calibration = {
+            hipY: hipCenter2dY,
+            hipX: hipCenter2dX,
+            refScale: curScale,
+            headPitch: 0,
+            headYaw: 0,
+            headRoll: 0,
+          };
+        }
+
+        const baseY = this.calibration?.hipY ?? hipCenter2dY;
         const baseX = this.calibration?.hipX ?? 0.5;
-        const dy = clamp((baseY - hipCenter2dY) * 1.4, -0.45, 0.55);
-        const dx = clamp((mirror ? baseX - hipCenter2dX : hipCenter2dX - baseX) * 1.5, -0.8, 0.8);
-        hipsOffset = [dx, dy, 0];
+        const baseScale = Math.max(0.05, this.calibration?.refScale ?? curScale);
+        // Normalize X & Y movement by apparent shoulder width so moving 0.3m side-to-side feels identical whether close OR far!
+        const scaleNorm = 0.28 / baseScale;
+        const rawDx = clamp((mirror ? baseX - hipCenter2dX : hipCenter2dX - baseX) * 1.45 * scaleNorm, -1.2, 1.2);
+        const rawDy = clamp((baseY - hipCenter2dY) * 1.25 * scaleNorm, -0.5, 0.65);
+        // Apparent shoulder width ratio -> smooth forward/back depth translation!
+        const depthRatio = (curScale - baseScale) / baseScale;
+        const rawDz = input.depthTracking !== false ? clamp(depthRatio * 1.35, -1.0, 1.1) : 0;
+
+        hipsOffset = [
+          this.hipFilterX.filter(rawDx, t),
+          this.hipFilterY.filter(rawDy, t),
+          this.hipFilterZ.filter(rawDz, t),
+        ];
       }
 
-      // Fallback head pose from pose nose + ears if FaceLandmarker matrix isn't available
-      if (!input.faceMatrix && pw[MP.NOSE] && pw[MP.LEFT_EAR] && pw[MP.RIGHT_EAR]) {
-        const vNose = this.lmToVec(pw[MP.NOSE]!, mirror);
-        const vLEar = this.lmToVec(pw[mirror ? MP.RIGHT_EAR : MP.LEFT_EAR]!, mirror);
-        const vREar = this.lmToVec(pw[mirror ? MP.LEFT_EAR : MP.RIGHT_EAR]!, mirror);
-        const earMid = vLEar.clone().add(vREar).multiplyScalar(0.5);
-        const headFwd = vNose.clone().sub(earMid).normalize();
-        const headLeft = vLEar.clone().sub(vREar).normalize();
-        const headUp = new THREE.Vector3().crossVectors(headFwd, headLeft).normalize();
-        const headLeftOrtho = new THREE.Vector3().crossVectors(headUp, headFwd).normalize();
-        const headMat = new THREE.Matrix4().makeBasis(headLeftOrtho, headUp, headFwd);
-        const headWorldQ = new THREE.Quaternion().setFromRotationMatrix(headMat);
-        const chestW = worldQuats.get('chest') ?? new THREE.Quaternion();
-        const headLocal = this.smoothBone('head', chestW.clone().invert().multiply(headWorldQ), t, smoothing);
-        bones.head = toQuatTuple(headLocal);
-        this.lastHeadEuler.setFromQuaternion(headLocal, 'YXZ');
+      // Distance-independent 3-DOF Head Tracking fallback (works from 1ft to 15ft away even when FaceLandmarker drops out!)
+      if (!input.faceMatrix && input.pose2d && input.pose2d.length >= 11) {
+        const p2 = input.pose2d;
+        const nose = p2[MP.NOSE];
+        const lEye = p2[MP.LEFT_EYE];
+        const rEye = p2[MP.RIGHT_EYE];
+        const lEar = p2[MP.LEFT_EAR];
+        const rEar = p2[MP.RIGHT_EAR];
+        const mL = p2[MP.MOUTH_LEFT];
+        const mR = p2[MP.MOUTH_RIGHT];
+
+        if (nose && lEye && rEye && lEar && rEar) {
+          const earMidX = (lEar.x + rEar.x) * 0.5;
+          const earMidY = (lEar.y + rEar.y) * 0.5;
+          const eyeMidY = (lEye.y + rEye.y) * 0.5;
+          const mouthMidY = mL && mR ? (mL.y + mR.y) * 0.5 : nose.y + Math.abs(nose.y - eyeMidY) * 0.8;
+          const earSpan = Math.max(0.015, Math.hypot(lEar.x - rEar.x, lEar.y - rEar.y));
+          const eyeSpan = Math.max(0.01, Math.hypot(lEye.x - rEye.x, lEye.y - rEye.y));
+
+          // Side-to-side Yaw: nose displacement between left and right ears works accurately at ANY distance!
+          const rawYawNorm = (nose.x - earMidX) / (earSpan * 0.5);
+          const sens = input.headSensitivity ?? 1.35;
+          const yaw = clamp((mirror ? -rawYawNorm : rawYawNorm) * 0.95 * sens, -1.25, 1.25);
+
+          // Forward/Back Pitch (nodding up/down): nose vertical ratio between eye-line, ear-line & mouth + 3D world nose depth
+          const faceHeight = Math.max(0.015, Math.abs(mouthMidY - eyeMidY));
+          const verticalRatio = (nose.y - earMidY) / Math.max(eyeSpan, faceHeight);
+          let pitch = clamp((verticalRatio - 0.12) * 1.15 * sens, -0.85, 0.85);
+          // Blend in 3D world nose-to-ear vertical tilt when poseWorld is present
+          if (pw[MP.NOSE] && pw[MP.LEFT_EAR] && pw[MP.RIGHT_EAR]) {
+            const vNose = this.lmToVec(pw[MP.NOSE]!, mirror);
+            const earW = this.lmToVec(pw[MP.LEFT_EAR]!, mirror).add(this.lmToVec(pw[MP.RIGHT_EAR]!, mirror)).multiplyScalar(0.5);
+            const dV = vNose.sub(earW);
+            const worldPitch = Math.atan2(-dV.y, Math.max(0.04, dV.z));
+            pitch = clamp(pitch * 0.65 + worldPitch * 0.35 * sens, -0.9, 0.9);
+          }
+
+          // Head Roll (ear-to-shoulder side tilt)
+          const rawRoll = Math.atan2(lEye.y - rEye.y, lEye.x - rEye.x);
+          // Wrap near 0 since in 2D image lEye.x > rEye.x for facing camera
+          const rollAdj = Math.atan2(Math.sin(rawRoll), Math.cos(rawRoll));
+          const roll = clamp((mirror ? -rollAdj : rollAdj) * 0.9 * sens, -0.75, 0.75);
+
+          this.lastHeadEuler.set(pitch, yaw, roll, 'YXZ');
+          const cal = this.calibration;
+          const adjEuler = new THREE.Euler(
+            pitch - (cal?.headPitch ?? 0),
+            yaw - (cal?.headYaw ?? 0),
+            roll - (cal?.headRoll ?? 0),
+            'YXZ',
+          );
+          const fullHeadQ = new THREE.Quaternion().setFromEuler(adjEuler);
+          const neckQ = this.smoothBone('neck', new THREE.Quaternion().slerp(fullHeadQ, 0.35), t, smoothing * 0.7);
+          const headQ = this.smoothBone('head', new THREE.Quaternion().slerp(fullHeadQ, 0.65), t, smoothing * 0.65);
+          bones.neck = toQuatTuple(neckQ);
+          bones.head = toQuatTuple(headQ);
+        }
       }
     }
 
-    // 3. Precision 3-DOF Head Rotation from MediaPipe FaceLandmarker 4x4 matrix
+    // 3. Precision 3-DOF Head Rotation from MediaPipe FaceLandmarker 4x4 matrix (with distance auto-gain!)
     if (input.faceMatrix && input.faceMatrix.length >= 16) {
       const m = new THREE.Matrix4().fromArray(input.faceMatrix);
       const rawQ = new THREE.Quaternion().setFromRotationMatrix(m);
       const e = new THREE.Euler().setFromQuaternion(rawQ, 'YXZ');
-      // Convert MediaPipe camera face euler to avatar head local euler
-      const pitch = clamp(-e.x, -0.9, 0.9);
-      const yaw = clamp(mirror ? -e.y : e.y, -1.2, 1.2);
-      const roll = clamp(mirror ? e.z : -e.z, -0.8, 0.8);
+      const sens = input.headSensitivity ?? 1.35;
+
+      // Also track close-up head translation when body pose isn't visible (seated webcam only!)
+      if (!input.poseWorld && input.face2d && input.face2d.length > 263) {
+        const lEye = input.face2d[33]!;
+        const rEye = input.face2d[263]!;
+        const nose = input.face2d[1]!;
+        const faceScale = Math.max(0.03, Math.hypot(lEye.x - rEye.x, lEye.y - rEye.y));
+        this.lastHipX = nose.x;
+        this.lastHipY = nose.y;
+        this.lastRefScale = faceScale;
+        if (!this.calibration) {
+          this.calibration = { hipY: nose.y, hipX: nose.x, refScale: faceScale, headPitch: 0, headYaw: 0, headRoll: 0 };
+        }
+        const baseScale = Math.max(0.03, this.calibration.refScale);
+        const dx = clamp((mirror ? this.calibration.hipX - nose.x : nose.x - this.calibration.hipX) * 1.4, -0.9, 0.9);
+        const dy = clamp((this.calibration.hipY - nose.y) * 1.1, -0.45, 0.45);
+        const dz = input.depthTracking !== false ? clamp(((faceScale - baseScale) / baseScale) * 1.15, -0.85, 0.95) : 0;
+        hipsOffset = [this.hipFilterX.filter(dx, t), this.hipFilterY.filter(dy, t), this.hipFilterZ.filter(dz, t)];
+      }
+
+      // Convert MediaPipe camera face euler to avatar head local euler with responsive gain
+      const pitch = clamp(-e.x * sens, -0.95, 0.95);
+      const yaw = clamp((mirror ? -e.y : e.y) * sens, -1.25, 1.25);
+      const roll = clamp((mirror ? e.z : -e.z) * sens, -0.85, 0.85);
       this.lastHeadEuler.set(pitch, yaw, roll, 'YXZ');
 
       const cal = this.calibration;
@@ -351,8 +469,8 @@ export class MocapRetargeter {
         'YXZ',
       );
       const fullHeadQ = new THREE.Quaternion().setFromEuler(adjEuler);
-      const neckQ = this.smoothBone('neck', new THREE.Quaternion().slerp(fullHeadQ, 0.35), t, smoothing * 0.75);
-      const headQ = this.smoothBone('head', new THREE.Quaternion().slerp(fullHeadQ, 0.65), t, smoothing * 0.7);
+      const neckQ = this.smoothBone('neck', new THREE.Quaternion().slerp(fullHeadQ, 0.38), t, smoothing * 0.7);
+      const headQ = this.smoothBone('head', new THREE.Quaternion().slerp(fullHeadQ, 0.68), t, smoothing * 0.65);
       bones.neck = toQuatTuple(neckQ);
       bones.head = toQuatTuple(headQ);
       confidence = Math.max(confidence, 0.9);

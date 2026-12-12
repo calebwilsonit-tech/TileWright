@@ -33,6 +33,7 @@ export function ViewportPanel() {
   const [freezeCull, setFreezeCull] = useState(false);
   const [showPerfHud, setShowPerfHud] = useState(true);
   const [perfStats, setPerfStats] = useState<RenderStats3D | null>(null);
+  const [dropActive, setDropActive] = useState(false);
   const [mocapStatus, setMocapStatus] = useState(mocapHub.status);
 
   useEffect(() => {
@@ -84,7 +85,49 @@ export function ViewportPanel() {
   };
 
   return (
-    <div className="viewport-wrap" style={{ position: 'relative' }}>
+    <div
+      className="viewport-wrap"
+      style={{ position: 'relative' }}
+      onDragOver={(e) => {
+        if (renderMode === '3d' && mode === 'edit') {
+          e.preventDefault();
+          setDropActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDropActive(false);
+      }}
+      onDrop={(e) => {
+        if (renderMode !== '3d' || mode !== 'edit') return;
+        e.preventDefault();
+        setDropActive(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) void store.importDroppedModel3D(file, { spawnInScene: true, attachMocap: true });
+      }}
+    >
+      {dropActive && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 12,
+            zIndex: 40,
+            border: '3px dashed #38bdf8',
+            borderRadius: 12,
+            background: 'rgba(15, 23, 42, 0.82)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#e0f2fe',
+            pointerEvents: 'none',
+            gap: 6,
+          }}
+        >
+          <div style={{ fontSize: 32 }}>📦</div>
+          <strong>Drop .GLB / .GLTF / .VRM 3D Model to Put It in Your Game!</strong>
+          <span style={{ fontSize: 12, opacity: 0.8 }}>Auto-scaled, ground-aligned, and auto-rigged for AI Face &amp; Body Mocap.</span>
+        </div>
+      )}
       {/* Godot-style Viewport Mode & 3D Gizmo Bar */}
       <div
         className="vp3d-bar"
@@ -295,6 +338,14 @@ export function ViewportPanel() {
             >
               <button style={{ padding: '2px 7px', fontSize: 11.5 }} onClick={() => store.add3DNode('humanoid')} title="Drop an AI Mocap-ready 3D Humanoid">
                 + Avatar
+              </button>
+              <button
+                data-testid="btn-open-model-hub"
+                style={{ padding: '2px 7px', fontSize: 11.5 }}
+                onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}
+                title="Paste an online .glb/.vrm URL, launch AI 3D model makers, or drop models"
+              >
+                🌐 Get 3D Models
               </button>
               <button style={{ padding: '2px 7px', fontSize: 11.5 }} onClick={() => store.add3DNode('box')}>
                 + Box

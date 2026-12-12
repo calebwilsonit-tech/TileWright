@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  AVATAR_PRESETS,
   FEATURED_BLENDSHAPES,
   MOCAP_GESTURES,
   MocapClipPlayer,
   MocapTracker,
   ProceduralHumanoidAvatar,
   mocapHub,
+  type HumanoidAppearance,
   type MocapClip,
   type MocapFrame,
   type TrackerStatus,
@@ -47,6 +49,10 @@ export function MocapStudioView() {
   const [mirror, setMirror] = useState(mocapHub.tracker.options.mirror);
   const [upperBodyOnly, setUpperBodyOnly] = useState(mocapHub.tracker.options.upperBodyOnly);
   const [smoothing, setSmoothing] = useState(mocapHub.tracker.options.smoothing);
+  const [headSensitivity, setHeadSensitivity] = useState(mocapHub.tracker.options.headSensitivity);
+  const [depthTracking, setDepthTracking] = useState(mocapHub.tracker.options.depthTracking);
+  const [avatarPresetKey, setAvatarPresetKey] = useState<string>('cyber');
+  const [previewAppearance, setPreviewAppearance] = useState<Partial<HumanoidAppearance>>(AVATAR_PRESETS.cyber!.appearance);
 
   // Live telemetry snapshot
   const [frame, setFrame] = useState<MocapFrame | null>(mocapHub.latestFrame);
@@ -73,7 +79,9 @@ export function MocapStudioView() {
     mocapHub.tracker.options.mirror = mirror;
     mocapHub.tracker.options.upperBodyOnly = upperBodyOnly;
     mocapHub.tracker.options.smoothing = smoothing;
-  }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing]);
+    mocapHub.tracker.options.headSensitivity = headSensitivity;
+    mocapHub.tracker.options.depthTracking = depthTracking;
+  }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing, headSensitivity, depthTracking]);
 
   // Enumerate cameras
   useEffect(() => {
@@ -166,10 +174,7 @@ export function MocapStudioView() {
     scene.add(floor);
     scene.add(new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e293b));
 
-    const avatar = new ProceduralHumanoidAvatar({
-      shirtColor: 0x3b82f6,
-      accentColor: 0x38bdf8,
-    });
+    const avatar = new ProceduralHumanoidAvatar(previewAppearance);
     scene.add(avatar.root);
     avatarRef.current = avatar;
 
@@ -214,7 +219,7 @@ export function MocapStudioView() {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, []);
+  }, [previewAppearance]);
 
   const startWebcam = async (): Promise<void> => {
     setClipPlaying(false);
@@ -301,6 +306,110 @@ export function MocapStudioView() {
 
   const sendLiveToGame = (): void => {
     store.attachMocapToSelection({ source: status === 'demo' ? 'demo' : 'live' });
+  };
+
+  /**
+   * "Put Myself in the Game": captures a feathered webcam portrait aligned to your tracked face,
+   * auto-samples your skin/hair/shirt colors, updates the 3D preview immediately, and puts YOU in the game!
+   */
+  const captureSelfAvatar = async (): Promise<void> => {
+    const v = videoRef.current;
+    if (!v || v.readyState < 2 || v.videoWidth === 0) {
+      store.notify('warn', 'Start your Webcam AI first, look at the camera, then click "Put Myself in Game"!');
+      return;
+    }
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+
+    // Sample full frame onto scratch canvas to read exact face crop + colors
+    const src = document.createElement('canvas');
+    src.width = vw;
+    src.height = vh;
+    const sctx = src.getContext('2d')!;
+    if (mirror) {
+      sctx.translate(vw, 0);
+      sctx.scale(-1, 1);
+    }
+    sctx.drawImage(v, 0, 0, vw, vh);
+
+    // Find tight face bounding box from MediaPipe face or pose landmarks (or fallback to center)
+    let cx = vw * 0.5;
+    let cy = vh * 0.36;
+    let boxSize = Math.min(vw, vh) * 0.42;
+    const f = mocapHub.latestFrame;
+    if (f?.rawFace2d && f.rawFace2d.length > 200) {
+      let minX = 1, maxX = 0, minY = 1, maxY = 0;
+      for (const lm of f.rawFace2d) {
+        const x = mirror ? 1 - lm.x : lm.x;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (lm.y < minY) minY = lm.y;
+        if (lm.y > maxY) maxY = lm.y;
+      }
+      cx = ((minX + maxX) * 0.5) * vw;
+      cy = ((minY + maxY) * 0.5) * vh;
+      boxSize = Math.max((maxX - minX) * vw, (maxY - minY) * vh) * 1.38;
+    } else if (f?.rawPose2d && f.rawPose2d[0]) {
+      const nose = f.rawPose2d[0];
+      cx = (mirror ? 1 - nose.x : nose.x) * vw;
+      cy = nose.y * vh;
+    }
+
+    const sampleHex = (px: number, py: number, fallback: number): number => {
+      const sx = Math.max(4, Math.min(vw - 5, Math.round(px)));
+      const sy = Math.max(4, Math.min(vh - 5, Math.round(py)));
+      const d = sctx.getImageData(sx - 4, sy - 4, 9, 9).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        r += d[i]!;
+        g += d[i + 1]!;
+        b += d[i + 2]!;
+        n++;
+      }
+      if (!n) return fallback;
+      return ((Math.round(r / n) & 0xff) << 16) | ((Math.round(g / n) & 0xff) << 8) | (Math.round(b / n) & 0xff);
+    };
+
+    const skinColor = sampleHex(cx + boxSize * 0.14, cy + boxSize * 0.04, 0xf1c29b);
+    const hairColor = sampleHex(cx, cy - boxSize * 0.44, 0x261c17);
+    const shirtColor = sampleHex(cx, Math.min(vh - 8, cy + boxSize * 0.85), 0x2563eb);
+
+    // Draw feathered 512x512 face portrait texture cleanly centered
+    const out = document.createElement('canvas');
+    out.width = 512;
+    out.height = 512;
+    const octx = out.getContext('2d')!;
+    octx.save();
+    octx.beginPath();
+    octx.ellipse(256, 256, 215, 240, 0, 0, Math.PI * 2);
+    octx.clip();
+    octx.drawImage(src, cx - boxSize * 0.5, cy - boxSize * 0.5, boxSize, boxSize, 0, 0, 512, 512);
+    octx.restore();
+
+    // Soft radial edge feather into skin tone
+    const grad = octx.createRadialGradient(256, 256, 150, 256, 256, 248);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,1)');
+    octx.globalCompositeOperation = 'destination-out';
+    octx.fillStyle = grad;
+    octx.fillRect(0, 0, 512, 512);
+
+    const pngDataUrl = out.toDataURL('image/png');
+    const nextApp: Partial<HumanoidAppearance> = {
+      ...previewAppearance,
+      skinColor,
+      hairColor,
+      shirtColor,
+      faceTexture: pngDataUrl,
+    };
+    setPreviewAppearance(nextApp);
+    await store.applyWebcamSelfAvatar({
+      facePngDataUrl: pngDataUrl,
+      skinColor,
+      hairColor,
+      shirtColor,
+      name: 'Me',
+    });
   };
 
   const scrub = (t: number): void => {
@@ -456,6 +565,11 @@ export function MocapStudioView() {
           <label className="field check"><input type="checkbox" checked={trackHands} onChange={(e) => setTrackHands(e.target.checked)} /><span>Hand Tracking (21 joints × 2)</span></label>
           <label className="field check"><input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} /><span>Mirror webcam (natural self-view)</span></label>
           <label className="field check"><input type="checkbox" checked={upperBodyOnly} onChange={(e) => setUpperBodyOnly(e.target.checked)} /><span>Seated / Upper-body only</span></label>
+          <label className="field check"><input type="checkbox" checked={depthTracking} onChange={(e) => setDepthTracking(e.target.checked)} /><span>Forward/back &amp; side-to-side lean tracking</span></label>
+          <label className="field">
+            <span>Head Tracking Sensitivity (far-range boost): {headSensitivity.toFixed(2)}×</span>
+            <input type="range" min={0.5} max={3.0} step={0.1} value={headSensitivity} onChange={(e) => setHeadSensitivity(Number(e.target.value))} />
+          </label>
           <label className="field">
             <span>One-Euro Smoothing: {Math.round(smoothing * 100)}%</span>
             <input type="range" min={0} max={0.9} step={0.05} value={smoothing} onChange={(e) => setSmoothing(Number(e.target.value))} />
@@ -465,14 +579,37 @@ export function MocapStudioView() {
 
       {/* CENTER COLUMN: Live 3D Avatar Preview Stage + Clip Timeline & Send to Game */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 15 }}>🧍 Live 3D Avatar Retarget Preview</h3>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button data-testid="btn-send-live-to-game" className="primary" onClick={sendLiveToGame}>
-              ⚡ Drive {selection[0] ? 'Selected Character' : 'New 3D Hero'} Live in Game
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3 style={{ margin: 0, fontSize: 15 }}>🧍 Live 3D Avatar</h3>
+            <select
+              aria-label="Preview Avatar Style"
+              value={avatarPresetKey}
+              onChange={(e) => {
+                const k = e.target.value;
+                setAvatarPresetKey(k);
+                const p = AVATAR_PRESETS[k];
+                if (p) setPreviewAppearance(p.appearance);
+              }}
+              style={{ fontSize: 12 }}
+            >
+              {Object.entries(AVATAR_PRESETS).map(([k, p]) => (
+                <option key={k} value={k}>{p.label}</option>
+              ))}
+            </select>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button data-testid="btn-put-myself-in-game" className="primary" onClick={() => void captureSelfAvatar()} title="Scan your face & colors from the webcam onto your 3D avatar!">
+              📸 Put Myself in Game
+            </button>
+            <button onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))} title="Import any .glb/.vrm model from online or AI 3D makers">
+              🌐 Online / AI Model…
+            </button>
+            <button data-testid="btn-send-live-to-game" onClick={sendLiveToGame}>
+              ⚡ Drive {selection[0] ? 'Selected' : '3D Hero'} Live
             </button>
             <button onClick={() => store.set({ workspace: 'world', renderMode: '3d' })}>
-              Back to 3D World →
+              3D World →
             </button>
           </div>
         </div>
