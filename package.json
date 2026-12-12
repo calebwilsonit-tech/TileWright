@@ -1,9 +1,9 @@
 {
   "name": "tilewright",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "license": "MIT",
   "private": true,
-  "description": "Tilewright - a no-code 2D isometric game engine",
+  "description": "Tilewright 3D - a no-code 3D & 2D isometric game engine with built-in AI Face & Body Motion Capture",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -19,6 +19,7 @@
     "build": "npm run build --workspaces --if-present",
     "dev": "npm run dev -w @tilewright/editor",
     "dist:win": "npm run build && npm run dist:win -w @tilewright/editor",
+    "dist:linux": "npm run build && npm run dist:linux -w @tilewright/editor",
     "release": "node scripts/release.mjs",
     "installed": "node scripts/installed.mjs",
     "compat": "vitest run --config compat/vitest.config.ts",

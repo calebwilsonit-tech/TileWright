@@ -1,6 +1,6 @@
 {
   "name": "@tilewright/editor",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "license": "MIT",
   "private": true,
   "description": "Tilewright editor (Electron app)",
@@ -15,7 +15,8 @@
     "build": "npm run build:main && npm run build:renderer && npm run build:game && npm run build:samples && npm run build:info",
     "dev": "node scripts/dev.mjs",
     "start": "electron .",
-    "dist:win": "node scripts/dist-win.mjs"
+    "dist:win": "node scripts/dist-win.mjs",
+    "dist:linux": "node scripts/dist-linux.mjs"
   },
   "build": {
     "appId": "dev.tilewright.editor",
@@ -42,6 +43,15 @@
       "target": [
         "nsis",
         "zip"
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Development",
+      "executableName": "tilewright",
+      "target": [
+        "AppImage",
+        "tar.gz"
       ]
     },
     "nsis": {

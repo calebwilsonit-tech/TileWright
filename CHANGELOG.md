@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 (2026-12-12)
+
+- **Tilewright 3D Engine**: Added a full Three.js WebGL2 3D renderer, Godot-style hierarchical 3D Scene Tree, interactive Move/Rotate/Scale gizmos, Orbit & Fly cameras, PBR materials, 3D lights, 3D cameras, 3D particles, and 3D world environment while keeping 100% of Tilewright's no-code behaviors, event sheets, logic graphs, UI designer, and TypeScript scripting
+- **Built-in AI Face & Body Motion Capture Studio**: Offline-bundled MediaPipe Pose (33 3D joints), Face (478 landmarks + 52 ARKit blendshapes + head pose), and Hand tracking with 3 dedicated capture modes (**Full Both**, **Body Only**, and **Face + Voice** with synced microphone/audio recording), Track Merger, and triggerable one-off Face + Voice monologues
+- **Improved Depth & Anti-Jitter Tracking**: Far-range head yaw/pitch/roll tracking, scale-normalized forward/back & side-to-side tracking, 2D foreshortening arm depth reconstruction, continuity-preserving limb swing solver, visibility gating, and 1-frame spike rejection
+- **3D Keyframe Animator**: No-code pose & animation studio with hand prop previews (Pistol, Rifle, Sword), 1-click pose & animation templates, limb sliders, mirror L/R, and live webcam pose stamping
+- **Sculpted Stylized Avatars, Online 3D Models & "Put Myself in Game"**: Upgraded stylized 3D humanoid with 6 presets, 1-click Webcam Face Scan self-avatar, Drag-and-Drop + direct HTTPS URL importer for `.glb`/`.gltf`/`.vrm` models (auto-scaling, ground-aligning, and auto-requesting ARKit blendshapes for Ready Player Me), and AI 3D model maker launchpad
+- **Built-in 3D Optimization Engine**: Quality-preserving face-count mesh simplifier slider (per-object & global), configurable 3-tier distance LOD, spatial chunked TileMap culling, frustum + distance + software occlusion culling, 1-click performance presets, live Stats HUD, LOD Heatmap, and Frozen Culling Frustum visualizer
+- **Linux Packaging**: Added `dist:linux` AppImage and tar.gz release packaging
+
 ## 0.8.3 (2026-11-30)
 
 - Ignore games/nightgarden in engine repository
