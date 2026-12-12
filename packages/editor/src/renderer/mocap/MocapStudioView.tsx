@@ -1,0 +1,667 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  FEATURED_BLENDSHAPES,
+  MOCAP_GESTURES,
+  MocapClipPlayer,
+  MocapTracker,
+  ProceduralHumanoidAvatar,
+  mocapHub,
+  type MocapClip,
+  type MocapFrame,
+  type TrackerStatus,
+} from '@tilewright/runtime';
+import { store, useApp } from '../app/store';
+
+/**
+ * Built-in AI Face & Body Motion Capture Studio for Tilewright 3D.
+ * - Live webcam tracking with neon 33-point body skeleton + 478-point face mesh + hand HUD
+ * - Video file import (.mp4/.webm) -> full AI face+body mocap extraction
+ * - Live Three.js 3D Avatar preview mimicking every expression & movement in real time
+ * - Record, trim, scrub, preview, save `.mocap.json` clips to the project
+ * - One-click send live tracking or recorded clips directly onto any 3D game character!
+ */
+export function MocapStudioView() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const previewHostRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const mocapClips = useApp((s) => s.mocapClips);
+  const selection = useApp((s) => s.selection);
+
+  const [status, setStatus] = useState<TrackerStatus>(mocapHub.status);
+  const [error, setError] = useState<string>(mocapHub.tracker.errorMessage);
+  const [cameras, setCameras] = useState<{ deviceId: string; label: string }[]>([]);
+  const [cameraId, setCameraId] = useState('');
+  const [fps, setFps] = useState(0);
+  const [recording, setRecording] = useState(false);
+  const [recDuration, setRecDuration] = useState(0);
+  const [recFrames, setRecFrames] = useState(0);
+
+  // Tracking options
+  const [trackBody, setTrackBody] = useState(mocapHub.tracker.options.trackBody);
+  const [trackFace, setTrackFace] = useState(mocapHub.tracker.options.trackFace);
+  const [trackHands, setTrackHands] = useState(mocapHub.tracker.options.trackHands);
+  const [mirror, setMirror] = useState(mocapHub.tracker.options.mirror);
+  const [upperBodyOnly, setUpperBodyOnly] = useState(mocapHub.tracker.options.upperBodyOnly);
+  const [smoothing, setSmoothing] = useState(mocapHub.tracker.options.smoothing);
+
+  // Live telemetry snapshot
+  const [frame, setFrame] = useState<MocapFrame | null>(mocapHub.latestFrame);
+
+  // Recorded / loaded clip editing & playback
+  const [activeClip, setActiveClip] = useState<MocapClip | null>(null);
+  const [clipName, setClipName] = useState('my-mocap-take');
+  const [clipPlaying, setClipPlaying] = useState(false);
+  const [clipTime, setClipTime] = useState(0);
+  const [clipLoop, setClipLoop] = useState(true);
+  const [clipSpeed, setClipSpeed] = useState(1);
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+
+  const playerRef = useRef<MocapClipPlayer | null>(null);
+  const avatarRef = useRef<ProceduralHumanoidAvatar | null>(null);
+  const clipPlayingRef = useRef(false);
+  clipPlayingRef.current = clipPlaying;
+
+  // Sync tracker options
+  useEffect(() => {
+    mocapHub.tracker.options.trackBody = trackBody;
+    mocapHub.tracker.options.trackFace = trackFace;
+    mocapHub.tracker.options.trackHands = trackHands;
+    mocapHub.tracker.options.mirror = mirror;
+    mocapHub.tracker.options.upperBodyOnly = upperBodyOnly;
+    mocapHub.tracker.options.smoothing = smoothing;
+  }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing]);
+
+  // Enumerate cameras
+  useEffect(() => {
+    void MocapTracker.listCameras().then((list) => {
+      setCameras(list);
+      if (list[0] && !cameraId) setCameraId(list[0].deviceId);
+    });
+  }, []);
+
+  // Subscribe to MocapTracker status & frames
+  useEffect(() => {
+    const offStatus = mocapHub.tracker.onStatus((s, err) => {
+      setStatus(s);
+      setError(err ?? '');
+    });
+    let lastUiUpdate = 0;
+    const offFrame = mocapHub.tracker.onFrame((f) => {
+      // Draw 2D AI skeleton/face overlay every frame
+      const canvas = overlayRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) mocapHub.tracker.drawOverlay(ctx, canvas.width, canvas.height);
+      }
+      // Apply live pose to 3D avatar preview if not currently playing back a recorded clip
+      if (!clipPlayingRef.current && avatarRef.current) {
+        avatarRef.current.applyPose(f.pose, { body: trackBody, face: trackFace, rootMotion: true });
+      }
+      // Throttle React telemetry re-renders to ~15fps so UI stays buttery smooth
+      const now = performance.now();
+      if (now - lastUiUpdate > 65) {
+        lastUiUpdate = now;
+        setFrame(f);
+        setFps(mocapHub.tracker.fps);
+        if (mocapHub.tracker.recording) {
+          setRecDuration(mocapHub.tracker.recordedDuration);
+          setRecFrames(mocapHub.tracker.recordedFrameCount);
+        }
+      }
+    });
+    return () => {
+      offStatus();
+      offFrame();
+    };
+  }, [trackBody, trackFace]);
+
+  // Mount Three.js 3D Avatar Preview Stage
+  useEffect(() => {
+    const host = previewHostRef.current;
+    if (!host) return;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setSize(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight), false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+    scene.fog = new THREE.Fog(0x0f172a, 8, 22);
+
+    const camera = new THREE.PerspectiveCamera(42, Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight), 0.1, 60);
+    camera.position.set(0, 1.45, 3.2);
+
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+    orbit.target.set(0, 1.05, 0);
+    orbit.update();
+
+    // Studio 3-point lighting
+    scene.add(new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85));
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.8);
+    keyLight.position.set(2.5, 4.5, 3.5);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
+    rimLight.position.set(-2.5, 3.0, -3.0);
+    scene.add(rimLight);
+
+    // Stage floor & grid
+    const floor = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.6, 2.8, 0.08, 36),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.15 }),
+    );
+    floor.position.y = -0.04;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    scene.add(new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e293b));
+
+    const avatar = new ProceduralHumanoidAvatar({
+      shirtColor: 0x3b82f6,
+      accentColor: 0x38bdf8,
+    });
+    scene.add(avatar.root);
+    avatarRef.current = avatar;
+
+    const ro = new ResizeObserver(() => {
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (w > 0 && h > 0) {
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+    });
+    ro.observe(host);
+
+    let raf = 0;
+    let prev = performance.now();
+    let lastScrubUi = 0;
+    const loop = (now: number): void => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.1, (now - prev) / 1000);
+      prev = now;
+
+      if (clipPlayingRef.current && playerRef.current) {
+        const pose = playerRef.current.step(dt);
+        avatar.applyPose(pose, { body: true, face: true, rootMotion: true });
+        if (now - lastScrubUi > 50) {
+          lastScrubUi = now;
+          setClipTime(playerRef.current.time);
+        }
+      }
+      orbit.update();
+      renderer.render(scene, camera);
+    };
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      orbit.dispose();
+      avatar.dispose();
+      avatarRef.current = null;
+      renderer.dispose();
+      renderer.domElement.remove();
+    };
+  }, []);
+
+  const startWebcam = async (): Promise<void> => {
+    setClipPlaying(false);
+    try {
+      await mocapHub.tracker.startWebcam(videoRef.current ?? undefined, cameraId || undefined);
+      // Re-enumerate camera labels now that permission was granted
+      const list = await MocapTracker.listCameras();
+      setCameras(list);
+    } catch {
+      // error status already surfaced
+    }
+  };
+
+  const startDemo = (): void => {
+    setClipPlaying(false);
+    mocapHub.tracker.startDemoMode();
+  };
+
+  const stopTracking = (): void => {
+    if (recording) {
+      const clip = mocapHub.tracker.stopRecording(clipName);
+      setRecording(false);
+      loadClipForPreview(clip);
+    }
+    mocapHub.tracker.stop();
+  };
+
+  const toggleRecord = (): void => {
+    if (recording) {
+      const clip = mocapHub.tracker.stopRecording(clipName);
+      setRecording(false);
+      loadClipForPreview(clip);
+      store.notify('info', `Recorded ${clip.frames.length} AI mocap frames (${clip.duration.toFixed(1)}s). Click "Save Clip" to add it to your project!`);
+    } else {
+      if (!mocapHub.isTracking) {
+        startDemo();
+      }
+      setClipPlaying(false);
+      mocapHub.tracker.startRecording();
+      setRecDuration(0);
+      setRecFrames(0);
+      setRecording(true);
+    }
+  };
+
+  const loadClipForPreview = (clip: MocapClip): void => {
+    setActiveClip(clip);
+    setClipName(clip.name);
+    setClipLoop(clip.loop);
+    const p = new MocapClipPlayer(clip, clip.loop);
+    p.speed = clipSpeed;
+    playerRef.current = p;
+    setClipTime(0);
+    setClipPlaying(true);
+  };
+
+  const handleVideoImport = async (file: File): Promise<void> => {
+    setClipPlaying(false);
+    setVideoProgress(0);
+    try {
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'video-mocap';
+      const clip = await mocapHub.tracker.trackVideoFile(file, baseName, (pct) => setVideoProgress(pct), 24);
+      setVideoProgress(null);
+      loadClipForPreview(clip);
+      store.notify('info', `Extracted AI face & body mocap from "${file.name}" (${clip.frames.length} frames)!`);
+    } catch (e) {
+      setVideoProgress(null);
+      store.notify('error', `Video tracking failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const saveActiveClip = async (): Promise<void> => {
+    if (!activeClip) return;
+    const toSave: MocapClip = { ...activeClip, name: clipName.trim() || activeClip.name, loop: clipLoop };
+    const saved = await store.saveMocapClip(toSave);
+    if (saved) setActiveClip(saved);
+  };
+
+  const sendClipToGame = async (): Promise<void> => {
+    if (!activeClip) return;
+    await saveActiveClip();
+    store.attachMocapToSelection({ source: 'clip', clipName: clipName.trim() || activeClip.name });
+  };
+
+  const sendLiveToGame = (): void => {
+    store.attachMocapToSelection({ source: status === 'demo' ? 'demo' : 'live' });
+  };
+
+  const scrub = (t: number): void => {
+    setClipTime(t);
+    if (playerRef.current && avatarRef.current) {
+      const pose = playerRef.current.seek(t);
+      avatarRef.current.applyPose(pose, { body: true, face: true, rootMotion: true });
+    }
+  };
+
+  return (
+    <div
+      data-testid="mocap-studio"
+      style={{
+        flex: 1,
+        display: 'grid',
+        gridTemplateColumns: '340px 1fr 310px',
+        gap: 10,
+        padding: 10,
+        overflow: 'hidden',
+        background: 'var(--bg, #0d1117)',
+        color: 'var(--fg, #e2e8f0)',
+      }}
+    >
+      {/* LEFT COLUMN: Webcam / Video Input + Recording & Tracking Controls */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', paddingRight: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>🎥 AI Capture Input</h3>
+          <span
+            style={{
+              fontSize: 11,
+              padding: '2px 8px',
+              borderRadius: 10,
+              background:
+                status === 'running'
+                  ? 'rgba(34,197,94,0.2)'
+                  : status === 'demo'
+                    ? 'rgba(56,189,248,0.2)'
+                    : status === 'error'
+                      ? 'rgba(239,68,68,0.2)'
+                      : 'rgba(148,163,184,0.18)',
+              color: status === 'running' ? '#4ade80' : status === 'demo' ? '#38bdf8' : status === 'error' ? '#f87171' : '#94a3b8',
+            }}
+          >
+            {status === 'running' ? `LIVE · ${fps} FPS` : status === 'loading' ? 'Loading AI models…' : status === 'demo' ? 'DEMO · 60 FPS' : status === 'error' ? 'Error' : 'Idle'}
+          </span>
+        </div>
+
+        {/* Webcam Video + Neon Skeleton/Face Overlay */}
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            aspectRatio: '4 / 3',
+            borderRadius: 8,
+            overflow: 'hidden',
+            background: '#050810',
+            border: recording ? '2px solid #ef4444' : '1px solid #334155',
+          }}
+        >
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              transform: mirror ? 'scaleX(-1)' : undefined,
+              opacity: status === 'running' ? 0.92 : 0.15,
+            }}
+          />
+          <canvas
+            ref={overlayRef}
+            width={640}
+            height={480}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+          />
+          {status === 'idle' && (
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 14, textAlign: 'center', fontSize: 12.5, opacity: 0.85 }}>
+              <div>Start your webcam or import a video to track your <strong>face (52 expressions)</strong> & <strong>body (33 3D joints)</strong> in real time.</div>
+            </div>
+          )}
+          {recording && (
+            <div style={{ position: 'absolute', top: 8, left: 8, background: 'rgba(220,38,38,0.9)', color: '#fff', fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 6 }}>
+              ● REC {recDuration.toFixed(1)}s ({recFrames}f)
+            </div>
+          )}
+        </div>
+
+        {error && <div style={{ fontSize: 12, color: '#fca5a5', background: 'rgba(127,29,29,0.35)', padding: 8, borderRadius: 6 }}>{error}</div>}
+
+        {cameras.length > 0 && (
+          <select value={cameraId} onChange={(e) => setCameraId(e.target.value)} style={{ width: '100%' }}>
+            {cameras.map((c) => (
+              <option key={c.deviceId} value={c.deviceId}>{c.label}</option>
+            ))}
+          </select>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          <button data-testid="btn-mocap-webcam" className="primary" onClick={() => void startWebcam()} disabled={status === 'loading'}>
+            ▶ Start Webcam AI
+          </button>
+          <button data-testid="btn-mocap-demo" onClick={startDemo}>
+            ✨ Demo Mode
+          </button>
+          <button
+            data-testid="btn-mocap-record"
+            style={recording ? { background: '#dc2626', color: '#fff', borderColor: '#ef4444' } : undefined}
+            onClick={toggleRecord}
+          >
+            {recording ? '■ Stop Recording' : '● Record Take'}
+          </button>
+          <button onClick={stopTracking} disabled={status === 'idle'}>
+            ■ Stop Camera
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button style={{ flex: 1 }} onClick={() => fileInputRef.current?.click()} disabled={videoProgress !== null}>
+            📁 Track Video File (.mp4/.webm)
+          </button>
+          <button onClick={() => mocapHub.tracker.calibrateNeutral()} title="Zero out slouching or camera angle">
+            🎯 Calibrate
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleVideoImport(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {videoProgress !== null && (
+          <div style={{ fontSize: 12 }}>
+            Tracking video with AI: {Math.round(videoProgress * 100)}%
+            <div style={{ height: 6, background: '#1e293b', borderRadius: 4, overflow: 'hidden', marginTop: 4 }}>
+              <div style={{ width: `${Math.round(videoProgress * 100)}%`, height: '100%', background: '#38bdf8' }} />
+            </div>
+          </div>
+        )}
+
+        <fieldset style={{ margin: 0 }}>
+          <legend>AI Tracking Options</legend>
+          <label className="field check"><input type="checkbox" checked={trackBody} onChange={(e) => setTrackBody(e.target.checked)} /><span>Full Body Tracking (33 3D joints)</span></label>
+          <label className="field check"><input type="checkbox" checked={trackFace} onChange={(e) => setTrackFace(e.target.checked)} /><span>Face Tracking (478 pts + 52 expressions)</span></label>
+          <label className="field check"><input type="checkbox" checked={trackHands} onChange={(e) => setTrackHands(e.target.checked)} /><span>Hand Tracking (21 joints × 2)</span></label>
+          <label className="field check"><input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} /><span>Mirror webcam (natural self-view)</span></label>
+          <label className="field check"><input type="checkbox" checked={upperBodyOnly} onChange={(e) => setUpperBodyOnly(e.target.checked)} /><span>Seated / Upper-body only</span></label>
+          <label className="field">
+            <span>One-Euro Smoothing: {Math.round(smoothing * 100)}%</span>
+            <input type="range" min={0} max={0.9} step={0.05} value={smoothing} onChange={(e) => setSmoothing(Number(e.target.value))} />
+          </label>
+        </fieldset>
+      </div>
+
+      {/* CENTER COLUMN: Live 3D Avatar Preview Stage + Clip Timeline & Send to Game */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>🧍 Live 3D Avatar Retarget Preview</h3>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button data-testid="btn-send-live-to-game" className="primary" onClick={sendLiveToGame}>
+              ⚡ Drive {selection[0] ? 'Selected Character' : 'New 3D Hero'} Live in Game
+            </button>
+            <button onClick={() => store.set({ workspace: 'world', renderMode: '3d' })}>
+              Back to 3D World →
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={previewHostRef}
+          style={{
+            flex: 1,
+            minHeight: 280,
+            borderRadius: 10,
+            overflow: 'hidden',
+            border: '1px solid #334155',
+            position: 'relative',
+          }}
+        />
+
+        {/* Recorded Clip Editor & Timeline */}
+        <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-2, #161b22)', border: '1px solid var(--line, #2a3240)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13 }}>Recorded Clip Timeline</strong>
+            <input
+              type="text"
+              value={clipName}
+              onChange={(e) => setClipName(e.target.value)}
+              placeholder="Clip name..."
+              style={{ width: 170 }}
+            />
+            <button disabled={!activeClip} onClick={() => setClipPlaying((p) => !p)}>
+              {clipPlaying ? '❚❚ Pause' : '▶ Play Clip'}
+            </button>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={clipLoop}
+                onChange={(e) => {
+                  setClipLoop(e.target.checked);
+                  if (playerRef.current) playerRef.current.loop = e.target.checked;
+                }}
+              />
+              Loop
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+              Speed
+              <input
+                type="number"
+                min={0.2}
+                max={3}
+                step={0.1}
+                value={clipSpeed}
+                style={{ width: 54 }}
+                onChange={(e) => {
+                  const v = Math.max(0.1, Number(e.target.value) || 1);
+                  setClipSpeed(v);
+                  if (playerRef.current) playerRef.current.speed = v;
+                }}
+              />
+            </label>
+            <span style={{ flex: 1 }} />
+            <button data-testid="btn-save-mocap-clip" disabled={!activeClip} onClick={() => void saveActiveClip()}>
+              💾 Save Clip
+            </button>
+            <button className="primary" disabled={!activeClip} onClick={() => void sendClipToGame()}>
+              🎮 Put Clip in Game
+            </button>
+          </div>
+
+          {activeClip ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 12, minWidth: 70, fontVariantNumeric: 'tabular-nums' }}>
+                {clipTime.toFixed(2)}s / {activeClip.duration.toFixed(2)}s
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0.05, activeClip.duration)}
+                step={0.01}
+                value={clipTime}
+                onChange={(e) => {
+                  setClipPlaying(false);
+                  scrub(Number(e.target.value));
+                }}
+                style={{ flex: 1 }}
+              />
+              <span style={{ fontSize: 11.5, opacity: 0.75 }}>{activeClip.frames.length} frames</span>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, opacity: 0.7 }}>
+              Record a take with your webcam (or Demo Mode / Video File) to scrub, preview, save, and assign it to any 3D character!
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* RIGHT COLUMN: Live AI Gestures + 52 Blendshapes + Project Clips */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', paddingRight: 4 }}>
+        <fieldset style={{ margin: 0 }}>
+          <legend>⚡ Live AI Gesture Triggers</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {MOCAP_GESTURES.map((g) => {
+              const on = frame?.gestures[g] === true;
+              return (
+                <span
+                  key={g}
+                  style={{
+                    fontSize: 11,
+                    padding: '2px 7px',
+                    borderRadius: 12,
+                    border: `1px solid ${on ? '#22c55e' : '#334155'}`,
+                    background: on ? 'rgba(34,197,94,0.22)' : 'rgba(15,23,42,0.6)',
+                    color: on ? '#86efac' : '#94a3b8',
+                    fontWeight: on ? 600 : 400,
+                  }}
+                >
+                  {g}
+                </span>
+              );
+            })}
+          </div>
+          <p className="hint" style={{ marginTop: 6 }}>
+            Wire any gesture directly to doors, lights, dialogue, or spells using the "AI Gesture / Expression Trigger" behavior or Event Sheets!
+          </p>
+        </fieldset>
+
+        <fieldset style={{ margin: 0 }}>
+          <legend>😊 Live Face Expressions (ARKit)</legend>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
+            {FEATURED_BLENDSHAPES.map((bs) => {
+              const val = frame?.pose.blendshapes?.[bs] ?? 0;
+              return (
+                <div key={bs} style={{ display: 'grid', gridTemplateColumns: '115px 1fr 30px', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: 0.85 }}>{bs}</span>
+                  <div style={{ height: 6, background: '#1e293b', borderRadius: 3, overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round(val * 100)}%`, height: '100%', background: val > 0.45 ? '#38bdf8' : '#64748b' }} />
+                  </div>
+                  <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', opacity: 0.7 }}>{Math.round(val * 100)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <fieldset style={{ margin: 0, flex: 1 }}>
+          <legend>🎬 Project Mocap Clips ({mocapClips.length})</legend>
+          {mocapClips.length === 0 ? (
+            <p className="hint">No saved clips yet. Record a take and click "Save Clip".</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {mocapClips.map((name) => {
+                const c = mocapHub.getClip(name);
+                return (
+                  <div
+                    key={name}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '5px 7px',
+                      borderRadius: 6,
+                      background: activeClip?.name === name ? 'rgba(56,189,248,0.16)' : 'rgba(30,41,59,0.5)',
+                      border: '1px solid #334155',
+                    }}
+                  >
+                    <button
+                      style={{ flex: 1, textAlign: 'left', fontSize: 12, padding: '2px 4px' }}
+                      onClick={() => c && loadClipForPreview(c)}
+                    >
+                      ▶ {name} {c ? `(${c.duration.toFixed(1)}s)` : ''}
+                    </button>
+                    <button
+                      title="Assign clip to character in scene"
+                      style={{ fontSize: 11, padding: '2px 6px' }}
+                      onClick={() => store.attachMocapToSelection({ source: 'clip', clipName: name })}
+                    >
+                      Use
+                    </button>
+                    <button
+                      title="Delete clip"
+                      style={{ fontSize: 11, padding: '2px 5px' }}
+                      onClick={() => void store.deleteMocapClip(name)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+      </div>
+    </div>
+  );
+}

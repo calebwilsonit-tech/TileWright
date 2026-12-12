@@ -1,5 +1,28 @@
 import { useSyncExternalStore } from 'react';
-import { SLOPE, engineTooOld, extractPrefab, type CrashReport, type InputRecording, resolveInstance, type CutsceneData, type DialogueData, type EntityData, type PrefabData, type SceneData, type SlopeDir } from '@tilewright/runtime';
+import {
+  C3D,
+  LEVEL_HEIGHT_3D,
+  SLOPE,
+  engineTooOld,
+  extractPrefab,
+  makeCamera3D,
+  makeLight3D,
+  makeMesh3D,
+  makeParticles3D,
+  makeTransform3D,
+  mocapHub,
+  type CrashReport,
+  type InputRecording,
+  resolveInstance,
+  type CutsceneData,
+  type DialogueData,
+  type EntityData,
+  type MocapClip,
+  type PrefabData,
+  type SceneData,
+  type SlopeDir,
+} from '@tilewright/runtime';
+import { deleteMocapClip as deleteMocapClipFile, importModel3DFile, listModels3D, loadMocapClips as loadMocapClipFiles, saveMocapClip as saveMocapClipFile } from '../project/mocap';
 import { EditorDoc } from '../model/doc';
 import { isWallTile } from '../model/layers';
 import { cubeSlot, type HotbarSlot } from '../tools/block-edit';
@@ -163,7 +186,9 @@ export interface ViewOptions {
 }
 
 export type Mode = 'edit' | 'play';
-export type Workspace = 'world' | 'sprites' | 'code' | 'ui';
+export type Workspace = 'world' | 'sprites' | 'code' | 'ui' | 'mocap';
+export type RenderMode = '3d' | '2d';
+export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
 
 export interface Notice {
   id: number;
@@ -234,6 +259,16 @@ export interface AppState {
   hotReload: boolean;
   /** Set when a crash left unsaved work behind. */
   recovery: { scene: ReturnType<EditorDoc['toScene']> } | null;
+  /** Active viewport dimension mode ('3d' Three.js engine or classic '2d' isometric). */
+  renderMode: RenderMode;
+  /** Active 3D transform gizmo tool. */
+  gizmoMode: GizmoMode;
+  /** Transform gizmo coordinate space ('world' or 'local'). */
+  gizmoSpace: 'world' | 'local';
+  /** Saved AI motion-capture clips in assets/mocap/. */
+  mocapClips: string[];
+  /** Imported 3D models (.glb/.gltf/.vrm) in assets/models/. */
+  models3d: string[];
 }
 
 const initial: AppState = {
@@ -302,6 +337,11 @@ const initial: AppState = {
   testMode: false,
   docVersion: 0,
   recovery: null,
+  renderMode: '3d',
+  gizmoMode: 'translate',
+  gizmoSpace: 'world',
+  mocapClips: [],
+  models3d: [],
 };
 
 export const realFs: ProjectFs = {
@@ -497,7 +537,10 @@ class AppStore {
     await this.loadStructureFiles();
     await this.loadPlaythroughNames();
     await this.loadScripts();
+    await this.loadMocapAssets();
     await this.openScene(p.project.startScene);
+    const prefer3D = p.project.renderMode === '3d' || Boolean(this.doc?.env3d?.enabled) || Boolean(this.doc?.entities.some((e) => e.components[C3D.Mesh3D] || e.components[C3D.Transform3D]));
+    this.set({ renderMode: prefer3D ? '3d' : '2d' });
     // a game that has a player needs to keep one; a game with none (a tactics battle, a builder) plays without
     setPlayerRequired(p.project.plugins === undefined || (this.doc?.entities.some((e) => e.tags.includes('player')) ?? false));
     this.set({ screen: 'editor' });
@@ -1505,6 +1548,165 @@ class AppStore {
     if (this.state.mode !== 'play') return;
     this.stepToken++;
     this.set({ paused: true, logicHit: null, docVersion: this.state.docVersion });
+  }
+
+  // ---- 3D & AI Mocap ----
+
+  setRenderMode(renderMode: RenderMode): void {
+    this.set({ renderMode });
+  }
+
+  setGizmoMode(gizmoMode: GizmoMode): void {
+    this.set({ gizmoMode });
+  }
+
+  setGizmoSpace(gizmoSpace: 'world' | 'local'): void {
+    this.set({ gizmoSpace });
+  }
+
+  async loadMocapAssets(): Promise<void> {
+    const p = this.state.project;
+    if (!p) return;
+    const [clips, models] = await Promise.all([loadMocapClipFiles(p.dir), listModels3D(p.dir)]);
+    mocapHub.setClips(clips);
+    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models });
+  }
+
+  async saveMocapClip(clip: MocapClip): Promise<MocapClip | null> {
+    const p = this.state.project;
+    if (!p) {
+      mocapHub.registerClip(clip);
+      this.set({ mocapClips: mocapHub.listClipNames() });
+      return clip;
+    }
+    const saved = await saveMocapClipFile(p.dir, clip);
+    mocapHub.registerClip(saved);
+    this.set({ mocapClips: mocapHub.listClipNames() });
+    this.notify('info', `Saved AI mocap clip "${saved.name}" (${saved.frames.length} frames, ${saved.duration.toFixed(1)}s).`);
+    return saved;
+  }
+
+  async deleteMocapClip(name: string): Promise<void> {
+    const p = this.state.project;
+    if (p) await deleteMocapClipFile(p.dir, name);
+    await this.loadMocapAssets();
+  }
+
+  async importModel3D(): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) return null;
+    const rel = await importModel3DFile(p.dir);
+    if (!rel) return null;
+    await this.loadMocapAssets();
+    this.notify('info', `Imported 3D model: ${rel}`);
+    return rel;
+  }
+
+  /** Spawn a Godot-style 3D node into the open scene with full undo/redo support. */
+  add3DNode(
+    kind: 'humanoid' | 'box' | 'sphere' | 'cylinder' | 'capsule' | 'cone' | 'plane' | 'torus' | 'light' | 'camera' | 'particles' | 'empty' | 'gltf',
+    opts: { x?: number; y?: number; z?: number; parent?: string; modelAsset?: string; name?: string; mocap?: boolean } = {},
+  ): EntityData | null {
+    const doc = this.doc;
+    if (!doc) return null;
+    const cx = opts.x ?? Math.round(doc.map.width / 2);
+    const cy = opts.y ?? 0;
+    const cz = opts.z ?? Math.round(doc.map.height / 2);
+    const t3 = makeTransform3D({ x: cx, y: cy, z: cz, ...(opts.parent ? { parent: opts.parent } : {}) });
+    const tIso = { x: cx, y: cz, h: cy / LEVEL_HEIGHT_3D, facing: 2 };
+    const components: Record<string, unknown> = {
+      transform: tIso,
+      [C3D.Transform3D]: t3,
+    };
+
+    let name = opts.name ?? '';
+    const tags: string[] = [];
+
+    if (kind === 'light') {
+      name = name || 'Point Light 3D';
+      components[C3D.Light3D] = makeLight3D({ kind: 'point', color: 0xffdf9a, intensity: 3.5, distance: 16 });
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'sphere', radius: 0.16, material: { color: 0xfff3c4, emissive: 0xffd166, emissiveIntensity: 1.5, roughness: 0.2, metalness: 0, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: false, receiveShadow: false } });
+    } else if (kind === 'camera') {
+      name = name || 'Camera 3D';
+      components[C3D.Camera3D] = makeCamera3D();
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'cone', radius: 0.22, h: 0.45, material: { color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.4, roughness: 0.3, metalness: 0.5, opacity: 0.85, transparent: true, wireframe: false, doubleSided: false, flatShading: false, castShadow: false, receiveShadow: false } });
+    } else if (kind === 'particles') {
+      name = name || 'Particles 3D';
+      components[C3D.Particles3D] = makeParticles3D();
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'sphere', radius: 0.12, material: { color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, roughness: 0.3, metalness: 0.1, opacity: 0.8, transparent: true, wireframe: false, doubleSided: false, flatShading: false, castShadow: false, receiveShadow: false } });
+    } else if (kind === 'humanoid') {
+      name = name || 'Mocap Avatar 3D';
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
+      if (opts.mocap !== false) {
+        components.mocapAvatar = {
+          source: 'live',
+          clipName: '',
+          trackBody: true,
+          trackFace: true,
+          trackHands: false,
+          mirror: true,
+          upperBodyOnly: false,
+          rootMotion: true,
+          smoothing: 0.45,
+          loop: true,
+          playbackSpeed: 1,
+          autoStartCamera: false,
+        };
+      }
+    } else if (kind === 'gltf') {
+      name = name || (opts.modelAsset?.split('/').pop()?.replace(/\.(glb|gltf|vrm)$/i, '') || '3D Model');
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'gltf', modelAsset: opts.modelAsset || '' });
+    } else if (kind === 'empty') {
+      name = name || 'Node 3D';
+      components[C3D.Mesh3D] = makeMesh3D({ shape: 'empty' });
+    } else {
+      name = name || `${kind.charAt(0).toUpperCase() + kind.slice(1)} 3D`;
+      components[C3D.Mesh3D] = makeMesh3D({ shape: kind });
+    }
+
+    const [created] = doc.addEntities([{ name, tags, components }], `Add ${name}`);
+    if (created) this.select([created.id]);
+    return created ?? null;
+  }
+
+  /** Attach live or clip-based AI Face & Body Mocap directly onto the selected 3D character. */
+  attachMocapToSelection(opts: { source: 'live' | 'clip' | 'demo'; clipName?: string }): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    let targetId = this.state.selection[0];
+    if (!targetId) {
+      const created = this.add3DNode('humanoid', { name: 'AI Mocap Hero', mocap: true });
+      targetId = created?.id;
+    }
+    if (!targetId) return false;
+    doc.updateEntities([targetId], 'Assign AI Mocap to character', (e) => {
+      if (!e.components[C3D.Transform3D]) {
+        const tIso = e.components.transform as { x?: number; y?: number; h?: number } | undefined;
+        e.components[C3D.Transform3D] = makeTransform3D({ x: tIso?.x ?? 8, y: (tIso?.h ?? 0) * LEVEL_HEIGHT_3D, z: tIso?.y ?? 8 });
+      }
+      if (!e.components[C3D.Mesh3D]) {
+        e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
+      }
+      const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
+      e.components.mocapAvatar = {
+        trackBody: true,
+        trackFace: true,
+        trackHands: false,
+        mirror: true,
+        upperBodyOnly: false,
+        rootMotion: true,
+        smoothing: 0.45,
+        loop: true,
+        playbackSpeed: 1,
+        autoStartCamera: opts.source === 'live',
+        ...prev,
+        source: opts.source,
+        clipName: opts.clipName ?? (prev.clipName as string) ?? '',
+      };
+    });
+    this.set({ renderMode: '3d', workspace: 'world' });
+    this.notify('info', opts.source === 'clip' ? `Assigned mocap clip "${opts.clipName}" to character.` : 'Attached Live AI Face & Body Tracking to character!');
+    return true;
   }
 }
 

@@ -37,6 +37,7 @@ export * from './builtins/nodes';
 export * from './logic-catalog';
 export * from './builtins/world';
 export * from './builtins/blocks';
+export * from './builtins/mocap3d';
 export * from './events/sheet';
 export * from './events/catalog';
 export * from './events/graph';

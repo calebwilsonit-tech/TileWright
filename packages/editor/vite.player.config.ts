@@ -7,6 +7,7 @@ import { defineConfig } from 'vite';
  */
 export default defineConfig({
   root: 'src/player',
+  publicDir: '../../public',
   base: './',
   build: {
     outDir: '../../dist/player',

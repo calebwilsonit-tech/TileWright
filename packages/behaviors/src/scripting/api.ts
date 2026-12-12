@@ -74,6 +74,16 @@ export interface ScriptEntity {
   output(name: string, on: boolean): void;
   /** Is a signal output of this object on? */
   isOutputOn(name: string): boolean;
+  /** 3D Euler rotation in degrees (for 3D scenes). */
+  rx: number;
+  ry: number;
+  rz: number;
+  /** 3D scale factors (for 3D scenes). */
+  sx: number;
+  sy: number;
+  sz: number;
+  /** Change this 3D object's PBR albedo colour (0xRRGGBB). */
+  setColor3d(hex: number): void;
 }
 
 /** The game, as a script sees it. */
@@ -144,6 +154,18 @@ export interface ScriptGame {
   do(action: string, params?: Record<string, unknown>, picked?: ScriptEntity): void;
   /** Check anything an event row can check ("variable", "near", "hasItem"...), by its id. */
   test(condition: string, params?: Record<string, unknown>, picked?: ScriptEntity): boolean;
+  /** Real-time AI face + body motion capture API (webcam tracking, blendshapes, gestures, and recorded clips). */
+  readonly mocap: {
+    readonly active: boolean;
+    blendshape(name: string): number;
+    gesture(name: string): boolean;
+    gestureScore(name: string): number;
+    playClip(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }): boolean;
+    stopClip(target: ScriptEntity): void;
+    startWebcam(): void;
+    startDemo(): void;
+    stop(): void;
+  };
 }
 
 /** A script: a behaviour you write in code. Export one with `export default defineScript({ ... })`. */

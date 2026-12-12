@@ -1,13 +1,19 @@
 import {
   C,
+  C3D,
   facingOfGridDir,
   findPath,
   isGravityDir,
+  makeTransform3D,
+  mocapHub,
   teleportBody,
   type Body,
   type Entity,
+  type Mesh3D,
+  type MocapGestureName,
   type SimContext,
   type Sprite,
+  type Transform3D,
   type TransformIso,
   type VariableValue,
 } from '@tilewright/runtime';
@@ -191,6 +197,54 @@ class EntityView implements ScriptEntity {
   isOutputOn(name: string): boolean {
     return signalOutput(this.entity, name);
   }
+  private ensureT3(): Transform3D {
+    let t3 = this.entity.get<Transform3D>(C3D.Transform3D);
+    if (!t3) {
+      t3 = makeTransform3D({ x: this.t.x, y: this.t.h, z: this.t.y });
+      this.entity.set(C3D.Transform3D, t3);
+    }
+    return t3;
+  }
+  get rx(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.rx ?? 0;
+  }
+  set rx(v: number) {
+    this.ensureT3().rx = v;
+  }
+  get ry(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.ry ?? 0;
+  }
+  set ry(v: number) {
+    this.ensureT3().ry = v;
+  }
+  get rz(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.rz ?? 0;
+  }
+  set rz(v: number) {
+    this.ensureT3().rz = v;
+  }
+  get sx(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.sx ?? 1;
+  }
+  set sx(v: number) {
+    this.ensureT3().sx = v;
+  }
+  get sy(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.sy ?? 1;
+  }
+  set sy(v: number) {
+    this.ensureT3().sy = v;
+  }
+  get sz(): number {
+    return this.entity.get<Transform3D>(C3D.Transform3D)?.sz ?? 1;
+  }
+  set sz(v: number) {
+    this.ensureT3().sz = v;
+  }
+  setColor3d(hex: number): void {
+    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (m) m.material.color = hex;
+  }
   /** Used for errors: which script this is. */
   get script(): string {
     return this.behaviourId;
@@ -344,6 +398,23 @@ class GameView implements ScriptGame {
     if (!def) throw new Error(`There is no event condition called "${condition}".`);
     const full = { ...Object.fromEntries(def.params.map((p) => [p.key, p.default])), ...params };
     return def.test(this.ctx, full, { picked: picked ? this.entityOf(picked) : this.current });
+  }
+  get mocap(): ScriptGame['mocap'] {
+    return {
+      get active() {
+        return mocapHub.isTracking;
+      },
+      blendshape: (name: string) => mocapHub.getBlendshape(name),
+      gesture: (name: string) => mocapHub.isGestureActive(name as MocapGestureName),
+      gestureScore: (name: string) => mocapHub.getGestureScore(name as MocapGestureName),
+      playClip: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }) => mocapHub.playClipOnEntity(target.id, clipName, opts),
+      stopClip: (target: ScriptEntity) => mocapHub.stopClipOnEntity(target.id),
+      startWebcam: () => {
+        void mocapHub.tracker.startWebcam().catch(() => undefined);
+      },
+      startDemo: () => mocapHub.tracker.startDemoMode(),
+      stop: () => mocapHub.tracker.stop(),
+    };
   }
 }
 

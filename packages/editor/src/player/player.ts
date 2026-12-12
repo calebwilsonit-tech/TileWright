@@ -1,6 +1,6 @@
 import '../bundled';
 import 'pixi.js/unsafe-eval'; // Pixi's shader helpers without `new Function`, which the Content-Security-Policy forbids
-import { IsoRenderer, compatOf, crashReport, formatCrashReport, tilesetFromList, type SpriteData } from '@tilewright/runtime';
+import { IsoRenderer, MocapClipSchema, Renderer3D, compatOf, crashReport, formatCrashReport, mocapHub, tilesetFromList, type MocapClip, type SpriteData } from '@tilewright/runtime';
 import * as sdk from '@tilewright/plugin-sdk/legacy'; // (a plugin shipped with a game is handed the whole old SDK too)
 import * as PIXI from 'pixi.js';
 import { PluginsBundleSchema } from '@tilewright/exporter';
@@ -194,6 +194,45 @@ async function boot(): Promise<void> {
   const scene = await loadScene(assetFs, root, scenePath);
   const tileset = tilesetFromList(project.tileset);
 
+  // Load any saved AI motion-capture clips bundled with the exported game
+  try {
+    const mocapDir = joinPath(root, 'assets', 'mocap');
+    if (await assetFs.exists(mocapDir)) {
+      const files = await assetFs.list(mocapDir).catch(() => [] as (string | { name: string })[]);
+      const clips: MocapClip[] = [];
+      for (const entry of files) {
+        const f = typeof entry === 'string' ? entry : entry.name;
+        if (!f.endsWith('.mocap.json')) continue;
+        const parsed = MocapClipSchema.safeParse(JSON.parse(await assetFs.read(joinPath(mocapDir, f))));
+        if (parsed.success) clips.push(parsed.data);
+      }
+      mocapHub.setClips(clips);
+    }
+  } catch {
+    /* optional mocap clips */
+  }
+
+  const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d));
+  let renderer3d: Renderer3D | null = null;
+  if (is3D) {
+    renderer.canvas.style.opacity = '0';
+    renderer.canvas.style.pointerEvents = 'none';
+    const host3d = document.createElement('div');
+    Object.assign(host3d.style, { position: 'absolute', inset: '0' });
+    stage.appendChild(host3d);
+    renderer3d = new Renderer3D({
+      antialias: true,
+      loadAssetBytes: async (relPath) => assetFs.readBinary(joinPath(root, ...relPath.split('/'))).catch(() => null),
+    });
+    renderer3d.mount(host3d);
+    renderer3d.applyEnvironment(scene.env3d);
+    mocapHub.onEntityPose((entityId, pose, opts) => renderer3d?.applyMocapPose(entityId, pose, opts));
+    const ro3 = new ResizeObserver(() => {
+      if (host3d.clientWidth > 0 && host3d.clientHeight > 0) renderer3d?.resize(host3d.clientWidth, host3d.clientHeight);
+    });
+    ro3.observe(host3d);
+  }
+
   await splashScreen?.done();
   if (splashUrl) URL.revokeObjectURL(splashUrl);
   const s: PlaySession = new PlaySession({
@@ -234,6 +273,18 @@ async function boot(): Promise<void> {
     record: false,
   });
   session = s;
+  if (renderer3d) {
+    let prev = performance.now();
+    const renderLoop = (now: number): void => {
+      requestAnimationFrame(renderLoop);
+      const dt = Math.min(0.1, Math.max(0.001, (now - prev) / 1000));
+      prev = now;
+      if (s.sim.map) renderer3d!.syncMap(s.sim.map, tileset, false);
+      renderer3d!.syncWorld(s.sim.world, dt, true);
+      renderer3d!.render();
+    };
+    requestAnimationFrame(renderLoop);
+  }
   if (info.testMode) (window as unknown as { __game: { session: PlaySession } }).__game = { session: s };
 }
 
