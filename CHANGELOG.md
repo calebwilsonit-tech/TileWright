@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0 (2026-12-13)
+
+- **Full 3D Gameplay Systems**: Added real 3D Physics & Colliders (Box/Sphere/Capsule/Mesh, rigidbodies, trigger volumes, sub-stepped `moveAndSlide3D`, raycasting), FPS mouse-look & TPS spring-arm wall-avoidance cameras, multi-level 3D NavMesh A* pathfinding, HRTF 3D Spatial Audio, SLERP animation crossfading, runtime Bone Sockets, and Inverse Kinematics (2-bone arm/leg IK, head look-at, foot planting)
+- **Advanced 3D Visuals & Environments**: Full PBR texture map slots (Albedo, Normal, Roughness, Metalness, AO, Emissive), stylized shaders (`Standard`, `Toon`, `Hologram`, `Water`, `Fresnel Glow`, `Custom GLSL`), PMREM IBL environment reflections, Post-Processing (`EffectComposer` + Unreal Bloom, Vignette, Color Grading, Chromatic Aberration), sculptable heightmap **3D Terrain**, animated **3D Water**, and GPU-instanced **Scatter**
+- **3D Prefabs, Subtree Duplication, Broad Formats & Live Hot-Reload**: Added 3D child-tree Prefabs (`+ Prefab` in Scene Tree), full subtree duplication, `.stl`, `.ply`, `.fbx`, and `.obj` model loading (drag-and-drop & URL), and live external-edit project hot-reload (`project:watch`) for seamless editing with Claude or external code editors
+- **Mixed 2D + 3D / HD-2D & 2.5D Support**: Live Sprite Studio → 3D bridge (`Sprite3D` billboards, cards, and decals with crisp pixel art & cutout 3D shadows), Tile Studio art on 3D blocks, `topDown` / `sideScroller` / `hd2d` cameras, 2.5D behaviors, and **2.5D Side-Scroller** & **HD-2D Top-Down** starter templates
+- **2D Sprite → Rigged 3D Character**: Turn any Sprite Studio drawing or imported PNG into an inflated smooth 3D or chunky voxel 3D character with an auto-generated 17-bone humanoid skeleton compatible with live AI Mocap, 3D Animator, IK, bone sockets, and 1-click `.GLB` export (with built-in tips)
+- **Cleaner, More Intuitive Studio UI**: Decluttered 3D viewport toolbar into 4 compact glassmorphic pill groups + `View ▾` and `+ Add ▾` popovers, collapsible accordion cards and categorized `+ Add 3D Component` drawer in the Inspector, grouped `+ 3D Node` menu with `Shift+Click` multi-select in the Scene Tree, and refined dark/light styling
+
 ## 0.9.0 (2026-12-12)
 
 - **Tilewright 3D Engine**: Added a full Three.js WebGL2 3D renderer, Godot-style hierarchical 3D Scene Tree, interactive Move/Rotate/Scale gizmos, Orbit & Fly cameras, PBR materials, 3D lights, 3D cameras, 3D particles, and 3D world environment while keeping 100% of Tilewright's no-code behaviors, event sheets, logic graphs, UI designer, and TypeScript scripting

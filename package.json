@@ -1,6 +1,6 @@
 {
   "name": "tilewright",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "license": "MIT",
   "private": true,
   "description": "Tilewright 3D - a no-code 3D & 2D isometric game engine with built-in AI Face & Body Motion Capture",
