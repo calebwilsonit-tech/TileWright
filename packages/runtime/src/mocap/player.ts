@@ -126,6 +126,72 @@ export class MocapClipPlayer {
 }
 
 /**
+ * Smoothly crossfade/blend two HumanoidPoseData poses (alpha = 0 -> pose A, alpha = 1 -> pose B)
+ * using shortest-arc quaternion SLERP for bones and linear interpolation for hipsOffset & 52 ARKit blendshapes.
+ */
+export function blendMocapPoses(
+  poseA: HumanoidPoseData | null | undefined,
+  poseB: HumanoidPoseData | null | undefined,
+  alpha: number,
+): HumanoidPoseData {
+  const t = Math.max(0, Math.min(1, alpha));
+  if (!poseA || t >= 1) {
+    return {
+      bones: { ...(poseB?.bones ?? {}) },
+      hipsOffset: poseB?.hipsOffset ? [...poseB.hipsOffset] : undefined,
+      blendshapes: { ...(poseB?.blendshapes ?? {}) },
+    };
+  }
+  if (!poseB || t <= 0) {
+    return {
+      bones: { ...(poseA.bones ?? {}) },
+      hipsOffset: poseA.hipsOffset ? [...poseA.hipsOffset] : undefined,
+      blendshapes: { ...(poseA.blendshapes ?? {}) },
+    };
+  }
+
+  const bones: Partial<Record<HumanoidBoneName, QuatTuple>> = {};
+  const keys = new Set([...Object.keys(poseA.bones), ...Object.keys(poseB.bones)]) as Set<HumanoidBoneName>;
+  for (const k of keys) {
+    const qa = poseA.bones[k];
+    const qb = poseB.bones[k];
+    if (qa && qb) {
+      _qa.set(qa[0], qa[1], qa[2], qa[3]);
+      _qb.set(qb[0], qb[1], qb[2], qb[3]);
+      _qOut.slerpQuaternions(_qa, _qb, t);
+      bones[k] = [_qOut.x, _qOut.y, _qOut.z, _qOut.w];
+    } else if (qa) {
+      _qa.set(qa[0], qa[1], qa[2], qa[3]);
+      _qb.set(0, 0, 0, 1);
+      _qOut.slerpQuaternions(_qa, _qb, t);
+      bones[k] = [_qOut.x, _qOut.y, _qOut.z, _qOut.w];
+    } else if (qb) {
+      _qa.set(0, 0, 0, 1);
+      _qb.set(qb[0], qb[1], qb[2], qb[3]);
+      _qOut.slerpQuaternions(_qa, _qb, t);
+      bones[k] = [_qOut.x, _qOut.y, _qOut.z, _qOut.w];
+    }
+  }
+
+  const ha = poseA.hipsOffset ?? [0, 0, 0];
+  const hb = poseB.hipsOffset ?? [0, 0, 0];
+  const hipsOffset: [number, number, number] | undefined =
+    poseA.hipsOffset || poseB.hipsOffset
+      ? [ha[0] + (hb[0] - ha[0]) * t, ha[1] + (hb[1] - ha[1]) * t, ha[2] + (hb[2] - ha[2]) * t]
+      : undefined;
+
+  const blendshapes: Record<string, number> = {};
+  const bsKeys = new Set([...Object.keys(poseA.blendshapes ?? {}), ...Object.keys(poseB.blendshapes ?? {})]);
+  for (const k of bsKeys) {
+    const va = poseA.blendshapes?.[k] ?? 0;
+    const vb = poseB.blendshapes?.[k] ?? 0;
+    blendshapes[k] = va + (vb - va) * t;
+  }
+
+  return { bones, hipsOffset, blendshapes };
+}
+
+/**
  * Composite a Body pose (torso, arms, legs, hipsOffset) with a Face pose (head, neck, 52 ARKit blendshapes).
  * Lets a character walk, idle, or aim a weapon while simultaneously delivering a lip-synced monologue or one-off voice line!
  */

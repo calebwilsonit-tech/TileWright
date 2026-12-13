@@ -75,7 +75,18 @@ export interface ExpandResult {
   problems: string[];
 }
 
-function expandNode(node: PrefabNode, id: string, prefabs: PrefabMap, parent: Transform3 | undefined, problems: string[], depth: number, trail: string[], out: EntityData[], instance?: { name: string; tags: string[]; components: Record<string, unknown> }): void {
+function expandNode(
+  node: PrefabNode,
+  id: string,
+  prefabs: PrefabMap,
+  parent: Transform3 | undefined,
+  problems: string[],
+  depth: number,
+  trail: string[],
+  out: EntityData[],
+  instance?: { name: string; tags: string[]; components: Record<string, unknown> },
+  parentId?: string,
+): void {
   const base = nodeComponents(node, prefabs, depth, problems, trail);
   let components = base.components;
   let tags = base.tags;
@@ -84,7 +95,17 @@ function expandNode(node: PrefabNode, id: string, prefabs: PrefabMap, parent: Tr
     components = deepMerge(components, instance.components);
     tags = [...new Set([...tags, ...instance.tags])];
     if (instance.name) name = instance.name;
-  } else offsetTransform(components, parent);
+  } else {
+    offsetTransform(components, parent);
+    // Attach nested 3D child node to its instantiated parent ID in the 3D Scene Tree
+    if (parentId && components.transform3d && isObject(components.transform3d)) {
+      (components.transform3d as Record<string, unknown>).parent = parentId;
+    }
+    if (parentId && components.boneSocket3d && isObject(components.boneSocket3d)) {
+      const sock = components.boneSocket3d as Record<string, unknown>;
+      if (!sock.targetEntity || sock.targetEntity === '__parent__') sock.targetEntity = parentId;
+    }
+  }
   const t = components.transform as Partial<Transform3> | undefined;
   const here: Transform3 | undefined = t ? { x: t.x ?? 0, y: t.y ?? 0, h: t.h ?? 0 } : parent;
   out.push({ id, name, tags, components });
@@ -98,7 +119,7 @@ function expandNode(node: PrefabNode, id: string, prefabs: PrefabMap, parent: Tr
     innerChildren.push(...n.children);
   };
   collect(node, depth, trail);
-  innerChildren.forEach((child, i) => expandNode(child, `${id}.${i + 1}`, prefabs, here, problems, depth + 1, trail, out));
+  innerChildren.forEach((child, i) => expandNode(child, `${id}.${i + 1}`, prefabs, here, problems, depth + 1, trail, out, undefined, id));
 }
 
 /**
@@ -123,16 +144,54 @@ export function expandEntities(entities: readonly EntityData[], prefabs: PrefabM
   return { entities: out, problems };
 }
 
-/** A prefab made from an object in the scene (its position is reset so every instance starts at the origin). */
-export function extractPrefab(entity: EntityData, name: string): PrefabData {
-  const components = structuredClone(entity.components);
-  const t = components.transform as Partial<Transform3> | undefined;
-  if (t) {
-    t.x = 0;
-    t.y = 0;
-    t.h = 0;
-  }
-  return { schemaVersion: CURRENT_SCHEMA_VERSION, name, root: { name, tags: [...entity.tags], components, children: [] } };
+/**
+ * A prefab made from an object in the scene (its origin is reset so every instance starts cleanly).
+ * When `allEntities` is provided, any child 3D Scene Tree nodes (and bone-socketed children) are automatically packed into `children`!
+ */
+export function extractPrefab(entity: EntityData, name: string, allEntities?: readonly EntityData[]): PrefabData {
+  const toNode = (e: EntityData, isRoot: boolean, visited: Set<string>): PrefabNode => {
+    visited.add(e.id);
+    const components = structuredClone(e.components);
+    if (isRoot) {
+      const t = components.transform as Partial<Transform3> | undefined;
+      if (t) {
+        t.x = 0;
+        t.y = 0;
+        t.h = 0;
+      }
+      if (components.transform3d && isObject(components.transform3d)) {
+        const t3 = components.transform3d as Record<string, unknown>;
+        t3.x = 0;
+        t3.y = 0;
+        t3.z = 0;
+        delete t3.parent;
+      }
+    } else {
+      if (components.transform3d && isObject(components.transform3d)) {
+        delete (components.transform3d as Record<string, unknown>).parent;
+      }
+      if (components.boneSocket3d && isObject(components.boneSocket3d)) {
+        const sock = components.boneSocket3d as Record<string, unknown>;
+        if (sock.targetEntity && visited.has(String(sock.targetEntity))) {
+          sock.targetEntity = '__parent__';
+        }
+      }
+    }
+    const children: PrefabNode[] = [];
+    if (allEntities) {
+      for (const cand of allEntities) {
+        if (visited.has(cand.id)) continue;
+        const ct3 = cand.components.transform3d as { parent?: string } | undefined;
+        const csock = cand.components.boneSocket3d as { targetEntity?: string } | undefined;
+        if (ct3?.parent === e.id || csock?.targetEntity === e.id) {
+          children.push(toNode(cand, false, visited));
+        }
+      }
+    }
+    return { name: isRoot ? name : e.name, tags: [...e.tags], components, children };
+  };
+
+  return { schemaVersion: CURRENT_SCHEMA_VERSION, name, root: toNode(entity, true, new Set()) };
 }
 
 /**
@@ -145,6 +204,16 @@ export function collapseInstance(resolved: EntityData, prefab: PrefabData, prefa
   const diff = (diffOverrides(base.components, resolved.components) ?? {}) as Record<string, unknown>;
   const t = resolved.components.transform as Partial<Transform3> | undefined;
   if (t) diff.transform = { ...((diff.transform as object) ?? {}), x: t.x, y: t.y, h: t.h };
+  const t3 = resolved.components.transform3d as Record<string, unknown> | undefined;
+  if (t3) {
+    diff.transform3d = {
+      ...((diff.transform3d as object) ?? {}),
+      x: t3.x,
+      y: t3.y,
+      z: t3.z,
+      ...(t3.parent ? { parent: t3.parent } : {}),
+    };
+  }
   return { id: resolved.id, name: resolved.name, tags: resolved.tags.filter((tag) => !base.tags.includes(tag)), components: diff, prefab: prefab.name };
 }
 

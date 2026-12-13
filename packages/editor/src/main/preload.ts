@@ -30,6 +30,15 @@ const door = {
     remove: (file: string) => invoke<void>('fs:remove', file),
     list: (dir: string) => invoke<{ name: string; dir: boolean; size?: number }[]>('fs:list', dir),
   },
+  project: {
+    watch: (dir: string) => invoke<void>('project:watch', dir),
+    unwatch: () => invoke<void>('project:unwatch'),
+    onChanged: (fn: (ev: { dir: string; relPath: string }) => void) => {
+      const l = (_e: unknown, ev: { dir: string; relPath: string }): void => fn(ev);
+      ipcRenderer.on('project:changed', l);
+      return () => ipcRenderer.removeListener('project:changed', l);
+    },
+  },
   plugins: {
     store: () => invoke<string>('plugins:store'),
     list: () => invoke('plugins:list'),

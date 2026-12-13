@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { C, LABEL, type Label, type Sprite, type TransformIso } from '../scene/components';
 import type { Entity, World } from '../scene/world';
 import { FLAG, SLOPE, type TileMap, type TileSet } from '../tilemap/tilemap';
@@ -10,7 +14,11 @@ import {
   defaultOptimization3D,
   makeHumanoidAppearance,
   makeMaterial3D,
+  makeSprite3D,
+  makeSpriteRig3D,
+  type BoneSocket3D,
   type Camera3D,
+  type Collider3D,
   type Environment3D,
   type Light3D,
   type Material3D,
@@ -19,11 +27,22 @@ import {
   type Optimization3D,
   type Particles3D,
   type RenderStats3D,
+  type Scatter3D,
+  type Sprite3D,
   type Transform3D,
 } from './types';
+import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
+import {
+  InflatedSpriteAvatar,
+  exportObject3DToGlb,
+  makeDemoSpriteRigImage,
+  spriteDataToRgba,
+  type RgbaImage2D,
+} from './sprite-to-3d';
 import {
   GltfHumanoidAdapter,
   ProceduralHumanoidAvatar,
+  type HumanoidBoneName,
   type HumanoidPoseData,
   type HumanoidPoseTarget,
 } from './humanoid-rig';
@@ -34,6 +53,42 @@ import {
   simplifyGeometry,
   simplifyObject3D,
 } from './optimize';
+import { physics3dState, resolveSpringArm3D } from './physics3d';
+import { spatialAudio3d } from './audio3d';
+import { nav3dHub } from './nav3d';
+import {
+  PostProcessPipeline3D,
+  buildCameraGizmo3D,
+  buildColliderHelper3D,
+  buildEnvironmentIBL,
+  buildLightHelper3D,
+  buildNavMeshHelper3D,
+  buildScatterInstanced3D,
+  buildTerrainMesh3D,
+  buildWaterPlane3D,
+  createAdvancedMaterial3D,
+} from './visuals3d';
+
+/** Shared active 3D play-camera orientation & position so behaviors (camera-relative controller, shooters) stay in sync. */
+export const camera3dState = {
+  yaw: 0,
+  pitch: -0.22,
+  pos: { x: 0, y: 5, z: 8 },
+  forward: { x: 0, y: 0, z: -1 },
+  right: { x: 1, y: 0, z: 0 },
+  pointerLocked: false,
+  addMouseLook(dx: number, dy: number, sensitivity = 0.0032, minPitchDeg = -75, maxPitchDeg = 75): void {
+    this.yaw -= dx * sensitivity;
+    const minRad = (minPitchDeg * Math.PI) / 180;
+    const maxRad = (maxPitchDeg * Math.PI) / 180;
+    this.pitch = Math.max(minRad, Math.min(maxRad, this.pitch - dy * sensitivity));
+  },
+  reset(): void {
+    this.yaw = 0;
+    this.pitch = -0.22;
+    this.pointerLocked = false;
+  },
+};
 
 const DEG2RAD = Math.PI / 180;
 
@@ -41,6 +96,8 @@ export interface Renderer3DOptions {
   antialias?: boolean;
   /** Optional loader returning raw bytes for a relative asset path (e.g. "assets/models/hero.glb"). */
   loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
+  /** Optional lookup returning a Sprite Studio SpriteData asset by name (powers Sprite3D billboards & Tile Studio 3D textures!). */
+  lookupSprite?: SpriteLookupFn;
 }
 
 export type LodTier = 'high' | 'medium' | 'low';
@@ -73,6 +130,11 @@ interface EntityNode3D {
   light?: THREE.Light;
   label?: THREE.Sprite;
   particles?: ParticlePool3D;
+  sprite3d?: Sprite3DVisual;
+  scatter?: THREE.InstancedMesh;
+  scatterSig: string;
+  helperGroup?: THREE.Group;
+  helperSig: string;
   meshSig: string;
   lightSig: string;
   labelSig: string;
@@ -372,15 +434,33 @@ export class Renderer3D {
   private readonly sceneIdToEntityId = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly gltfLoader = new GLTFLoader();
+  private readonly fbxLoader = new FBXLoader();
+  private readonly objLoader = new OBJLoader();
+  private readonly stlLoader = new STLLoader();
+  private readonly plyLoader = new PLYLoader();
   private readonly occlusionCuller = new SoftwareOcclusionCuller();
   private readonly loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
+  private spriteLookup?: SpriteLookupFn;
+  private viewportAspect = 16 / 9;
 
   private env: Environment3D = defaultEnvironment3D();
   private opt: Optimization3D = defaultOptimization3D();
   private chunks: MapChunk3D[] = [];
   private lastMapSig = '';
+  private lastMapRef: TileMap | null = null;
   private waterMeshes: THREE.Mesh[] = [];
+  private terrainMesh: THREE.Mesh | null = null;
+  private terrainSig = '';
+  private waterPlaneMesh: THREE.Mesh | null = null;
+  private waterPlaneSig = '';
+  private iblTarget: THREE.WebGLRenderTarget | null = null;
+  private iblSig = '';
+  private postProcess: PostProcessPipeline3D | null = null;
+  private showHelpers = false;
+  private showNavMesh = false;
+  private navHelper: THREE.LineSegments | null = null;
   private selectionBox: THREE.BoxHelper | null = null;
+  private selectionBoxes: THREE.BoxHelper[] = [];
   private elapsed = 0;
   private disposed = false;
 
@@ -419,6 +499,7 @@ export class Renderer3D {
 
   constructor(options: Renderer3DOptions = {}) {
     this.loadAssetBytes = options.loadAssetBytes;
+    this.spriteLookup = options.lookupSprite;
     this.renderer = new THREE.WebGLRenderer({
       antialias: options.antialias ?? true,
       powerPreference: 'high-performance',
@@ -577,10 +658,34 @@ export class Renderer3D {
     parent.appendChild(this.canvas);
   }
 
+  /** Connect live Sprite Studio assets so Sprite3D billboards, SpriteRig 3D characters & Tile Studio 3D textures render and update live! */
+  setSpriteLookup(fn?: SpriteLookupFn): void {
+    this.spriteLookup = fn;
+    this.lastMapSig = '';
+    this.invalidateSpriteRigs();
+  }
+
+  /** Force any `spriteRig` 3D characters to rebuild after editing their source artwork in Sprite Studio. */
+  invalidateSpriteRigs(): void {
+    for (const node of this.nodes.values()) {
+      if (node.meshSig.includes('"spriteRig"')) node.meshSig = '';
+    }
+  }
+
+  /** Export an entity's 3D mesh / rigged SpriteRig avatar to a binary `.glb` file. */
+  async exportEntityToGlb(entityId: number): Promise<Uint8Array | null> {
+    const node = this.nodes.get(entityId);
+    const target = node?.avatar?.root ?? node?.lodHigh;
+    if (!target) return null;
+    return exportObject3DToGlb(target);
+  }
+
   resize(width: number, height: number): void {
     if (width <= 0 || height <= 0) return;
     this.renderer.setSize(width, height, false);
+    this.postProcess?.resize(width, height);
     const aspect = width / height;
+    this.viewportAspect = aspect;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     const viewSize = 14;
@@ -589,6 +694,34 @@ export class Renderer3D {
     this.orthoCamera.top = viewSize;
     this.orthoCamera.bottom = -viewSize;
     this.orthoCamera.updateProjectionMatrix();
+  }
+
+  /** Toggle 3D editor wireframe helpers (Collider3D bounds, Light gizmos, Camera frustums). */
+  setShowHelpers(enabled: boolean): void {
+    if (this.showHelpers === enabled) return;
+    this.showHelpers = enabled;
+    for (const node of this.nodes.values()) {
+      node.helperSig = '';
+      if (!enabled && node.helperGroup) {
+        node.group.remove(node.helperGroup);
+        disposeObject3D(node.helperGroup);
+        node.helperGroup = undefined;
+      }
+    }
+  }
+
+  /** Toggle 3D NavMesh walkable debug wireframe overlay. */
+  setShowNavMesh(enabled: boolean): void {
+    this.showNavMesh = enabled;
+    if (this.navHelper) {
+      this.overlayGroup.remove(this.navHelper);
+      disposeObject3D(this.navHelper);
+      this.navHelper = null;
+    }
+    if (enabled && nav3dHub.mesh) {
+      this.navHelper = buildNavMeshHelper3D(nav3dHub.mesh);
+      this.overlayGroup.add(this.navHelper);
+    }
   }
 
   applyEnvironment(env?: Partial<Environment3D>): void {
@@ -615,6 +748,69 @@ export class Renderer3D {
     this.renderer.shadowMap.enabled = this.env.shadows;
     this.renderer.toneMappingExposure = this.env.exposure;
     this.gridHelper.visible = this.env.gridVisible;
+
+    // 1. IBL Environment Reflections (PMREM)
+    const nextIblSig = `${this.env.iblPreset}|${this.env.hdriAsset ?? ''}|${this.env.skyColor}|${this.env.horizonColor}`;
+    if (nextIblSig !== this.iblSig) {
+      this.iblSig = nextIblSig;
+      this.iblTarget?.dispose();
+      this.iblTarget = null;
+      this.scene.environment = null;
+      buildEnvironmentIBL(this.renderer, this.env, this.loadAssetBytes, (rt) => {
+        if (this.disposed) {
+          rt?.dispose();
+          return;
+        }
+        this.iblTarget?.dispose();
+        this.iblTarget = rt;
+        this.scene.environment = rt?.texture ?? null;
+      });
+    }
+    this.scene.environmentIntensity = this.env.iblIntensity ?? 0.85;
+
+    // 2. Post-Processing Pipeline (Bloom + Color Grading / Vignette / Chromatic Aberration)
+    if (this.env.postProcess?.enabled) {
+      if (!this.postProcess) {
+        const size = new THREE.Vector2();
+        this.renderer.getSize(size);
+        this.postProcess = new PostProcessPipeline3D(this.renderer, this.scene, this.activeCamera, size.x || 800, size.y || 600);
+      }
+      this.postProcess.configure(this.env.postProcess);
+    } else if (this.postProcess) {
+      this.postProcess.enabled = false;
+    }
+
+    // 3. Heightmap 3D Terrain
+    const tCfg = this.env.terrain;
+    const nextTerrainSig = tCfg?.enabled ? JSON.stringify(tCfg) : 'off';
+    if (nextTerrainSig !== this.terrainSig) {
+      this.terrainSig = nextTerrainSig;
+      if (this.terrainMesh) {
+        this.scene.remove(this.terrainMesh);
+        disposeObject3D(this.terrainMesh);
+        this.terrainMesh = null;
+      }
+      if (tCfg?.enabled) {
+        this.terrainMesh = buildTerrainMesh3D(tCfg);
+        this.scene.add(this.terrainMesh);
+      }
+    }
+
+    // 4. Animated 3D Water Plane
+    const wCfg = this.env.water;
+    const nextWaterSig = wCfg?.enabled ? JSON.stringify(wCfg) : 'off';
+    if (nextWaterSig !== this.waterPlaneSig) {
+      this.waterPlaneSig = nextWaterSig;
+      if (this.waterPlaneMesh) {
+        this.scene.remove(this.waterPlaneMesh);
+        disposeObject3D(this.waterPlaneMesh);
+        this.waterPlaneMesh = null;
+      }
+      if (wCfg?.enabled) {
+        this.waterPlaneMesh = buildWaterPlane3D(wCfg, this.env.terrain?.offsetX ?? 8, this.env.terrain?.offsetZ ?? 8);
+        this.scene.add(this.waterPlaneMesh);
+      }
+    }
 
     // Apply pixel ratio & shadow resolution optimization settings
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
@@ -647,6 +843,7 @@ export class Renderer3D {
    * and distance culling automatically skip off-screen parts of large worlds!
    */
   syncMap(map: TileMap, tileset?: TileSet, force = false): void {
+    this.lastMapRef = map;
     const chunkSize = Math.max(4, Math.min(32, this.opt.chunkSize || 8));
     const sig = `${map.width}x${map.height}:${chunkSize}:${map.stacks.size}:${this.hashMapQuick(map)}`;
     if (!force && sig === this.lastMapSig) return;
@@ -805,12 +1002,27 @@ export class Renderer3D {
         chunkGroup.name = `Chunk_${cxIdx}_${czIdx}`;
         let chunkTris = 0;
 
+        const artOfColor = new Map<number, string>();
+        if (tileset && this.spriteLookup) {
+          for (const def of Object.values(tileset)) {
+            if (def.art && !artOfColor.has(def.top)) artOfColor.set(def.top, def.art);
+          }
+        }
+
         for (const [color, items] of byColor) {
           const cubes = items.filter((i) => !i.shape || i.shape === 'cube');
           const ramps = items.filter((i) => i.shape === 'ramp' || i.shape === 'stairs');
+          const artName = artOfColor.get(color);
+          const tileSprite = artName ? this.spriteLookup?.(artName) : undefined;
+          const tileTex = tileSprite ? bakeSpriteFrameTexture(tileSprite, 0, true) : null;
 
           if (cubes.length > 0) {
-            const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.04 });
+            const mat = new THREE.MeshStandardMaterial({
+              color: tileTex ? 0xffffff : color,
+              map: tileTex ?? undefined,
+              roughness: 0.82,
+              metalness: 0.04,
+            });
             const inst = new THREE.InstancedMesh(boxGeo.clone(), mat, cubes.length);
             inst.castShadow = true;
             inst.receiveShadow = true;
@@ -934,16 +1146,30 @@ export class Renderer3D {
   }
 
   setSelection(entityId: number | null): void {
+    this.setSelections(entityId !== null ? [entityId] : []);
+  }
+
+  /** Highlight one or multiple selected 3D entities simultaneously. */
+  setSelections(entityIds: number[]): void {
     if (this.selectionBox) {
       this.overlayGroup.remove(this.selectionBox);
       this.selectionBox.dispose();
       this.selectionBox = null;
     }
-    if (entityId === null) return;
-    const node = this.nodes.get(entityId);
-    if (!node) return;
-    this.selectionBox = new THREE.BoxHelper(node.group, 0x38bdf8);
-    this.overlayGroup.add(this.selectionBox);
+    for (const b of this.selectionBoxes) {
+      this.overlayGroup.remove(b);
+      b.dispose();
+    }
+    this.selectionBoxes = [];
+
+    for (let i = 0; i < entityIds.length; i++) {
+      const node = this.nodes.get(entityIds[i]!);
+      if (!node) continue;
+      const box = new THREE.BoxHelper(node.group, i === 0 ? 0x38bdf8 : 0xa855f7);
+      this.overlayGroup.add(box);
+      this.selectionBoxes.push(box);
+      if (i === 0) this.selectionBox = box;
+    }
   }
 
   syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
@@ -971,6 +1197,7 @@ export class Renderer3D {
         node.group.parent?.remove(node.group);
         this.clearVisual(node);
         node.particles?.dispose();
+        node.sprite3d?.dispose();
         disposeObject3D(node.group);
         this.nodes.delete(id);
         this.pendingPoses.delete(id);
@@ -992,6 +1219,8 @@ export class Renderer3D {
           meshVisible: true,
           culledBy: 'none',
           localBox: new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)),
+          scatterSig: '',
+          helperSig: '',
           meshSig: '',
           lightSig: '',
           labelSig: '',
@@ -999,9 +1228,12 @@ export class Renderer3D {
         this.nodes.set(e.id, node);
       }
       this.syncEntityVisual(e, node);
+      this.syncEntitySprite3D(e, node, dt);
       this.syncEntityLight(e, node);
       this.syncEntityLabel(e, node);
       this.syncEntityParticles(e, node, dt);
+      this.syncEntityScatter(e, node);
+      if (this.showHelpers) this.syncEntityHelpers(e, node);
       node.mixer?.update(dt);
 
       const pending = this.pendingPoses.get(e.id);
@@ -1010,12 +1242,35 @@ export class Renderer3D {
       }
     }
 
-    // Resolve hierarchical parent/child transforms
+    // Resolve hierarchical parent/child transforms AND runtime BoneSocket3D attachments!
     for (const e of world.all()) {
       const node = this.nodes.get(e.id);
       if (!node) continue;
       const t3 = e.get<Transform3D>(C3D.Transform3D);
       const tIso = e.get<TransformIso>(C.Transform);
+      const socket = e.get<BoneSocket3D>(C3D.BoneSocket3D);
+
+      if (socket && socket.enabled && socket.targetEntity) {
+        let hostId = this.sceneIdToEntityId.get(socket.targetEntity);
+        if (hostId === undefined) {
+          const byTag = world.withTag(socket.targetEntity)[0];
+          if (byTag) hostId = byTag.id;
+        }
+        const hostNode = hostId !== undefined && hostId !== e.id ? this.nodes.get(hostId) : undefined;
+        const boneObj = hostNode?.avatar?.getBoneObject(socket.bone as HumanoidBoneName) ?? hostNode?.group;
+        if (boneObj) {
+          if (node.group.parent !== boneObj) boneObj.add(node.group);
+          node.group.position.set(socket.offsetX || 0, socket.offsetY || 0, socket.offsetZ || 0);
+          node.group.rotation.set(
+            (socket.rotX || 0) * DEG2RAD,
+            (socket.rotY || 0) * DEG2RAD,
+            (socket.rotZ || 0) * DEG2RAD,
+          );
+          const sc = socket.scale ?? 1;
+          node.group.scale.set((t3?.sx || 1) * sc, (t3?.sy || 1) * sc, (t3?.sz || 1) * sc);
+          continue;
+        }
+      }
 
       const parentId = t3?.parent ? this.sceneIdToEntityId.get(t3.parent) : undefined;
       const desiredParent = parentId !== undefined && parentId !== e.id ? (this.nodes.get(parentId)?.group ?? this.entitiesGroup) : this.entitiesGroup;
@@ -1042,17 +1297,43 @@ export class Renderer3D {
       }
     }
 
+    // Tick animated ShaderMaterials (hologram, water, fresnelGlow, custom GLSL, Water3D plane)
+    if (this.waterPlaneMesh) {
+      const wm = this.waterPlaneMesh.material as THREE.ShaderMaterial;
+      if (wm.uniforms?.uTime) wm.uniforms.uTime.value = this.elapsed;
+    }
+    for (const node of this.nodes.values()) {
+      node.visual?.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+        if (m && m.userData?.animatedShader && m.uniforms?.uTime) {
+          m.uniforms.uTime.value = this.elapsed;
+        }
+      });
+    }
+
     for (const w of this.waterMeshes) {
       w.position.y = Math.sin(this.elapsed * 2.1) * 0.02;
     }
 
-    if (this.selectionBox) {
-      this.selectionBox.update();
+    for (const b of this.selectionBoxes) {
+      b.update();
     }
 
     if (useSceneCamera) {
       this.updatePlayCamera(world, dt);
     }
+
+    // Sync 3D Spatial Audio listener & camera3dState every frame!
+    const camPos = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.activeCamera.quaternion).normalize();
+    this.activeCamera.getWorldPosition(camPos);
+    this.activeCamera.getWorldDirection(camDir);
+    const camRight = new THREE.Vector3().crossVectors(camDir, camUp).normalize();
+    camera3dState.pos = { x: camPos.x, y: camPos.y, z: camPos.z };
+    camera3dState.forward = { x: camDir.x, y: camDir.y, z: camDir.z };
+    camera3dState.right = { x: camRight.x, y: camRight.y, z: camRight.z };
+    spatialAudio3d.setListener(camera3dState.pos, camera3dState.forward, { x: camUp.x, y: camUp.y, z: camUp.z });
   }
 
   private setTierObjects(
@@ -1110,6 +1391,7 @@ export class Renderer3D {
         modelAsset: mesh3d.modelAsset,
         mat: mesh3d.material,
         hum: mesh3d.humanoid,
+        rig: mesh3d.spriteRig,
         q: Math.round(effectiveQ * 100),
         mq: Math.round(medQ * 100),
         lq: Math.round(lowQ * 100),
@@ -1145,8 +1427,61 @@ export class Renderer3D {
         return;
       }
 
+      if (mesh3d.shape === 'spriteRig') {
+        const rigCfg = makeSpriteRig3D(mesh3d.spriteRig);
+        const mountRig = (frontImg: RgbaImage2D, backImg?: RgbaImage2D): void => {
+          if (this.disposed) return;
+          this.clearVisual(node);
+          const hiRes = Math.max(18, Math.round(rigCfg.resolution * Math.sqrt(effectiveQ)));
+          const avatar = new InflatedSpriteAvatar(frontImg, { ...rigCfg, resolution: hiRes }, { backImg, material: mesh3d.material });
+          avatar.root.traverse((o) => {
+            o.userData = { entityId: e.id };
+          });
+          node.avatar = avatar;
+          const med = new InflatedSpriteAvatar(frontImg, { ...rigCfg, resolution: Math.max(16, Math.round(hiRes * 0.55)), autoRig: false }, { backImg, material: mesh3d.material }).root;
+          const low = new InflatedSpriteAvatar(frontImg, { ...rigCfg, resolution: Math.max(12, Math.round(hiRes * 0.35)), autoRig: false }, { backImg, material: mesh3d.material }).root;
+          for (const g of [med, low]) g.traverse((o) => { o.userData = { entityId: e.id }; });
+          this.setTierObjects(node, avatar.root, med, low, countObjectTriangles(avatar.root));
+        };
+
+        const spData = rigCfg.spriteAsset ? this.spriteLookup?.(rigCfg.spriteAsset) : undefined;
+        const backData = rigCfg.backSpriteAsset ? this.spriteLookup?.(rigCfg.backSpriteAsset) : undefined;
+        if (spData) {
+          mountRig(spriteDataToRgba(spData, 0), backData ? spriteDataToRgba(backData, 0) : undefined);
+          return;
+        }
+        if (rigCfg.spriteAsset && /\.(png|webp|jpg|jpeg)$/i.test(rigCfg.spriteAsset) && this.loadAssetBytes) {
+          // Decode dropped PNG image into RGBA pixels for 2D->3D inflation!
+          void this.loadAssetBytes(rigCfg.spriteAsset).then((bytes) => {
+            if (!bytes || this.disposed) return;
+            const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' }));
+            const img = new Image();
+            img.onload = () => {
+              const cw = Math.min(256, Math.max(8, img.naturalWidth));
+              const ch = Math.min(256, Math.max(8, img.naturalHeight));
+              const c = document.createElement('canvas');
+              c.width = cw;
+              c.height = ch;
+              const ctx = c.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, cw, ch);
+                const idata = ctx.getImageData(0, 0, cw, ch);
+                mountRig({ width: cw, height: ch, rgba: idata.data });
+              }
+              URL.revokeObjectURL(url);
+            };
+            img.onerror = () => URL.revokeObjectURL(url);
+            img.src = url;
+          });
+          return;
+        }
+        // Built-in demo pixel-art hero so the user immediately sees a live inflated 3D rigged character!
+        mountRig(makeDemoSpriteRigImage());
+        return;
+      }
+
       if (mesh3d.shape === 'gltf' && mesh3d.modelAsset) {
-        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ);
+        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ, mesh3d.material);
         return;
       }
 
@@ -1161,7 +1496,7 @@ export class Renderer3D {
           geo.dispose();
           geo = simp;
         }
-        const mat = createMaterial3D(makeMaterial3D(mesh3d.material));
+        const mat = createAdvancedMaterial3D(makeMaterial3D(mesh3d.material), this.loadAssetBytes);
         const m = new THREE.Mesh(geo, mat);
         m.castShadow = mesh3d.material.castShadow;
         m.receiveShadow = mesh3d.material.receiveShadow;
@@ -1183,6 +1518,14 @@ export class Renderer3D {
     }
 
     if (sprite) {
+      // If this 2D Sprite has real Sprite Studio artwork (and no Mesh3D/Sprite3D), Sprite3D renders it as an HD-2D billboard!
+      if (!e.has(C3D.Sprite3D) && sprite.asset && this.spriteLookup?.(sprite.asset)) {
+        if (node.visual) {
+          this.clearVisual(node);
+          node.meshSig = '';
+        }
+        return;
+      }
       node.meshVisible = sprite.visible;
       const sig = `sprite:${sprite.shape}:${sprite.color}:${sprite.w}:${sprite.d}:${sprite.height}:${sprite.visible}:${sprite.alpha ?? 1}`;
       if (sig === node.meshSig) return;
@@ -1236,6 +1579,7 @@ export class Renderer3D {
     highQ: number,
     medQ: number,
     lowQ: number,
+    meshMat?: Material3D,
   ): void {
     const placeholder = new THREE.Mesh(
       new THREE.BoxGeometry(0.7, 1.4, 0.7),
@@ -1248,10 +1592,11 @@ export class Renderer3D {
     node.group.add(placeholder);
     node.modelLoading = assetPath;
 
-    const onLoaded = (gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
+    const ext = assetPath.toLowerCase().split('.').pop() ?? '';
+    const onLoaded = (loaded: { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
       if (this.disposed || node.modelLoading !== assetPath) return;
       this.clearVisual(node);
-      const rootObj = gltf.scene;
+      const rootObj = loaded.scene;
       rootObj.traverse((o) => {
         o.userData = { entityId };
         const m = o as THREE.Mesh;
@@ -1262,7 +1607,6 @@ export class Renderer3D {
       });
 
       const fullTris = countObjectTriangles(rootObj);
-      // Apply face reduction to static GLTF meshes if meshQuality < 0.98
       if (highQ < 0.98) {
         rootObj.traverse((o) => {
           const m = o as THREE.Mesh;
@@ -1277,7 +1621,6 @@ export class Renderer3D {
       const adapter = new GltfHumanoidAdapter(rootObj);
       node.avatar = adapter;
 
-      // Auto-generate Medium & Low LOD simplified clones for imported 3D models!
       const medClone = simplifyObject3D(rootObj, medQ).group;
       const lowClone = simplifyObject3D(rootObj, lowQ).group;
       for (const grp of [medClone, lowClone]) {
@@ -1288,13 +1631,29 @@ export class Renderer3D {
 
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
 
-      if (gltf.animations.length > 0) {
+      if (loaded.animations.length > 0) {
         node.mixer = new THREE.AnimationMixer(rootObj);
-        const clip = (clipName ? gltf.animations.find((c) => c.name === clipName) : gltf.animations[0]) ?? gltf.animations[0];
+        const clip = (clipName ? loaded.animations.find((c) => c.name === clipName) : loaded.animations[0]) ?? loaded.animations[0];
         if (clip && clipName) {
           node.mixer.clipAction(clip).play();
         }
       }
+    };
+
+    const wrapGeometry = (geo: THREE.BufferGeometry): THREE.Group => {
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      geo.computeBoundingBox();
+      const matCfg = makeMaterial3D(meshMat);
+      const mat = createAdvancedMaterial3D(matCfg, this.loadAssetBytes);
+      if (geo.attributes.color && 'vertexColors' in mat) {
+        (mat as THREE.MeshStandardMaterial).vertexColors = true;
+      }
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = matCfg.castShadow;
+      m.receiveShadow = matCfg.receiveShadow;
+      const g = new THREE.Group();
+      g.add(m);
+      return g;
     };
 
     if (this.loadAssetBytes) {
@@ -1302,10 +1661,90 @@ export class Renderer3D {
         if (!bytes || this.disposed) return;
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        this.gltfLoader.parse(copy.buffer, '', onLoaded, () => undefined);
+        if (ext === 'fbx') {
+          try {
+            const group = this.fbxLoader.parse(copy.buffer, '');
+            onLoaded({ scene: group, animations: group.animations ?? [] });
+          } catch {
+            /* invalid fbx */
+          }
+        } else if (ext === 'obj') {
+          try {
+            const text = new TextDecoder().decode(copy);
+            const group = this.objLoader.parse(text);
+            onLoaded({ scene: group, animations: [] });
+          } catch {
+            /* invalid obj */
+          }
+        } else if (ext === 'stl') {
+          try {
+            const geo = this.stlLoader.parse(copy.buffer);
+            onLoaded({ scene: wrapGeometry(geo), animations: [] });
+          } catch {
+            /* invalid stl */
+          }
+        } else if (ext === 'ply') {
+          try {
+            const geo = this.plyLoader.parse(copy.buffer);
+            onLoaded({ scene: wrapGeometry(geo), animations: [] });
+          } catch {
+            /* invalid ply */
+          }
+        } else {
+          this.gltfLoader.parse(copy.buffer, '', onLoaded, () => undefined);
+        }
       });
+    } else if (ext === 'fbx') {
+      this.fbxLoader.load(assetPath, (group) => onLoaded({ scene: group, animations: group.animations ?? [] }), undefined, () => undefined);
+    } else if (ext === 'obj') {
+      this.objLoader.load(assetPath, (group) => onLoaded({ scene: group, animations: [] }), undefined, () => undefined);
+    } else if (ext === 'stl') {
+      this.stlLoader.load(assetPath, (geo) => onLoaded({ scene: wrapGeometry(geo), animations: [] }), undefined, () => undefined);
+    } else if (ext === 'ply') {
+      this.plyLoader.load(assetPath, (geo) => onLoaded({ scene: wrapGeometry(geo), animations: [] }), undefined, () => undefined);
     } else {
       this.gltfLoader.load(assetPath, onLoaded, undefined, () => undefined);
+    }
+  }
+
+  private syncEntitySprite3D(e: Entity, node: EntityNode3D, dt: number): void {
+    let cfg = e.get<Sprite3D>(C3D.Sprite3D);
+    if (!cfg && !e.has(C3D.Mesh3D)) {
+      const spr2d = e.get<Sprite>(C.Sprite);
+      if (spr2d?.asset && this.spriteLookup?.(spr2d.asset)) {
+        cfg = makeSprite3D({
+          spriteAsset: spr2d.asset,
+          clip: '',
+          mode: 'billboardY',
+          height: Math.max(0.6, (spr2d.height || 1.6) * LEVEL_HEIGHT_3D),
+          tint: 0xffffff,
+          opacity: spr2d.alpha ?? 1,
+          castShadow: !spr2d.noShadow,
+          facing: e.get<TransformIso>(C.Transform)?.facing ?? 2,
+          visible: spr2d.visible !== false,
+        });
+      }
+    }
+
+    if (!cfg) {
+      if (node.sprite3d) {
+        node.group.remove(node.sprite3d.group);
+        node.sprite3d.dispose();
+        node.sprite3d = undefined;
+      }
+      return;
+    }
+
+    if (!node.sprite3d) {
+      node.sprite3d = new Sprite3DVisual(e.id);
+      node.group.add(node.sprite3d.group);
+    }
+    node.sprite3d.update(cfg, dt, this.activeCamera, this.spriteLookup);
+    if (!node.lodHigh) {
+      node.localBox.set(
+        new THREE.Vector3(-0.75, 0, -0.75),
+        new THREE.Vector3(0.75, Math.max(1, cfg.height || 1.5), 0.75),
+      );
     }
   }
 
@@ -1396,6 +1835,52 @@ export class Renderer3D {
     node.particles.update(dt, p);
   }
 
+  private syncEntityScatter(e: Entity, node: EntityNode3D): void {
+    const sc = e.get<Scatter3D>(C3D.Scatter3D);
+    if (!sc || !sc.enabled) {
+      if (node.scatter) {
+        node.group.remove(node.scatter);
+        disposeObject3D(node.scatter);
+        node.scatter = undefined;
+        node.scatterSig = '';
+      }
+      return;
+    }
+    const t3 = e.get<Transform3D>(C3D.Transform3D);
+    const sig = JSON.stringify({ sc, x: Math.round((t3?.x ?? 0) * 10), z: Math.round((t3?.z ?? 0) * 10), t: this.terrainSig.slice(0, 24) });
+    if (sig === node.scatterSig) return;
+    node.scatterSig = sig;
+    if (node.scatter) {
+      node.group.remove(node.scatter);
+      disposeObject3D(node.scatter);
+    }
+    const inst = buildScatterInstanced3D(sc, t3?.x ?? 0, t3?.y ?? 0, t3?.z ?? 0, this.lastMapRef, this.env.terrain);
+    inst.userData = { entityId: e.id };
+    node.scatter = inst;
+    node.group.add(inst);
+  }
+
+  private syncEntityHelpers(e: Entity, node: EntityNode3D): void {
+    const col = e.get<Collider3D>(C3D.Collider3D);
+    const l = e.get<Light3D>(C3D.Light3D);
+    const cam = e.get<Camera3D>(C3D.Camera3D);
+    const sig = JSON.stringify({ col, l: l ? { kind: l.kind, color: l.color, enabled: l.enabled } : null, cam: Boolean(cam) });
+    if (sig === node.helperSig) return;
+    node.helperSig = sig;
+    if (node.helperGroup) {
+      node.group.remove(node.helperGroup);
+      disposeObject3D(node.helperGroup);
+      node.helperGroup = undefined;
+    }
+    if (!col && !l && !cam) return;
+    const g = new THREE.Group();
+    if (col) g.add(buildColliderHelper3D(col));
+    if (l && l.enabled) g.add(buildLightHelper3D(l));
+    if (cam) g.add(buildCameraGizmo3D(cam));
+    node.helperGroup = g;
+    node.group.add(g);
+  }
+
   private updatePlayCamera(world: World, dt: number): void {
     let camEntity: Entity | undefined;
     let camCfg: Camera3D | undefined;
@@ -1414,6 +1899,12 @@ export class Renderer3D {
 
     if (camCfg && camEntity) {
       if (camCfg.projection === 'orthographic') {
+        const viewSize = Math.max(2, camCfg.orthoSize ?? 9);
+        const asp = this.viewportAspect || 16 / 9;
+        this.orthoCamera.left = -viewSize * asp;
+        this.orthoCamera.right = viewSize * asp;
+        this.orthoCamera.top = viewSize;
+        this.orthoCamera.bottom = -viewSize;
         this.orthoCamera.zoom = camCfg.zoom || 1;
         this.orthoCamera.updateProjectionMatrix();
         this.activeCamera = this.orthoCamera;
@@ -1437,15 +1928,76 @@ export class Renderer3D {
 
       if (targetNode) {
         const tp = targetNode.group.position;
+        if (camCfg.followMode === 'topDown') {
+          const offY = Math.abs(camCfg.offsetY) > 0.1 ? camCfg.offsetY : 15;
+          const offZ = camCfg.offsetZ ?? 2.2;
+          const desired = new THREE.Vector3(tp.x + (camCfg.offsetX || 0), tp.y + offY, tp.z + offZ);
+          cam.position.lerp(desired, alpha);
+          cam.lookAt(tp.x, tp.y + 0.4, tp.z);
+          return;
+        }
+        if (camCfg.followMode === 'sideScroller') {
+          const sp = targetEntity?.get<Sprite3D>(C3D.Sprite3D);
+          const dirSign = sp ? (sp.flipX ? -1 : 1) : 1;
+          const ahead = (camCfg.lookAhead ?? 1.4) * dirSign;
+          const offY = camCfg.offsetY || 2.0;
+          const offZ = Math.abs(camCfg.offsetZ) > 0.5 ? camCfg.offsetZ : 12;
+          const desired = new THREE.Vector3(tp.x + ahead + (camCfg.offsetX || 0), tp.y + offY, tp.z + offZ);
+          cam.position.lerp(desired, alpha);
+          cam.lookAt(tp.x + ahead * 0.65, tp.y + (camCfg.lookAtHeight ?? 1.2), tp.z);
+          return;
+        }
+        if (camCfg.followMode === 'hd2d') {
+          const offY = camCfg.offsetY || 7.2;
+          const offZ = camCfg.offsetZ || 10.8;
+          const desired = new THREE.Vector3(tp.x + (camCfg.offsetX || 0), tp.y + offY, tp.z + offZ);
+          cam.position.lerp(desired, alpha);
+          cam.lookAt(tp.x, tp.y + (camCfg.lookAtHeight ?? 1.0), tp.z);
+          return;
+        }
         if (camCfg.followMode === 'firstPerson') {
-          const desired = new THREE.Vector3(tp.x, tp.y + 1.55, tp.z);
-          cam.position.lerp(desired, alpha);
-          const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(targetNode.group.quaternion);
-          cam.lookAt(tp.x + forward.x * 5, tp.y + 1.55, tp.z + forward.z * 5);
+          const desired = new THREE.Vector3(tp.x, tp.y + 1.58, tp.z);
+          cam.position.lerp(desired, Math.min(1, alpha * 2.5));
+          if (camCfg.mouseLook) {
+            const yaw = camera3dState.yaw;
+            const pitch = camera3dState.pitch;
+            const lookX = tp.x - Math.sin(yaw) * Math.cos(pitch) * 5;
+            const lookY = tp.y + 1.58 + Math.sin(pitch) * 5;
+            const lookZ = tp.z - Math.cos(yaw) * Math.cos(pitch) * 5;
+            cam.lookAt(lookX, lookY, lookZ);
+          } else {
+            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(targetNode.group.quaternion);
+            cam.lookAt(tp.x + forward.x * 5, tp.y + 1.58, tp.z + forward.z * 5);
+          }
         } else {
-          const desired = new THREE.Vector3(tp.x + camCfg.offsetX, tp.y + camCfg.offsetY, tp.z + camCfg.offsetZ);
-          cam.position.lerp(desired, alpha);
-          cam.lookAt(tp.x, tp.y + camCfg.lookAtHeight, tp.z);
+          const pivot = { x: tp.x, y: tp.y + camCfg.lookAtHeight, z: tp.z };
+          let desiredVec: THREE.Vector3;
+          if (camCfg.mouseLook) {
+            const dist = Math.max(1.5, Math.hypot(camCfg.offsetX, camCfg.offsetY - camCfg.lookAtHeight, camCfg.offsetZ));
+            const yaw = camera3dState.yaw;
+            const pitch = camera3dState.pitch;
+            desiredVec = new THREE.Vector3(
+              pivot.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+              pivot.y - Math.sin(pitch) * dist,
+              pivot.z + Math.cos(yaw) * Math.cos(pitch) * dist,
+            );
+          } else {
+            desiredVec = new THREE.Vector3(tp.x + camCfg.offsetX, tp.y + camCfg.offsetY, tp.z + camCfg.offsetZ);
+          }
+
+          // Spring-Arm wall collision: pull camera inward if blocked by walls/colliders/terrain!
+          if (camCfg.springArmCollision !== false && physics3dState.world) {
+            const safe = resolveSpringArm3D(
+              { world: physics3dState.world, map: physics3dState.map, terrain: this.env.terrain },
+              pivot,
+              { x: desiredVec.x, y: desiredVec.y, z: desiredVec.z },
+              { radius: camCfg.springArmRadius ?? 0.3, excludeEntityId: targetEntity?.id },
+            );
+            desiredVec.set(safe.x, safe.y, safe.z);
+          }
+
+          cam.position.lerp(desiredVec, alpha);
+          cam.lookAt(pivot.x, pivot.y, pivot.z);
         }
       }
       return;
@@ -1627,7 +2179,9 @@ export class Renderer3D {
 
   pickWorldPoint(ndcX: number, ndcY: number): { x: number; y: number; z: number; normal?: THREE.Vector3 } | null {
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.activeCamera);
-    const hits = this.raycaster.intersectObjects(this.mapGroup.children, true);
+    const targets: THREE.Object3D[] = [...this.mapGroup.children];
+    if (this.terrainMesh) targets.push(this.terrainMesh);
+    const hits = this.raycaster.intersectObjects(targets, true);
     if (hits.length > 0) {
       const h = hits[0]!;
       return { x: h.point.x, y: h.point.y, z: h.point.z, normal: h.face?.normal.clone() };
@@ -1643,7 +2197,11 @@ export class Renderer3D {
   render(): void {
     if (this.disposed) return;
     this.applyCullingAndLod();
-    this.renderer.render(this.scene, this.activeCamera);
+    if (this.postProcess?.enabled) {
+      this.postProcess.render(this.activeCamera);
+    } else {
+      this.renderer.render(this.scene, this.activeCamera);
+    }
     this.stats.drawCalls = this.renderer.info.render.calls;
   }
 
@@ -1653,13 +2211,21 @@ export class Renderer3D {
     for (const node of this.nodes.values()) {
       this.clearVisual(node);
       node.particles?.dispose();
+      node.sprite3d?.dispose();
+      if (node.scatter) disposeObject3D(node.scatter);
+      if (node.helperGroup) disposeObject3D(node.helperGroup);
       disposeObject3D(node.group);
     }
     this.nodes.clear();
     disposeObject3D(this.mapGroup);
+    if (this.terrainMesh) disposeObject3D(this.terrainMesh);
+    if (this.waterPlaneMesh) disposeObject3D(this.waterPlaneMesh);
+    if (this.navHelper) disposeObject3D(this.navHelper);
+    this.iblTarget?.dispose();
+    this.postProcess?.dispose();
     this.skyMesh.geometry.dispose();
     this.skyMat.dispose();
-    this.selectionBox?.dispose();
+    for (const b of this.selectionBoxes) b.dispose();
     this.frozenFrustumHelper?.dispose();
     this.renderer.dispose();
     this.canvas.remove();

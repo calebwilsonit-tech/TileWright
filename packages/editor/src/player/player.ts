@@ -1,6 +1,6 @@
 import '../bundled';
 import 'pixi.js/unsafe-eval'; // Pixi's shader helpers without `new Function`, which the Content-Security-Policy forbids
-import { IsoRenderer, MocapClipSchema, Renderer3D, compatOf, crashReport, formatCrashReport, mocapHub, tilesetFromList, type MocapClip, type SpriteData } from '@tilewright/runtime';
+import { C3D, IsoRenderer, MocapClipSchema, Renderer3D, camera3dState, compatOf, crashReport, formatCrashReport, mocapHub, tilesetFromList, type Camera3D, type MocapClip, type SpriteData } from '@tilewright/runtime';
 import * as sdk from '@tilewright/plugin-sdk/legacy'; // (a plugin shipped with a game is handed the whole old SDK too)
 import * as PIXI from 'pixi.js';
 import { PluginsBundleSchema } from '@tilewright/exporter';
@@ -224,7 +224,7 @@ async function boot(): Promise<void> {
     /* optional mocap clips */
   }
 
-  const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d));
+  const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d || e.components.sprite3d));
   let renderer3d: Renderer3D | null = null;
   if (is3D) {
     renderer.canvas.style.opacity = '0';
@@ -234,6 +234,7 @@ async function boot(): Promise<void> {
     stage.appendChild(host3d);
     renderer3d = new Renderer3D({
       antialias: true,
+      lookupSprite: (name) => sprites.get(name),
       loadAssetBytes: async (relPath) => assetFs.readBinary(joinPath(root, ...relPath.split('/'))).catch(() => null),
     });
     renderer3d.mount(host3d);
@@ -286,6 +287,29 @@ async function boot(): Promise<void> {
   });
   session = s;
   if (renderer3d) {
+    // Support Pointer-Lock Mouse-Look FPS/TPS cameras in exported standalone 3D games!
+    const canvas3d = renderer3d.canvas;
+    const activeCam3d = (): Camera3D | null => {
+      for (const e of s.sim.world.all()) {
+        const c = e.get<Camera3D>(C3D.Camera3D);
+        if (c && c.active) return c;
+      }
+      return null;
+    };
+    canvas3d.addEventListener('pointerdown', (ev) => {
+      if (ev.button === 0 && activeCam3d()?.mouseLook) void canvas3d.requestPointerLock?.();
+    });
+    window.addEventListener('pointermove', (ev) => {
+      if (document.pointerLockElement === canvas3d) {
+        camera3dState.pointerLocked = true;
+        const c = activeCam3d();
+        camera3dState.addMouseLook(ev.movementX, ev.movementY, (c?.mouseSensitivity ?? 0.18) * 0.018, c?.minPitch ?? -70, c?.maxPitch ?? 75);
+      }
+    });
+    document.addEventListener('pointerlockchange', () => {
+      camera3dState.pointerLocked = document.pointerLockElement === canvas3d;
+    });
+
     let prev = performance.now();
     const renderLoop = (now: number): void => {
       requestAnimationFrame(renderLoop);

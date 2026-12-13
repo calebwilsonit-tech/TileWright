@@ -249,7 +249,7 @@ export function ModelImporterModal() {
             <>
               {/* Online URL Downloader */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.55)', border: '1px solid #334155' }}>
-                <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm)</strong>
+                <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)</strong>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     data-testid="input-model-url"

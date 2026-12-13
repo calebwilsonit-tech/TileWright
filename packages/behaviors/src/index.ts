@@ -38,6 +38,8 @@ export * from './logic-catalog';
 export * from './builtins/world';
 export * from './builtins/blocks';
 export * from './builtins/mocap3d';
+export * from './builtins/gameplay3d';
+export * from './builtins/hybrid25d';
 export * from './events/sheet';
 export * from './events/catalog';
 export * from './events/graph';

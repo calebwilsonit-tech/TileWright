@@ -4,13 +4,20 @@ import {
   LEVEL_HEIGHT_3D,
   SLOPE,
   engineTooOld,
+  expandEntities,
   extractPrefab,
   makeCamera3D,
   makeHumanoidAppearance,
   makeLight3D,
   makeMesh3D,
   makeParticles3D,
+  makeSprite3D,
+  makeSpriteRig3D,
   makeTransform3D,
+  InflatedSpriteAvatar,
+  exportObject3DToGlb,
+  makeDemoSpriteRigImage,
+  spriteDataToRgba,
   mocapHub,
   type CrashReport,
   type InputRecording,
@@ -391,6 +398,8 @@ class AppStore {
   private hotTimer: number | undefined;
   private listeners = new Set<Listener>();
   private unsubDoc: (() => void) | null = null;
+  private unsubProjectWatch: (() => void) | null = null;
+  private suppressWatchUntil = 0;
   private autosaveTimer: number | undefined;
   private noticeId = 1;
   private docTick: number | null = null;
@@ -531,8 +540,76 @@ class AppStore {
 
   /** Save the project file; the first save of a project made in an older format keeps a copy of the old file, and says so. */
   private async saveProjectFile(dir: string, project: ProjectData): Promise<void> {
+    this.suppressWatchUntil = Date.now() + 1000;
     const r = await saveProject(realFs, dir, project);
     if (r.backedUp) this.notify('info', `The project file was upgraded to the newest format. The old one is kept in ${r.backedUp}.`);
+  }
+
+  private startProjectWatch(dir: string): void {
+    this.stopProjectWatch();
+    const projApi = api().project;
+    if (!projApi) return;
+    this.unsubProjectWatch = projApi.onChanged((ev) => {
+      if (Date.now() < this.suppressWatchUntil) return;
+      if (this.state.project?.dir !== ev.dir) return;
+      void this.handleExternalProjectChange(ev.relPath);
+    });
+    void projApi.watch(dir).catch(() => undefined);
+  }
+
+  private stopProjectWatch(): void {
+    this.unsubProjectWatch?.();
+    this.unsubProjectWatch = null;
+    void api().project?.unwatch().catch(() => undefined);
+  }
+
+  /** Live hot-reload when Claude, Cursor, or another external tool writes/edits files in the open project folder! */
+  private async handleExternalProjectChange(relPath: string): Promise<void> {
+    const p = this.state.project;
+    if (!p) return;
+    const rel = relPath.replace(/\\/g, '/');
+
+    if (rel === 'project.json') {
+      try {
+        const reloaded = await openProject(realFs, p.dir);
+        this.set({ project: reloaded });
+      } catch {
+        /* ignore partial write */
+      }
+      return;
+    }
+
+    if (rel.startsWith('assets/models/') || rel.startsWith('assets/mocap/') || rel.startsWith('assets/audio/')) {
+      await this.loadMocapAssets();
+      this.notify('info', `Live reload: updated ${rel} from disk.`);
+      return;
+    }
+
+    if (rel.startsWith('prefabs/')) {
+      await this.loadPrefabs();
+      this.notify('info', `Live reload: updated prefabs (${rel}) from disk.`);
+      return;
+    }
+
+    if (rel.startsWith('scripts/')) {
+      await this.loadScripts();
+      this.notify('info', `Live reload: updated script ${rel} from disk.`);
+      return;
+    }
+
+    if (rel.endsWith('.scene.json') && rel === this.state.scenePath && this.state.mode === 'edit') {
+      if (this.doc?.dirty) {
+        this.notify('warn', `External edit detected in ${rel}. Save or re-open the scene to avoid overwriting changes.`);
+      } else {
+        try {
+          const fresh = await loadScene(realFs, p.dir, rel);
+          this.attachDoc(EditorDoc.fromScene(fresh, this.prefabs), rel);
+          this.notify('info', `Live reload: updated scene ${rel} from external edit!`);
+        } catch {
+          /* ignore mid-write invalid JSON */
+        }
+      }
+    }
   }
 
   private async openLoaded(p: OpenProject): Promise<void> {
@@ -562,6 +639,7 @@ class AppStore {
     setPlayerRequired(p.project.plugins === undefined || (this.doc?.entities.some((e) => e.tags.includes('player')) ?? false));
     this.set({ screen: 'editor' });
     this.startAutosave();
+    this.startProjectWatch(p.dir);
     const { studio } = await import('../studio/store');
     await studio.loadAssets();
     for (const problem of studio.state.problems) this.notify('warn', problem);
@@ -664,6 +742,7 @@ class AppStore {
     const p = this.state.project;
     const doc = this.doc;
     if (!p || !doc || !this.state.scenePath) return false;
+    this.suppressWatchUntil = Date.now() + 1000;
     const ok = await this.guard('Saving', async () => {
       await saveScene(realFs, p.dir, this.state.scenePath!, doc.toScene());
       doc.markSaved();
@@ -693,6 +772,7 @@ class AppStore {
   }
 
   async closeProject(): Promise<void> {
+    this.stopProjectWatch();
     window.clearInterval(this.autosaveTimer);
     this.unsubDoc?.();
     this.doc = null;
@@ -1443,7 +1523,8 @@ class AppStore {
       this.notify('warn', problem);
       return false;
     }
-    const prefab = extractPrefab(e, name.trim());
+    const prefab = extractPrefab(e, name.trim(), doc.entities);
+    this.suppressWatchUntil = Date.now() + 1000;
     const ok = await this.guard('Making the prefab', async () => {
       await savePrefab(assetFs, p.dir, prefab);
       return true;
@@ -1463,8 +1544,9 @@ class AppStore {
     const e = this.doc?.getEntity(entityId);
     const old = e?.prefab ? this.prefabs.get(e.prefab) : undefined;
     if (!p || !e || !old) return;
-    const fresh = extractPrefab(e, old.name);
-    const next: PrefabData = { ...old, root: { ...old.root, components: fresh.root.components, tags: fresh.root.tags } };
+    const fresh = extractPrefab(e, old.name, this.doc?.entities);
+    const next: PrefabData = { ...old, root: { ...old.root, components: fresh.root.components, tags: fresh.root.tags, children: fresh.root.children } };
+    this.suppressWatchUntil = Date.now() + 1000;
     await this.guard('Updating the prefab', async () => {
       await savePrefab(assetFs, p.dir, next);
       this.setPrefabs(new Map(this.prefabs).set(next.name, next));
@@ -1662,24 +1744,83 @@ class AppStore {
     return rel;
   }
 
-  /** Drag-and-drop import for local .glb / .gltf / .vrm files dropped straight onto Tilewright 3D. */
+  /** Place a reusable Prefab (including all of its child 3D Scene Tree nodes!) directly into the 3D scene. */
+  placePrefab3D(prefabName: string, opts?: { parent?: string; x?: number; y?: number; z?: number }): EntityData | null {
+    const doc = this.doc;
+    const prefab = this.prefabs.get(prefabName);
+    if (!doc || !prefab) return null;
+
+    const x = opts?.x ?? Math.round((doc.map.width / 2 + (Math.random() - 0.5) * 2) * 2) / 2;
+    const z = opts?.z ?? Math.round((doc.map.height / 2 + (Math.random() - 0.5) * 2) * 2) / 2;
+    const y = opts?.y ?? 0;
+
+    const seed: EntityData = {
+      id: '__seed__',
+      name: prefab.name,
+      tags: [],
+      prefab: prefab.name,
+      components: {
+        transform: { x, y: z, h: y / LEVEL_HEIGHT_3D, facing: 2 },
+        [C3D.Transform3D]: makeTransform3D({ x, y, z, ...(opts?.parent ? { parent: opts.parent } : {}) }),
+      },
+    };
+    const expanded = expandEntities([seed], this.prefabs).entities;
+    if (expanded.length === 0) return null;
+
+    // Assign fresh scene IDs while preserving parent & boneSocket links between the root and its expanded children
+    const idMap = new Map<string, string>();
+    for (const item of expanded) idMap.set(item.id, doc.newId('e'));
+
+    const ready: EntityData[] = expanded.map((item, idx) => {
+      const copy = structuredClone(item);
+      copy.id = idMap.get(item.id)!;
+      if (idx === 0) {
+        copy.prefab = prefab.name;
+      } else {
+        const t3 = copy.components[C3D.Transform3D] as { parent?: string } | undefined;
+        if (t3?.parent && idMap.has(t3.parent)) t3.parent = idMap.get(t3.parent);
+        const sock = copy.components[C3D.BoneSocket3D] as { targetEntity?: string } | undefined;
+        if (sock?.targetEntity && idMap.has(sock.targetEntity)) sock.targetEntity = idMap.get(sock.targetEntity);
+      }
+      return copy;
+    });
+
+    doc.run({
+      label: `Place prefab "${prefab.name}"`,
+      redo: () => {
+        doc.entities.push(...structuredClone(ready));
+        doc.emit({ type: 'entities' });
+      },
+      undo: () => {
+        const ids = new Set(ready.map((r) => r.id));
+        doc.entities = doc.entities.filter((e) => !ids.has(e.id));
+        doc.emit({ type: 'entities' });
+      },
+    });
+    const rootEnt = doc.getEntity(ready[0]!.id) ?? null;
+    if (rootEnt) this.select([rootEnt.id]);
+    return rootEnt;
+  }
+
+  /** Drag-and-drop import for local .glb / .gltf / .vrm / .fbx / .obj / .stl / .ply files dropped straight onto Tilewright 3D. */
   async importDroppedModel3D(file: File, opts?: { spawnInScene?: boolean; attachMocap?: boolean }): Promise<string | null> {
     const p = this.state.project;
     if (!p) {
       this.notify('warn', 'Open or create a project first to drop 3D models.');
       return null;
     }
-    if (!/\.(glb|gltf|vrm)$/i.test(file.name)) {
-      this.notify('warn', `Unsupported 3D file "${file.name}". Drop a .glb, .gltf, or .vrm file.`);
+    if (!/\.(glb|gltf|vrm|fbx|obj|stl|ply)$/i.test(file.name)) {
+      this.notify('warn', `Unsupported 3D file "${file.name}". Drop a .glb, .gltf, .vrm, .fbx, .obj, .stl, or .ply file.`);
       return null;
     }
+    this.suppressWatchUntil = Date.now() + 1000;
     const bytes = new Uint8Array(await file.arrayBuffer());
     const rel = await saveModel3DBytes(p.dir, file.name, bytes);
     await this.loadMocapAssets();
     this.notify('info', `Imported 3D model: ${file.name}`);
     if (opts?.spawnInScene !== false && this.doc) {
       this.setRenderMode('3d');
-      const created = this.add3DNode('gltf', { modelAsset: rel, name: file.name.replace(/\.(glb|gltf|vrm)$/i, '') });
+      const created = this.add3DNode('gltf', { modelAsset: rel, name: file.name.replace(/\.(glb|gltf|vrm|fbx|obj|stl|ply)$/i, '') });
       if (created && opts?.attachMocap) {
         this.attachMocapToSelection({ source: 'live' });
       }
@@ -1729,10 +1870,48 @@ class AppStore {
     this.notify('info', 'Put your face & colors onto your 3D character with live AI tracking!');
   }
 
+  /** Import a transparent PNG image into assets/avatars/ for 2D-to-3D Auto-Rigging. */
+  async importPngForSpriteRig(): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) return null;
+    const picked = await api().importFile('Import Transparent 2D Character (.png, .webp)', ['png', 'webp']);
+    if (!picked) return null;
+    this.suppressWatchUntil = Date.now() + 1000;
+    const safeName = picked.name.replace(/[^A-Za-z0-9._-]+/g, '_') || 'sprite.png';
+    const dest = joinPath(p.dir, 'assets', 'avatars', safeName);
+    await api().fs.writeBinary(dest, picked.bytes);
+    return `assets/avatars/${safeName}`;
+  }
+
+  /** Export a `spriteRig` 2D-to-3D character as a standard rigged `.glb` model inside `assets/models/`! */
+  async exportSpriteRigToGlb(entityId: string): Promise<string | null> {
+    const p = this.state.project;
+    const doc = this.doc;
+    const ent = doc?.getEntity(entityId);
+    if (!p || !ent) return null;
+    const mesh = ent.components[C3D.Mesh3D] as { spriteRig?: ReturnType<typeof makeSpriteRig3D>; material?: Record<string, unknown> } | undefined;
+    const rigCfg = makeSpriteRig3D(mesh?.spriteRig);
+    const { studio } = await import('../studio/store');
+    const sp = rigCfg.spriteAsset ? studio.assets.get(rigCfg.spriteAsset) : undefined;
+    const frontImg = sp ? spriteDataToRgba(sp, 0) : makeDemoSpriteRigImage();
+    const avatar = new InflatedSpriteAvatar(frontImg, rigCfg);
+    try {
+      const glbBytes = await exportObject3DToGlb(avatar.root);
+      const base = (ent.name || rigCfg.spriteAsset || 'sprite-rig-3d').replace(/[^A-Za-z0-9_-]+/g, '_');
+      this.suppressWatchUntil = Date.now() + 1000;
+      const rel = await saveModel3DBytes(p.dir, `${base}.glb`, glbBytes);
+      await this.loadMocapAssets();
+      this.notify('info', `Exported rigged 3D character to ${rel}!`);
+      return rel;
+    } finally {
+      avatar.dispose();
+    }
+  }
+
   /** Spawn a Godot-style 3D node into the open scene with full undo/redo support. */
   add3DNode(
-    kind: 'humanoid' | 'box' | 'sphere' | 'cylinder' | 'capsule' | 'cone' | 'plane' | 'torus' | 'light' | 'camera' | 'particles' | 'empty' | 'gltf',
-    opts: { x?: number; y?: number; z?: number; parent?: string; modelAsset?: string; name?: string; mocap?: boolean } = {},
+    kind: 'humanoid' | 'spriteRig' | 'sprite3d' | 'box' | 'sphere' | 'cylinder' | 'capsule' | 'cone' | 'plane' | 'torus' | 'light' | 'camera' | 'particles' | 'empty' | 'gltf',
+    opts: { x?: number; y?: number; z?: number; parent?: string; modelAsset?: string; spriteAsset?: string; name?: string; mocap?: boolean } = {},
   ): EntityData | null {
     const doc = this.doc;
     if (!doc) return null;
@@ -1780,8 +1959,33 @@ class AppStore {
           autoStartCamera: false,
         };
       }
+    } else if (kind === 'spriteRig') {
+      name = name || (opts.spriteAsset ? `${opts.spriteAsset} (3D Rig)` : '2D→3D Rigged Character');
+      components[C3D.Mesh3D] = makeMesh3D({
+        shape: 'spriteRig',
+        spriteRig: makeSpriteRig3D({ spriteAsset: opts.spriteAsset || '' }),
+      });
+      if (opts.mocap !== false) {
+        components.mocapAvatar = {
+          source: 'live',
+          clipName: '',
+          trackBody: true,
+          trackFace: true,
+          trackHands: false,
+          mirror: true,
+          upperBodyOnly: false,
+          rootMotion: true,
+          smoothing: 0.45,
+          loop: true,
+          playbackSpeed: 1,
+          autoStartCamera: false,
+        };
+      }
+    } else if (kind === 'sprite3d') {
+      name = name || (opts.spriteAsset || '2D Sprite 3D');
+      components[C3D.Sprite3D] = makeSprite3D({ spriteAsset: opts.spriteAsset || '' });
     } else if (kind === 'gltf') {
-      name = name || (opts.modelAsset?.split('/').pop()?.replace(/\.(glb|gltf|vrm)$/i, '') || '3D Model');
+      name = name || (opts.modelAsset?.split('/').pop()?.replace(/\.(glb|gltf|vrm|fbx|obj|stl|ply)$/i, '') || '3D Model');
       components[C3D.Mesh3D] = makeMesh3D({ shape: 'gltf', modelAsset: opts.modelAsset || '' });
     } else if (kind === 'empty') {
       name = name || 'Node 3D';

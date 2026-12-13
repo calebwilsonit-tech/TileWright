@@ -49,6 +49,11 @@ export interface TilewrightApi {
     remove(file: string): Promise<void>;
     list(dir: string): Promise<{ name: string; dir: boolean; size?: number }[]>;
   };
+  project?: {
+    watch(dir: string): Promise<void>;
+    unwatch(): Promise<void>;
+    onChanged(fn: (ev: { dir: string; relPath: string }) => void): () => void;
+  };
   plugins: {
     /** The folder installed plugins live in: <store>/<id>/<version>/. */
     store(): Promise<string>;

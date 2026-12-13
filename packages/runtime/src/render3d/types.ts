@@ -14,10 +14,16 @@ export const LEVEL_HEIGHT_3D = 0.65;
 export const C3D = {
   Transform3D: 'transform3d',
   Mesh3D: 'mesh3d',
+  Sprite3D: 'sprite3d',
   Light3D: 'light3d',
   Camera3D: 'camera3d',
   Particles3D: 'particles3d',
   Body3D: 'body3d',
+  Collider3D: 'collider3d',
+  BoneSocket3D: 'boneSocket3d',
+  AudioSource3D: 'audioSource3d',
+  Scatter3D: 'scatter3d',
+  IK3D: 'ik3d',
   MocapAvatar: 'mocapAvatar',
 } as const;
 
@@ -42,6 +48,8 @@ export interface Transform3D {
   parent?: string;
 }
 
+export type Shader3DPreset = 'standard' | 'toon' | 'hologram' | 'water' | 'fresnelGlow' | 'custom';
+
 export interface Material3D {
   /** Base albedo colour (0xRRGGBB). */
   color: number;
@@ -61,8 +69,34 @@ export interface Material3D {
   flatShading: boolean;
   castShadow: boolean;
   receiveShadow: boolean;
-  /** Optional sprite/image asset name used as albedo texture. */
+  /** Optional sprite/image asset path used as albedo texture. */
   textureAsset?: string;
+  /** Optional PBR normal map image asset path. */
+  normalMapAsset?: string;
+  /** Normal map bump intensity (0..3, default 1). */
+  normalScale?: number;
+  /** Optional PBR roughness map image asset path. */
+  roughnessMapAsset?: string;
+  /** Optional PBR metalness map image asset path. */
+  metalnessMapAsset?: string;
+  /** Optional ambient occlusion map image asset path. */
+  aoMapAsset?: string;
+  /** Optional emissive map image asset path. */
+  emissiveMapAsset?: string;
+  /** UV repeat tiling X/Y (default 1, 1). */
+  uvRepeatX?: number;
+  uvRepeatY?: number;
+  /** UV offset X/Y (default 0, 0). */
+  uvOffsetX?: number;
+  uvOffsetY?: number;
+  /** Environment reflection strength (0..3, default 1). */
+  envMapIntensity?: number;
+  /** Material shader preset (standard PBR, cel-shaded toon, hologram, water, fresnel glow, or custom GLSL). */
+  shaderPreset?: Shader3DPreset;
+  /** Optional custom GLSL fragment shader (used when shaderPreset === 'custom'). */
+  customFragmentShader?: string;
+  /** Optional custom GLSL vertex shader (used when shaderPreset === 'custom'). */
+  customVertexShader?: string;
 }
 
 export type Mesh3DShape =
@@ -74,8 +108,32 @@ export type Mesh3DShape =
   | 'plane'
   | 'torus'
   | 'humanoid'
+  | 'spriteRig'
   | 'gltf'
   | 'empty';
+
+export type SpriteRig3DStyle = 'inflated' | 'voxel';
+
+export interface SpriteRig3DConfig {
+  /** Sprite Studio asset name (or relative PNG path) used to generate the 3D mesh & front texture. */
+  spriteAsset: string;
+  /** Optional Sprite Studio asset name for the back view (mirrors front when blank). */
+  backSpriteAsset?: string;
+  /** 'inflated' = smooth Monster-Mash / plushie 3D bulge; 'voxel' = chunky extruded 3D pixel art. */
+  style: SpriteRig3DStyle;
+  /** Depth / puffiness (0.1 = thin card .. 1.0 = plump 3D toy). */
+  puffiness: number;
+  /** Mesh grid resolution (20..64, higher = smoother silhouette). */
+  resolution: number;
+  /** Preserve crisp pixel-art texels (NearestFilter) vs smooth HD filtering. */
+  pixelArt: boolean;
+  /** Auto-generate a 17-bone 3D humanoid SkinnedMesh skeleton for AI Mocap, 3D Animator & Bone Sockets! */
+  autoRig: boolean;
+  /** Adjust skeleton proportions for big-headed / cute chibi sprites. */
+  chibiMode: boolean;
+  /** Target standing height in meters (default 1.72m). */
+  height: number;
+}
 
 export type HairStyle3D = 'swept' | 'short' | 'bob' | 'spiky' | 'hoodie' | 'visor';
 
@@ -128,6 +186,8 @@ export interface Mesh3D {
   material: Material3D;
   /** Styling for the built-in articulated 3D humanoid rig. */
   humanoid?: HumanoidAppearance;
+  /** Settings for turning any 2D Sprite Studio art / PNG into an inflated/voxel 3D SkinnedMesh skeleton! */
+  spriteRig?: SpriteRig3DConfig;
   /** Intuitive face-count quality multiplier (0.1 = ultra-low poly .. 1.0 = full detail). */
   meshQuality?: number;
   /** Per-object Level-of-Detail (LOD) and culling controls. */
@@ -150,7 +210,49 @@ export interface Light3D {
   enabled: boolean;
 }
 
-export type Camera3DFollowMode = 'fixed' | 'thirdPerson' | 'firstPerson' | 'isometric' | 'orbit';
+export type Sprite3DMode = 'billboardY' | 'billboard' | 'card' | 'groundDecal';
+
+export interface Sprite3D {
+  /** Name of a Sprite Studio asset (e.g. "hero") or relative image path. */
+  spriteAsset: string;
+  /** Optional Sprite Studio animation clip name (e.g. "idle", "walk", "run", "jump"). */
+  clip: string;
+  /** How the 2D sprite sits in 3D space: HD-2D upright billboard, full billboard, 2.5D flat card, or ground decal. */
+  mode: Sprite3DMode;
+  /** World width in meters (0 = auto-compute from sprite aspect ratio and height). */
+  width: number;
+  /** World height in meters. */
+  height: number;
+  /** Crisp NearestFilter pixel art vs smooth LinearFilter HD art. */
+  pixelArt: boolean;
+  /** Receive real 3D lights & shadows (true = HD-2D lit, false = crisp unlit). */
+  lit: boolean;
+  /** Cast real silhouette 3D shadows using alpha cutout. */
+  castShadow: boolean;
+  receiveShadow: boolean;
+  flipX: boolean;
+  flipY: boolean;
+  tint: number;
+  opacity: number;
+  emissiveIntensity: number;
+  playing: boolean;
+  playbackSpeed: number;
+  /** Sprite Studio 8-way facing index (0..7) for multi-directional sprite sheets. */
+  facing: number;
+  /** Small depth/Y offset to prevent Z-fighting on overlapping 2.5D sprites or ground decals. */
+  depthOffset: number;
+  visible: boolean;
+}
+
+export type Camera3DFollowMode =
+  | 'fixed'
+  | 'thirdPerson'
+  | 'firstPerson'
+  | 'isometric'
+  | 'orbit'
+  | 'topDown'
+  | 'sideScroller'
+  | 'hd2d';
 
 export interface Camera3D {
   projection: 'perspective' | 'orthographic';
@@ -158,6 +260,8 @@ export interface Camera3D {
   near: number;
   far: number;
   zoom: number;
+  /** Half-height of orthographic frustum in meters (used when projection === 'orthographic', default 9). */
+  orthoSize?: number;
   active: boolean;
   followMode: Camera3DFollowMode;
   targetTag: string;
@@ -166,6 +270,20 @@ export interface Camera3D {
   offsetZ: number;
   lookAtHeight: number;
   smoothing: number;
+  /** Side-scroller / top-down horizontal look-ahead distance in meters. */
+  lookAhead?: number;
+  /** Enable pointer-lock mouse-look orbiting around target (FPS / TPS). */
+  mouseLook?: boolean;
+  /** Mouse look sensitivity (default 0.18). */
+  mouseSensitivity?: number;
+  /** Minimum pitch angle in degrees (default -70). */
+  minPitch?: number;
+  /** Maximum pitch angle in degrees (default 75). */
+  maxPitch?: number;
+  /** Pull third-person camera closer when walls/colliders block line-of-sight (spring arm). */
+  springArmCollision?: boolean;
+  /** Spring arm collision probe radius in meters (default 0.3). */
+  springArmRadius?: number;
 }
 
 export interface Particles3D {
@@ -188,6 +306,115 @@ export interface Body3D {
   drag: number;
   bounciness: number;
   lockRotation: boolean;
+  /** Surface friction coefficient (0..1, default 0.5). */
+  friction?: number;
+  /** Current linear velocity X, Y, Z (runtime / initial velocity). */
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  /** Whether the body is currently resting on a surface (updated by 3D physics). */
+  grounded?: boolean;
+}
+
+export type Collider3DShape = 'box' | 'sphere' | 'capsule' | 'cylinder';
+
+export interface Collider3D {
+  shape: Collider3DShape;
+  /** Box width / height / depth (for 'box'). */
+  w: number;
+  h: number;
+  d: number;
+  /** Radius for 'sphere' / 'capsule' / 'cylinder'. */
+  radius: number;
+  /** Total height for 'capsule' / 'cylinder'. */
+  height: number;
+  /** Center offset from entity Transform3D origin. */
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  /** Trigger volume (detects overlaps & fires events without blocking physical motion). */
+  isTrigger: boolean;
+  /** Collision layer bitmask (default 1). */
+  layer?: number;
+  /** Collision filter bitmask (default 0xffff). */
+  mask?: number;
+}
+
+export interface BoneSocket3D {
+  /** Target entity sceneId (or tag if targetIsTag is true) whose skeleton this entity attaches to. */
+  targetEntity: string;
+  /** Canonical humanoid bone name (e.g. 'rightHand', 'leftHand', 'head', 'chest', 'hips'). */
+  bone: string;
+  /** Local position offset relative to the bone in meters. */
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  /** Local Euler rotation offset in degrees. */
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  /** Optional uniform scale multiplier when attached. */
+  scale?: number;
+  enabled: boolean;
+}
+
+export interface AudioSource3D {
+  /** Project audio asset path (e.g. "assets/audio/waterfall.ogg" or name). */
+  clip: string;
+  volume: number;
+  pitch: number;
+  loop: boolean;
+  autoplay: boolean;
+  /** Enable 3D HRTF/distance spatialization relative to the active 3D camera. */
+  spatial: boolean;
+  /** Distance (m) where volume is 100% before attenuation begins. */
+  refDistance: number;
+  /** Maximum audible distance (m). */
+  maxDistance: number;
+  /** Distance rolloff factor (default 1.2). */
+  rolloffFactor: number;
+}
+
+export type Scatter3DKind = 'grass' | 'trees' | 'rocks' | 'crystals' | 'custom';
+
+export interface Scatter3D {
+  enabled: boolean;
+  kind: Scatter3DKind;
+  /** Number of GPU-instanced meshes rendered in 1 draw call (1..5000). */
+  count: number;
+  /** Scatter area width & depth in meters. */
+  areaW: number;
+  areaD: number;
+  /** Deterministic RNG seed. */
+  seed: number;
+  minScale: number;
+  maxScale: number;
+  color: number;
+  secondaryColor: number;
+  /** Gentle wind sway animation strength (0..2). */
+  windSway: number;
+  /** Snap instances to TileMap / Terrain3D ground height automatically. */
+  snapToGround: boolean;
+  castShadow: boolean;
+}
+
+export interface IK3D {
+  /** Enable automatic foot-planting IK onto ground/ramps/terrain. */
+  footIK: boolean;
+  /** Max raycast height difference for foot IK in meters (default 0.6). */
+  footRayHeight: number;
+  /** Enable smooth head look-at IK toward targetTag. */
+  lookAtEnabled: boolean;
+  lookAtTag: string;
+  lookAtWeight: number;
+  /** Max head look-at yaw/pitch in degrees (default 65). */
+  lookAtMaxAngle: number;
+  /** Optional right-hand IK reach target entity tag (e.g. "grip" or "lever"). */
+  rightHandTargetTag?: string;
+  rightHandWeight?: number;
+  /** Optional left-hand IK reach target entity tag. */
+  leftHandTargetTag?: string;
+  leftHandWeight?: number;
 }
 
 export type OptimizationPreset = 'ultra' | 'balanced' | 'performance' | 'potato' | 'custom';
@@ -238,6 +465,57 @@ export interface RenderStats3D {
   lodCounts: { high: number; medium: number; low: number };
 }
 
+export const PostProcess3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  bloomEnabled: z.boolean().default(true),
+  bloomStrength: z.number().min(0).max(3).default(0.45),
+  bloomRadius: z.number().min(0).max(1.5).default(0.35),
+  bloomThreshold: z.number().min(0).max(2).default(0.82),
+  vignette: z.number().min(0).max(1).default(0.2),
+  saturation: z.number().min(0).max(2).default(1.06),
+  contrast: z.number().min(0.5).max(2).default(1.04),
+  chromaticAberration: z.number().min(0).max(0.02).default(0),
+});
+export type PostProcess3D = z.infer<typeof PostProcess3DSchema>;
+
+export const Terrain3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** World width & depth in meters. */
+  width: z.number().min(4).max(256).default(48),
+  depth: z.number().min(4).max(256).default(48),
+  /** Grid vertex resolution (segments+1 per side). */
+  segments: z.number().int().min(8).max(128).default(48),
+  /** Center X/Z offset in world space. */
+  offsetX: z.number().default(8),
+  offsetZ: z.number().default(8),
+  /** Base Y height. */
+  baseY: z.number().default(-0.05),
+  /** Maximum height scale (m). */
+  heightScale: z.number().min(0.1).max(40).default(6),
+  /** Flat row-major heightmap array of length (segments+1)^2 (values in world meters). */
+  heights: z.array(z.number()).optional(),
+  /** Splat biome colors (low grass, mid dirt/path, steep cliff rock, high snow). */
+  lowColor: z.number().int().min(0).max(0xffffff).default(0x3f7d44),
+  midColor: z.number().int().min(0).max(0xffffff).default(0x7d6548),
+  cliffColor: z.number().int().min(0).max(0xffffff).default(0x5b6472),
+  peakColor: z.number().int().min(0).max(0xffffff).default(0xe2e8f0),
+  roughness: z.number().min(0).max(1).default(0.88),
+});
+export type Terrain3D = z.infer<typeof Terrain3DSchema>;
+
+export const Water3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  levelY: z.number().default(-0.2),
+  width: z.number().min(4).max(400).default(80),
+  depth: z.number().min(4).max(400).default(80),
+  color: z.number().int().min(0).max(0xffffff).default(0x1d70a2),
+  deepColor: z.number().int().min(0).max(0xffffff).default(0x0b2c4a),
+  opacity: z.number().min(0.1).max(1).default(0.82),
+  waveHeight: z.number().min(0).max(1.5).default(0.12),
+  waveSpeed: z.number().min(0).max(5).default(1.2),
+});
+export type Water3D = z.infer<typeof Water3DSchema>;
+
 export const Environment3DSchema = z.object({
   enabled: z.boolean().default(true),
   skyColor: z.number().int().min(0).max(0xffffff).default(0x1b2a4a),
@@ -257,6 +535,14 @@ export const Environment3DSchema = z.object({
   shadows: z.boolean().default(true),
   gridVisible: z.boolean().default(true),
   exposure: z.number().min(0.1).max(4).default(1.08),
+  /** Procedural IBL environment reflections preset ('none' | 'studio' | 'sky' | 'sunset' | 'night' | 'hdri'). */
+  iblPreset: z.enum(['none', 'studio', 'sky', 'sunset', 'night', 'hdri']).default('sky'),
+  /** Optional relative asset path to an .hdr / .png equirectangular environment map (when iblPreset === 'hdri'). */
+  hdriAsset: z.string().optional(),
+  iblIntensity: z.number().min(0).max(3).default(0.85),
+  postProcess: PostProcess3DSchema.optional(),
+  terrain: Terrain3DSchema.optional(),
+  water: Water3DSchema.optional(),
   optimization: Optimization3DSchema.optional(),
 });
 export type Environment3D = z.infer<typeof Environment3DSchema>;
@@ -401,8 +687,22 @@ export const AVATAR_PRESETS: Record<string, { label: string; appearance: Humanoi
   },
 };
 
+export function makeSpriteRig3D(partial: Partial<SpriteRig3DConfig> = {}): SpriteRig3DConfig {
+  return {
+    spriteAsset: '',
+    style: 'inflated',
+    puffiness: 0.55,
+    resolution: 40,
+    pixelArt: true,
+    autoRig: true,
+    chibiMode: false,
+    height: 1.72,
+    ...partial,
+  };
+}
+
 export function makeMesh3D(partial: Partial<Mesh3D> = {}): Mesh3D {
-  const { material, humanoid, ...rest } = partial;
+  const { material, humanoid, spriteRig, ...rest } = partial;
   return {
     shape: 'box',
     w: 1,
@@ -414,6 +714,32 @@ export function makeMesh3D(partial: Partial<Mesh3D> = {}): Mesh3D {
     ...rest,
     material: makeMaterial3D(material),
     ...(humanoid || rest.shape === 'humanoid' ? { humanoid: makeHumanoidAppearance(humanoid) } : {}),
+    ...(spriteRig || rest.shape === 'spriteRig' ? { spriteRig: makeSpriteRig3D(spriteRig) } : {}),
+  };
+}
+
+export function makeSprite3D(partial: Partial<Sprite3D> = {}): Sprite3D {
+  return {
+    spriteAsset: '',
+    clip: '',
+    mode: 'billboardY',
+    width: 0,
+    height: 1.5,
+    pixelArt: true,
+    lit: true,
+    castShadow: true,
+    receiveShadow: true,
+    flipX: false,
+    flipY: false,
+    tint: 0xffffff,
+    opacity: 1,
+    emissiveIntensity: 0,
+    playing: true,
+    playbackSpeed: 1,
+    facing: 2,
+    depthOffset: 0,
+    visible: true,
+    ...partial,
   };
 }
 
@@ -476,6 +802,103 @@ export function makeBody3D(partial: Partial<Body3D> = {}): Body3D {
     drag: 0.1,
     bounciness: 0.1,
     lockRotation: true,
+    friction: 0.5,
     ...partial,
   };
+}
+
+export function makeCollider3D(partial: Partial<Collider3D> = {}): Collider3D {
+  return {
+    shape: 'box',
+    w: 1,
+    h: 1,
+    d: 1,
+    radius: 0.45,
+    height: 1.75,
+    offsetX: 0,
+    offsetY: 0.5,
+    offsetZ: 0,
+    isTrigger: false,
+    layer: 1,
+    mask: 0xffff,
+    ...partial,
+  };
+}
+
+export function makeBoneSocket3D(partial: Partial<BoneSocket3D> = {}): BoneSocket3D {
+  return {
+    targetEntity: '',
+    bone: 'rightHand',
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0.08,
+    rotX: 0,
+    rotY: 0,
+    rotZ: 0,
+    scale: 1,
+    enabled: true,
+    ...partial,
+  };
+}
+
+export function makeAudioSource3D(partial: Partial<AudioSource3D> = {}): AudioSource3D {
+  return {
+    clip: '',
+    volume: 1,
+    pitch: 1,
+    loop: false,
+    autoplay: false,
+    spatial: true,
+    refDistance: 2.5,
+    maxDistance: 35,
+    rolloffFactor: 1.2,
+    ...partial,
+  };
+}
+
+export function makeScatter3D(partial: Partial<Scatter3D> = {}): Scatter3D {
+  return {
+    enabled: true,
+    kind: 'grass',
+    count: 400,
+    areaW: 20,
+    areaD: 20,
+    seed: 1337,
+    minScale: 0.75,
+    maxScale: 1.35,
+    color: 0x3b8f48,
+    secondaryColor: 0x65a30d,
+    windSway: 0.6,
+    snapToGround: true,
+    castShadow: false,
+    ...partial,
+  };
+}
+
+export function makeIK3D(partial: Partial<IK3D> = {}): IK3D {
+  return {
+    footIK: true,
+    footRayHeight: 0.6,
+    lookAtEnabled: true,
+    lookAtTag: 'player',
+    lookAtWeight: 0.85,
+    lookAtMaxAngle: 65,
+    rightHandTargetTag: '',
+    rightHandWeight: 0,
+    leftHandTargetTag: '',
+    leftHandWeight: 0,
+    ...partial,
+  };
+}
+
+export function defaultPostProcess3D(partial: Partial<PostProcess3D> = {}): PostProcess3D {
+  return PostProcess3DSchema.parse(partial);
+}
+
+export function defaultTerrain3D(partial: Partial<Terrain3D> = {}): Terrain3D {
+  return Terrain3DSchema.parse(partial);
+}
+
+export function defaultWater3D(partial: Partial<Water3D> = {}): Water3D {
+  return Water3DSchema.parse(partial);
 }

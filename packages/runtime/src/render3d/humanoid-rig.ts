@@ -39,6 +39,7 @@ export interface HumanoidPoseData {
 export interface HumanoidPoseTarget {
   readonly root: THREE.Group;
   applyPose(pose: HumanoidPoseData, options?: { body?: boolean; face?: boolean; rootMotion?: boolean }): void;
+  getBoneObject(name: HumanoidBoneName): THREE.Object3D | null;
   resetPose(): void;
   dispose(): void;
 }
@@ -490,6 +491,10 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     this.rightCheek.scale.set(1.1 * puff, 0.72 * puff, 0.55 * puff);
   }
 
+  getBoneObject(name: HumanoidBoneName): THREE.Object3D | null {
+    return this.bones.get(name) ?? null;
+  }
+
   resetPose(): void {
     for (const [name, bone] of this.bones) {
       bone.quaternion.identity();
@@ -638,6 +643,10 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
         if (dict['happy'] !== undefined) infl[dict['happy']] = smile;
       }
     }
+  }
+
+  getBoneObject(name: HumanoidBoneName): THREE.Object3D | null {
+    return this.boneMap.get(name) ?? null;
   }
 
   resetPose(): void {

@@ -53,7 +53,7 @@ export async function listModels3D(projectDir: string): Promise<string[]> {
   const files = await api().fs.list(dir).catch(() => [] as (string | { name: string })[]);
   return files
     .map((entry) => (typeof entry === 'string' ? entry : entry.name))
-    .filter((f) => /\.(glb|gltf|vrm)$/i.test(f))
+    .filter((f) => /\.(glb|gltf|vrm|fbx|obj|stl|ply)$/i.test(f))
     .map((f) => `assets/models/${f}`)
     .sort();
 }
@@ -66,7 +66,7 @@ export async function saveModel3DBytes(projectDir: string, rawName: string, byte
 }
 
 export async function importModel3DFile(projectDir: string): Promise<string | null> {
-  const picked = await api().importFile('Import 3D Model (.glb, .gltf, .vrm)', ['glb', 'gltf', 'vrm']);
+  const picked = await api().importFile('Import 3D Model (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)', ['glb', 'gltf', 'vrm', 'fbx', 'obj', 'stl', 'ply']);
   if (!picked) return null;
   return saveModel3DBytes(projectDir, picked.name, picked.bytes);
 }

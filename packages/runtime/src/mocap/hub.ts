@@ -1,5 +1,5 @@
 import type { HumanoidPoseData } from '../render3d/humanoid-rig';
-import { MocapClipPlayer, mergeMocapPoses } from './player';
+import { MocapClipPlayer, blendMocapPoses, mergeMocapPoses } from './player';
 import { MocapTracker, type TrackerStatus } from './tracker';
 import type { MocapClip, MocapFrame, MocapGestureName } from './types';
 
@@ -21,8 +21,18 @@ interface ActiveAudio {
 export class MocapHub {
   readonly tracker = new MocapTracker();
   private readonly clips = new Map<string, MocapClip>();
-  /** Primary body / full clip player per entity. */
-  private readonly players = new Map<number, { clipName: string; player: MocapClipPlayer }>();
+  /** Primary body / full clip player per entity (with smooth crossfade state). */
+  private readonly players = new Map<
+    number,
+    {
+      clipName: string;
+      player: MocapClipPlayer;
+      fromPose?: HumanoidPoseData;
+      fadeElapsed: number;
+      fadeDuration: number;
+      lastPose?: HumanoidPoseData;
+    }
+  >();
   /** Independent face + voice overlay player per entity (plays monologues/barks on top of any body!). */
   private readonly faceOverlays = new Map<number, { clipName: string; player: MocapClipPlayer; faceControlsHead: boolean }>();
   /** Active HTMLAudioElements for synced voice clips per entity. */
@@ -126,17 +136,25 @@ export class MocapHub {
     this.activeAudio.delete(entityId);
   }
 
-  /** Start playing a saved mocap clip (full or body) on a specific entity id. */
+  /** Start playing a saved mocap clip (full or body) on a specific entity id with optional smooth crossfade. */
   playClipOnEntity(
     entityId: number,
     clipName: string,
-    opts?: { loop?: boolean; speed?: number; playAudio?: boolean },
+    opts?: { loop?: boolean; speed?: number; playAudio?: boolean; fadeDuration?: number },
   ): boolean {
     const clip = this.clips.get(clipName);
     if (!clip) return false;
+    const prev = this.players.get(entityId);
+    const fadeDuration = Math.max(0, opts?.fadeDuration ?? (prev && prev.clipName !== clipName ? 0.22 : 0));
     const player = new MocapClipPlayer(clip, opts?.loop ?? clip.loop);
     if (opts?.speed !== undefined) player.speed = opts.speed;
-    this.players.set(entityId, { clipName, player });
+    this.players.set(entityId, {
+      clipName,
+      player,
+      fromPose: fadeDuration > 0 ? prev?.lastPose : undefined,
+      fadeElapsed: 0,
+      fadeDuration,
+    });
     if (opts?.playAudio !== false && clip.audioAsset) {
       this.triggerClipAudio(entityId, clip, player.speed);
     }
@@ -207,13 +225,27 @@ export class MocapHub {
     this.faceOverlays.clear();
   }
 
-  /** Step active clip layers for an entity (compositing Body + Face overlay cleanly!). */
+  /** Step active clip layers for an entity (compositing crossfaded Body + Face overlay cleanly!). */
   stepEntityClip(entityId: number, dt: number, fallbackBodyPose?: HumanoidPoseData | null): HumanoidPoseData | null {
     const bodyEntry = this.players.get(entityId);
     const faceEntry = this.faceOverlays.get(entityId);
     if (!bodyEntry && !faceEntry) return null;
 
-    const bodyPose = bodyEntry ? bodyEntry.player.step(dt) : fallbackBodyPose ?? null;
+    let bodyPose: HumanoidPoseData | null = fallbackBodyPose ?? null;
+    if (bodyEntry) {
+      let cur = bodyEntry.player.step(dt);
+      if (bodyEntry.fromPose && bodyEntry.fadeDuration > 0) {
+        bodyEntry.fadeElapsed += dt;
+        const alpha = Math.min(1, bodyEntry.fadeElapsed / bodyEntry.fadeDuration);
+        cur = blendMocapPoses(bodyEntry.fromPose, cur, alpha);
+        if (alpha >= 1) {
+          bodyEntry.fromPose = undefined;
+          bodyEntry.fadeDuration = 0;
+        }
+      }
+      bodyEntry.lastPose = cur;
+      bodyPose = cur;
+    }
     let facePose: HumanoidPoseData | null = null;
     if (faceEntry) {
       facePose = faceEntry.player.step(dt);
@@ -227,6 +259,11 @@ export class MocapHub {
       return mergeMocapPoses(bodyPose, facePose, { faceControlsHead: faceEntry?.faceControlsHead !== false });
     }
     return facePose ?? bodyPose;
+  }
+
+  /** Get currently playing primary clip name on an entity (if any). */
+  getEntityClipName(entityId: number): string | null {
+    return this.players.get(entityId)?.clipName ?? null;
   }
 
   /** Check if a one-off Face + Voice monologue is currently speaking on this entity. */

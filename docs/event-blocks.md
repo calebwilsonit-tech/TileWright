@@ -4,7 +4,7 @@
 
 An event sheet is a list of rows, each reading like a line of instructions: **when** its conditions hold, **do** its actions. Rows can have sub-events that run only while the row holds. Objects are chosen as "the player", "anything tagged ...", or a particular object. See [logic.md](logic.md).
 
-There are 34 conditions and 76 actions.
+There are 37 conditions and 84 actions.
 
 ## Conditions
 
@@ -74,7 +74,7 @@ Id: `onEvent`.
 
 | Parameter | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
-| What happens | `name` | select | "pickup" | `pushed`, `landed`, `gravity-changed`, `block-placed`, `block-broken`, `fell`, `floor-fell`, `spawned`, `anim-event`, `portal`, `map-marker-highlighted`, `map-marker-chosen`, `map-area-revealed`, `ui-slider-changed`, `ui-choice`, `ui-scroll-bottom`, `ui-field-committed`, `mocap-gesture`, `projectile-hit`, `damaged`, `died`, `attack`, `dodge`, `pickup`, `item-given`, `dialogue-started`, `dialogue-ended`, `minigame-started`, `minigame-ended`, `cutscene-started`, `cutscene-ended`, `noticed`, `lost`, `state-changed`, `boss-phase`, `boss-defeated`, `echo-made`, `sentence-changed`, `text-formatted`, `lantern-lit`, `rested`, `battle-started`, `turn-start`, `turn-end`, `round-start`, `battle-won`, `unit-moved`, `unit-attacked`, `building-placed`, `orders-given`, `click-move`, `hotspot-used`, `path-end`, `wave-started`, `wave-cleared`, `waves-done`, `produced`, `new-day`, `night-start`, `day-start`, `new-season`, `activity-done` |
+| What happens | `name` | select | "pickup" | `pushed`, `landed`, `gravity-changed`, `block-placed`, `block-broken`, `fell`, `floor-fell`, `spawned`, `anim-event`, `portal`, `map-marker-highlighted`, `map-marker-chosen`, `map-area-revealed`, `ui-slider-changed`, `ui-choice`, `ui-scroll-bottom`, `ui-field-committed`, `mocap-gesture`, `collision3d`, `trigger3d-enter`, `trigger3d-exit`, `hitscan3d-hit`, `projectile3d-hit`, `projectile-hit`, `damaged`, `died`, `attack`, `dodge`, `pickup`, `item-given`, `dialogue-started`, `dialogue-ended`, `minigame-started`, `minigame-ended`, `cutscene-started`, `cutscene-ended`, `noticed`, `lost`, `state-changed`, `boss-phase`, `boss-defeated`, `echo-made`, `sentence-changed`, `text-formatted`, `lantern-lit`, `rested`, `battle-started`, `turn-start`, `turn-end`, `round-start`, `battle-won`, `unit-moved`, `unit-attacked`, `building-placed`, `orders-given`, `click-move`, `hotspot-used`, `path-end`, `wave-started`, `wave-cleared`, `waves-done`, `produced`, `new-day`, `night-start`, `day-start`, `new-season`, `activity-done` |
 
 ### Time
 
@@ -155,7 +155,7 @@ Id: `entityEvent`.
 | Parameter | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
 | Object | `who` | entity | (empty) |  |
-| What happens to it | `name` | select | "died" | `landed`, `gravity-changed`, `mocap-gesture`, `damaged`, `died`, `pickup`, `noticed`, `state-changed`, `boss-defeated`, `turn-start`, `turn-end`, `unit-moved`, `hotspot-used` |
+| What happens to it | `name` | select | "died" | `landed`, `gravity-changed`, `mocap-gesture`, `collision3d`, `trigger3d-enter`, `trigger3d-exit`, `hitscan3d-hit`, `projectile3d-hit`, `damaged`, `died`, `pickup`, `noticed`, `state-changed`, `boss-defeated`, `turn-start`, `turn-end`, `unit-moved`, `hotspot-used` |
 
 #### An object's health compares
 
@@ -203,6 +203,33 @@ Id: `mocapBlendshape`.
 Id: `mocapTrackingActive`.
 
 No parameters.
+
+#### Entity is inside 3D trigger volume
+
+Id: `inTrigger3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Trigger volume | `trigger` | entity | "player" |  |
+| Entity | `who` | entity | "player" |  |
+
+#### 3D rigidbody is on the ground
+
+Id: `body3dGrounded`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| 3D Entity | `target` | entity | "player" |  |
+
+#### 3D raycast forward hits tagged entity
+
+Id: `raycast3dHits`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| From entity | `origin` | entity | "player" |  |
+| Target tag | `tag` | text | "enemy" |  |
+| Max range (m) | `range` | number | 25 | 1 to 200 |
 
 ### Story
 
@@ -877,6 +904,88 @@ Id: `setMeshQuality3d`.
 | --- | --- | --- | --- | --- |
 | Object | `target` | entity | "player" |  |
 | Face quality (0.1 low - 1.0 full) | `quality` | number | 0.5 | 0.1 to 1 |
+
+#### Apply 3D physics impulse
+
+Id: `applyImpulse3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| 3D Rigidbody | `target` | entity | "player" |  |
+| Impulse X | `x` | number | 0 |  |
+| Impulse Y (up) | `y` | number | 8 |  |
+| Impulse Z | `z` | number | 0 |  |
+
+#### Set 3D rigidbody velocity
+
+Id: `setVelocity3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| 3D Rigidbody | `target` | entity | "player" |  |
+| VX | `x` | number | 0 |  |
+| VY | `y` | number | 0 |  |
+| VZ | `z` | number | 0 |  |
+
+#### Play 3D spatial sound at entity
+
+Id: `playSpatialSound3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Source entity | `target` | entity | "player" |  |
+| Audio asset path | `clip` | text | (empty) |  |
+| Volume | `volume` | number | 1 | 0 to 2 |
+| Max distance (m) | `maxDistance` | number | 30 | 2 to 200 |
+
+#### Attach 3D object to character bone socket
+
+Id: `attachBoneSocket3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| 3D Item (gun/sword/hat) | `item` | entity | "player" |  |
+| 3D Character | `character` | entity | "player" |  |
+| Bone | `bone` | select | "rightHand" | `rightHand`, `leftHand`, `head`, `chest`, `hips` |
+
+#### Crossfade 3D character animation clip
+
+Id: `crossfadeMocapClip3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Character | `target` | entity | "player" |  |
+| Clip name | `clip` | text | (empty) |  |
+| Crossfade time (s) | `fadeDuration` | number | 0.25 | 0 to 2 |
+| Loop | `loop` | boolean | true |  |
+
+#### Set 2D Sprite3D animation clip
+
+Id: `setSprite3dClip`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Sprite3D entity | `target` | entity | "player" |  |
+| Clip name | `clip` | text | "idle" |  |
+| Playback speed | `speed` | number | 1 | 0.1 to 4 |
+
+#### Flip 2D Sprite3D horizontally
+
+Id: `setSprite3dFlip`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Sprite3D entity | `target` | entity | "player" |  |
+| Flip X (face left) | `flipX` | boolean | true |  |
+
+#### Switch 3D camera mode (Top-Down / Side-Scroller / HD-2D / 3D)
+
+Id: `setCamera3dMode`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Camera3D entity | `target` | entity | "player" |  |
+| Camera mode | `mode` | select | "hd2d" | `topDown`, `sideScroller`, `hd2d`, `thirdPerson`, `firstPerson`, `isometric`, `fixed` |
 
 ### Combat
 

@@ -4,9 +4,13 @@ import {
   FEATURED_BLENDSHAPES,
   LEVEL_HEIGHT_3D,
   MOCAP_GESTURES,
+  camera3dState,
+  makeCollider3D,
   makeMesh3D,
   makeTransform3D,
   mocapHub,
+  moveAndSlide3D,
+  physics3dState,
   type Entity,
   type Light3D,
   type Mesh3D,
@@ -309,6 +313,10 @@ export interface Controller3DSettings {
   gravity: number;
   turnSpeed: number;
   floorY: number;
+  /** Move WASD relative to the active 3D camera yaw (FPS / TPS mouse-look). */
+  cameraRelative: boolean;
+  /** Maximum stair/ramp step height in meters (default 0.45). */
+  stepHeight: number;
   /** Also let body lean / jump from AI mocap control movement! */
   mocapJump: boolean;
 }
@@ -317,7 +325,7 @@ export const controller3d = defineBehavior<Controller3DSettings>({
   id: 'controller3d',
   name: '3D Character Controller',
   category: '3D & Mocap',
-  description: 'Godot-style 3D movement: WASD moves in 3D space, Shift runs, Space jumps, and optionally reacts to real-life jumps from AI body tracking.',
+  description: 'Godot-style 3D movement with real wall/collider sliding, camera-relative WASD/FPS mouse-look, Shift run, Space jump, and optional AI mocap jump.',
   phase: 'control',
   defaults: {
     speed: 4.8,
@@ -326,6 +334,8 @@ export const controller3d = defineBehavior<Controller3DSettings>({
     gravity: 16.5,
     turnSpeed: 10,
     floorY: 0,
+    cameraRelative: true,
+    stepHeight: 0.45,
     mocapJump: true,
   },
   fields: [
@@ -335,18 +345,24 @@ export const controller3d = defineBehavior<Controller3DSettings>({
     { key: 'gravity', label: 'Gravity', type: 'number', min: 0, max: 50, step: 0.5 },
     { key: 'turnSpeed', label: 'Turn smoothing', type: 'number', min: 1, max: 30, step: 1 },
     { key: 'floorY', label: 'Base floor height Y', type: 'number', min: -20, max: 50, step: 0.5 },
+    { key: 'cameraRelative', label: 'Camera-relative WASD (FPS / TPS)', type: 'boolean' },
+    { key: 'stepHeight', label: 'Step-up height (m)', type: 'number', min: 0, max: 1.5, step: 0.05 },
     { key: 'mocapJump', label: 'Jump when I jump on camera', type: 'boolean' },
   ],
   inputs: [],
   outputs: [
     { name: 'moving', label: 'Moving' },
     { name: 'grounded', label: 'On ground' },
+    { name: 'hitWall', label: 'Touching wall' },
   ],
   requires: {
     [C3D.Transform3D]: makeTransform3D(),
   },
   update(ctx, e, s) {
     const t3 = ensureTransform3D(e);
+    if (!e.has(C3D.Collider3D)) {
+      e.set(C3D.Collider3D, makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 }));
+    }
     const st = stateOf(e, 'controller3d', () => ({ vy: 0, grounded: true, prevMocapJump: false }));
 
     const ix = (ctx.input.down('move_right') ? 1 : 0) - (ctx.input.down('move_left') ? 1 : 0);
@@ -354,16 +370,39 @@ export const controller3d = defineBehavior<Controller3DSettings>({
     const len = Math.hypot(ix, iz);
     const moveSpeed = ctx.input.down('run') ? s.runSpeed : s.speed;
 
+    let dx = 0;
+    let dz = 0;
     if (len > 0.01) {
-      const nx = ix / len;
-      const nz = iz / len;
-      t3.x += nx * moveSpeed * ctx.dt;
-      t3.z += nz * moveSpeed * ctx.dt;
-
-      // Smoothly turn character toward movement direction
-      const targetYaw = (Math.atan2(nx, nz) * 180) / Math.PI;
-      let diff = ((targetYaw - t3.ry + 540) % 360) - 180;
-      t3.ry += diff * Math.min(1, s.turnSpeed * ctx.dt);
+      const lx = ix / len;
+      const lz = iz / len;
+      if (s.cameraRelative) {
+        // Project camera forward/right onto XZ plane
+        let fx = camera3dState.forward.x;
+        let fz = camera3dState.forward.z;
+        const fl = Math.hypot(fx, fz);
+        if (fl > 1e-4) {
+          fx /= fl;
+          fz /= fl;
+        } else {
+          fx = 0;
+          fz = -1;
+        }
+        const rx = -fz;
+        const rz = fx;
+        const mx = rx * lx - fx * lz;
+        const mz = rz * lx - fz * lz;
+        dx = mx * moveSpeed * ctx.dt;
+        dz = mz * moveSpeed * ctx.dt;
+        const targetYaw = (Math.atan2(mx, mz) * 180) / Math.PI;
+        const diff = ((targetYaw - t3.ry + 540) % 360) - 180;
+        t3.ry += diff * Math.min(1, s.turnSpeed * ctx.dt);
+      } else {
+        dx = lx * moveSpeed * ctx.dt;
+        dz = lz * moveSpeed * ctx.dt;
+        const targetYaw = (Math.atan2(lx, lz) * 180) / Math.PI;
+        const diff = ((targetYaw - t3.ry + 540) % 360) - 180;
+        t3.ry += diff * Math.min(1, s.turnSpeed * ctx.dt);
+      }
     }
 
     const mocapJumpNow = s.mocapJump && mocapHub.isGestureActive('jump');
@@ -376,33 +415,28 @@ export const controller3d = defineBehavior<Controller3DSettings>({
     }
 
     st.vy -= s.gravity * ctx.dt;
-    t3.y += st.vy * ctx.dt;
+    const dy = st.vy * ctx.dt;
 
-    // Ground clamp (respect TileMap height under entity if present!)
-    let groundY = s.floorY;
-    if (ctx.map) {
-      const gx = Math.floor(t3.x);
-      const gy = Math.floor(t3.z);
-      if (gx >= 0 && gy >= 0 && gx < ctx.map.width && gy < ctx.map.height) {
-        groundY = Math.max(s.floorY, ctx.map.getHeight(gx, gy) * LEVEL_HEIGHT_3D);
-      }
-    }
-    if (t3.y <= groundY) {
-      t3.y = groundY;
-      st.vy = 0;
+    const slide = moveAndSlide3D(
+      { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain, events: ctx.events },
+      e,
+      dx,
+      dy,
+      dz,
+      { floorY: s.floorY, stepHeight: s.stepHeight ?? 0.45 },
+    );
+
+    if (slide.grounded) {
+      st.vy = Math.max(0, st.vy);
       st.grounded = true;
+    } else {
+      st.grounded = false;
     }
-
-    // Keep TransformIso in sync so triggers, regions, and 2D systems work with 3D entities!
-    const tIso = e.get<TransformIso>(C.Transform);
-    if (tIso) {
-      tIso.x = t3.x;
-      tIso.y = t3.z;
-      tIso.h = t3.y / LEVEL_HEIGHT_3D;
-    }
+    if (slide.hitCeiling && st.vy > 0) st.vy = 0;
 
     setOutput(e, 'moving', len > 0.01);
     setOutput(e, 'grounded', st.grounded);
+    setOutput(e, 'hitWall', slide.hitWall);
   },
 });
 

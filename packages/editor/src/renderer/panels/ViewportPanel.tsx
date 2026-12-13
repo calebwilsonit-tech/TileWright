@@ -5,7 +5,7 @@ import { bindingLabel, mocapHub, type RenderStats3D } from '@tilewright/runtime'
 import { useApp, store } from '../app/store';
 import { viewportRef } from '../app/commands';
 import { ViewportController } from '../viewport/controller';
-import { Viewport3DController, type CameraPreset3D } from '../viewport/viewport3d';
+import { Viewport3DController, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
 
 /** The keys of the buttons the plugins that are on added (", J attacks, Q dodges"). */
 function pluginKeys(): string {
@@ -31,7 +31,12 @@ export function ViewportPanel() {
   const [grid3d, setGrid3d] = useState(true);
   const [lodHeatmap, setLodHeatmap] = useState(false);
   const [freezeCull, setFreezeCull] = useState(false);
-  const [showPerfHud, setShowPerfHud] = useState(true);
+  const [showPerfHud, setShowPerfHud] = useState(false);
+  const [snap3d, setSnap3d] = useState(false);
+  const [showHelpers, setShowHelpers] = useState(false);
+  const [showNavMesh, setShowNavMesh] = useState(false);
+  const [editTool3d, setEditTool3d] = useState<Viewport3DEditTool>('gizmo');
+  const [openMenu, setOpenMenu] = useState<'none' | 'view' | 'add'>('none');
   const [perfStats, setPerfStats] = useState<RenderStats3D | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [mocapStatus, setMocapStatus] = useState(mocapHub.status);
@@ -47,6 +52,24 @@ export function ViewportPanel() {
     }, 250);
     return () => window.clearInterval(id);
   }, [renderMode, showPerfHud]);
+
+  // Close floating popovers on Escape or outside click
+  useEffect(() => {
+    if (openMenu === 'none') return;
+    const onDown = (e: MouseEvent): void => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.vp3d-menu-anchor')) setOpenMenu('none');
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpenMenu('none');
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
 
   // Mount classic 2D Iso ViewportController (also owns PlaySession so Play works identically in 2D & 3D!)
   useEffect(() => {
@@ -82,6 +105,12 @@ export function ViewportPanel() {
 
   const setPreset = (p: CameraPreset3D): void => {
     vp3dRef.current?.setCameraPreset(p);
+    setOpenMenu('none');
+  };
+
+  const quickAdd = (kind: Parameters<typeof store.add3DNode>[0]): void => {
+    store.add3DNode(kind);
+    setOpenMenu('none');
   };
 
   return (
@@ -109,11 +138,12 @@ export function ViewportPanel() {
         <div
           style={{
             position: 'absolute',
-            inset: 12,
+            inset: 14,
             zIndex: 40,
-            border: '3px dashed #38bdf8',
-            borderRadius: 12,
-            background: 'rgba(15, 23, 42, 0.82)',
+            border: '2px dashed var(--accent)',
+            borderRadius: 14,
+            background: 'rgba(15, 23, 42, 0.86)',
+            backdropFilter: 'blur(8px)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -123,44 +153,19 @@ export function ViewportPanel() {
             gap: 6,
           }}
         >
-          <div style={{ fontSize: 32 }}>📦</div>
-          <strong>Drop .GLB / .GLTF / .VRM 3D Model to Put It in Your Game!</strong>
-          <span style={{ fontSize: 12, opacity: 0.8 }}>Auto-scaled, ground-aligned, and auto-rigged for AI Face &amp; Body Mocap.</span>
+          <div style={{ fontSize: 30 }}>📦</div>
+          <strong>Drop a 3D Model (.GLB, .GLTF, .VRM, .FBX, .OBJ, .STL, .PLY)</strong>
+          <span style={{ fontSize: 12, opacity: 0.78 }}>Auto-scaled, grounded, and ready for 3D physics &amp; AI Mocap.</span>
         </div>
       )}
-      {/* Godot-style Viewport Mode & 3D Gizmo Bar */}
-      <div
-        className="vp3d-bar"
-        data-testid="viewport-3d-bar"
-        style={{
-          position: 'absolute',
-          top: 8,
-          left: 8,
-          right: 8,
-          zIndex: 12,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          flexWrap: 'wrap',
-          pointerEvents: 'none',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            gap: 2,
-            padding: 3,
-            borderRadius: 6,
-            background: 'rgba(15, 20, 30, 0.86)',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-            backdropFilter: 'blur(6px)',
-            pointerEvents: 'auto',
-          }}
-        >
+
+      {/* Clean, Minimal Floating 3D Toolbar */}
+      <div className="vp3d-bar" data-testid="viewport-3d-bar">
+        {/* 1. 3D / 2D Iso Mode Switch */}
+        <div className="tw-pill-group">
           <button
             data-testid="btn-mode-3d"
             className={renderMode === '3d' ? 'primary' : ''}
-            style={{ padding: '2px 8px', fontSize: 12 }}
             onClick={() => store.setRenderMode('3d')}
             title="True 3D WebGL viewport (Three.js)"
           >
@@ -169,7 +174,6 @@ export function ViewportPanel() {
           <button
             data-testid="btn-mode-2d"
             className={renderMode === '2d' ? 'primary' : ''}
-            style={{ padding: '2px 8px', fontSize: 12 }}
             onClick={() => store.setRenderMode('2d')}
             title="Classic 2D Isometric tile editor"
           >
@@ -177,190 +181,251 @@ export function ViewportPanel() {
           </button>
         </div>
 
-        {renderMode === '3d' && showPerfHud && perfStats && (
-        <div
-          data-testid="perf-hud-3d"
-          style={{
-            position: 'absolute',
-            bottom: 8,
-            right: 10,
-            zIndex: 10,
-            fontSize: 11,
-            lineHeight: 1.45,
-            padding: '6px 10px',
-            borderRadius: 7,
-            background: 'rgba(11, 15, 25, 0.84)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            color: '#e2e8f0',
-            fontVariantNumeric: 'tabular-nums',
-            pointerEvents: 'none',
-            minWidth: 215,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-            <span>⚡ {perfStats.fps} FPS ({perfStats.frameMs} ms)</span>
-            <span style={{ color: '#4ade80' }}>-{perfStats.savedPercent}% tris</span>
-          </div>
-          <div>
-            Tris: <strong>{perfStats.triangles.toLocaleString()}</strong> / {perfStats.fullTriangles.toLocaleString()} · Draws: {perfStats.drawCalls}
-          </div>
-          <div>
-            LOD: <span style={{ color: '#4ade80' }}>●{perfStats.lodCounts.high}</span>{' '}
-            <span style={{ color: '#fbbf24' }}>●{perfStats.lodCounts.medium}</span>{' '}
-            <span style={{ color: '#f87171' }}>●{perfStats.lodCounts.low}</span>{' '}
-            · Chunks: {perfStats.visibleChunks}/{perfStats.totalChunks}
-          </div>
-          <div style={{ opacity: 0.85 }}>
-            Culled: {perfStats.frustumCulled} off-screen · {perfStats.distanceCulled} far · {perfStats.occlusionCulled} hidden
-          </div>
-        </div>
-      )}
-
-      {renderMode === '3d' && mode === 'edit' && (
+        {renderMode === '3d' && mode === 'edit' && (
           <>
-            <div
-              style={{
-                display: 'flex',
-                gap: 2,
-                padding: 3,
-                borderRadius: 6,
-                background: 'rgba(15, 20, 30, 0.86)',
-                border: '1px solid rgba(148, 163, 184, 0.25)',
-                pointerEvents: 'auto',
-              }}
-            >
-              {(['select', 'translate', 'rotate', 'scale'] as const).map((gm) => (
+            {/* 2. Core Transform & Brush Tool */}
+            <div className="tw-pill-group">
+              {(
+                [
+                  { id: 'select', label: 'Select', key: 'Q' },
+                  { id: 'translate', label: 'Move', key: 'W' },
+                  { id: 'rotate', label: 'Rotate', key: 'E' },
+                  { id: 'scale', label: 'Scale', key: 'R' },
+                ] as const
+              ).map((gm) => (
                 <button
-                  key={gm}
-                  className={gizmoMode === gm ? 'primary' : ''}
-                  style={{ padding: '2px 7px', fontSize: 11.5 }}
-                  onClick={() => store.setGizmoMode(gm)}
-                  title={`${gm} gizmo`}
+                  key={gm.id}
+                  className={editTool3d === 'gizmo' && gizmoMode === gm.id ? 'primary' : ''}
+                  onClick={() => {
+                    if (editTool3d !== 'gizmo') {
+                      setEditTool3d('gizmo');
+                      vp3dRef.current?.setEditTool3D('gizmo');
+                    }
+                    store.setGizmoMode(gm.id);
+                  }}
+                  title={`${gm.label} (${gm.key})`}
                 >
-                  {gm === 'select' ? 'Select (Q)' : gm === 'translate' ? 'Move (W)' : gm === 'rotate' ? 'Rotate (E)' : 'Scale (R)'}
+                  {gm.label}
                 </button>
               ))}
+              <span className="tw-pill-div" />
               <button
-                style={{ padding: '2px 7px', fontSize: 11.5 }}
-                onClick={() => store.setGizmoSpace(gizmoSpace === 'world' ? 'local' : 'world')}
-                title="Toggle World / Local gizmo axes (X)"
+                data-testid="btn-snap-3d"
+                className={snap3d ? 'primary' : ''}
+                onClick={() => {
+                  const next = !snap3d;
+                  setSnap3d(next);
+                  vp3dRef.current?.setSnapSettings({ enabled: next, translateStep: 0.5, rotateDeg: 15, scaleStep: 0.1 });
+                }}
+                title="Grid (0.5m) & Angle (15°) snapping"
               >
-                {gizmoSpace === 'world' ? 'World' : 'Local'}
+                Snap
               </button>
+              <select
+                data-testid="select-3d-tool"
+                className="tw-pill-select"
+                value={editTool3d}
+                onChange={(ev) => {
+                  const t = ev.target.value as Viewport3DEditTool;
+                  setEditTool3d(t);
+                  vp3dRef.current?.setEditTool3D(t);
+                }}
+                title="Switch between Object Gizmo, 3D Terrain Sculpting, and 3D Tile Painting"
+              >
+                <option value="gizmo">Gizmo</option>
+                <option value="sculpt-raise">Terrain: Raise</option>
+                <option value="sculpt-lower">Terrain: Lower</option>
+                <option value="sculpt-smooth">Terrain: Smooth</option>
+                <option value="sculpt-flatten">Terrain: Flatten</option>
+                <option value="paint-tile">Tile: Paint</option>
+                <option value="raise-tile">Tile: Raise</option>
+                <option value="lower-tile">Tile: Lower</option>
+              </select>
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                gap: 2,
-                padding: 3,
-                borderRadius: 6,
-                background: 'rgba(15, 20, 30, 0.86)',
-                border: '1px solid rgba(148, 163, 184, 0.25)',
-                pointerEvents: 'auto',
-              }}
-            >
-              <button style={{ padding: '2px 6px', fontSize: 11 }} onClick={() => setPreset('perspective')}>Persp</button>
-              <button style={{ padding: '2px 6px', fontSize: 11 }} onClick={() => setPreset('isometric')}>Iso</button>
-              <button style={{ padding: '2px 6px', fontSize: 11 }} onClick={() => setPreset('top')}>Top</button>
-              <button style={{ padding: '2px 6px', fontSize: 11 }} onClick={() => setPreset('front')}>Front</button>
-              <button style={{ padding: '2px 6px', fontSize: 11 }} onClick={() => setPreset('frame')} title="Focus selected node (F)">Focus</button>
+            {/* 3. Clean View & Debug Popover */}
+            <div className="tw-pill-group vp3d-menu-anchor" style={{ position: 'relative' }}>
               <button
-                className={wireframe ? 'primary' : ''}
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                onClick={() => {
-                  const next = !wireframe;
-                  setWireframe(next);
-                  vp3dRef.current?.setWireframe(next);
-                }}
+                className={openMenu === 'view' || lodHeatmap || freezeCull || showHelpers || showNavMesh ? 'primary' : ''}
+                onClick={() => setOpenMenu((m) => (m === 'view' ? 'none' : 'view'))}
+                title="Camera presets, snapping, helpers & performance overlays"
               >
-                Wire
+                View ▾
               </button>
-              <button
-                className={grid3d ? 'primary' : ''}
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                onClick={() => {
-                  const next = !grid3d;
-                  setGrid3d(next);
-                  vp3dRef.current?.setGridVisible(next);
-                }}
-              >
-                Grid
-              </button>
-              <button
-                data-testid="btn-lod-heatmap"
-                className={lodHeatmap ? 'primary' : ''}
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                onClick={() => {
-                  const next = !lodHeatmap;
-                  setLodHeatmap(next);
-                  vp3dRef.current?.setLodHeatmap(next);
-                }}
-                title="Color objects by active LOD tier: Green = High, Amber = Medium, Red = Low"
-              >
-                LOD View
-              </button>
-              <button
-                data-testid="btn-freeze-cull"
-                className={freezeCull ? 'primary' : ''}
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                onClick={() => {
-                  const next = !freezeCull;
-                  setFreezeCull(next);
-                  vp3dRef.current?.setFreezeCulling(next);
-                }}
-                title="Freeze the culling camera frustum so you can fly around and see off-screen culling in action"
-              >
-                {freezeCull ? '❄ Culled Frustum' : 'Freeze Cull'}
-              </button>
-              <button
-                data-testid="btn-perf-hud"
-                className={showPerfHud ? 'primary' : ''}
-                style={{ padding: '2px 6px', fontSize: 11 }}
-                onClick={() => setShowPerfHud((v) => !v)}
-                title="Show live 3D FPS, triangle reduction, LOD, and culling telemetry"
-              >
-                ⚡ Stats
-              </button>
+
+              {openMenu === 'view' && (
+                <div className="tw-popover" style={{ left: 0, minWidth: 224 }}>
+                  <div className="tw-pop-label">Camera View</div>
+                  <div className="tw-pop-grid">
+                    <button onClick={() => setPreset('perspective')}>Perspective</button>
+                    <button onClick={() => setPreset('isometric')}>Isometric</button>
+                    <button onClick={() => setPreset('top')}>Top-Down</button>
+                    <button onClick={() => setPreset('front')}>Front / 2.5D</button>
+                  </div>
+                  <div className="tw-pop-grid" style={{ marginTop: 4 }}>
+                    <button onClick={() => setPreset('frame')}>Focus Selected (F)</button>
+                    <button
+                      onClick={() => {
+                        vp3dRef.current?.snapSelectionToSurface();
+                        setOpenMenu('none');
+                      }}
+                    >
+                      Drop to Floor
+                    </button>
+                  </div>
+
+                  <div className="tw-pop-label" style={{ marginTop: 10 }}>Gizmo &amp; Overlays</div>
+                  <label className="tw-pop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={gizmoSpace === 'local'}
+                      onChange={() => store.setGizmoSpace(gizmoSpace === 'world' ? 'local' : 'world')}
+                    />
+                    <span>Local Gizmo Axes (X)</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={grid3d}
+                      onChange={() => {
+                        const next = !grid3d;
+                        setGrid3d(next);
+                        vp3dRef.current?.setGridVisible(next);
+                      }}
+                    />
+                    <span>Ground Grid</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={wireframe}
+                      onChange={() => {
+                        const next = !wireframe;
+                        setWireframe(next);
+                        vp3dRef.current?.setWireframe(next);
+                      }}
+                    />
+                    <span>World Wireframe</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={showHelpers}
+                      onChange={() => {
+                        const next = !showHelpers;
+                        setShowHelpers(next);
+                        vp3dRef.current?.setShowHelpers(next);
+                      }}
+                    />
+                    <span>Colliders, Lights &amp; Cameras</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={showNavMesh}
+                      onChange={() => {
+                        const next = !showNavMesh;
+                        setShowNavMesh(next);
+                        vp3dRef.current?.setShowNavMesh(next);
+                      }}
+                    />
+                    <span>3D NavMesh Overlay</span>
+                  </label>
+
+                  <div className="tw-pop-label" style={{ marginTop: 10 }}>Performance Debug</div>
+                  <label className="tw-pop-toggle">
+                    <input
+                      data-testid="btn-perf-hud"
+                      type="checkbox"
+                      checked={showPerfHud}
+                      onChange={() => setShowPerfHud((v) => !v)}
+                    />
+                    <span>FPS &amp; Triangle Stats HUD</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      data-testid="btn-lod-heatmap"
+                      type="checkbox"
+                      checked={lodHeatmap}
+                      onChange={() => {
+                        const next = !lodHeatmap;
+                        setLodHeatmap(next);
+                        vp3dRef.current?.setLodHeatmap(next);
+                      }}
+                    />
+                    <span>LOD Heatmap (Green/Amber/Red)</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input
+                      data-testid="btn-freeze-cull"
+                      type="checkbox"
+                      checked={freezeCull}
+                      onChange={() => {
+                        const next = !freezeCull;
+                        setFreezeCull(next);
+                        vp3dRef.current?.setFreezeCulling(next);
+                      }}
+                    />
+                    <span>Freeze Culling Frustum</span>
+                  </label>
+                </div>
+              )}
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                gap: 3,
-                padding: 3,
-                borderRadius: 6,
-                background: 'rgba(15, 20, 30, 0.86)',
-                border: '1px solid rgba(148, 163, 184, 0.25)',
-                pointerEvents: 'auto',
-                marginLeft: 'auto',
-              }}
-            >
-              <button style={{ padding: '2px 7px', fontSize: 11.5 }} onClick={() => store.add3DNode('humanoid')} title="Drop an AI Mocap-ready 3D Humanoid">
-                + Avatar
+            {/* 4. Right-aligned Quick Add & AI Mocap */}
+            <div className="tw-pill-group vp3d-menu-anchor" style={{ marginLeft: 'auto', position: 'relative' }}>
+              <button
+                className={openMenu === 'add' ? 'primary' : ''}
+                onClick={() => setOpenMenu((m) => (m === 'add' ? 'none' : 'add'))}
+                title="Add a 3D character, 2D sprite, model, shape, light, or camera"
+              >
+                + Add ▾
               </button>
               <button
                 data-testid="btn-open-model-hub"
-                style={{ padding: '2px 7px', fontSize: 11.5 }}
                 onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}
-                title="Paste an online .glb/.vrm URL, launch AI 3D model makers, or drop models"
+                title="Import .GLB / .FBX / .OBJ / .STL models or AI avatars"
               >
-                🌐 Get 3D Models
-              </button>
-              <button style={{ padding: '2px 7px', fontSize: 11.5 }} onClick={() => store.add3DNode('box')}>
-                + Box
-              </button>
-              <button style={{ padding: '2px 7px', fontSize: 11.5 }} onClick={() => store.add3DNode('light')}>
-                + Light
+                Models…
               </button>
               <button
                 className={mocapStatus === 'running' || mocapStatus === 'demo' ? 'primary' : ''}
-                style={{ padding: '2px 8px', fontSize: 11.5 }}
                 onClick={() => store.set({ workspace: 'mocap' })}
                 title="Open AI Face & Body Motion Capture Studio"
               >
-                {mocapStatus === 'running' ? '● AI Mocap Live' : mocapStatus === 'demo' ? '● Mocap Demo' : '🎥 AI Mocap'}
+                {mocapStatus === 'running' ? '● Mocap Live' : mocapStatus === 'demo' ? '● Mocap Demo' : 'AI Mocap'}
               </button>
+
+              {openMenu === 'add' && (
+                <div className="tw-popover" style={{ right: 0, minWidth: 236 }}>
+                  <div className="tw-pop-label">Characters &amp; 2D-in-3D</div>
+                  <button className="tw-pop-item" onClick={() => quickAdd('humanoid')}>
+                    <span>🧍</span> 3D Mocap Avatar
+                  </button>
+                  <button className="tw-pop-item" onClick={() => quickAdd('spriteRig')}>
+                    <span>🪄</span> 2D Sprite → Rigged 3D
+                  </button>
+                  <button className="tw-pop-item" onClick={() => quickAdd('sprite3d')}>
+                    <span>🖼️</span> 2D Sprite (HD-2D / 2.5D)
+                  </button>
+
+                  <div className="tw-pop-label" style={{ marginTop: 8 }}>3D Shapes</div>
+                  <div className="tw-pop-grid">
+                    <button onClick={() => quickAdd('box')}>Box</button>
+                    <button onClick={() => quickAdd('sphere')}>Sphere</button>
+                    <button onClick={() => quickAdd('cylinder')}>Cylinder</button>
+                    <button onClick={() => quickAdd('plane')}>Plane</button>
+                  </div>
+
+                  <div className="tw-pop-label" style={{ marginTop: 8 }}>Scene &amp; FX</div>
+                  <div className="tw-pop-grid">
+                    <button onClick={() => quickAdd('light')}>Light</button>
+                    <button onClick={() => quickAdd('camera')}>Camera</button>
+                    <button onClick={() => quickAdd('particles')}>Particles</button>
+                    <button onClick={() => quickAdd('empty')}>Empty Group</button>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}
@@ -384,28 +449,11 @@ export function ViewportPanel() {
         style={renderMode === '3d' ? { position: 'absolute', inset: 0 } : { display: 'none' }}
       />
 
+      {/* Single Clean Perf HUD (toggleable via View ▾) */}
       {renderMode === '3d' && showPerfHud && perfStats && (
-        <div
-          data-testid="perf-hud-3d"
-          style={{
-            position: 'absolute',
-            bottom: 8,
-            right: 10,
-            zIndex: 10,
-            fontSize: 11,
-            lineHeight: 1.45,
-            padding: '6px 10px',
-            borderRadius: 7,
-            background: 'rgba(11, 15, 25, 0.84)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            color: '#e2e8f0',
-            fontVariantNumeric: 'tabular-nums',
-            pointerEvents: 'none',
-            minWidth: 215,
-          }}
-        >
+        <div className="tw-perf-hud" data-testid="perf-hud-3d">
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-            <span>⚡ {perfStats.fps} FPS ({perfStats.frameMs} ms)</span>
+            <span>{perfStats.fps} FPS ({perfStats.frameMs} ms)</span>
             <span style={{ color: '#4ade80' }}>-{perfStats.savedPercent}% tris</span>
           </div>
           <div>
@@ -417,28 +465,19 @@ export function ViewportPanel() {
             <span style={{ color: '#f87171' }}>●{perfStats.lodCounts.low}</span>{' '}
             · Chunks: {perfStats.visibleChunks}/{perfStats.totalChunks}
           </div>
-          <div style={{ opacity: 0.85 }}>
+          <div style={{ opacity: 0.78 }}>
             Culled: {perfStats.frustumCulled} off-screen · {perfStats.distanceCulled} far · {perfStats.occlusionCulled} hidden
           </div>
         </div>
       )}
 
       {renderMode === '3d' && mode === 'edit' && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 8,
-            left: 10,
-            zIndex: 8,
-            fontSize: 11,
-            padding: '3px 8px',
-            borderRadius: 5,
-            background: 'rgba(15, 20, 30, 0.72)',
-            color: '#cbd5e1',
-            pointerEvents: 'none',
-          }}
-        >
-          Orbit: Left-drag · Pan: Right-drag · Fly: Hold Right-click + WASD/QE · Zoom: Scroll · Gizmo: Q/W/E/R
+        <div className="tw-vp-hint">
+          {editTool3d === 'gizmo'
+            ? 'Drag: Orbit · Right-drag + WASD: Fly · Shift+Click: Multi-select · Q/W/E/R: Gizmo'
+            : editTool3d.startsWith('sculpt-')
+              ? `Terrain Sculpt (${editTool3d.replace('sculpt-', '')}): Drag on terrain · Switch back to Gizmo when done`
+              : '3D Tile Brush: Click or drag on floor · Switch back to Gizmo when done'}
         </div>
       )}
 
@@ -455,7 +494,7 @@ export function ViewportPanel() {
       )}
       {mode === 'play' && !logicHit && (
         <div className="play-badge" data-testid="play-badge">
-          {paused ? 'Paused' : 'Playing'}: WASD / arrows move, Shift runs, Space jumps, E interacts{pluginKeys()}, P pauses. Esc stops.
+          {paused ? 'Paused' : 'Playing'}: WASD move, Shift runs, Space jumps, E interacts{pluginKeys()}, P pauses. Esc stops.
         </div>
       )}
     </div>

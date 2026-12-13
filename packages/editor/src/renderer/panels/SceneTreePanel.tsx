@@ -4,11 +4,13 @@ import { store, useApp } from '../app/store';
 
 function iconFor(e: EntityData): string {
   if (e.components.mocapAvatar) return '🧍';
+  if (e.components[C3D.Sprite3D]) return '🖼️';
   if (e.components[C3D.Camera3D]) return '🎥';
   if (e.components[C3D.Light3D]) return '💡';
   if (e.components[C3D.Particles3D]) return '✨';
   const m = e.components[C3D.Mesh3D] as Mesh3D | undefined;
   if (m?.shape === 'humanoid') return '🧍';
+  if (m?.shape === 'spriteRig') return '🪄';
   if (m?.shape === 'gltf') return '🗿';
   if (m?.shape === 'sphere') return '⚪';
   if (m?.shape === 'empty') return '📁';
@@ -40,8 +42,10 @@ export function SceneTreePanel() {
   useApp((s) => s.docVersion);
   const selection = useApp((s) => s.selection);
   const mode = useApp((s) => s.mode);
+  const prefabNames = useApp((s) => s.prefabNames);
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
+  const [prefabOpen, setPrefabOpen] = useState(false);
 
   const doc = store.doc;
   if (!doc) return <div className="panel-body"><p className="hint">Open a scene to see its 3D Scene Tree.</p></div>;
@@ -70,15 +74,28 @@ export function SceneTreePanel() {
 
   const duplicateSelected = (): void => {
     if (!selectedId) return;
+    const added = doc.duplicateSubtree(selectedId, 1);
+    if (added[0]) store.select([added[0].id]);
+  };
+
+  const placePrefab = (prefabName: string): void => {
+    store.setRenderMode('3d');
+    store.placePrefab3D(prefabName, { parent: selectedId });
+    setPrefabOpen(false);
+  };
+
+  const saveSelectedAsPrefab = async (): Promise<void> => {
+    if (!selectedId) return;
     const orig = doc.getEntity(selectedId);
     if (!orig) return;
-    const copy = structuredClone(orig);
-    copy.name = `${orig.name} Copy`;
-    const t3 = copy.components[C3D.Transform3D] as Transform3D | undefined;
-    if (t3) t3.x += 1;
-    const { id: _drop, ...rest } = copy;
-    const [added] = doc.addEntities([rest], `Duplicate ${orig.name}`);
-    if (added) store.select([added.id]);
+    const base = (orig.name || 'Prefab3D').replace(/[^A-Za-z0-9 _-]+/g, '').trim() || 'Prefab3D';
+    let candidate = base;
+    let n = 2;
+    while (prefabNames.includes(candidate)) {
+      candidate = `${base} ${n++}`;
+    }
+    await store.createPrefab(selectedId, candidate);
+    setPrefabOpen(false);
   };
 
   const reparent = (childId: string, newParentId: string): void => {
@@ -111,7 +128,13 @@ export function SceneTreePanel() {
             background: isSel ? 'var(--accent-bg, rgba(56, 189, 248, 0.2))' : 'transparent',
             opacity: vis ? 1 : 0.45,
           }}
-          onClick={() => store.select([e.id])}
+          onClick={(ev) => {
+            if (ev.shiftKey) {
+              store.select(isSel ? selection.filter((id) => id !== e.id) : [...selection, e.id]);
+            } else {
+              store.select([e.id]);
+            }
+          }}
         >
           <span style={{ fontSize: 13 }}>{iconFor(e)}</span>
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5 }}>
@@ -150,12 +173,26 @@ export function SceneTreePanel() {
           data-testid="btn-add-3d-node"
           className="primary"
           disabled={mode === 'play'}
-          onClick={() => setAddOpen((v) => !v)}
+          onClick={() => {
+            setAddOpen((v) => !v);
+            setPrefabOpen(false);
+          }}
           title="Add a new 3D node (child of selected node if one is selected)"
         >
           + 3D Node
         </button>
-        <button disabled={mode === 'play' || !selectedId} onClick={duplicateSelected} title="Duplicate selected node">
+        <button
+          data-testid="btn-add-3d-prefab"
+          disabled={mode === 'play'}
+          onClick={() => {
+            setPrefabOpen((v) => !v);
+            setAddOpen(false);
+          }}
+          title="Place a reusable Prefab (Enemy/Prop) or save selected node (+ children) as a Prefab"
+        >
+          + Prefab
+        </button>
+        <button disabled={mode === 'play' || !selectedId} onClick={duplicateSelected} title="Duplicate selected node and all of its child nodes">
           Duplicate
         </button>
         <button
@@ -173,10 +210,39 @@ export function SceneTreePanel() {
       </div>
 
       {addOpen && (
+        <div className="tw-inline-menu">
+          <div className="tw-pop-label">Characters &amp; 2D-in-3D</div>
+          <button className="tw-pop-item" onClick={() => addNode('humanoid')}>🧍 3D Mocap Humanoid</button>
+          <button className="tw-pop-item" onClick={() => addNode('spriteRig')}>🪄 2D Sprite → Rigged 3D</button>
+          <button className="tw-pop-item" onClick={() => addNode('sprite3d')}>🖼️ 2D Sprite (HD-2D / 2.5D)</button>
+          <button className="tw-pop-item" onClick={() => void importGltf()}>🗿 Import 3D Model (.GLB/.FBX/.OBJ/.STL)</button>
+
+          <div className="tw-pop-label" style={{ marginTop: 6 }}>Primitives</div>
+          <div className="tw-pop-grid">
+            <button onClick={() => addNode('box')}>Box</button>
+            <button onClick={() => addNode('sphere')}>Sphere</button>
+            <button onClick={() => addNode('cylinder')}>Cylinder</button>
+            <button onClick={() => addNode('capsule')}>Capsule</button>
+            <button onClick={() => addNode('cone')}>Cone</button>
+            <button onClick={() => addNode('plane')}>Plane</button>
+            <button onClick={() => addNode('torus')}>Torus</button>
+            <button onClick={() => addNode('empty')}>Group</button>
+          </div>
+
+          <div className="tw-pop-label" style={{ marginTop: 6 }}>Scene &amp; FX</div>
+          <div className="tw-pop-grid">
+            <button onClick={() => addNode('light')}>💡 Light</button>
+            <button onClick={() => addNode('camera')}>🎥 Camera</button>
+            <button onClick={() => addNode('particles')}>✨ Particles</button>
+          </div>
+        </div>
+      )}
+
+      {prefabOpen && (
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
+            display: 'flex',
+            flexDirection: 'column',
             gap: 4,
             padding: 8,
             borderRadius: 6,
@@ -184,19 +250,22 @@ export function SceneTreePanel() {
             border: '1px solid var(--line, #334155)',
           }}
         >
-          <button onClick={() => addNode('humanoid')}>🧍 Mocap Humanoid</button>
-          <button onClick={() => void importGltf()}>🗿 Import GLB/VRM</button>
-          <button onClick={() => addNode('box')}>🧊 Box Mesh</button>
-          <button onClick={() => addNode('sphere')}>⚪ Sphere Mesh</button>
-          <button onClick={() => addNode('cylinder')}>🛢 Cylinder</button>
-          <button onClick={() => addNode('capsule')}>💊 Capsule</button>
-          <button onClick={() => addNode('cone')}>🔺 Cone</button>
-          <button onClick={() => addNode('plane')}>⬜ Plane</button>
-          <button onClick={() => addNode('torus')}>⭕ Torus</button>
-          <button onClick={() => addNode('light')}>💡 Light 3D</button>
-          <button onClick={() => addNode('camera')}>🎥 Camera 3D</button>
-          <button onClick={() => addNode('particles')}>✨ Particles 3D</button>
-          <button onClick={() => addNode('empty')}>📁 Empty Group</button>
+          <button className="primary" disabled={!selectedId} onClick={() => void saveSelectedAsPrefab()}>
+            💾 Save Selected (+ Children) as Prefab
+          </button>
+          {prefabNames.length === 0 ? (
+            <div style={{ fontSize: 11.5, opacity: 0.72, padding: '4px 2px' }}>
+              No prefabs yet — select any enemy/prop and save it as a reusable Prefab!
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 160, overflowY: 'auto' }}>
+              {prefabNames.map((name) => (
+                <button key={name} style={{ textAlign: 'left' }} onClick={() => placePrefab(name)}>
+                  🧩 Place "{name}"
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

@@ -4,9 +4,9 @@
 
 A behaviour is ready-made logic you add to an object in the Inspector (**Behaviours -> Add**). Its settings appear as fields; its signals can be joined to other objects with the Wire tool. Each behaviour has an id (the key under which it is saved) shown in `code`.
 
-There are 65 behaviours. Behaviours made by scripts (see [code-window.md](code-window.md)) appear in the same list under "Scripts".
+There are 76 behaviours. Behaviours made by scripts (see [code-window.md](code-window.md)) appear in the same list under "Scripts".
 
-- [3D & Mocap](#3d-mocap) (AI Face & Body Mocap Avatar, AI Gesture / Expression Trigger, 3D Character Controller, 3D Spinner, 3D Hover & Lift, 3D Look At)
+- [3D & Mocap](#3d-mocap) (AI Face & Body Mocap Avatar, AI Gesture / Expression Trigger, 3D Character Controller, 3D Spinner, 3D Hover & Lift, 3D Look At, 3D Physics Rigidbody, 3D Trigger Volume, 3D Shooter (Hitscan / Projectile), 3D Projectile, 3D NavMesh AI Agent, 3D Spatial Audio Emitter, 3D Animation State Machine, 3D Inverse Kinematics (IK), 2.5D Side-Scroller Controller, Top-Down / HD-2D Controller, 2.5D Parallax Background Layer)
 - [AI](#ai) (Vision Cone, Chase, Patrol, Boss Phases, Behaviour Tree, State Machine)
 - [Combat](#combat) (Health, Damage on Touch, Melee Attack (quill), Ranged Attack, Dodge)
 - [Control schemes](#control-schemes) (Direct Control, Click to Move, Hotspot, Grid Cursor, Commandable Unit, RTS Control, Camera Rig, Builder, Room Camera)
@@ -24,11 +24,73 @@ There are 65 behaviours. Behaviours made by scripts (see [code-window.md](code-w
 
 ## 3D & Mocap
 
+### 2.5D Parallax Background Layer
+
+Id: `parallaxLayer3d`. Each update it reacts to signals (runs last).
+
+Moves a background Sprite3D or 3D scenery layer smoothly at a fraction of the camera scroll for rich 2.5D side-scroller depth.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Horizontal parallax (0 = world, 1 = locked to camera) | `parallaxX` | number | 0.4 | -1 to 1 |
+| Vertical parallax | `parallaxY` | number | 0.15 | -1 to 1 |
+
+Adds automatically: `transform3d`.
+
+### 2.5D Side-Scroller Controller
+
+Id: `platformer25d`. Each update it moves things (runs first).
+
+Responsive 2.5D side-scroller movement (A/D move, Space jump with coyote time, jump buffering, variable jump height, double-jump, 3D collisions, and automatic Sprite3D flipping/clips).
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Move speed | `speed` | number | 6.2 | 1 to 30 |
+| Sprint speed (Shift) | `runSpeed` | number | 9.2 | 1 to 40 |
+| Jump impulse | `jumpSpeed` | number | 9.4 | 1 to 30 |
+| Gravity | `gravity` | number | 24 | 2 to 60 |
+| Max jumps (2 = double jump) | `maxJumps` | number | 2 | 1 to 5 |
+| Coyote time (s) | `coyoteTime` | number | 0.12 | 0 to 0.4 |
+| Jump buffer (s) | `jumpBuffer` | number | 0.12 | 0 to 0.4 |
+| Allow W/S depth lanes (2.5D belt-scroller) | `allowDepthMove` | boolean | false |  |
+| Base floor Y | `floorY` | number | 0 | -50 to 50 |
+| Auto-flip Sprite3D left/right | `autoFlipSprite` | boolean | true |  |
+| Rotate 3D mesh left/right | `turnMesh3D` | boolean | false |  |
+| Idle sprite clip | `idleClip` | text | "idle" |  |
+| Run sprite clip | `runClip` | text | "walk" |  |
+| Jump sprite clip | `jumpClip` | text | "jump" |  |
+| Fall sprite clip | `fallClip` | text | "fall" |  |
+| Jump when I jump on camera | `mocapJump` | boolean | true |  |
+
+Sends: **Moving** (`moving`); **On ground** (`grounded`); **In air** (`jumping`).
+
+Adds automatically: `transform3d`.
+
+### 3D Animation State Machine
+
+Id: `animatorStateMachine3d`. Each update it reacts to signals (runs last).
+
+Automatically crossfades between Idle, Walk, Run, Jump, and Action 3D clips based on movement speed and wire inputs.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Idle clip | `idleClip` | text | (empty) |  |
+| Walk clip | `walkClip` | text | (empty) |  |
+| Run clip | `runClip` | text | (empty) |  |
+| Jump / Air clip | `jumpClip` | text | (empty) |  |
+| Wire Action clip (e.g. Aim/Slash) | `actionClip` | text | (empty) |  |
+| Run speed threshold (m/s) | `runSpeedThreshold` | number | 5.8 | 1 to 20 |
+| Crossfade time (s) | `fadeDuration` | number | 0.22 | 0 to 1.5 |
+
+Receives: **Trigger action clip** (`action`).
+
+Adds automatically: `transform3d`.
+
 ### 3D Character Controller
 
 Id: `controller3d`. Each update it moves things (runs first).
 
-Godot-style 3D movement: WASD moves in 3D space, Shift runs, Space jumps, and optionally reacts to real-life jumps from AI body tracking.
+Godot-style 3D movement with real wall/collider sliding, camera-relative WASD/FPS mouse-look, Shift run, Space jump, and optional AI mocap jump.
 
 | Setting | Key | Kind | Starts as | Choices and notes |
 | --- | --- | --- | --- | --- |
@@ -38,9 +100,11 @@ Godot-style 3D movement: WASD moves in 3D space, Shift runs, Space jumps, and op
 | Gravity | `gravity` | number | 16.5 | 0 to 50 |
 | Turn smoothing | `turnSpeed` | number | 10 | 1 to 30 |
 | Base floor height Y | `floorY` | number | 0 | -20 to 50 |
+| Camera-relative WASD (FPS / TPS) | `cameraRelative` | boolean | true |  |
+| Step-up height (m) | `stepHeight` | number | 0.45 | 0 to 1.5 |
 | Jump when I jump on camera | `mocapJump` | boolean | true |  |
 
-Sends: **Moving** (`moving`); **On ground** (`grounded`).
+Sends: **Moving** (`moving`); **On ground** (`grounded`); **Touching wall** (`hitWall`).
 
 Adds automatically: `transform3d`.
 
@@ -60,6 +124,20 @@ Receives: **Lift** (`lift`).
 
 Adds automatically: `transform3d`.
 
+### 3D Inverse Kinematics (IK)
+
+Id: `ik3d`. Each update it reacts to signals (runs last).
+
+Plants character feet onto uneven slopes/stairs, turns head to look at a target, and reaches hands toward IK targets.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Foot-planting IK on slopes | `footIK` | boolean | true |  |
+| Head Look-At IK | `lookAtEnabled` | boolean | true |  |
+| Head Look-At target tag | `lookAtTag` | text | "player" |  |
+
+Adds automatically: `transform3d`, `ik3d`.
+
 ### 3D Look At
 
 Id: `lookAt3d`. Each update it reacts to signals (runs last).
@@ -72,6 +150,94 @@ Smoothly turns this 3D object to face the nearest object with a tag (such as "pl
 | Turn speed | `smoothing` | number | 6 | 0.5 to 30 |
 
 Adds automatically: `transform3d`.
+
+### 3D NavMesh AI Agent
+
+Id: `navAgent3d`. Each update it moves things (runs first).
+
+Uses 3D NavMesh pathfinding to chase a tagged target while avoiding 3D walls, obstacles, and climbing ramps.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Target tag to chase | `targetTag` | text | "player" |  |
+| Move speed (m/s) | `speed` | number | 3.4 | 0.5 to 20 |
+| Stop distance (m) | `stopDistance` | number | 1.5 | 0.3 to 15 |
+| Repath interval (s) | `repathInterval` | number | 0.45 | 0.1 to 5 |
+| Turn speed | `turnSpeed` | number | 8 | 1 to 25 |
+
+Receives: **Active** (`active`).
+
+Sends: **Moving** (`moving`); **Arrived** (`arrived`).
+
+Adds automatically: `transform3d`.
+
+### 3D Physics Rigidbody
+
+Id: `rigidbody3d`. Each update it reacts to signals (runs last).
+
+Enables real 3D gravity, bouncing, stacking, and wire-triggered impulses on this 3D object.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Wire impulse strength | `impulseStrength` | number | 7.5 | 0.5 to 50 |
+
+Receives: **Launch up** (`jump`); **Push forward** (`push`).
+
+Sends: **On ground** (`grounded`).
+
+Adds automatically: `transform3d`, `body3d`, `collider3d`.
+
+### 3D Projectile
+
+Id: `projectile3d`. Each update it moves things (runs first).
+
+Flies forward in 3D space with optional gravity drop, detects 3D hits, applies knockback, and removes itself.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Gravity drop | `gravity` | number | 2.5 | 0 to 30 |
+| Lifetime (s) | `lifetime` | number | 3 | 0.2 to 20 |
+| Hit knockback | `impulse` | number | 7 | 0 to 40 |
+
+Adds automatically: `transform3d`.
+
+### 3D Shooter (Hitscan / Projectile)
+
+Id: `shooter3d`. Each update it reacts to signals (runs last).
+
+Fires 3D raycast hitscan shots or 3D projectiles along the active camera aim or character facing direction.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Fire mode | `mode` | select | "hitscan" | `hitscan`, `projectile` |
+| Aim from 3D camera crosshair | `aimFromCamera` | boolean | true |  |
+| Max range (m) | `range` | number | 60 | 2 to 200 |
+| Fire cooldown (s) | `cooldown` | number | 0.25 | 0.05 to 5 |
+| Knockback impulse | `impulse` | number | 8 | 0 to 40 |
+| Projectile speed (m/s) | `projectileSpeed` | number | 22 | 2 to 80 |
+| Only hit tag (optional) | `targetTag` | text | (empty) |  |
+
+Receives: **Fire** (`fire`).
+
+Sends: **Hit target** (`hit`).
+
+Adds automatically: `transform3d`.
+
+### 3D Spatial Audio Emitter
+
+Id: `audioSource3d`. Each update it reacts to signals (runs last).
+
+Plays a 3D positional HRTF sound at this entity's location with realistic distance attenuation & stereo panning.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Autoplay on start | `playOnStart` | boolean | true |  |
+
+Receives: **Play** (`play`); **Stop** (`stop`).
+
+Sends: **Playing** (`playing`).
+
+Adds automatically: `transform3d`, `audioSource3d`.
 
 ### 3D Spinner
 
@@ -89,6 +255,22 @@ Smoothly spins a 3D object around X, Y, and Z axes (optionally only while its Ac
 Receives: **Active** (`active`).
 
 Adds automatically: `transform3d`.
+
+### 3D Trigger Volume
+
+Id: `triggerVolume3d`. Each update it makes signals.
+
+Detects when a tagged 3D entity (such as "player") enters this 3D zone and sends a wire signal.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Only detect tag (blank = any) | `filterTag` | text | "player" |  |
+| Fire only once | `once` | boolean | false |  |
+| Optional message on enter | `message` | text | (empty) |  |
+
+Sends: **Occupied** (`occupied`).
+
+Adds automatically: `transform3d`, `collider3d`.
 
 ### AI Face & Body Mocap Avatar
 
@@ -133,6 +315,28 @@ Sends a wire signal whenever the AI tracker sees a facial expression or body ges
 | Optional message when triggered | `message` | text | (empty) |  |
 
 Sends: **Triggered** (`triggered`, On while the gesture or expression is held.).
+
+### Top-Down / HD-2D Controller
+
+Id: `topDown25d`. Each update it moves things (runs first).
+
+Crisp non-isometric 8-directional top-down / HD-2D movement with 3D wall/collider sliding, optional jump, and automatic Sprite3D directional facing + clips.
+
+| Setting | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Walk speed | `speed` | number | 5.2 | 1 to 30 |
+| Run speed (Shift) | `runSpeed` | number | 8.2 | 1 to 40 |
+| Jump speed (0 = no jump) | `jumpSpeed` | number | 6.5 | 0 to 25 |
+| Gravity | `gravity` | number | 20 | 2 to 50 |
+| Base floor Y | `floorY` | number | 0 | -50 to 50 |
+| Auto-flip Sprite3D left/right | `autoFlipSprite` | boolean | true |  |
+| Idle sprite clip | `idleClip` | text | "idle" |  |
+| Walk sprite clip | `walkClip` | text | "walk" |  |
+| Run sprite clip | `runClip` | text | "run" |  |
+
+Sends: **Moving** (`moving`); **On ground** (`grounded`).
+
+Adds automatically: `transform3d`.
 
 ## AI
 

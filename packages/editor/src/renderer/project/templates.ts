@@ -10,9 +10,11 @@ import {
   TileMap,
   defaultEnvironment3D,
   makeCamera3D,
+  makeCollider3D,
   makeLight3D,
   makeMesh3D,
   makeParticles3D,
+  makeSprite3D,
   makeTransform3D,
   type EntityData,
 } from '@tilewright/runtime';
@@ -266,9 +268,181 @@ const puzzleDungeon: Template = {
   },
 };
 
+/** 2.5D Side-Scroller starter: 2D Sprite Studio hero running & jumping across 3D platforms with real shadows & parallax! */
+const sideScroller25d: Template = {
+  id: 'side-scroller-25d',
+  name: '2.5D Side-Scroller (2D Sprites + 3D World)',
+  description: 'A front-facing 2.5D platformer mixing crisp 2D Sprite Studio characters with 3D platforms, shadows, double-jump physics, and parallax depth.',
+  build(name) {
+    const map = new TileMap(36, 12);
+    for (let y = 0; y < 12; y++) {
+      for (let x = 0; x < 36; x++) {
+        map.set(x, y, y >= 5 && y <= 7 ? 2 : 1, 0);
+      }
+    }
+    const entities: EntityData[] = [
+      {
+        id: 'e1',
+        name: '2.5D Hero',
+        tags: ['player'],
+        components: {
+          transform: { x: 4, y: 6, h: 0, facing: 2 },
+          [C3D.Transform3D]: makeTransform3D({ x: 4, y: 0, z: 6 }),
+          [C3D.Sprite3D]: makeSprite3D({ mode: 'card', height: 1.65, pixelArt: true, lit: true, castShadow: true }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 0.72, h: 1.5, d: 0.72, offsetY: 0.75 }),
+          platformer25d: {
+            speed: 6.5,
+            runSpeed: 9.5,
+            jumpSpeed: 9.6,
+            gravity: 24,
+            maxJumps: 2,
+            coyoteTime: 0.12,
+            jumpBuffer: 0.12,
+            allowDepthMove: false,
+            depthSpeed: 4,
+            floorY: 0,
+            autoFlipSprite: true,
+            turnMesh3D: false,
+            idleClip: 'idle',
+            runClip: 'walk',
+            jumpClip: 'jump',
+            fallClip: 'fall',
+            mocapJump: true,
+          },
+        },
+      },
+      {
+        id: 'e2',
+        name: 'Side-Scroller Camera',
+        tags: ['camera'],
+        components: {
+          transform: { x: 4, y: 18, h: 4, facing: 0 },
+          [C3D.Transform3D]: makeTransform3D({ x: 4, y: 2.5, z: 18 }),
+          [C3D.Camera3D]: makeCamera3D({
+            projection: 'perspective',
+            fov: 45,
+            followMode: 'sideScroller',
+            targetTag: 'player',
+            offsetX: 0,
+            offsetY: 2.2,
+            offsetZ: 12.5,
+            lookAtHeight: 1.3,
+            lookAhead: 1.5,
+            smoothing: 7,
+            springArmCollision: false,
+          }),
+        },
+      },
+      // 3D floating platforms to jump across
+      ...[
+        { id: 'e3', name: 'Platform 1', x: 9.5, y: 1.6, w: 3.4 },
+        { id: 'e4', name: 'Platform 2', x: 15.0, y: 3.1, w: 3.8 },
+        { id: 'e5', name: 'Platform 3', x: 21.5, y: 2.0, w: 4.0 },
+        { id: 'e6', name: 'High Ledge', x: 27.5, y: 3.8, w: 4.5 },
+      ].map((p) => ({
+        id: p.id,
+        name: p.name,
+        tags: ['platform'],
+        components: {
+          transform: { x: p.x, y: 6, h: p.y / LEVEL_HEIGHT_3D, facing: 2 },
+          [C3D.Transform3D]: makeTransform3D({ x: p.x, y: p.y, z: 6 }),
+          [C3D.Mesh3D]: makeMesh3D({ shape: 'box', w: p.w, h: 0.55, d: 2.2, material: { color: 0x3b82f6, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.65, metalness: 0.1, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true } }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: p.w, h: 0.55, d: 2.2, offsetY: 0.275 }),
+        },
+      })),
+      {
+        id: 'e7',
+        name: 'Backdrop Pillar (Parallax)',
+        tags: ['scenery'],
+        components: {
+          transform: { x: 14, y: 1, h: 0, facing: 2 },
+          [C3D.Transform3D]: makeTransform3D({ x: 14, y: 0, z: 1.5 }),
+          [C3D.Mesh3D]: makeMesh3D({ shape: 'box', w: 3.5, h: 9, d: 2, material: { color: 0x334155, emissive: 0x0f172a, emissiveIntensity: 0.2, roughness: 0.9, metalness: 0.05, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: false, receiveShadow: true } }),
+          parallaxLayer3d: { parallaxX: 0.35, parallaxY: 0.1 },
+        },
+      },
+    ];
+    const scene = sceneFrom(map, entities);
+    scene.env3d = defaultEnvironment3D({ skyColor: 0x0f172a, horizonColor: 0x38bdf8, groundColor: 0x1e293b, fogNear: 24, fogFar: 90 });
+    return { project: { ...baseProject(name), renderMode: '3d' }, scene };
+  },
+};
+
+/** Non-Isometric Top-Down / HD-2D Hybrid starter (Octopath Traveler / Zelda / Cult of the Lamb style). */
+const hd2dTopDown: Template = {
+  id: 'hd2d-top-down',
+  name: 'Top-Down / HD-2D Hybrid (Non-Isometric 2.5D)',
+  description: 'A non-isometric top-down / HD-2D world combining 2D Sprite Studio billboards with real 3D lighting, shadows, Bloom, and 3D buildings.',
+  build(name) {
+    const map = new TileMap(22, 22);
+    for (let y = 0; y < 22; y++) {
+      for (let x = 0; x < 22; x++) {
+        const edge = x === 0 || y === 0 || x === 21 || y === 21;
+        map.set(x, y, edge ? 5 : (x + y) % 2 === 0 ? 1 : 3, edge ? 2 : 0);
+      }
+    }
+    const entities: EntityData[] = [
+      {
+        id: 'e1',
+        name: 'HD-2D Hero',
+        tags: ['player'],
+        components: {
+          transform: { x: 11, y: 12, h: 0, facing: 4 },
+          [C3D.Transform3D]: makeTransform3D({ x: 11, y: 0, z: 12 }),
+          [C3D.Sprite3D]: makeSprite3D({ mode: 'billboardY', height: 1.6, pixelArt: true, lit: true, castShadow: true }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.5, offsetY: 0.75 }),
+          topDown25d: { speed: 5.5, runSpeed: 8.5, jumpSpeed: 6.5, gravity: 20, floorY: 0, autoFlipSprite: true, idleClip: 'idle', walkClip: 'walk', runClip: 'run' },
+        },
+      },
+      {
+        id: 'e2',
+        name: 'HD-2D Camera',
+        tags: ['camera'],
+        components: {
+          transform: { x: 11, y: 20, h: 10, facing: 0 },
+          [C3D.Transform3D]: makeTransform3D({ x: 11, y: 7.5, z: 20 }),
+          [C3D.Camera3D]: makeCamera3D({
+            projection: 'perspective',
+            fov: 42,
+            followMode: 'hd2d',
+            targetTag: 'player',
+            offsetX: 0,
+            offsetY: 7.5,
+            offsetZ: 10.5,
+            lookAtHeight: 0.9,
+            smoothing: 8,
+            springArmCollision: false,
+          }),
+        },
+      },
+      {
+        id: 'e3',
+        name: 'Glowing Lamp Post',
+        tags: ['prop'],
+        components: {
+          transform: { x: 8, y: 9, h: 0, facing: 2 },
+          [C3D.Transform3D]: makeTransform3D({ x: 8, y: 0, z: 9 }),
+          [C3D.Mesh3D]: makeMesh3D({ shape: 'cylinder', radius: 0.25, h: 1.4, material: { color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.6, roughness: 0.3, metalness: 0.2, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true } }),
+          [C3D.Light3D]: makeLight3D({ kind: 'point', color: 0xffc875, intensity: 4.5, distance: 12, castShadow: false }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: 0.3, height: 1.4, offsetY: 0.7 }),
+        },
+      },
+    ];
+    const scene = sceneFrom(map, entities);
+    scene.env3d = defaultEnvironment3D({
+      skyColor: 0x111827,
+      horizonColor: 0x4c1d95,
+      groundColor: 0x1e293b,
+      sunIntensity: 1.25,
+      postProcess: { enabled: true, bloomEnabled: true, bloomStrength: 0.45, bloomRadius: 0.35, bloomThreshold: 0.8, vignette: 0.22, saturation: 1.08, contrast: 1.04, chromaticAberration: 0 },
+    });
+    return { project: { ...baseProject(name), renderMode: '3d' }, scene };
+  },
+};
+
 /** The starters: the plain ones, then those the plugins bring (they are listed whether or not the plugin is on in the project that is open). */
 export function listTemplates(): Template[] {
-  return [world3dMocap, empty, emptyIso, starterRoom, puzzleDungeon, ...allPluginTemplates()];
+  return [world3dMocap, sideScroller25d, hd2dTopDown, empty, emptyIso, starterRoom, puzzleDungeon, ...allPluginTemplates()];
 }
 
 export function templateById(id: string): Template {

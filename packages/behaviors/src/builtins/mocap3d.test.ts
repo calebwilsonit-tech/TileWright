@@ -10,16 +10,38 @@ describe('3D & AI Mocap behaviors, conditions, and actions', () => {
     expect(getBehavior('rotator3d')).toBeDefined();
     expect(getBehavior('bob3d')).toBeDefined();
     expect(getBehavior('lookAt3d')).toBeDefined();
+    expect(getBehavior('rigidbody3d')).toBeDefined();
+    expect(getBehavior('triggerVolume3d')).toBeDefined();
+    expect(getBehavior('shooter3d')).toBeDefined();
+    expect(getBehavior('projectile3d')).toBeDefined();
+    expect(getBehavior('navAgent3d')).toBeDefined();
+    expect(getBehavior('audioSource3d')).toBeDefined();
+    expect(getBehavior('animatorStateMachine3d')).toBeDefined();
+    expect(getBehavior('ik3d')).toBeDefined();
+    expect(getBehavior('platformer25d')).toBeDefined();
+    expect(getBehavior('topDown25d')).toBeDefined();
+    expect(getBehavior('parallaxLayer3d')).toBeDefined();
 
     expect(conditionDef('mocapGesture')).toBeDefined();
     expect(conditionDef('mocapBlendshape')).toBeDefined();
     expect(conditionDef('mocapTrackingActive')).toBeDefined();
+    expect(conditionDef('inTrigger3d')).toBeDefined();
+    expect(conditionDef('body3dGrounded')).toBeDefined();
+    expect(conditionDef('raycast3dHits')).toBeDefined();
 
     expect(actionDef('mocapPlayClip')).toBeDefined();
     expect(actionDef('setRotation3d')).toBeDefined();
     expect(actionDef('setScale3d')).toBeDefined();
     expect(actionDef('setColor3d')).toBeDefined();
     expect(actionDef('setLight3d')).toBeDefined();
+    expect(actionDef('applyImpulse3d')).toBeDefined();
+    expect(actionDef('setVelocity3d')).toBeDefined();
+    expect(actionDef('playSpatialSound3d')).toBeDefined();
+    expect(actionDef('attachBoneSocket3d')).toBeDefined();
+    expect(actionDef('crossfadeMocapClip3d')).toBeDefined();
+    expect(actionDef('setSprite3dClip')).toBeDefined();
+    expect(actionDef('setSprite3dFlip')).toBeDefined();
+    expect(actionDef('setCamera3dMode')).toBeDefined();
   });
 
   it('plays a saved mocap clip on a 3D humanoid entity and pushes poses to Renderer3D subscribers', () => {

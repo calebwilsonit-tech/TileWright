@@ -136,7 +136,7 @@ function registerIpc(): void {
     try {
       url = new URL(rawUrl.trim());
     } catch {
-      throw new Error('Please enter a valid https:// URL to a .glb, .gltf, or .vrm 3D model.');
+      throw new Error('Please enter a valid https:// URL to a .glb, .gltf, .vrm, .fbx, .obj, .stl, or .ply 3D model.');
     }
     const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
@@ -156,7 +156,7 @@ function registerIpc(): void {
       if (buf.byteLength > 64 * 1024 * 1024) throw new Error('That 3D model is over 64 MB, which is too large for fast game performance.');
       // Derive clean filename
       let base = path.basename(url.pathname) || 'online-model.glb';
-      if (!/\.(glb|gltf|vrm)$/i.test(base)) base = `${base}.glb`;
+      if (!/\.(glb|gltf|vrm|fbx|obj|stl|ply)$/i.test(base)) base = `${base}.glb`;
       return { name: base, bytes: buf };
     } catch (e) {
       throw new Error(ctl.signal.aborted ? 'Download timed out after 35 seconds.' : e instanceof Error ? e.message : String(e), { cause: e });
@@ -169,6 +169,51 @@ function registerIpc(): void {
     const url = new URL(rawUrl);
     if (url.protocol !== 'https:') throw new Error('Only https:// links can be opened.');
     await shell.openExternal(url.toString());
+  });
+
+  // Live project file watcher so edits made by Claude / external editors reload automatically in Tilewright 3D!
+  let projectWatcher: fsSync.FSWatcher | null = null;
+  let projectWatchTimer: NodeJS.Timeout | null = null;
+  let projectWatchLastRel = '';
+
+  const stopProjectWatcher = (): void => {
+    if (projectWatchTimer) {
+      clearTimeout(projectWatchTimer);
+      projectWatchTimer = null;
+    }
+    try {
+      projectWatcher?.close();
+    } catch {
+      /* ignore */
+    }
+    projectWatcher = null;
+  };
+
+  ipcMain.handle('project:watch', (e, dir: string) => {
+    stopProjectWatcher();
+    const safeDir = resolveInside(dir);
+    try {
+      projectWatcher = fsSync.watch(safeDir, { recursive: true }, (_eventType, filename) => {
+        const rel = filename ? String(filename).replace(/\\/g, '/') : '';
+        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || rel.startsWith('node_modules/')) {
+          return;
+        }
+        projectWatchLastRel = rel;
+        if (projectWatchTimer) clearTimeout(projectWatchTimer);
+        projectWatchTimer = setTimeout(() => {
+          projectWatchTimer = null;
+          if (!e.sender.isDestroyed()) {
+            e.sender.send('project:changed', { dir: safeDir, relPath: projectWatchLastRel });
+          }
+        }, 260);
+      });
+    } catch {
+      /* recursive fs.watch unsupported on some exotic filesystems */
+    }
+  });
+
+  ipcMain.handle('project:unwatch', () => {
+    stopProjectWatcher();
   });
 
   /**

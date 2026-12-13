@@ -1,13 +1,20 @@
 import {
   C,
   C3D,
+  applyImpulse3D,
+  camera3dState,
   facingOfGridDir,
   findPath,
   isGravityDir,
   makeTransform3D,
   mocapHub,
+  nav3dHub,
+  physics3dState,
+  raycast3D,
+  spatialAudio3d,
   teleportBody,
   type Body,
+  type Body3D,
   type Entity,
   type Mesh3D,
   type MocapGestureName,
@@ -407,7 +414,7 @@ class GameView implements ScriptGame {
       blendshape: (name: string) => mocapHub.getBlendshape(name),
       gesture: (name: string) => mocapHub.isGestureActive(name as MocapGestureName),
       gestureScore: (name: string) => mocapHub.getGestureScore(name as MocapGestureName),
-      playClip: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }) => mocapHub.playClipOnEntity(target.id, clipName, opts),
+      playClip: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number; fadeDuration?: number }) => mocapHub.playClipOnEntity(target.id, clipName, opts),
       playFaceVoice: (target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }) => mocapHub.playFaceVoiceOnEntity(target.id, clipName, opts),
       playLayered: (target: ScriptEntity, opts: { bodyClip?: string; faceClip?: string; bodyLoop?: boolean; faceLoop?: boolean; speed?: number }) => mocapHub.playLayeredOnEntity(target.id, opts),
       isSpeaking: (target: ScriptEntity) => mocapHub.isFaceVoicePlaying(target.id),
@@ -417,6 +424,94 @@ class GameView implements ScriptGame {
       },
       startDemo: () => mocapHub.tracker.startDemoMode(),
       stop: () => mocapHub.tracker.stop(),
+    };
+  }
+  get physics3d(): ScriptGame['physics3d'] {
+    return {
+      raycast: (origin, direction, opts) => {
+        const hit = raycast3D(
+          { world: this.ctx.world, map: this.ctx.map, terrain: physics3dState.terrain },
+          origin,
+          direction,
+          {
+            maxDistance: opts?.maxDistance,
+            excludeEntityId: opts?.exclude?.id,
+            tag: opts?.tag,
+            includeTriggers: opts?.includeTriggers,
+          },
+        );
+        if (!hit) return null;
+        return {
+          kind: hit.kind,
+          distance: hit.distance,
+          point: hit.point,
+          normal: hit.normal,
+          entity: hit.entity ? this.view(hit.entity) : undefined,
+        };
+      },
+      applyImpulse: (target, x, y, z) => {
+        const ent = this.entityOf(target);
+        return ent ? applyImpulse3D(ent, x, y, z) : false;
+      },
+      setVelocity: (target, x, y, z) => {
+        const ent = this.entityOf(target);
+        const b = ent?.get<Body3D>(C3D.Body3D);
+        if (b) {
+          b.vx = x;
+          b.vy = y;
+          b.vz = z;
+        }
+      },
+      inTrigger: (trigger) => {
+        const ids = physics3dState.getEntitiesInTrigger(trigger.id);
+        const out: ScriptEntity[] = [];
+        for (const id of ids) {
+          const ent = this.ctx.world.get(id);
+          if (ent) out.push(this.view(ent));
+        }
+        return out;
+      },
+    };
+  }
+  get nav3d(): ScriptGame['nav3d'] {
+    return {
+      rebuild: () => {
+        nav3dHub.build(this.ctx.world, this.ctx.map, physics3dState.terrain);
+      },
+      findPath: (from, to) => {
+        if (!nav3dHub.mesh) nav3dHub.build(this.ctx.world, this.ctx.map, physics3dState.terrain);
+        return nav3dHub.findPath(from, to);
+      },
+    };
+  }
+  get audio3d(): ScriptGame['audio3d'] {
+    return {
+      playAt: (clip, pos, opts) => {
+        void spatialAudio3d.playAt(clip, pos, opts);
+      },
+      stopAll: () => spatialAudio3d.stopAll(),
+    };
+  }
+  get camera3d(): ScriptGame['camera3d'] {
+    return {
+      get yaw() {
+        return camera3dState.yaw;
+      },
+      get pitch() {
+        return camera3dState.pitch;
+      },
+      get pos() {
+        return { ...camera3dState.pos };
+      },
+      get forward() {
+        return { ...camera3dState.forward };
+      },
+      get right() {
+        return { ...camera3dState.right };
+      },
+      get pointerLocked() {
+        return camera3dState.pointerLocked;
+      },
     };
   }
 }

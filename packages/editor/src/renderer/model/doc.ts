@@ -470,6 +470,63 @@ export class EditorDoc {
     return this.entities.filter((e) => added.some((a) => a.id === e.id));
   }
 
+  /** Duplicate an entity AND its entire 3D child/bone-socket subtree, remapping parent/socket references cleanly. */
+  duplicateSubtree(rootId: string, offsetX = 1): EntityData[] {
+    const root = this.getEntity(rootId);
+    if (!root) return [];
+    const collected: EntityData[] = [];
+    const visited = new Set<string>();
+    const visit = (e: EntityData): void => {
+      if (visited.has(e.id)) return;
+      visited.add(e.id);
+      collected.push(e);
+      for (const cand of this.entities) {
+        if (visited.has(cand.id)) continue;
+        const ct3 = cand.components.transform3d as { parent?: string } | undefined;
+        const csock = cand.components.boneSocket3d as { targetEntity?: string } | undefined;
+        if (ct3?.parent === e.id || csock?.targetEntity === e.id) {
+          visit(cand);
+        }
+      }
+    };
+    visit(root);
+
+    const idMap = new Map<string, string>();
+    for (const orig of collected) idMap.set(orig.id, this.newId('e'));
+
+    const cloned: EntityData[] = collected.map((orig, idx) => {
+      const copy = structuredClone(orig);
+      copy.id = idMap.get(orig.id)!;
+      if (idx === 0) {
+        copy.name = `${orig.name} Copy`;
+        const t3 = copy.components.transform3d as { x?: number } | undefined;
+        if (t3 && typeof t3.x === 'number') t3.x += offsetX;
+        const t2 = copy.components.transform as { x?: number } | undefined;
+        if (t2 && typeof t2.x === 'number') t2.x += offsetX;
+      } else {
+        const t3 = copy.components.transform3d as { parent?: string } | undefined;
+        if (t3?.parent && idMap.has(t3.parent)) t3.parent = idMap.get(t3.parent);
+        const sock = copy.components.boneSocket3d as { targetEntity?: string } | undefined;
+        if (sock?.targetEntity && idMap.has(sock.targetEntity)) sock.targetEntity = idMap.get(sock.targetEntity);
+      }
+      return copy;
+    });
+
+    this.run({
+      label: cloned.length > 1 ? `Duplicate ${root.name} (+${cloned.length - 1} children)` : `Duplicate ${root.name}`,
+      redo: () => {
+        this.entities.push(...structuredClone(cloned));
+        this.emit({ type: 'entities' });
+      },
+      undo: () => {
+        const ids = new Set(cloned.map((c) => c.id));
+        this.entities = this.entities.filter((e) => !ids.has(e.id));
+        this.emit({ type: 'entities' });
+      },
+    });
+    return this.entities.filter((e) => cloned.some((c) => c.id === e.id));
+  }
+
   removeEntities(ids: string[], label = 'Delete'): void {
     // the event and action nodes made for an object go with it
     const set = new Set(ids);

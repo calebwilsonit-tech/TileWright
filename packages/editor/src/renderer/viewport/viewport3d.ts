@@ -6,22 +6,47 @@ import {
   LEVEL_HEIGHT_3D,
   Renderer3D,
   World,
+  camera3dState,
+  defaultTerrain3D,
   makeTransform3D,
   mocapHub,
+  nav3dHub,
+  sampleWorldGroundY,
+  sculptTerrainHeights,
   tilesetFromList,
+  type Camera3D,
   type EntityData,
   type RenderStats3D,
+  type TerrainBrushMode,
   type TileSet,
   type Transform3D,
 } from '@tilewright/runtime';
 import type { EditorDoc } from '../model/doc';
 import { store, type GizmoMode } from '../app/store';
+import { studio } from '../studio/store';
 import { api, joinPath } from '../project/api';
 import { getPlay, isTyping } from './controller';
 
 const RAD2DEG = 180 / Math.PI;
+const DEG2RAD = Math.PI / 180;
 
 export type CameraPreset3D = 'perspective' | 'isometric' | 'top' | 'front' | 'frame';
+export type Viewport3DEditTool =
+  | 'gizmo'
+  | 'sculpt-raise'
+  | 'sculpt-lower'
+  | 'sculpt-smooth'
+  | 'sculpt-flatten'
+  | 'paint-tile'
+  | 'raise-tile'
+  | 'lower-tile';
+
+export interface Snap3DSettings {
+  enabled: boolean;
+  translateStep: number;
+  rotateDeg: number;
+  scaleStep: number;
+}
 
 /**
  * Godot-style 3D Editor & Play Viewport powered by Three.js (`Renderer3D`).
@@ -58,10 +83,19 @@ export class Viewport3DController {
   private wireframe = false;
   private editDirty = true;
   private mapDirty = true;
+  private snap: Snap3DSettings = { enabled: false, translateStep: 0.5, rotateDeg: 15, scaleStep: 0.1 };
+  private editTool: Viewport3DEditTool = 'gizmo';
+  private brushRadius = 3.0;
+  private brushStrength = 0.35;
+  private sculpting = false;
+  private gizmoStartSnap: { pos: THREE.Vector3; rot: THREE.Euler; scale: THREE.Vector3 } | null = null;
+  private showHelpers = false;
+  private showNavMesh = false;
 
   constructor() {
     this.renderer3d = new Renderer3D({
       antialias: true,
+      lookupSprite: (name: string) => studio.assets.get(name),
       loadAssetBytes: async (relPath: string) => {
         const dir = store.state.project?.dir;
         if (!dir) return null;
@@ -96,9 +130,19 @@ export class Viewport3DController {
     this.gizmo.addEventListener('dragging-changed', (ev) => {
       const dragging = Boolean((ev as { value?: unknown }).value);
       this.draggingGizmo = dragging;
-      this.orbit.enabled = !dragging;
-      if (!dragging) {
+      this.orbit.enabled = !dragging && this.editTool === 'gizmo';
+      if (dragging) {
+        const obj = this.gizmo.object;
+        if (obj) {
+          this.gizmoStartSnap = {
+            pos: obj.position.clone(),
+            rot: obj.rotation.clone(),
+            scale: obj.scale.clone(),
+          };
+        }
+      } else {
         this.commitGizmoTransform();
+        this.gizmoStartSnap = null;
       }
     });
 
@@ -119,13 +163,51 @@ export class Viewport3DController {
     };
 
     on(canvas, 'pointerdown', (e: PointerEvent) => {
-      if (store.state.mode === 'play') return;
+      if (store.state.mode === 'play') {
+        // Click 3D canvas in Play mode to enter Pointer-Lock mouse-look if active Camera3D enables it!
+        if (e.button === 0 && this.activePlayCameraHasMouseLook()) {
+          void canvas.requestPointerLock?.();
+        }
+        return;
+      }
       if (e.button === 2) this.rightMouseDown = true;
-      if (e.button === 0) this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (e.button === 0) {
+        if (this.editTool !== 'gizmo') {
+          this.sculpting = true;
+          this.orbit.enabled = false;
+          this.apply3DBrushAt(e);
+        } else {
+          this.pointerDownPos = { x: e.clientX, y: e.clientY };
+        }
+      }
+    });
+
+    on(window, 'pointermove', (e: PointerEvent) => {
+      if (store.state.mode === 'play') {
+        if (document.pointerLockElement === canvas) {
+          camera3dState.pointerLocked = true;
+          const cam = this.getActivePlayCamera();
+          const sens = (cam?.mouseSensitivity ?? 0.18) * 0.018;
+          camera3dState.addMouseLook(e.movementX, e.movementY, sens, cam?.minPitch ?? -70, cam?.maxPitch ?? 75);
+        }
+        return;
+      }
+      if (this.sculpting && this.editTool !== 'gizmo') {
+        this.apply3DBrushAt(e);
+      }
+    });
+
+    on(document as unknown as Window, 'pointerlockchange', () => {
+      camera3dState.pointerLocked = document.pointerLockElement === canvas;
     });
 
     on(window, 'pointerup', (e: PointerEvent) => {
       if (e.button === 2) this.rightMouseDown = false;
+      if (this.sculpting) {
+        this.sculpting = false;
+        this.orbit.enabled = this.editTool === 'gizmo';
+        return;
+      }
       if (e.button === 0 && this.pointerDownPos && !this.draggingGizmo && store.state.mode === 'edit') {
         const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
         if (dist < 5 && e.target === canvas) {
@@ -169,6 +251,13 @@ export class Viewport3DController {
     this.cleanup.push(() => ro.disconnect());
 
     this.unsubStore = store.subscribe(() => this.onStoreChange());
+    this.cleanup.push(
+      studio.subscribe(() => {
+        this.mapDirty = true;
+        this.renderer3d.invalidateSpriteRigs();
+        this.editDirty = true;
+      }),
+    );
     if (store.doc) this.setDoc(store.doc);
     this.syncGizmoState();
 
@@ -225,37 +314,47 @@ export class Viewport3DController {
     const space = store.state.gizmoSpace;
 
     this.gizmo.setSpace(space);
-    if (mode === 'play' || gm === 'select') {
+    this.gizmo.setTranslationSnap(this.snap.enabled ? this.snap.translateStep : null);
+    this.gizmo.setRotationSnap(this.snap.enabled ? this.snap.rotateDeg * DEG2RAD : null);
+    this.gizmo.setScaleSnap(this.snap.enabled ? this.snap.scaleStep : null);
+
+    if (mode === 'play' || gm === 'select' || this.editTool !== 'gizmo') {
       this.gizmo.detach();
       this.gizmoHelper.visible = false;
-      this.renderer3d.setSelection(null);
+      this.renderer3d.setSelections([]);
       return;
     }
 
     this.gizmo.setMode(gm);
-    const selDocId = store.state.selection[0];
-    const entityId = selDocId ? this.entityIdByDocId.get(selDocId) : undefined;
-    if (entityId !== undefined) {
-      const obj = this.renderer3d.getEntityObject(entityId);
+    const selDocIds = store.state.selection;
+    const entityIds: number[] = [];
+    for (const sid of selDocIds) {
+      const eid = this.entityIdByDocId.get(sid);
+      if (eid !== undefined) entityIds.push(eid);
+    }
+    this.renderer3d.setSelections(entityIds);
+
+    const primaryId = entityIds[0];
+    if (primaryId !== undefined) {
+      const obj = this.renderer3d.getEntityObject(primaryId);
       if (obj) {
         this.gizmo.attach(obj);
         this.gizmoHelper.visible = true;
-        this.renderer3d.setSelection(entityId);
         return;
       }
     }
     this.gizmo.detach();
     this.gizmoHelper.visible = false;
-    this.renderer3d.setSelection(null);
   }
 
   private commitGizmoTransform(): void {
     const doc = this.doc;
-    const selId = store.state.selection[0];
-    if (!doc || !selId) return;
-    const entityId = this.entityIdByDocId.get(selId);
-    if (entityId === undefined) return;
-    const obj = this.renderer3d.getEntityObject(entityId);
+    const selIds = [...store.state.selection];
+    const primaryDocId = selIds[0];
+    if (!doc || !primaryDocId) return;
+    const primaryEid = this.entityIdByDocId.get(primaryDocId);
+    if (primaryEid === undefined) return;
+    const obj = this.renderer3d.getEntityObject(primaryEid);
     if (!obj) return;
 
     const round = (n: number): number => Math.round(n * 1000) / 1000;
@@ -263,22 +362,52 @@ export class Viewport3DController {
     const rot = obj.rotation;
     const scl = obj.scale;
 
-    doc.updateEntities([selId], 'Transform 3D object', (e: EntityData) => {
+    const start = this.gizmoStartSnap;
+    const dPos = start ? pos.clone().sub(start.pos) : new THREE.Vector3();
+    const dRotDeg = start
+      ? {
+          x: (rot.x - start.rot.x) * RAD2DEG,
+          y: (rot.y - start.rot.y) * RAD2DEG,
+          z: (rot.z - start.rot.z) * RAD2DEG,
+        }
+      : { x: 0, y: 0, z: 0 };
+    const sRatio = start
+      ? {
+          x: Math.abs(start.scale.x) > 1e-4 ? scl.x / start.scale.x : 1,
+          y: Math.abs(start.scale.y) > 1e-4 ? scl.y / start.scale.y : 1,
+          z: Math.abs(start.scale.z) > 1e-4 ? scl.z / start.scale.z : 1,
+        }
+      : { x: 1, y: 1, z: 1 };
+
+    doc.updateEntities(selIds, selIds.length > 1 ? `Transform ${selIds.length} 3D objects` : 'Transform 3D object', (e: EntityData) => {
       const prev = (e.components[C3D.Transform3D] as Transform3D | undefined) ?? makeTransform3D();
-      const next: Transform3D = {
-        ...prev,
-        x: round(pos.x),
-        y: round(pos.y),
-        z: round(pos.z),
-        rx: round(rot.x * RAD2DEG),
-        ry: round(rot.y * RAD2DEG),
-        rz: round(rot.z * RAD2DEG),
-        sx: Math.max(0.05, round(scl.x)),
-        sy: Math.max(0.05, round(scl.y)),
-        sz: Math.max(0.05, round(scl.z)),
-      };
+      const next: Transform3D =
+        e.id === primaryDocId
+          ? {
+              ...prev,
+              x: round(pos.x),
+              y: round(pos.y),
+              z: round(pos.z),
+              rx: round(rot.x * RAD2DEG),
+              ry: round(rot.y * RAD2DEG),
+              rz: round(rot.z * RAD2DEG),
+              sx: Math.max(0.05, round(scl.x)),
+              sy: Math.max(0.05, round(scl.y)),
+              sz: Math.max(0.05, round(scl.z)),
+            }
+          : {
+              ...prev,
+              x: round(prev.x + dPos.x),
+              y: round(prev.y + dPos.y),
+              z: round(prev.z + dPos.z),
+              rx: round(prev.rx + dRotDeg.x),
+              ry: round(prev.ry + dRotDeg.y),
+              rz: round(prev.rz + dRotDeg.z),
+              sx: Math.max(0.05, round((prev.sx || 1) * sRatio.x)),
+              sy: Math.max(0.05, round((prev.sy || 1) * sRatio.y)),
+              sz: Math.max(0.05, round((prev.sz || 1) * sRatio.z)),
+            };
       e.components[C3D.Transform3D] = next;
-      // Keep 2D isometric Transform in sync if root node
       if (!next.parent) {
         const tIso = (e.components.transform as { x: number; y: number; h: number; facing: number } | undefined) ?? { x: 0, y: 0, h: 0, facing: 2 };
         e.components.transform = {
@@ -299,11 +428,109 @@ export class Viewport3DController {
     if (hitId !== null) {
       const docId = this.docIdByEntityId.get(hitId);
       if (docId) {
-        store.select([docId]);
+        if (e.shiftKey) {
+          const cur = store.state.selection;
+          store.select(cur.includes(docId) ? cur.filter((x) => x !== docId) : [...cur, docId]);
+        } else {
+          store.select([docId]);
+        }
         return;
       }
     }
-    store.select([]);
+    if (!e.shiftKey) store.select([]);
+  }
+
+  private getActivePlayCamera(): Camera3D | null {
+    const play = getPlay();
+    if (!play) return null;
+    for (const e of play.sim.world.all()) {
+      const c = e.get<Camera3D>(C3D.Camera3D);
+      if (c && c.active) return c;
+    }
+    return null;
+  }
+
+  private activePlayCameraHasMouseLook(): boolean {
+    return Boolean(this.getActivePlayCamera()?.mouseLook);
+  }
+
+  private apply3DBrushAt(e: PointerEvent): void {
+    const doc = this.doc;
+    if (!doc) return;
+    const rect = this.renderer3d.canvas.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    const hit = this.renderer3d.pickWorldPoint(ndcX, ndcY);
+    if (!hit) return;
+
+    if (this.editTool.startsWith('sculpt-')) {
+      const mode = this.editTool.replace('sculpt-', '') as TerrainBrushMode;
+      const curTerrain = defaultTerrain3D({ ...doc.env3d?.terrain, enabled: true });
+      const nextHeights = sculptTerrainHeights(curTerrain, hit.x, hit.z, this.brushRadius, this.brushStrength, mode);
+      doc.setEnv3D({ terrain: { ...curTerrain, enabled: true, heights: nextHeights } }, `Sculpt 3D terrain (${mode})`);
+      return;
+    }
+
+    // 3D Viewport TileMap Paint / Raise / Lower!
+    const gx = Math.floor(hit.x);
+    const gz = Math.floor(hit.z);
+    if (gx < 0 || gz < 0 || gx >= doc.map.width || gz >= doc.map.height) return;
+    if (this.editTool === 'paint-tile') {
+      const tileId = store.state.options.tile || 1;
+      doc.paint('Paint 3D tile', [{ x: gx, y: gz, patch: { tile: tileId } }]);
+    } else if (this.editTool === 'raise-tile') {
+      const curH = doc.map.getHeight(gx, gz);
+      doc.paint('Raise 3D tile', [{ x: gx, y: gz, patch: { height: Math.min(12, curH + 1) } }]);
+    } else if (this.editTool === 'lower-tile') {
+      const curH = doc.map.getHeight(gx, gz);
+      doc.paint('Lower 3D tile', [{ x: gx, y: gz, patch: { height: Math.max(0, curH - 1) } }]);
+    }
+  }
+
+  setSnapSettings(patch: Partial<Snap3DSettings>): void {
+    this.snap = { ...this.snap, ...patch };
+    this.syncGizmoState();
+  }
+
+  /** Drop all selected 3D objects cleanly onto the TileMap / Terrain3D ground surface! */
+  snapSelectionToSurface(): void {
+    const doc = this.doc;
+    const sel = [...store.state.selection];
+    if (!doc || sel.length === 0) return;
+    const round = (n: number): number => Math.round(n * 1000) / 1000;
+    doc.updateEntities(sel, 'Snap 3D objects to ground', (e) => {
+      const t3 = (e.components[C3D.Transform3D] as Transform3D | undefined) ?? makeTransform3D();
+      const gy = round(sampleWorldGroundY(t3.x, t3.z, doc.map, doc.env3d?.terrain, 0));
+      e.components[C3D.Transform3D] = { ...t3, y: gy };
+      if (!t3.parent && e.components.transform) {
+        const ti = e.components.transform as { x: number; y: number; h: number; facing: number };
+        e.components.transform = { ...ti, h: round(gy / LEVEL_HEIGHT_3D) };
+      }
+    });
+  }
+
+  setEditTool3D(tool: Viewport3DEditTool): void {
+    this.editTool = tool;
+    this.orbit.enabled = tool === 'gizmo';
+    this.syncGizmoState();
+  }
+
+  setBrushParams(radius: number, strength: number): void {
+    this.brushRadius = Math.max(0.5, Math.min(20, radius));
+    this.brushStrength = Math.max(0.05, Math.min(2, strength));
+  }
+
+  setShowHelpers(on: boolean): void {
+    this.showHelpers = on;
+    this.renderer3d.setShowHelpers(on);
+  }
+
+  setShowNavMesh(on: boolean): void {
+    this.showNavMesh = on;
+    if (on && this.doc) {
+      nav3dHub.build(this.editWorld, this.doc.map, this.doc.env3d?.terrain);
+    }
+    this.renderer3d.setShowNavMesh(on);
   }
 
   setCameraPreset(preset: CameraPreset3D): void {
@@ -429,7 +656,7 @@ export class Viewport3DController {
     }
 
     // Edit mode
-    this.orbit.enabled = !this.draggingGizmo;
+    this.orbit.enabled = !this.draggingGizmo && !this.sculpting && this.editTool === 'gizmo';
     this.renderer3d.activeCamera = this.renderer3d.camera;
 
     const doc = this.doc;

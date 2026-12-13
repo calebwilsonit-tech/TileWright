@@ -2078,3 +2078,266 @@ button.small {
   transition: none !important;
   animation: none !important;
 }
+
+/* ---------- Tilewright 3D Clean Studio UI Polish ---------- */
+
+.vp3d-bar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.tw-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  pointer-events: auto;
+}
+
+.tw-pill-group button {
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.tw-pill-group button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--panel-2) 90%, var(--accent) 10%);
+  border-color: transparent;
+}
+
+.tw-pill-group button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.tw-pill-div {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+  opacity: 0.7;
+}
+
+.tw-pill-select {
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.tw-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  color: var(--fg);
+}
+
+.tw-inline-menu {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.tw-pop-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 4px 3px;
+}
+
+.tw-pop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.tw-pop-grid button {
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  text-align: center;
+}
+
+.tw-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.tw-pop-item:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+.tw-pop-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tw-pop-toggle:hover {
+  background: var(--panel-2);
+}
+
+.tw-perf-hud {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  z-index: 10;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(13, 17, 26, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(106, 168, 255, 0.28);
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  min-width: 215px;
+}
+
+.tw-vp-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 8;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(15, 20, 30, 0.68);
+  backdrop-filter: blur(6px);
+  color: #cbd5e1;
+  pointer-events: none;
+}
+
+/* Collapsible Inspector Accordion Cards */
+details.tw-card,
+details.tw-subcard {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel-2) 45%, var(--panel));
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+details.tw-subcard {
+  background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+}
+
+details.tw-card > summary,
+details.tw-subcard > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+details.tw-card > summary::-webkit-details-marker,
+details.tw-subcard > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.tw-card > summary::before,
+details.tw-subcard > summary::before {
+  content: '▸';
+  font-size: 10px;
+  color: var(--muted);
+  margin-right: 4px;
+  transition: transform 140ms ease;
+}
+
+details.tw-card[open] > summary::before,
+details.tw-subcard[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+details.tw-card > summary > span:first-child,
+details.tw-subcard > summary > span:first-child {
+  flex: 1;
+}
+
+details.tw-card > summary:hover,
+details.tw-subcard > summary:hover {
+  background: color-mix(in srgb, var(--panel-2) 85%, var(--accent) 8%);
+}
+
+.tw-card-body,
+details.tw-subcard > div {
+  padding: 6px 10px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tw-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.tw-chip.on {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+}

@@ -160,7 +160,7 @@ export interface ScriptGame {
     blendshape(name: string): number;
     gesture(name: string): boolean;
     gestureScore(name: string): number;
-    playClip(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }): boolean;
+    playClip(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number; fadeDuration?: number }): boolean;
     /** Play a one-off Face + Voice monologue clip on top of whatever body animation is running! */
     playFaceVoice(target: ScriptEntity, clipName: string, opts?: { loop?: boolean; speed?: number }): boolean;
     /** Play separate Body and Face+Voice clips together on a 3D character. */
@@ -170,6 +170,36 @@ export interface ScriptGame {
     startWebcam(): void;
     startDemo(): void;
     stop(): void;
+  };
+  /** 3D physics, gameplay raycasting, trigger queries, and rigidbody impulses. */
+  readonly physics3d: {
+    raycast(
+      origin: { x: number; y: number; z: number },
+      direction: { x: number; y: number; z: number },
+      opts?: { maxDistance?: number; exclude?: ScriptEntity; tag?: string; includeTriggers?: boolean },
+    ): { kind: 'entity' | 'tilemap' | 'terrain'; distance: number; point: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; entity?: ScriptEntity } | null;
+    applyImpulse(target: ScriptEntity, x: number, y: number, z: number): boolean;
+    setVelocity(target: ScriptEntity, x: number, y: number, z: number): void;
+    inTrigger(trigger: ScriptEntity): ScriptEntity[];
+  };
+  /** 3D multi-level NavMesh pathfinding. */
+  readonly nav3d: {
+    rebuild(): void;
+    findPath(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): Array<{ x: number; y: number; z: number }>;
+  };
+  /** 3D spatial / positional audio engine synced to active 3D camera. */
+  readonly audio3d: {
+    playAt(clip: string, pos: { x: number; y: number; z: number }, opts?: { volume?: number; pitch?: number; maxDistance?: number }): void;
+    stopAll(): void;
+  };
+  /** Active 3D play camera transform & mouse-look direction. */
+  readonly camera3d: {
+    readonly yaw: number;
+    readonly pitch: number;
+    readonly pos: { x: number; y: number; z: number };
+    readonly forward: { x: number; y: number; z: number };
+    readonly right: { x: number; y: number; z: number };
+    readonly pointerLocked: boolean;
   };
 }
 
