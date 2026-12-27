@@ -136,7 +136,7 @@ function registerIpc(): void {
   ipcMain.handle('project:trust-scripts', async (e, projectDir: string) => {
     const parent = BrowserWindow.fromWebContents(e.sender);
     if (!parent) return false;
-    const dir = path.dirname(await fs.realpath(resolveInside(path.join(projectDir, 'project.json'))));
+    const dir = await fs.realpath(resolveInside(projectDir));
     const file = userFile('trusted-projects.json');
     if ((await readJsonFile<string[]>(file, [])).includes(dir)) return true;
     const { response } = await dialog.showMessageBox(parent, {
