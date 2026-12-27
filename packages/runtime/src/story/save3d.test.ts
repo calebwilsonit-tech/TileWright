@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { Simulation } from '../core/simulation';
+import { CURRENT_SCHEMA_VERSION } from '../project/schema';
+import { loadScene, tileMapToRows } from '../project/scene';
+import { TileMap } from '../tilemap/tilemap';
+import { C, type TransformIso } from '../scene/components';
+import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Transform3D } from '../render3d/types';
+import { applySave, parseSave, serializeGame } from './save';
+
+function game(): Simulation {
+  const map = new TileMap(12, 12);
+  map.fill(1, 0);
+  const sim = new Simulation();
+  loadScene(sim, {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    name: 'T',
+    map: tileMapToRows(map),
+    entities: [{ id: 'p', name: 'Hero', tags: ['player'], components: { transform: { x: 2, y: 2, h: 0, facing: 2 }, transform3d: makeTransform3D({ x: 2, z: 2 }) } }],
+    regions: [],
+    wires: [],
+    variables: [],
+    events: [],
+  } as never, { scene: 'scenes/main.scene.json' });
+  return sim;
+}
+const hero = (s: Simulation): { t: TransformIso; t3: Transform3D } => {
+  const e = s.world.withTag('player')[0]!;
+  return { t: e.get<TransformIso>(C.Transform)!, t3: e.get<Transform3D>(C3D.Transform3D)! };
+};
+
+describe('saving a 3D player', () => {
+  it('puts the player back where they stood, facing the way they faced', () => {
+    const a = game();
+    Object.assign(hero(a).t3, { x: 7.5, y: 2.6, z: 9.25, ry: 135 });
+    Object.assign(hero(a).t, { x: 7.5, y: 9.25, h: 2.6 / LEVEL_HEIGHT_3D });
+    const text = JSON.stringify(serializeGame(a, { stamp: 's' }));
+    const b = game();
+    applySave(b, parseSave(text));
+    expect(hero(b).t3).toMatchObject({ x: 7.5, y: 2.6, z: 9.25, ry: 135 });
+  });
+
+  it('places the 3D player from an old save that only kept the isometric position', () => {
+    const a = game();
+    const save = serializeGame(a, { stamp: 's' }) as unknown as { player: Record<string, unknown> };
+    delete save.player.t3;
+    Object.assign(save.player, { x: 8, y: 6, h: 2 });
+    const b = game();
+    applySave(b, parseSave(JSON.stringify(save)));
+    expect(hero(b).t3).toMatchObject({ x: 8, y: 2 * LEVEL_HEIGHT_3D, z: 6, ry: 0 });
+  });
+});

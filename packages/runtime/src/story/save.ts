@@ -3,7 +3,9 @@ import '../project/schema'; // sets up Zod before the schemas below are built
 import { VariableValueSchema } from '../project/schema';
 import type { VariableValue } from '../project/schema';
 import type { Simulation } from '../core/simulation';
+import type { Entity } from '../scene/world';
 import { C, type TransformIso } from '../scene/components';
+import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Body3D, type Transform3D } from '../render3d/types';
 import { applyTableEdits } from '../data/tables';
 import { GRAVITY_DIRS } from '../physics/gravity';
 
@@ -16,6 +18,8 @@ import { GRAVITY_DIRS } from '../physics/gravity';
 export const CURRENT_SAVE_VERSION = 1;
 
 const GravitySchema = z.enum(GRAVITY_DIRS as unknown as [string, ...string[]]);
+/** Where a 3D player is and which way they face (a 3D controller works from this, not from the isometric position). */
+const Pose3DSchema = z.object({ x: z.number(), y: z.number(), z: z.number(), rx: z.number(), ry: z.number(), rz: z.number() });
 const CheckpointSchema = z.object({ scene: z.string(), x: z.number(), y: z.number(), h: z.number(), name: z.string() });
 
 export const SaveSchema = z.object({
@@ -31,7 +35,7 @@ export const SaveSchema = z.object({
   playSeconds: z.number().min(0).default(0),
   /** Which way gravity pulls now, when that is not the way the scene says (a game saved on a wall). */
   gravity: GravitySchema.optional(),
-  player: z.object({ x: z.number(), y: z.number(), h: z.number(), facing: z.number().default(2), hp: z.number().nullable().default(null), /** The player's own gravity, when it has one. */ gdir: GravitySchema.optional() }).nullable().default(null),
+  player: z.object({ x: z.number(), y: z.number(), h: z.number(), facing: z.number().default(2), hp: z.number().nullable().default(null), /** The player's own gravity, when it has one. */ gdir: GravitySchema.optional(), t3: Pose3DSchema.optional() }).nullable().default(null),
   /** Objects tagged "persistent": their saved parts, by scene id. */
   objects: z.array(z.object({ id: z.string(), components: z.record(z.string(), z.unknown()) })).default([]),
   /** Persistent objects that no longer exist (a picked-up coin, a broken pot). */
@@ -61,6 +65,7 @@ export function serializeGame(sim: Simulation, meta: { stamp: string; label?: st
   const t = playerEntity?.get<TransformIso>(C.Transform);
   const hp = playerEntity?.get<{ hp: number }>('state:health')?.hp ?? null;
   const gdir = playerEntity?.get<{ gdir?: string }>(C.Body)?.gdir;
+  const t3 = playerEntity?.get<Transform3D>(C3D.Transform3D);
   const authored = (r.scratch.get('sceneGravity') as string | undefined) ?? '-z';
   const objects: SaveData['objects'] = [];
   const present = new Set<string>();
@@ -95,7 +100,7 @@ export function serializeGame(sim: Simulation, meta: { stamp: string; label?: st
     difficulty: r.difficulty,
     playSeconds: meta.playSeconds ?? 0,
     ...(r.gravity !== authored ? { gravity: r.gravity } : {}),
-    player: t ? { x: t.x, y: t.y, h: t.h, facing: t.facing, hp, ...(gdir ? { gdir } : {}) } : null,
+    player: t ? { x: t.x, y: t.y, h: t.h, facing: t.facing, hp, ...(gdir ? { gdir } : {}), ...(t3 ? { t3: { x: t3.x, y: t3.y, z: t3.z, rx: t3.rx, ry: t3.ry, rz: t3.rz } } : {}) } : null,
     objects,
     gone: gone.filter((id) => persistentOnLoad.has(id)),
     tables: JSON.parse(JSON.stringify(r.tableEdits)),
@@ -143,6 +148,7 @@ export function applySave(sim: Simulation, save: SaveData): void {
       t.h = save.player.h;
       t.facing = save.player.facing;
     }
+    restorePose3D(p, save.player);
     const b = p.get<{ vx: number; vy: number; vz: number; state: string; peakZ: number }>(C.Body);
     if (b) {
       b.vx = b.vy = b.vz = 0;
@@ -160,6 +166,25 @@ export function applySave(sim: Simulation, save: SaveData): void {
       r.scratch.set('restore:player-hp', save.player.hp);
     }
   }
+}
+
+/**
+ * A 3D player: the saved pose, or for a save made before it was kept, the isometric position turned into one.
+ * The controllers' fall speed starts again from nothing.
+ */
+function restorePose3D(e: Entity, saved: NonNullable<SaveData['player']>): void {
+  let t3 = e.get<Transform3D>(C3D.Transform3D);
+  if (!t3) {
+    if (!saved.t3) return;
+    t3 = makeTransform3D();
+    e.set(C3D.Transform3D, t3);
+  }
+  // (a child of another object has a position relative to it, which the isometric one cannot give)
+  if (saved.t3) Object.assign(t3, saved.t3);
+  else if (!t3.parent) Object.assign(t3, { x: saved.x, y: saved.h * LEVEL_HEIGHT_3D, z: saved.y });
+  const body = e.get<Body3D>(C3D.Body3D);
+  if (body) body.vx = body.vy = body.vz = 0;
+  for (const [key, state] of e.components) if (key.startsWith('state:') && typeof (state as { vy?: unknown }).vy === 'number') (state as { vy: number }).vy = 0;
 }
 
 // ---------- the file format ----------
