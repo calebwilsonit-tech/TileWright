@@ -239,31 +239,31 @@ function Toolbar() {
           Code
         </button>
       </nav>
-      {ws === 'world' && (
+      {ws === 'world' && mode === 'edit' && (
         <>
-      <select data-testid="scene-select" aria-label="Scene" value={scenePath ?? ''} onChange={(e) => void store.openScene(e.target.value)} disabled={mode === 'play'}>
-        {project?.project.scenes.map((s) => (
-          <option key={s} value={s}>
-            {s.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}
-          </option>
-        ))}
-      </select>
-      <button data-testid="btn-new-scene" onClick={() => document.dispatchEvent(new CustomEvent('tw:new-scene'))} disabled={mode === 'play'} title="Add a new empty scene">
-        + Scene
-      </button>
-      <span className="sep" />
-      <button data-testid="btn-undo" onClick={run('edit.undo')} disabled={mode === 'play' || !doc?.history.canUndo} title={`Undo ${doc?.history.undoLabel ?? ''} (Ctrl+Z)`}>
-        Undo
-      </button>
-      <button data-testid="btn-redo" onClick={run('edit.redo')} disabled={mode === 'play' || !doc?.history.canRedo} title={`Redo ${doc?.history.redoLabel ?? ''} (Ctrl+Y)`}>
-        Redo
-      </button>
-      <button data-testid="btn-save" className={doc?.dirty ? 'primary' : ''} onClick={run('file.save')} disabled={mode === 'play'} title="Save the scene (Ctrl+S)">
-        Save
-      </button>
-      <button data-testid="btn-export" onClick={run('file.export')} disabled={mode === 'play'} title="Make the game into a program you can give to other people">
-        Export…
-      </button>
+          <select data-testid="scene-select" aria-label="Scene" value={scenePath ?? ''} onChange={(e) => void store.openScene(e.target.value)}>
+            {project?.project.scenes.map((s) => (
+              <option key={s} value={s}>
+                {s.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}
+              </option>
+            ))}
+          </select>
+          <button data-testid="btn-new-scene" onClick={() => document.dispatchEvent(new CustomEvent('tw:new-scene'))} title="Add a new empty scene">
+            + Scene
+          </button>
+          <span className="sep" />
+          <button data-testid="btn-undo" onClick={run('edit.undo')} disabled={!doc?.history.canUndo} title={`Undo ${doc?.history.undoLabel ?? ''} (Ctrl+Z)`}>
+            Undo
+          </button>
+          <button data-testid="btn-redo" onClick={run('edit.redo')} disabled={!doc?.history.canRedo} title={`Redo ${doc?.history.redoLabel ?? ''} (Ctrl+Y)`}>
+            Redo
+          </button>
+          <button data-testid="btn-save" className={doc?.dirty ? 'primary' : ''} onClick={run('file.save')} title="Save the scene (Ctrl+S)">
+            Save
+          </button>
+          <button data-testid="btn-export" onClick={run('file.export')} title="Make the game into a program you can give to other people">
+            Export…
+          </button>
         </>
       )}
       {(ws === 'world' || ws === 'code' || ws === 'ui') && (
