@@ -23,6 +23,10 @@ Once it compiles, it shows up in the Inspector's **Behaviours -> Add** list (as 
 
 `game.do('Action name', {...})` and `game.test('Condition name', {...})` run any event-sheet action or condition, so nothing is only possible in rows. `game.find` / `game.findAll` look objects up by name, tag or `picked`; `me` is the object the script is on (position, facing, tags, state, `walkTo`, `lookAt`, `distanceTo`, signals...); `game.player`, `game.vars`, `game.say(...)`, `game.dt`. Press **Ctrl+Space** in the editor: every function is described as you type, and a wrong name or type is underlined with a plain explanation.
 
+**Remembered from one play to the next:** `game.keep('best', 12)` writes a value down at once and `game.kept.best` reads it back, after a restart and after the game was closed. Use it for records, coins and what was unlocked; it is separate from the saved games (in the project's `saves` folder while you play in the editor, with the player's saves in an exported game). `game.today` is the player's date, like `2026-12-31`, for a daily challenge. Tests and the Playbot start with nothing kept and no date.
+
+**The look of a 3D scene:** `game.look3d({ sunIntensity: 0.6, volumetricFog: { density: 0.03 } })` lays changes over the scene's 3D World Environment while the game runs, `game.look3d(null)` takes them off. `lighthouse-keeper` makes its fog, gale and moonless nights this way.
+
 **Convert to code:** the Events panel has a *Convert to code* button. It writes the scene's event sheet as a script (using `game.test`/`game.do`), behaving the same as the rows.
 
 ## Playing with scripts

@@ -113,7 +113,7 @@ export const SliderSchema = z.object({
   curve: z.enum(['linear', 'log', 'table']).default('linear'),
   /** For "table": pairs of position:value from 0 to 1 ("0:0, 0.5:0.1, 1:1"). */
   curveTable: z.string().default(''),
-  /** How the value is shown ("{value}%", "{value} dB"). */
+  /** How the value is shown ("{value}%", "{value} dB"); {percent} is a value from 0 to 1 as a percentage. */
   format: z.string().default(''),
   decimals: z.number().int().min(0).max(6).default(0),
   /** The step the second pair of actions makes (0: ten steps). */

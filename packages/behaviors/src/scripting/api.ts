@@ -98,6 +98,17 @@ export interface ScriptGame {
   readonly player: ScriptEntity | undefined;
   /** Flags, counters and text of the game (the same variables event rows use). */
   readonly vars: Record<string, ScriptValue>;
+  /** What the game remembers from one play to the next, even when the player starts over: records, coins, what was unlocked. Change it with `keep`. */
+  readonly kept: Readonly<Record<string, ScriptValue>>;
+  /** Remember something from one play to the next. It is written down at once, apart from the saved games. */
+  keep(name: string, value: ScriptValue): void;
+  /** Today where the player is, like "2026-12-31", for a daily challenge. Empty in the Playbot and in tests. */
+  readonly today: string;
+  /**
+   * Change how the 3D scene looks from now on: `{ exposure: 1, volumetricFog: { density: 0.03 } }`, with the names of the scene's 3D World Environment.
+   * Each call replaces the last one; null puts the scene back as it was made. For a night, a storm, a new area: not every tick.
+   */
+  look3d(changes: Record<string, unknown> | null): void;
   /** A random number from 0 up to (not including) 1. The same every run, so replays stay identical. */
   random(): number;
   /** A random whole number from `min` to `max` (both included). */
@@ -135,6 +146,8 @@ export interface ScriptGame {
     pressed(action: string): boolean;
     down(action: string): boolean;
     released(action: string): boolean;
+    /** How far it is pressed, 0 to 1: a stick or a trigger can be part of the way, a key is 0 or 1. */
+    value(action: string): number;
   };
   /** Which way gravity pulls in the scene: "-z" (down), "+z" (up), "-x", "+x", "-y" or "+y". Assign to turn it for everything that has no gravity of its own. */
   gravity: string;
@@ -200,6 +213,8 @@ export interface ScriptGame {
     readonly forward: { x: number; y: number; z: number };
     readonly right: { x: number; y: number; z: number };
     readonly pointerLocked: boolean;
+    /** Turn a mouse-look camera by this many degrees, as the mouse would (left and up are positive). Use it for looking around with keys or a gamepad. */
+    turn(yaw: number, pitch: number): void;
   };
 }
 

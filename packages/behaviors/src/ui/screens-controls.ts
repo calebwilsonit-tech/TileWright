@@ -404,7 +404,7 @@ export function buildTabs(sim: Simulation, out: ViewNode, node: UiNode, depth: n
   out.engine = true;
   const tab = partNode('tabs', 'tab', parts.tab);
   if (!tab) return;
-  out.parts = out.options.map((o, i) => makePart(sim, out, 'tabs', 'tab', tab, `tab#${o}`, { 'tab.name': o, 'tab.index': i + 1, 'tab.selected': o === out.choice ? 1 : 0, ...controlState(out) }, {}, 'bar', depth, visible, { kind: 'tab', value: o }));
+  out.parts = out.options.map((o, i) => makePart(sim, out, 'tabs', 'tab', tab, `tab#${o}`, { 'tab.name': out.optionLabels[i] ?? o, 'tab.index': i + 1, 'tab.selected': o === out.choice ? 1 : 0, ...controlState(out) }, {}, 'bar', depth, visible, { kind: 'tab', value: o }));
 }
 
 // ---------- scrollbars and edge indicators ----------

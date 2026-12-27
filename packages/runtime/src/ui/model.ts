@@ -85,6 +85,8 @@ export const UiStyleSchema = z.object({
   color: Css.optional(),
   fontSize: z.number().min(6).max(120).optional(),
   bold: z.boolean().optional(),
+  /** The font of this widget and everything in it: a font of the project (a file in assets/fonts, by its name) or of the computer. Several, separated by commas, fill in for each other. */
+  font: z.string().max(120).regex(/^[\w ,'-]*$/, 'Font names use letters, numbers, spaces and -').optional(),
   align: z.enum(['left', 'center', 'right']).optional(),
   opacity: z.number().min(0).max(1).optional(),
   shadow: z.boolean().optional(),

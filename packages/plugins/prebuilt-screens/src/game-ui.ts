@@ -21,6 +21,7 @@ import {
   type GameSettings,
   compositeFrame,
   openStartScreens,
+  buttonName,
   openRole,
   roleOpen,
   closeScreen,
@@ -156,7 +157,16 @@ export class GameUi implements GameUiLike {
     this.screens = new UiScreens(this.root, host.sim);
     setUiBridge(host.sim, {
       getSetting: (k) => (host.settings as Record<string, unknown>)[k] as never,
-      setSetting: (k, v) => host.changeSettings({ [k]: v } as Partial<GameSettings>),
+      setSetting: (k, v) => {
+        // (a choice hands over words: a setting that is a number stays one)
+        const number = typeof (host.settings as Record<string, unknown>)[k] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v));
+        host.changeSettings({ [k]: number ? Number(v) : v } as Partial<GameSettings>);
+      },
+      keyNames: () => {
+        const d = host.device?.();
+        const on = d?.pad ? d.kind : 'keyboard';
+        return Object.fromEntries(Object.entries(host.bindings()).map(([action, b]) => [action, buttonName(b, on)]));
+      },
       rebind: (action) => {
         void host.captureNext().then((id) => {
           if (id) host.rebind(action, id);
@@ -292,6 +302,10 @@ export class GameUi implements GameUiLike {
       const fits = sizes.filter(([w, h]) => w <= screen.availWidth && h <= screen.availHeight);
       return [{ value: 'auto', label: 'Window size: free' }, ...fits.map(([w, h]) => ({ value: `${w}x${h}`, label: `${w} x ${h}` }))];
     }
+    const named = (list: Record<string, string>): { value: string; label: string }[] => Object.entries(list).map(([value, label]) => ({ value, label: this.tr(label) }));
+    if (what === 'textSize') return [['0.85', 'Small'], ['1', 'Medium'], ['1.25', 'Large']].map(([value, label]) => ({ value: value!, label: this.tr(label!) }));
+    if (what === 'picture') return named({ fast: 'Fast', balanced: 'Balanced', best: 'Best' });
+    if (what === 'padStyle') return named({ auto: 'Auto', xbox: 'Xbox', ps: 'PlayStation' });
     return [];
   }
 

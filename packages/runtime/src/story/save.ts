@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import '../project/schema'; // sets up Zod before the schemas below are built
 import { VariableValueSchema } from '../project/schema';
+import type { VariableValue } from '../project/schema';
 import type { Simulation } from '../core/simulation';
 import { C, type TransformIso } from '../scene/components';
 import { applyTableEdits } from '../data/tables';
@@ -207,6 +208,8 @@ export interface SlotInfo {
 
 export const SLOT_NAMES = ['autosave', 'slot1', 'slot2', 'slot3'] as const;
 
+const KeptSchema = z.object({ keptVersion: z.number().int().min(1), kept: z.record(z.string(), VariableValueSchema) });
+
 export class SaveManager {
   constructor(
     private readonly storage: SaveStorage,
@@ -248,6 +251,36 @@ export class SaveManager {
       }
       throw first instanceof SaveError ? first : new SaveError('The save file could not be read.');
     }
+  }
+
+  /** What the game remembers from one play to the next (`runtime.kept`). Nothing yet, or nothing readable, is an empty list. */
+  async readKept(): Promise<Record<string, VariableValue>> {
+    for (const backup of [false, true]) {
+      try {
+        if (!(await this.storage.exists(this.file('kept', backup)))) continue;
+        const r = KeptSchema.safeParse(JSON.parse(await this.storage.read(this.file('kept', backup))));
+        if (r.success) return r.data.kept;
+      } catch {
+        /* damaged: try the backup */
+      }
+    }
+    return {};
+  }
+
+  /** Write it down, keeping the last good one as a backup. */
+  async writeKept(kept: Record<string, VariableValue>): Promise<void> {
+    const file = this.file('kept');
+    if (await this.storage.exists(file)) {
+      const old = await this.storage.read(file).catch(() => '');
+      let good = false;
+      try {
+        good = KeptSchema.safeParse(JSON.parse(old)).success;
+      } catch {
+        /* a damaged file never replaces a good backup */
+      }
+      if (good) await this.storage.write(this.file('kept', true), old);
+    }
+    await this.storage.write(file, JSON.stringify({ keptVersion: 1, kept }, null, 1) + '\n');
   }
 
   async remove(slot: string): Promise<void> {

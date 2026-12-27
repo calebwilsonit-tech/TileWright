@@ -6,6 +6,7 @@ export * from './nav3d';
 export * from './audio3d';
 export * from './ik3d';
 export * from './visuals3d';
+export * from './realism3d';
 export * from './sprite3d';
 export * from './sprite-to-3d';
 export * from './renderer3d';

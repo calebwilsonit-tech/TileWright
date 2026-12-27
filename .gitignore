@@ -17,4 +17,7 @@ compat/baselines/owner/
 e2e/compat-screens.spec.ts-snapshots/owner-*
 compat/proposals/
 packages/plugin-sdk/dist-test
-games/nightgarden/
+games/
+
+# what playing a game in the editor leaves behind
+games/*/saves/

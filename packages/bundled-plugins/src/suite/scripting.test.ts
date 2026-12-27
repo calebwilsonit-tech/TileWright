@@ -347,3 +347,19 @@ describe('convert an event sheet to code', () => {
     expect(eventsToScript([])).toContain('(the event sheet has no rows)');
   });
 });
+
+describe('what a script remembers between plays', () => {
+  it('keep announces a change once, kept reads it back, and today is empty without a host', async () => {
+    const { id, cap } = await install('Keep.script.ts', `export default defineScript({ name: 'Keep', update(me, game) { game.vars.was = game.kept.coins ?? 'none'; game.vars.today = game.today; game.keep('coins', 5); } });`);
+    const r = rig(scene(withScript(id)));
+    let asked = 0;
+    r.sim.events.on('keep', () => asked++);
+    r.sim.step({});
+    expect(r.sim.runtime.vars).toMatchObject({ was: 'none', today: '' });
+    r.sim.step({});
+    r.sim.step({});
+    expect(r.sim.runtime.vars.was).toBe(5);
+    expect(asked).toBe(1);
+    expect(cap.logs).toEqual([]);
+  });
+});

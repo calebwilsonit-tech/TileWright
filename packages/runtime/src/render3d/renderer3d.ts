@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
@@ -26,6 +26,7 @@ import {
   type MeshLodConfig,
   type Optimization3D,
   type Particles3D,
+  resolveRain3D,
   type RenderStats3D,
   type Scatter3D,
   type Sprite3D,
@@ -67,7 +68,57 @@ import {
   buildTerrainMesh3D,
   buildWaterPlane3D,
   createAdvancedMaterial3D,
+  needsPostPipeline3D,
 } from './visuals3d';
+import {
+  TONE_MAPPING_3D,
+  applyCaustics3D,
+  applyMaterialRealism3D,
+  buildRain3D,
+  buildReflectiveWater3D,
+  makeBeamUniforms3D,
+  makeCausticUniforms,
+  mirrorBoxY,
+  setBeams3D,
+} from './realism3d';
+
+/** Changes a running game made to the look of its 3D scene (thicker fog, a darker sky). Shared like the camera; the scene itself is not touched. */
+export const sceneLook3d = {
+  patch: null as Partial<Environment3D> | null,
+  version: 0,
+  /** Replace the changes. Null: the scene as it was made. */
+  set(patch: Partial<Environment3D> | null): void {
+    if (patch === null && this.patch === null) return;
+    this.patch = patch;
+    this.version++;
+  },
+};
+
+/** The scene's look with changes laid over it: a group (the water, the fog) keeps the settings that are not named. */
+export function withLook3d(env: Partial<Environment3D> | undefined, patch: Partial<Environment3D> | null): Partial<Environment3D> | undefined {
+  if (!env || !patch) return env;
+  const out: Record<string, unknown> = { ...env };
+  for (const [k, v] of Object.entries(patch)) {
+    const was = out[k];
+    out[k] = v !== null && typeof v === 'object' && was !== null && typeof was === 'object' ? { ...was, ...v } : v;
+  }
+  return out as Partial<Environment3D>;
+}
+
+export type PictureQuality3D = 'fast' | 'balanced' | 'best';
+
+/** The scene's look with the costly parts turned down for a slower computer. 'best' is the scene as it was made. */
+export function environmentFor(env: Partial<Environment3D> | undefined, picture: PictureQuality3D): Partial<Environment3D> | undefined {
+  if (!env || picture === 'best') return env;
+  const fast = picture === 'fast';
+  const opt = env.optimization;
+  return {
+    ...env,
+    optimization: { ...opt, pixelRatioCap: Math.min(opt?.pixelRatioCap ?? 1.5, fast ? 0.75 : 1), shadowMapSize: Math.min(opt?.shadowMapSize ?? 2048, fast ? 512 : 1024) } as Environment3D['optimization'],
+    ...(fast && env.ambientOcclusion ? { ambientOcclusion: { ...env.ambientOcclusion, enabled: false } } : {}),
+    ...(env.water ? { water: { ...env.water, reflectionQuality: Math.min(env.water.reflectionQuality ?? 1, fast ? 0.25 : 0.4), ...(fast ? { caustics: false } : {}) } } : {}),
+  };
+}
 
 /** Shared active 3D play-camera orientation & position so behaviors (camera-relative controller, shooters) stay in sync. */
 export const camera3dState = {
@@ -77,7 +128,11 @@ export const camera3dState = {
   forward: { x: 0, y: 0, z: -1 },
   right: { x: 1, y: 0, z: 0 },
   pointerLocked: false,
+  /** The player's own settings: how fast looking around is, up and down swapped, and how much work the picture may be. */
+  player: { lookSpeed: 1, invertLook: false, picture: 'best' as PictureQuality3D },
   addMouseLook(dx: number, dy: number, sensitivity = 0.0032, minPitchDeg = -75, maxPitchDeg = 75): void {
+    sensitivity *= this.player.lookSpeed;
+    if (this.player.invertLook) dy = -dy;
     this.yaw -= dx * sensitivity;
     const minRad = (minPitchDeg * Math.PI) / 180;
     const maxRad = (maxPitchDeg * Math.PI) / 180;
@@ -402,8 +457,41 @@ const HEATMAP_MATS: Record<LodTier, THREE.MeshBasicMaterial> = {
 const _frustum = new THREE.Frustum();
 const _projScreenMat = new THREE.Matrix4();
 const _worldBox = new THREE.Box3();
+const _mirrorBox = new THREE.Box3();
 const _camPos = new THREE.Vector3();
 const _objPos = new THREE.Vector3();
+
+/** Let textures of a GLB use pictures another model already brought, when their bytes are the same. `known` holds one of each. */
+export function shareGlbImages(gltf: Pick<GLTF, 'parser'>, glb: Uint8Array, known: Map<string, THREE.Texture['source']>): void {
+  const json = gltf.parser.json as { textures?: { source?: number }[]; images?: { bufferView?: number }[]; bufferViews?: { byteOffset?: number; byteLength: number }[] };
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  if (glb.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) return; // not a binary glTF
+  const bin = 20 + view.getUint32(12, true) + 8;
+  for (const [object, at] of gltf.parser.associations) {
+    const tex = object as THREE.Texture;
+    if (!tex.isTexture || at.textures === undefined) continue;
+    const image = json.images?.[json.textures?.[at.textures]?.source ?? -1];
+    const part = json.bufferViews?.[image?.bufferView ?? -1];
+    if (!part) continue;
+    let hash = 2166136261;
+    const from = bin + (part.byteOffset ?? 0);
+    for (let i = from; i < from + part.byteLength; i++) hash = Math.imul(hash ^ glb[i]!, 16777619);
+    const key = `${part.byteLength}:${hash >>> 0}`;
+    const same = known.get(key);
+    if (same) tex.source = same;
+    else known.set(key, tex.source);
+  }
+}
+
+/**
+ * Hide an object that is out of view. One with a light keeps it: a lamp behind you still lights the room in front of you, and a
+ * light that comes and goes would make every material rebuild its shader.
+ */
+export function hideCulled(node: { group: THREE.Object3D; light?: THREE.Light; lodHigh?: THREE.Object3D; lodMedium?: THREE.Object3D; lodLow?: THREE.Object3D }): void {
+  node.group.visible = Boolean(node.light);
+  if (!node.light) return;
+  for (const mesh of [node.lodHigh, node.lodMedium, node.lodLow]) if (mesh) mesh.visible = false;
+}
 
 /**
  * Full Three.js WebGL2 3D Renderer for Tilewright 3D with built-in Godot/Unreal-grade optimization:
@@ -434,6 +522,8 @@ export class Renderer3D {
   private readonly sceneIdToEntityId = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly gltfLoader = new GLTFLoader();
+  /** Pictures already loaded from models, so models that carry the same one share a single copy on the graphics card. */
+  private readonly glbImages = new Map<string, THREE.Texture['source']>();
   private readonly fbxLoader = new FBXLoader();
   private readonly objLoader = new OBJLoader();
   private readonly stlLoader = new STLLoader();
@@ -452,7 +542,10 @@ export class Renderer3D {
   private terrainMesh: THREE.Mesh | null = null;
   private terrainSig = '';
   private waterPlaneMesh: THREE.Mesh | null = null;
+  /** The visible beams of spot lights, shared by the fog and the water. */
+  private readonly beams = makeBeamUniforms3D();
   private waterPlaneSig = '';
+  private readonly caustics = makeCausticUniforms();
   private iblTarget: THREE.WebGLRenderTarget | null = null;
   private iblSig = '';
   private postProcess: PostProcessPipeline3D | null = null;
@@ -507,7 +600,7 @@ export class Renderer3D {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -581,6 +674,12 @@ export class Renderer3D {
 
     this.applyEnvironment(this.env);
   }
+
+  private envAsMade: Partial<Environment3D> | undefined;
+  private picture: PictureQuality3D = 'best';
+  private look = 0;
+  private rain: THREE.LineSegments | null = null;
+  private rainSig = 'off';
 
   get canvas(): HTMLCanvasElement {
     return this.renderer.domElement;
@@ -724,7 +823,11 @@ export class Renderer3D {
     }
   }
 
-  applyEnvironment(env?: Partial<Environment3D>): void {
+  applyEnvironment(asMade?: Partial<Environment3D>): void {
+    this.envAsMade = asMade;
+    this.picture = camera3dState.player.picture;
+    this.look = sceneLook3d.version;
+    const env = environmentFor(withLook3d(asMade, sceneLook3d.patch), this.picture);
     const prevQuality = this.opt.globalMeshQuality;
     const prevChunk = this.opt.chunkSize;
     const prevShadowSize = this.opt.shadowMapSize;
@@ -743,7 +846,13 @@ export class Renderer3D {
     this.hemiLight.groundColor.setHex(this.env.groundColor);
     this.sunLight.color.setHex(this.env.sunColor);
     this.sunLight.intensity = this.env.sunIntensity;
-    this.sunLight.position.set(this.env.sunX, this.env.sunY, this.env.sunZ);
+    // Relative to the target, as syncMap places it: otherwise editing the environment turned the sun until the map was rebuilt.
+    const aim = this.sunLight.target.position;
+    this.sunLight.position.set(aim.x + this.env.sunX, this.env.sunY, aim.z + this.env.sunZ);
+    this.sunLight.shadow.radius = this.env.shadowSoftness ?? 1;
+    // A wider blur reads neighbours further away, which would stripe slopes without a matching offset.
+    this.sunLight.shadow.normalBias = this.env.shadowSoftness ? this.env.shadowSoftness * 0.02 : 0;
+    this.renderer.toneMapping = TONE_MAPPING_3D[this.env.toneMapping ?? 'aces'];
     this.sunLight.castShadow = this.env.shadows;
     this.renderer.shadowMap.enabled = this.env.shadows;
     this.renderer.toneMappingExposure = this.env.exposure;
@@ -769,13 +878,13 @@ export class Renderer3D {
     this.scene.environmentIntensity = this.env.iblIntensity ?? 0.85;
 
     // 2. Post-Processing Pipeline (Bloom + Color Grading / Vignette / Chromatic Aberration)
-    if (this.env.postProcess?.enabled) {
+    if (needsPostPipeline3D(this.env)) {
       if (!this.postProcess) {
         const size = new THREE.Vector2();
         this.renderer.getSize(size);
-        this.postProcess = new PostProcessPipeline3D(this.renderer, this.scene, this.activeCamera, size.x || 800, size.y || 600);
+        this.postProcess = new PostProcessPipeline3D(this.renderer, this.scene, this.activeCamera, size.x || 800, size.y || 600, this.beams);
       }
-      this.postProcess.configure(this.env.postProcess);
+      this.postProcess.configure(this.env.postProcess, this.env);
     } else if (this.postProcess) {
       this.postProcess.enabled = false;
     }
@@ -803,13 +912,31 @@ export class Renderer3D {
       this.waterPlaneSig = nextWaterSig;
       if (this.waterPlaneMesh) {
         this.scene.remove(this.waterPlaneMesh);
-        disposeObject3D(this.waterPlaneMesh);
+        this.disposeWaterPlane(this.waterPlaneMesh);
         this.waterPlaneMesh = null;
       }
       if (wCfg?.enabled) {
-        this.waterPlaneMesh = buildWaterPlane3D(wCfg, this.env.terrain?.offsetX ?? 8, this.env.terrain?.offsetZ ?? 8);
+        const build = wCfg.reflections ? buildReflectiveWater3D : buildWaterPlane3D;
+        this.waterPlaneMesh = build(wCfg, this.env.terrain?.offsetX ?? 8, this.env.terrain?.offsetZ ?? 8, this.beams);
         this.scene.add(this.waterPlaneMesh);
       }
+    }
+    // 5. Rain
+    const rCfg = this.env.rain;
+    const nextRainSig = rCfg?.enabled ? JSON.stringify(rCfg) : 'off';
+    if (nextRainSig !== this.rainSig) {
+      this.rainSig = nextRainSig;
+      if (this.rain) {
+        this.scene.remove(this.rain);
+        disposeObject3D(this.rain);
+        this.rain = null;
+      }
+      if (rCfg?.enabled) this.scene.add((this.rain = buildRain3D(resolveRain3D(rCfg))));
+    }
+    this.caustics.uCausticStrength.value = wCfg?.enabled && wCfg.caustics ? (wCfg.causticsStrength ?? 1) : 0;
+    if (wCfg && this.waterPlaneMesh) {
+      this.caustics.uCausticLevel.value = wCfg.levelY;
+      this.caustics.uCausticArea.value.set(this.waterPlaneMesh.position.x, this.waterPlaneMesh.position.z, wCfg.width / 2, wCfg.depth / 2);
     }
 
     // Apply pixel ratio & shadow resolution optimization settings
@@ -825,6 +952,12 @@ export class Renderer3D {
     if (Math.abs(prevQuality - this.opt.globalMeshQuality) > 0.001) {
       for (const n of this.nodes.values()) n.meshSig = '';
     }
+  }
+
+  private disposeWaterPlane(mesh: THREE.Mesh): void {
+    disposeObject3D(mesh);
+    // a reflective plane also owns the picture it renders into
+    (mesh as Partial<{ dispose: () => void }>).dispose?.();
   }
 
   setGridVisible(visible: boolean): void {
@@ -1174,6 +1307,7 @@ export class Renderer3D {
 
   syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
     this.elapsed += dt;
+    if (this.rain) (this.rain.material as THREE.ShaderMaterial).uniforms.uTime!.value = this.elapsed;
     this.lastFrameMs = dt * 1000;
     this.fpsAccum += dt;
     this.fpsFrames++;
@@ -1301,6 +1435,14 @@ export class Renderer3D {
     if (this.waterPlaneMesh) {
       const wm = this.waterPlaneMesh.material as THREE.ShaderMaterial;
       if (wm.uniforms?.uTime) wm.uniforms.uTime.value = this.elapsed;
+      if (wm.uniforms?.uSunDir) {
+        wm.uniforms.uSunDir.value.copy(this.sunLight.position).sub(this.sunLight.target.position).normalize();
+        wm.uniforms.uSunColor!.value.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity);
+      }
+    }
+    if (this.caustics.uCausticStrength.value > 0) {
+      this.caustics.uCausticTime.value = this.elapsed;
+      applyCaustics3D(this.scene, this.caustics);
     }
     for (const node of this.nodes.values()) {
       node.visual?.traverse((o) => {
@@ -1353,6 +1495,11 @@ export class Renderer3D {
       medium: medium ? countObjectTriangles(medium) : countObjectTriangles(high),
       low: low ? countObjectTriangles(low) : medium ? countObjectTriangles(medium) : countObjectTriangles(high),
     };
+    // measured before it joins its object: a model arrives after the object has been placed, and its place must not count twice
+    node.localBox.setFromObject(high);
+    if (node.localBox.isEmpty()) {
+      node.localBox.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+    }
     node.group.add(high);
     if (medium) {
       medium.visible = false;
@@ -1363,10 +1510,6 @@ export class Renderer3D {
       node.group.add(low);
     }
     node.activeTier = 'high';
-    node.localBox.setFromObject(high);
-    if (node.localBox.isEmpty()) {
-      node.localBox.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
-    }
   }
 
   private syncEntityVisual(e: Entity, node: EntityNode3D): void {
@@ -1389,6 +1532,7 @@ export class Renderer3D {
         segments: mesh3d.segments,
         visible: mesh3d.visible,
         modelAsset: mesh3d.modelAsset,
+        modelOwnSize: mesh3d.modelOwnSize,
         mat: mesh3d.material,
         hum: mesh3d.humanoid,
         rig: mesh3d.spriteRig,
@@ -1481,7 +1625,7 @@ export class Renderer3D {
       }
 
       if (mesh3d.shape === 'gltf' && mesh3d.modelAsset) {
-        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ, mesh3d.material);
+        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ, mesh3d.material, mesh3d.modelOwnSize);
         return;
       }
 
@@ -1580,6 +1724,7 @@ export class Renderer3D {
     medQ: number,
     lowQ: number,
     meshMat?: Material3D,
+    ownSize = false,
   ): void {
     const placeholder = new THREE.Mesh(
       new THREE.BoxGeometry(0.7, 1.4, 0.7),
@@ -1603,6 +1748,8 @@ export class Renderer3D {
         if (m.isMesh) {
           m.castShadow = true;
           m.receiveShadow = true;
+          // an imported model keeps its own materials; the realism settings are added on top
+          if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
         }
       });
 
@@ -1618,7 +1765,7 @@ export class Renderer3D {
         });
       }
 
-      const adapter = new GltfHumanoidAdapter(rootObj);
+      const adapter = new GltfHumanoidAdapter(rootObj, undefined, ownSize);
       node.avatar = adapter;
 
       const medClone = simplifyObject3D(rootObj, medQ).group;
@@ -1691,7 +1838,10 @@ export class Renderer3D {
             /* invalid ply */
           }
         } else {
-          this.gltfLoader.parse(copy.buffer, '', onLoaded, () => undefined);
+          this.gltfLoader.parse(copy.buffer, '', (gltf) => {
+            shareGlbImages(gltf, copy, this.glbImages);
+            onLoaded(gltf);
+          }, () => undefined);
         }
       });
     } else if (ext === 'fbx') {
@@ -1761,6 +1911,17 @@ export class Renderer3D {
     const sig = JSON.stringify(l);
     if (sig === node.lightSig) return;
     node.lightSig = sig;
+    // a light that only got brighter, turned colour or changed its cone keeps its object, so a flicker costs nothing
+    if (node.light instanceof THREE.SpotLight && l.kind === 'spot' && node.light.castShadow === l.castShadow) {
+      node.light.color.setHex(l.color);
+      node.light.intensity = l.intensity;
+      node.light.distance = l.distance;
+      node.light.angle = l.angle * DEG2RAD;
+      node.light.penumbra = l.penumbra;
+      node.light.decay = l.decay;
+      node.light.userData.beam = l.beam ?? 0;
+      return;
+    }
     if (node.light) node.group.remove(node.light);
 
     let light: THREE.Light;
@@ -1772,6 +1933,10 @@ export class Renderer3D {
       case 'spot': {
         const sl = new THREE.SpotLight(l.color, l.intensity, l.distance, l.angle * DEG2RAD, l.penumbra, l.decay);
         sl.castShadow = l.castShadow;
+        // it shines down its own -Y (as its gizmo shows), so turning the object turns the light
+        sl.target.position.set(0, -1, 0);
+        sl.add(sl.target);
+        sl.userData.beam = l.beam ?? 0;
         light = sl;
         break;
       }
@@ -1792,6 +1957,16 @@ export class Renderer3D {
     light.position.set(0, 0.5, 0);
     node.light = light;
     node.group.add(light);
+  }
+
+  private syncBeams(): void {
+    const lit: { light: THREE.SpotLight; beam: number }[] = [];
+    for (const { light } of this.nodes.values()) {
+      if (!(light instanceof THREE.SpotLight) || !(light.userData.beam > 0)) continue;
+      light.updateWorldMatrix(true, true);
+      lit.push({ light, beam: light.userData.beam });
+    }
+    setBeams3D(this.beams, lit);
   }
 
   private syncEntityLabel(e: Entity, node: EntityNode3D): void {
@@ -2027,6 +2202,11 @@ export class Renderer3D {
     const opt = this.opt;
     const maxDist = opt.maxDrawDistance;
 
+    // With a reflecting water plane, something above the picture can still show in the water: test its mirror image too.
+    const mirrorY = this.waterPlaneMesh && this.env.water?.reflections ? this.env.water.levelY : null;
+    const inView = (box: THREE.Box3): boolean =>
+      _frustum.intersectsBox(box) || (mirrorY !== null && box.max.y > mirrorY && _frustum.intersectsBox(mirrorBoxY(box, mirrorY, _mirrorBox)));
+
     // 1. Chunk-level Frustum & Distance Culling for TileMap
     let visibleChunks = 0;
     let culledChunks = 0;
@@ -2037,7 +2217,7 @@ export class Renderer3D {
       fullTris += chunk.tris;
       const dist = chunk.center.distanceTo(_camPos);
       const inDist = maxDist <= 0 || dist <= maxDist + opt.chunkSize;
-      const inFrustum = !opt.frustumCulling || _frustum.intersectsBox(chunk.bounds);
+      const inFrustum = !opt.frustumCulling || inView(chunk.bounds);
       const show = inDist && inFrustum;
       chunk.group.visible = show;
       if (show) {
@@ -2086,7 +2266,7 @@ export class Renderer3D {
 
       const entityCullDist = node.lodCfg?.cullDistance !== undefined ? node.lodCfg.cullDistance : maxDist;
       if (entityCullDist > 0 && dist > entityCullDist) {
-        node.group.visible = false;
+        hideCulled(node);
         node.culledBy = 'distance';
         distanceCulled++;
         continue;
@@ -2094,15 +2274,15 @@ export class Renderer3D {
 
       _worldBox.copy(node.localBox).applyMatrix4(node.group.matrixWorld);
 
-      if (opt.frustumCulling && node.lodCfg?.frustumCull !== false && !_frustum.intersectsBox(_worldBox)) {
-        node.group.visible = false;
+      if (opt.frustumCulling && node.lodCfg?.frustumCull !== false && !inView(_worldBox)) {
+        hideCulled(node);
         node.culledBy = 'frustum';
         frustumCulled++;
         continue;
       }
 
       if (opt.occlusionCulling && !node.lodCfg?.isOccluder && this.occlusionCuller.isOccluded(_worldBox)) {
-        node.group.visible = false;
+        hideCulled(node);
         node.culledBy = 'occlusion';
         occlusionCulled++;
         continue;
@@ -2196,8 +2376,11 @@ export class Renderer3D {
 
   render(): void {
     if (this.disposed) return;
+    if (this.picture !== camera3dState.player.picture || this.look !== sceneLook3d.version) this.applyEnvironment(this.envAsMade);
     this.applyCullingAndLod();
+    this.syncBeams();
     if (this.postProcess?.enabled) {
+      this.postProcess.setSun(this.sunLight, this.elapsed);
       this.postProcess.render(this.activeCamera);
     } else {
       this.renderer.render(this.scene, this.activeCamera);
@@ -2219,7 +2402,8 @@ export class Renderer3D {
     this.nodes.clear();
     disposeObject3D(this.mapGroup);
     if (this.terrainMesh) disposeObject3D(this.terrainMesh);
-    if (this.waterPlaneMesh) disposeObject3D(this.waterPlaneMesh);
+    if (this.waterPlaneMesh) this.disposeWaterPlane(this.waterPlaneMesh);
+    if (this.rain) disposeObject3D(this.rain);
     if (this.navHelper) disposeObject3D(this.navHelper);
     this.iblTarget?.dispose();
     this.postProcess?.dispose();

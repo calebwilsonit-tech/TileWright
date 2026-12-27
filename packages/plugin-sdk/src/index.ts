@@ -72,6 +72,7 @@ export {
   newWidget,
   openRole,
   openStartScreens,
+  buttonName,
   parseRichText,
   pictureOf,
   placeState,

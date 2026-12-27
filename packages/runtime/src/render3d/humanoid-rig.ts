@@ -548,11 +548,11 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   readonly foundBones: HumanoidBoneName[] = [];
   readonly foundMorphCount: number;
 
-  constructor(model: THREE.Object3D, normalizeHeight = 1.76) {
+  constructor(model: THREE.Object3D, normalizeHeight = 1.76, ownSize = false) {
     // Auto-normalize scale & ground-align models imported from online AI generators or asset stores
     model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
-    if (!box.isEmpty()) {
+    if (!ownSize && !box.isEmpty()) {
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
       box.getSize(size);

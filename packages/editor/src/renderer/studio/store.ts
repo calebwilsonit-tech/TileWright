@@ -1,3 +1,4 @@
+import { loadProjectFonts } from '../project/fonts';
 import { useSyncExternalStore } from 'react';
 import { AudioEngine, defaultMusic, defaultSound, newMixer, type MixerData, type SpriteData } from '@tilewright/runtime';
 import { store } from '../app/store';
@@ -158,6 +159,7 @@ class StudioStore {
       return;
     }
     this.sounds = await listSounds(assetFs, dir);
+    for (const p of await loadProjectFonts(assetFs, dir)) store.notify('warn', p);
     const mix = await loadMixer(assetFs, dir);
     this.mixer = mix.mixer;
     for (const p of mix.problems) store.notify('warn', p);

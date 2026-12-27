@@ -124,6 +124,8 @@ function cssOf(s: UiStyle, scrollerOn = false): Record<string, string> {
   if (s.color !== undefined) out.color = s.color;
   if (s.fontSize !== undefined) out['font-size'] = `${s.fontSize}px`;
   if (s.bold) out['font-weight'] = '700';
+  // (every widget reads --tw-font, so what is inside follows)
+  if (s.font) out['--tw-font'] = `${s.font.split(',').map((f) => `'${f.trim().replaceAll("'", '')}'`).join(', ')}, Georgia, serif`;
   if (s.align !== undefined) out['text-align'] = s.align;
   if (s.opacity !== undefined) out.opacity = String(s.opacity);
   if (s.shadow) out['box-shadow'] = '0 3px 10px #0008';
@@ -149,7 +151,11 @@ export function layoutCss(n: UiNode, parent: UiNode | null): Record<string, stri
   else css[flow && parent!.layout === 'column' ? 'flex' : 'height'] = flow && parent!.layout === 'column' ? '1 1 0' : '100%';
   if (flow) {
     css.position = 'relative';
-    if (parent!.layout === 'row' && n.hMode === 'fill') css['align-self'] = 'stretch';
+    if (parent!.layout === 'row' && n.hMode === 'fill') {
+      css['align-self'] = 'stretch';
+      // (100% of a parent that fits its contents is nothing: stretching is what fills it)
+      if (parent!.hMode === 'auto') css.height = 'auto';
+    }
     if (parent!.layout === 'column' && n.wMode === 'fill') css['align-self'] = 'stretch';
     return css;
   }
@@ -454,6 +460,14 @@ export class UiScreens {
       this.focusKey = '';
       this.focusableKeys = new Set();
     }
+    const onPad = uiBridge(this.sim)?.device?.().pad ?? false;
+    if (onPad !== this.onPad) {
+      this.onPad = onPad;
+      for (const [key, l] of this.live) {
+        const vn = l.hovering ? this.current.get(key) : undefined;
+        for (const v of vn ? [vn, ...(vn.parts ?? [])] : []) if (this.live.has(v.key)) this.paint(v, this.live.get(v.key)!);
+      }
+    }
     this.paintFocus();
     this.drawMinimaps();
     drawMaps(this.sim, this.current, (k) => this.live.get(k)?.el);
@@ -723,7 +737,7 @@ export class UiScreens {
       if (!vn || this.dragged || this.scrollMoved) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       const engineBox = vn.engine && ['dropdown', 'textfield', 'numberfield'].includes(vn.node.type);
-      const fires = isFocusable(vn) && (engineBox || !['slider', 'dropdown'].includes(vn.node.type));
+      const fires = (isFocusable(vn) || vn.act?.kind === 'tab') && (engineBox || !['slider', 'dropdown'].includes(vn.node.type));
       if (!fires) return;
       e.stopPropagation();
       this.autoFocus = false; // the player chose a row with the mouse
@@ -859,10 +873,10 @@ export class UiScreens {
     }
     if (this.design) el.classList.toggle('ghost', !vn.visible);
     const type = vn.node.type;
-    const interactive = !this.design && vn.visible && topScreen && (isFocusable(vn) || type === 'slider' || type === 'dropdown' || type === 'tabs' || type === 'textfield' || type === 'numberfield' || type === 'map' || vn.row !== undefined || vn.act !== undefined || vn.tooltip !== '' || vn.node.on.hover.length > 0 || (vn.part?.kind === 'scrollbar' && (vn.part.role === 'thumb' || vn.part.role === 'track')) || vn.scroll !== undefined);
+    const interactive = !this.design && vn.visible && topScreen && (isFocusable(vn) || vn.act !== undefined || type === 'slider' || type === 'dropdown' || type === 'tabs' || type === 'textfield' || type === 'numberfield' || type === 'map' || vn.row !== undefined || vn.act !== undefined || vn.tooltip !== '' || vn.node.on.hover.length > 0 || (vn.part?.kind === 'scrollbar' && (vn.part.role === 'thumb' || vn.part.role === 'track')) || vn.scroll !== undefined);
     // a popup list is always above everything of its screen, whichever screen it is on
     el.classList.toggle('hit', interactive || (vn.part?.mount === 'screen' && vn.visible && !this.design));
-    el.classList.toggle('clickable', isFocusable(vn));
+    el.classList.toggle('clickable', isFocusable(vn) || vn.act?.kind === 'tab');
     if (vn.part?.mount === 'screen') {
       el.classList.add('tw-popup-list');
       el.dataset.popupList = '1';
@@ -878,20 +892,26 @@ export class UiScreens {
   }
 
   /** The look for the state the widget is in now: normal, hovered, pressed, focused or disabled. A piece of a control also takes the states of its control. */
+  /** The player's hands are on a pad (its last button was touched after the keys and the mouse). */
+  private onPad = false;
+
   private paint(vn: ViewNode, live: Live): void {
     const n = vn.node;
     const order: StyleKey[] = [];
     const owner = vn.part ? this.live.get(vn.part.of) : undefined;
     const ownerView = vn.owner;
     if (((!vn.enabled && (n.type === 'button' || n.type === 'toggle')) || (ownerView && !ownerView.enabled)) && !(vn.act && vn.enabled)) order.push('disabled');
-    if (live.hovering || owner?.hovering) order.push('hover');
+    // (a mouse left lying on a menu does not light a row up while the player uses the pad)
+    if ((live.hovering || owner?.hovering) && !this.onPad) order.push('hover');
     if (this.focusKey === vn.key || (vn.part !== undefined && this.focusKey === vn.part.of && vn.part.mount !== 'screen')) order.push('focus');
-    if (live.pressing || owner?.pressing || ownerView?.slider?.dragging || this.barDrag?.key === vn.part?.of) order.push('pressed');
+    if (live.pressing || owner?.pressing || ownerView?.slider?.dragging || (this.barDrag && this.barDrag.key === vn.part?.of)) order.push('pressed');
     const forced = this.preview && (n.id === this.preview.id || ownerView?.node.id === this.preview.id) ? this.preview.state : null;
     if (forced && !order.includes(forced)) order.push(forced);
     const merged: UiStyle = { ...n.style };
     for (const k of order) Object.assign(merged, n.states[k] ?? {});
     const css = cssOf(merged, vn.scroll !== undefined);
+    // (a button centres its words by laying them out, so its alignment is said the same way)
+    if (n.type === 'button' && merged.align) css['justify-content'] = { left: 'flex-start', center: 'center', right: 'flex-end' }[merged.align];
     const prev = (live.el.dataset.paint ?? '').split('|').filter(Boolean);
     for (const k of prev) if (!(k in css)) live.el.style.removeProperty(k);
     for (const [k, v] of Object.entries(css)) live.el.style.setProperty(k, v);
@@ -1059,8 +1079,10 @@ export class UiScreens {
     const axis = this.ensureAxis(live);
     const angle = vn.slider?.spec.angle ?? 0;
     const r = live.el.getBoundingClientRect();
-    const w = r.width || vn.node.w;
-    const h = r.height || vn.node.h;
+    // (measured on the screen, set inside a widget that may be drawn bigger or smaller)
+    const zoom = (live.el as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom || 1;
+    const w = r.width / zoom || vn.node.w;
+    const h = r.height / zoom || vn.node.h;
     const a = (angle * Math.PI) / 180;
     const length = Math.abs(Math.cos(a)) * w + Math.abs(Math.sin(a)) * h;
     const norm = ((angle % 180) + 180) % 180;
@@ -1519,8 +1541,10 @@ export class UiScreens {
       ['move_right', 'right'],
     ];
     for (const [action, dir] of dirs) {
-      if (!ui.pressed(action)) continue;
-      if (sliderActions.has(action) || mapUsed.has(action)) break;
+      // (a project whose arrow keys or D-pad do something else in play gives the menus actions of their own: ui_up, ui_down, ui_left, ui_right)
+      const own = ui.pressed(`ui_${dir}`);
+      if (!own && !ui.pressed(action)) continue;
+      if (!own && (sliderActions.has(action) || mapUsed.has(action))) break;
       this.autoFocus = false;
       if (!cur) {
         cur = pool[0]!;
@@ -1540,7 +1564,7 @@ export class UiScreens {
         break;
       }
       if ((dir === 'left' || dir === 'right') && adjustWidget(this.sim, cur, dir === 'left' ? -1 : 1)) break;
-      if (cur.node.type === 'slider' && !cur.engine && (dir === 'left' || dir === 'right')) {
+      if (cur.node.type === 'slider' && (!cur.engine || own) && (dir === 'left' || dir === 'right')) {
         setSlider(this.sim, cur, cur.value + (dir === 'left' ? -1 : 1) * cur.node.step);
         break;
       }

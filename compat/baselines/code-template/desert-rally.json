@@ -1,0 +1,296 @@
+{
+  "loadProblems": [],
+  "check": [],
+  "project": {
+    "schemaVersion": 2,
+    "plugins": "",
+    "roundTrip": true
+  },
+  "scenes": {
+    "scenes/main.scene.json": {
+      "entities": 50,
+      "map": "df6d0c0e86a47ec5",
+      "loadProblems": [],
+      "roundTrip": true,
+      "keys": {
+        "checkpoints": [
+          {
+            "tick": 0,
+            "player": {
+              "x": 32,
+              "y": 52,
+              "h": 0
+            },
+            "entities": 50,
+            "world": "13189d7080090c3d",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 60,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 120,
+            "player": {
+              "x": 39.65,
+              "y": 67.15,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "60e1132b7f1f4d0a",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 180,
+            "player": {
+              "x": 35.15,
+              "y": 71.65,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "041dac978031a14c",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 240,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 300,
+            "player": {
+              "x": 43.567,
+              "y": 64.9,
+              "h": -5.071
+            },
+            "entities": 50,
+            "world": "5c1b21e5d747f977",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 360,
+            "player": {
+              "x": 43.567,
+              "y": 69.4,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "f62f3653ff7cd31f",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 420,
+            "player": {
+              "x": 39.967,
+              "y": 69.4,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "758ad977b1d82b17",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 480,
+            "player": {
+              "x": 37.267,
+              "y": 69.4,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "a6d44f384400b022",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 540,
+            "player": {
+              "x": 39.667,
+              "y": 69.4,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "97aff60282b89dad",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 600,
+            "player": {
+              "x": 39.667,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "ae719adc1efc0718",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 660,
+            "player": {
+              "x": 39.667,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "ae719adc1efc0718",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 660,
+            "player": {
+              "x": 39.667,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "ae719adc1efc0718",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          }
+        ],
+        "error": ""
+      },
+      "mouse": {
+        "checkpoints": [
+          {
+            "tick": 0,
+            "player": {
+              "x": 32,
+              "y": 52,
+              "h": 0
+            },
+            "entities": 50,
+            "world": "13189d7080090c3d",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 30,
+            "player": {
+              "x": 32.9,
+              "y": 59.9,
+              "h": -1.74
+            },
+            "entities": 50,
+            "world": "ff018ccfba4e8a84",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 126,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 222,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 318,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 414,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 510,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          },
+          {
+            "tick": 640,
+            "player": {
+              "x": 32.9,
+              "y": 64.9,
+              "h": -6.154
+            },
+            "entities": 50,
+            "world": "4ba32f3024093192",
+            "vars": "0e6bf79c0b086ece",
+            "screen": ""
+          }
+        ],
+        "error": ""
+      },
+      "saveRoundTrip": "ok"
+    }
+  },
+  "scenarios": {},
+  "scripts": {
+    "typecheck": {},
+    "compile": {},
+    "logs": []
+  },
+  "savedGames": {},
+  "playthroughs": {},
+  "exported": {
+    "files": {
+      "project.json": "6000afd880328567",
+      "scenes/main.scene.json": "b2f93ad7a26466e1"
+    },
+    "manifest": "4dd184c980dea2bd",
+    "settingsProblems": []
+  }
+}

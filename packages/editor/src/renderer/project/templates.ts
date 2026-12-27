@@ -19,6 +19,8 @@ import {
   type EntityData,
 } from '@tilewright/runtime';
 
+import { desertRally } from './desert-rally';
+
 export type Template = TemplateDef;
 
 /** Showcase 3D + AI Face & Body Mocap starter world: ready to play & drive with your webcam! */
@@ -442,7 +444,7 @@ const hd2dTopDown: Template = {
 
 /** The starters: the plain ones, then those the plugins bring (they are listed whether or not the plugin is on in the project that is open). */
 export function listTemplates(): Template[] {
-  return [world3dMocap, sideScroller25d, hd2dTopDown, empty, emptyIso, starterRoom, puzzleDungeon, ...allPluginTemplates()];
+  return [world3dMocap, sideScroller25d, hd2dTopDown, desertRally, empty, emptyIso, starterRoom, puzzleDungeon, ...allPluginTemplates()];
 }
 
 export function templateById(id: string): Template {

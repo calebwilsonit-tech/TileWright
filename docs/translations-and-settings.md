@@ -28,7 +28,13 @@ Players choose their language in **Settings -> Language**; it appears only when 
 | Camera zoom | 75%, 100%, 125% or 150% of the normal view |
 | Full screen | in an exported game only (F11 and Alt+Enter also work). The editor's own window is never switched, so the row is not there during Play |
 | Show frame rate | a small frames-per-second counter in the top-right corner |
+| `lookSpeed`, `invertLook` | how fast the mouse and stick turn a 3D camera, and up and down swapped |
+| `picture` | `fast`, `balanced` or `best` (as the scene was made): leaves out costly parts of a 3D picture on a slower computer |
+| `vibration` | the gamepad shakes when the game asks (Quick Action **Shake the gamepad**) |
+| `padStyle` | whose buttons the prompts show: `auto`, `xbox`, `ps` or `switch` |
 | Language | see above |
 | Controls | every action can be given a new key, mouse button or gamepad button |
+
+The five with names in code letters have no row in the standard Settings screen. Put them in your own with `settings.lookSpeed` and so on; `lighthouse-keeper` does.
 
 Full screen starts as the game was exported (Export dialog) until the player changes it once.

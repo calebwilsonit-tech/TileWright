@@ -25,6 +25,10 @@ import {
   makeSprite3D,
   makeSpriteRig3D,
   makeTransform3D,
+  realisticEnvironment3D,
+  resolveAmbientOcclusion3D,
+  resolveRain3D,
+  resolveVolumetricFog3D,
   type AudioSource3D,
   type Body3D,
   type BoneSocket3D,
@@ -49,6 +53,9 @@ import {
   type Sprite3DMode,
   type SpriteRig3DConfig,
   type SpriteRig3DStyle,
+  type Material3D,
+  type Surface3DKind,
+  type ToneMapping3D,
   type Transform3D,
 } from '@tilewright/runtime';
 import { store, useApp } from '../app/store';
@@ -279,6 +286,10 @@ export function Inspector3DSection({
                   options={[{ value: '', label: '(none — import below)' }, ...models3d.map((m) => ({ value: m, label: m.split('/').pop() || m }))]}
                   onChange={(v) => edit('Select 3D model', (x) => (ensureMesh(x).modelAsset = v))}
                 />
+                <label className="field check" title="For buildings and scenery: use the model exactly as it was made. Off: a very large or small model is scaled to a person, centred and stood on the ground.">
+                  <input type="checkbox" checked={mesh.modelOwnSize === true} onChange={(e) => edit('Change model size', (x) => (ensureMesh(x).modelOwnSize = e.target.checked || undefined))} />
+                  <span>Keep the model's own size and origin</span>
+                </label>
                 <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
                   <button onClick={() => void importAndAssignModel()}>Import File (.GLB/.VRM)…</button>
                   <button className="primary" onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>🌐 Online / AI Model…</button>
@@ -414,6 +425,13 @@ export function Inspector3DSection({
                   </div>
                 </details>
               </>
+            )}
+
+            {mesh.shape !== 'empty' && mesh.shape !== 'humanoid' && mesh.shape !== 'spriteRig' && (mesh.material.shaderPreset ?? 'standard') === 'standard' && (
+              <MaterialRealismCard
+                material={mesh.material}
+                patch={(p, label) => edit(label, (x) => Object.assign(ensureMesh(x).material, p))}
+              />
             )}
 
             {/* Intuitive Face Count Reduction + Per-Object LOD & Culling (collapsed by default for a clean Inspector) */}
@@ -589,6 +607,13 @@ export function Inspector3DSection({
           </label>
           <NumberField label="Intensity" step={0.25} min={0} max={25} value={light.intensity} onCommit={(v) => edit('Light intensity', (x) => ((x.components[C3D.Light3D] as Light3D).intensity = v))} />
           <NumberField label="Range (distance)" step={1} min={0} max={100} value={light.distance} onCommit={(v) => edit('Light distance', (x) => ((x.components[C3D.Light3D] as Light3D).distance = v))} />
+          {light.kind === 'spot' && (
+            <>
+              <NumberField label="Cone angle (degrees)" step={1} min={2} max={85} value={light.angle} onCommit={(v) => edit('Light cone angle', (x) => ((x.components[C3D.Light3D] as Light3D).angle = v))} />
+              <NumberField label="Visible beam (needs volumetric fog)" step={0.1} min={0} max={5} value={light.beam ?? 0} onCommit={(v) => edit('Light beam', (x) => ((x.components[C3D.Light3D] as Light3D).beam = v))} />
+              <p className="hint">A spot light shines down its own -Y: turn the object to aim it (X rotation 90 points it along -Z).</p>
+            </>
+          )}
           <CheckField label="Cast shadow" value={light.castShadow} onChange={(v) => edit('Light shadow', (x) => ((x.components[C3D.Light3D] as Light3D).castShadow = v))} />
         </fieldset>
       )}
@@ -890,6 +915,54 @@ export function Inspector3DSection({
   );
 }
 
+const SURFACES: { value: Surface3DKind; label: string }[] = [
+  { value: 'none', label: 'None (flat colour)' },
+  { value: 'sand', label: 'Sand (ripples and grain)' },
+  { value: 'rock', label: 'Rock (layers and cracks)' },
+  { value: 'rust', label: 'Rusted paint' },
+  { value: 'dirt', label: 'Dirt (clods and pebbles)' },
+];
+
+/** Procedural surface, light through thin things, and rim light: the per-object half of docs/realism.md. */
+function MaterialRealismCard({ material, patch }: { material: Material3D; patch: (p: Partial<Material3D>, label: string) => void }) {
+  const surface = material.surface ?? 'none';
+  const on = [surface !== 'none' && surface, (material.subsurface ?? 0) > 0 && 'light-through', (material.rimStrength ?? 0) > 0 && 'rim'].filter(Boolean).join(' + ');
+  return (
+    <details className="tw-card" data-testid="insp-realism-material" style={{ marginTop: 6 }}>
+      <summary>
+        <span>Realism</span>
+        <span className={`tw-chip${on ? ' on' : ''}`}>{on || 'Off'}</span>
+      </summary>
+      <div className="tw-card-body">
+        <SelectField<Surface3DKind> label="Procedural surface" value={surface} options={SURFACES} onChange={(v) => patch({ surface: v }, 'Set procedural surface')} />
+        {surface !== 'none' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <NumberField label="Pattern scale" step={0.1} min={0.05} max={10} value={material.surfaceScale ?? 1} onCommit={(v) => patch({ surfaceScale: v }, 'Set surface scale')} />
+            <NumberField label="Colour noise" step={0.05} min={0} max={1} value={material.surfaceColor ?? 0.6} onCommit={(v) => patch({ surfaceColor: v }, 'Set colour noise')} />
+            <NumberField label="Relief (normals)" step={0.05} min={0} max={2} value={material.surfaceBump ?? 0.6} onCommit={(v) => patch({ surfaceBump: v }, 'Set surface relief')} />
+            <NumberField label="Roughness noise" step={0.05} min={0} max={1} value={material.surfaceRoughness ?? 0.5} onCommit={(v) => patch({ surfaceRoughness: v }, 'Set roughness noise')} />
+            {surface === 'rust' && (
+              <NumberField label="Rust amount" step={0.05} min={0} max={1} value={material.surfaceWear ?? 0.4} onCommit={(v) => patch({ surfaceWear: v }, 'Set rust amount')} />
+            )}
+          </div>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <NumberField label="Light through (SSS)" step={0.1} min={0} max={3} value={material.subsurface ?? 0} onCommit={(v) => patch({ subsurface: v }, 'Set subsurface light')} />
+          <label className="field">
+            <span>Through colour</span>
+            <input type="color" value={numberToHex(material.subsurfaceColor ?? material.color)} onChange={(ev) => patch({ subsurfaceColor: hexToNumber(ev.target.value) }, 'Set subsurface colour')} />
+          </label>
+          <NumberField label="Rim light" step={0.1} min={0} max={3} value={material.rimStrength ?? 0} onCommit={(v) => patch({ rimStrength: v }, 'Set rim light')} />
+          <label className="field">
+            <span>Rim colour</span>
+            <input type="color" value={numberToHex(material.rimColor ?? 0xffe2b8)} onChange={(ev) => patch({ rimColor: hexToNumber(ev.target.value) }, 'Set rim colour')} />
+          </label>
+        </div>
+      </div>
+    </details>
+  );
+}
+
 export function SceneEnvironment3DSection() {
   const doc = store.doc;
   if (!doc) return null;
@@ -955,6 +1028,72 @@ export function SceneEnvironment3DSection() {
         <NumberField label="Reflection Intensity" step={0.1} min={0} max={3} value={env.iblIntensity ?? 0.85} onCommit={(v) => doc.setEnv3D({ iblIntensity: v })} />
       </fieldset>
 
+      {/* Realism: the scene-wide half of docs/realism.md */}
+      {(() => {
+        const ao = resolveAmbientOcclusion3D(env.ambientOcclusion);
+        const fog = resolveVolumetricFog3D(env.volumetricFog);
+        const patchAo = (p: Partial<typeof ao>) => doc.setEnv3D({ ambientOcclusion: { ...ao, ...p } }, 'Edit ambient occlusion');
+        const patchFog = (p: Partial<typeof fog>) => doc.setEnv3D({ volumetricFog: { ...fog, ...p } }, 'Edit volumetric fog');
+        const rain = resolveRain3D(env.rain);
+        const patchRain = (p: Partial<typeof rain>) => doc.setEnv3D({ rain: { ...rain, ...p } }, 'Edit rain');
+        const on = ao.enabled || fog.enabled || rain.enabled;
+        return (
+          <details className="tw-card" data-testid="insp-realism3d" open={on}>
+            <summary>
+              <span>Realism</span>
+              <span className={`tw-chip${on ? ' on' : ''}`}>{on ? 'ON' : 'Off'}</span>
+            </summary>
+            <div className="tw-card-body">
+              <button
+                className="primary small"
+                data-testid="btn-realistic"
+                title="Turn on soft shadows, ambient occlusion, volumetric fog, bloom and ACES (and reflections and caustics, if the scene has water). One undo step."
+                onClick={() => doc.setEnv3D(realisticEnvironment3D(env), 'Make the scene realistic')}
+              >
+                Make it realistic
+              </button>
+              <SelectField<ToneMapping3D>
+                label="Tone mapping"
+                value={env.toneMapping ?? 'aces'}
+                options={[
+                  { value: 'aces', label: 'ACES Filmic' },
+                  { value: 'agx', label: 'AgX (softer highlights)' },
+                  { value: 'neutral', label: 'Neutral (true colours)' },
+                  { value: 'none', label: 'Off (clips)' },
+                ]}
+                onChange={(v) => doc.setEnv3D({ toneMapping: v }, 'Change tone mapping')}
+              />
+              <NumberField label="Shadow softness (1 crisp - 5 soft)" step={0.5} min={0} max={12} value={env.shadowSoftness ?? 1} onCommit={(v) => doc.setEnv3D({ shadowSoftness: v }, 'Set shadow softness')} />
+              <CheckField label="Ambient occlusion (darken gaps)" value={ao.enabled} onChange={(v) => patchAo({ enabled: v })} />
+              {ao.enabled && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                  <NumberField label="AO strength" step={0.1} min={0} max={2} value={ao.intensity} onCommit={(v) => patchAo({ intensity: v })} />
+                  <NumberField label="AO radius (m)" step={0.1} min={0.05} max={5} value={ao.radius} onCommit={(v) => patchAo({ radius: v })} />
+                </div>
+              )}
+              <CheckField label="Volumetric fog (sun shafts)" value={fog.enabled} onChange={(v) => patchFog({ enabled: v })} />
+              {fog.enabled && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                  <NumberField label="Density" step={0.005} min={0} max={1} value={fog.density} onCommit={(v) => patchFog({ density: v })} />
+                  <NumberField label="Thins with height" step={0.02} min={0} max={2} value={fog.heightFalloff} onCommit={(v) => patchFog({ heightFalloff: v })} />
+                  <NumberField label="Sun glow" step={0.1} min={0} max={4} value={fog.sunScatter} onCommit={(v) => patchFog({ sunScatter: v })} />
+                  <NumberField label="Drifting clumps" step={0.05} min={0} max={1} value={fog.noise} onCommit={(v) => patchFog({ noise: v })} />
+                </div>
+              )}
+              <CheckField label="Rain" value={rain.enabled} onChange={(v) => patchRain({ enabled: v })} />
+              {rain.enabled && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                  <NumberField label="Drops" step={500} min={50} max={12000} value={rain.drops} onCommit={(v) => patchRain({ drops: Math.round(v) })} />
+                  <NumberField label="Speed (m/s)" step={1} min={2} max={60} value={rain.speed} onCommit={(v) => patchRain({ speed: v })} />
+                  <NumberField label="Wind (m/s)" step={1} min={-30} max={30} value={rain.wind} onCommit={(v) => patchRain({ wind: v })} />
+                  <NumberField label="Dry around the camera (m)" step={0.2} min={0} max={20} value={rain.nearest} onCommit={(v) => patchRain({ nearest: v })} />
+                </div>
+              )}
+            </div>
+          </details>
+        );
+      })()}
+
       {/* Post-Processing Pipeline (Collapsible Card) */}
       {(() => {
         const pp = defaultPostProcess3D(env.postProcess);
@@ -1006,6 +1145,8 @@ export function SceneEnvironment3DSection() {
                   <NumberField label="Depth (m)" step={4} min={8} max={256} value={ter.depth} onCommit={(v) => patchTer({ depth: v })} />
                   <NumberField label="Resolution" step={8} min={8} max={128} value={ter.segments} onCommit={(v) => patchTer({ segments: Math.round(v), heights: undefined })} />
                   <NumberField label="Height Scale" step={1} min={1} max={40} value={ter.heightScale} onCommit={(v) => patchTer({ heightScale: v })} />
+                  <SelectField<Surface3DKind> label="Ground surface" value={ter.surface ?? 'none'} options={SURFACES} onChange={(v) => patchTer({ surface: v })} />
+                  <NumberField label="Surface relief" step={0.05} min={0} max={2} value={ter.surfaceBump ?? 0.6} onCommit={(v) => patchTer({ surfaceBump: v })} />
                 </div>
               )}
               <CheckField label="Enable Animated 3D Water Plane" value={wat.enabled} onChange={(v) => patchWat({ enabled: v })} />
@@ -1013,6 +1154,8 @@ export function SceneEnvironment3DSection() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
                   <NumberField label="Water Level Y" step={0.1} min={-20} max={40} value={wat.levelY} onCommit={(v) => patchWat({ levelY: v })} />
                   <NumberField label="Wave Height" step={0.05} min={0} max={1.5} value={wat.waveHeight} onCommit={(v) => patchWat({ waveHeight: v })} />
+                  <CheckField label="Reflections (draws the scene twice)" value={wat.reflections ?? false} onChange={(v) => patchWat({ reflections: v })} />
+                  <CheckField label="Caustics (rippling light below)" value={wat.caustics ?? false} onChange={(v) => patchWat({ caustics: v })} />
                 </div>
               )}
             </div>

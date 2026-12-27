@@ -19,6 +19,7 @@ import {
   type TransformIso,
   type TileSet,
   type UiDoc,
+  camera3dState,
 } from '@tilewright/runtime';
 import { addStandardSystems, contextOf, fillAssetData, resolveRef, routeInput, withPluginScreens } from '@tilewright/behaviors';
 import { placeAtSpawn } from '@tilewright/behaviors';
@@ -59,6 +60,7 @@ export class Game {
   private readonly tileset: TileSet | undefined;
 
   constructor(setup: GameSetup) {
+    camera3dState.reset(); // it is shared by every game in the process, and scripts can turn it: start looking ahead, as Play does
     this.sim = new Simulation(setup.seed ?? 1);
     if (setup.compat) this.sim.compat = setup.compat;
     this.scenes = setup.scenes;

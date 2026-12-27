@@ -47,6 +47,7 @@ function StyleEditor({ style, onChange, testPrefix }: { style: UiStyle; onChange
       <NumberField testId={`${testPrefix}-fontSize`} label="Text size" min={6} max={120} value={style.fontSize ?? 0} onCommit={(v) => set({ fontSize: v || undefined })} />
       <NumberField testId={`${testPrefix}-opacity`} label="See-through (0 to 1)" min={0} max={1} step={0.1} value={style.opacity ?? 1} onCommit={(v) => set({ opacity: v })} />
       <SelectField<string> testId={`${testPrefix}-align`} label="Text alignment" value={style.align ?? ''} options={[{ value: '', label: '(default)' }, { value: 'left', label: 'left' }, { value: 'center', label: 'centre' }, { value: 'right', label: 'right' }]} onChange={(v) => set({ align: (v || undefined) as UiStyle['align'] })} />
+      <TextField testId={`${testPrefix}-font`} label="Font (a file in assets/fonts, by its name; empty = the game's)" value={style.font ?? ''} onCommit={(v) => set({ font: v.trim() || undefined })} />
       <CheckField testId={`${testPrefix}-bold`} label="Bold" value={style.bold === true} onChange={(v) => set({ bold: v || undefined })} />
       <CheckField testId={`${testPrefix}-shadow`} label="Drop shadow" value={style.shadow === true} onChange={(v) => set({ shadow: v || undefined })} />
       <NumberField testId={`${testPrefix}-scale`} label="Size (1 = as made; everything inside grows or shrinks)" min={0.5} max={3} step={0.1} value={style.scale ?? 1} onCommit={(v) => set({ scale: v === 1 ? undefined : v })} />

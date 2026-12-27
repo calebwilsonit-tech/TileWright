@@ -106,6 +106,13 @@ export interface SceneRuntime {
   announce: { type: string; data: Record<string, unknown> }[];
   /** The cutscene playing, if any. The player cannot act while it runs. */
   cutscene: CutsceneState | null;
+  /**
+   * What the game remembers from one play to the next, apart from any saved game (records, what was unlocked, coins): the host fills it in
+   * when the game starts (`kept-loaded`) and writes it down when a script changes it (`keep`).
+   */
+  kept: Record<string, VariableValue>;
+  /** Today where the player is, "2026-12-31", for a daily challenge. The host sets it; '' in a run without one. */
+  today: string;
   /** Where to come back to after dying. Survives scene changes and saves. */
   checkpoint: Checkpoint | null;
   /** A request to change scene (a portal, fast travel, a "go to" action); the game host carries it out. */
@@ -235,6 +242,8 @@ export function newSceneRuntime(): SceneRuntime {
     modals: {},
     announce: [],
     cutscene: null,
+    kept: {},
+    today: '',
     checkpoint: null,
     travel: null,
     view: newView(),

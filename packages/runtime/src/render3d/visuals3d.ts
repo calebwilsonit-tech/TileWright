@@ -3,16 +3,20 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { TileMap } from '../tilemap/tilemap';
 import { sampleWorldGroundY } from './physics3d';
 import type { NavMesh3D } from './nav3d';
+import { SceneDepthPass3D, VolumetricFogPass3D, applyMaterialRealism3D, makeBeamUniforms3D, type BeamUniforms3D } from './realism3d';
 import {
   defaultPostProcess3D,
   defaultTerrain3D,
   defaultWater3D,
+  resolveAmbientOcclusion3D,
+  resolveVolumetricFog3D,
   type Camera3D,
   type Collider3D,
   type Environment3D,
@@ -276,6 +280,7 @@ export function createAdvancedMaterial3D(
       mat.needsUpdate = true;
     });
   }
+  applyMaterialRealism3D(mat, m);
   return mat;
 }
 
@@ -423,7 +428,19 @@ const ColorGradeShader = {
   `,
 };
 
-/** Three.js EffectComposer post-processing pipeline (Bloom + Color Grading / Vignette / Chromatic Aberration). */
+/** Whether the scene needs the composer at all (any post effect, ambient occlusion or volumetric fog). */
+export function needsPostPipeline3D(env: Environment3D): boolean {
+  return Boolean(env.postProcess?.enabled || env.ambientOcclusion?.enabled || env.volumetricFog?.enabled);
+}
+
+/** The passes that read scene depth. Built the first time a scene asks for one, so other scenes pay nothing. */
+interface DepthPasses {
+  scene: SceneDepthPass3D;
+  ao: GTAOPass;
+  fog: VolumetricFogPass3D;
+}
+
+/** Three.js EffectComposer post-processing pipeline (AO + Volumetric Fog + Bloom + Color Grading / Vignette / Chromatic Aberration). */
 export class PostProcessPipeline3D {
   readonly composer: EffectComposer;
   readonly renderPass: RenderPass;
@@ -431,8 +448,16 @@ export class PostProcessPipeline3D {
   readonly gradePass: ShaderPass;
   readonly outputPass: OutputPass;
   enabled = false;
+  private depth: DepthPasses | null = null;
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, width: number, height: number) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    private readonly scene: THREE.Scene,
+    camera: THREE.Camera,
+    private width: number,
+    private height: number,
+    private readonly beams: BeamUniforms3D = makeBeamUniforms3D(),
+  ) {
     this.composer = new EffectComposer(renderer);
     this.renderPass = new RenderPass(scene, camera);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, width), Math.max(1, height)), 0.45, 0.35, 0.82);
@@ -445,10 +470,25 @@ export class PostProcessPipeline3D {
     this.composer.addPass(this.outputPass);
   }
 
-  configure(cfg?: Partial<PostProcess3D>): void {
+  configure(cfg?: Partial<PostProcess3D>, env?: Environment3D): void {
     const p = defaultPostProcess3D(cfg);
-    this.enabled = p.enabled;
-    this.bloomPass.enabled = p.bloomEnabled && p.bloomStrength > 0.001;
+    const ao = resolveAmbientOcclusion3D(env?.ambientOcclusion);
+    const fog = resolveVolumetricFog3D(env?.volumetricFog);
+    this.enabled = p.enabled || ao.enabled || fog.enabled;
+    if ((ao.enabled || fog.enabled) && !this.depth) this.depth = this.buildDepthPasses();
+    if (this.depth) {
+      const useDepth = ao.enabled || fog.enabled;
+      this.renderPass.enabled = !useDepth;
+      this.depth.scene.enabled = useDepth;
+      this.depth.ao.enabled = ao.enabled && ao.intensity > 0;
+      this.depth.ao.blendIntensity = ao.intensity;
+      this.depth.ao.updateGtaoMaterial({ radius: ao.radius, distanceExponent: 1, thickness: 1, scale: 1.8, samples: 16 });
+      this.depth.fog.enabled = fog.enabled && fog.density > 0;
+      this.depth.fog.configure(fog, env?.fogColor ?? 0xffffff);
+      this.depth.fog.setWater(env?.water?.enabled ? env.water.levelY : null);
+    }
+    this.gradePass.enabled = p.enabled;
+    this.bloomPass.enabled = p.enabled && p.bloomEnabled && p.bloomStrength > 0.001;
     this.bloomPass.strength = p.bloomStrength;
     this.bloomPass.radius = p.bloomRadius;
     this.bloomPass.threshold = p.bloomThreshold;
@@ -458,18 +498,52 @@ export class PostProcessPipeline3D {
     this.gradePass.uniforms.uChromatic!.value = p.chromaticAberration;
   }
 
+  private buildDepthPasses(): DepthPasses {
+    const w = Math.max(1, this.width);
+    const h = Math.max(1, this.height);
+    const camera = this.renderPass.camera;
+    const scene = new SceneDepthPass3D(this.scene, camera, w, h);
+    const depthTexture = scene.target.depthTexture!;
+    const ao = new GTAOPass(this.scene, camera, w, h, { depthTexture });
+    const fog = new VolumetricFogPass3D(camera, depthTexture, this.beams);
+    this.composer.insertPass(scene, 1);
+    this.composer.insertPass(ao, 2);
+    this.composer.insertPass(fog, 3);
+    return { scene, ao, fog };
+  }
+
+  /** Point the fog at the sun and its shadow map. */
+  setSun(sun: THREE.DirectionalLight, time: number): void {
+    if (this.depth?.fog.enabled) this.depth.fog.setSun(sun, time);
+  }
+
   resize(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
     this.composer.setSize(Math.max(1, width), Math.max(1, height));
     this.bloomPass.resolution.set(Math.max(1, width), Math.max(1, height));
   }
 
   render(camera: THREE.Camera): void {
     this.renderPass.camera = camera;
+    if (this.depth) {
+      const perspective = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0;
+      this.depth.scene.camera = camera;
+      this.depth.fog.camera = camera;
+      this.depth.ao.camera = camera;
+      if (this.depth.ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA !== perspective) {
+        this.depth.ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = perspective;
+        this.depth.ao.gtaoMaterial.needsUpdate = true;
+      }
+    }
     this.composer.render();
   }
 
   dispose(): void {
     this.bloomPass.dispose();
+    this.depth?.scene.dispose();
+    this.depth?.ao.dispose();
+    this.depth?.fog.dispose();
     this.composer.dispose();
   }
 }
@@ -527,6 +601,7 @@ export function buildTerrainMesh3D(cfg: Terrain3D): THREE.Mesh {
     roughness: t.roughness,
     metalness: 0.04,
   });
+  applyMaterialRealism3D(mat, { surface: t.surface, surfaceScale: t.surfaceScale, surfaceBump: t.surfaceBump });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'Terrain3D';
   mesh.position.set(t.offsetX, t.baseY, t.offsetZ);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation, TableSchema, UiDocSchema, UiNodeSchema, openStartScreens, applySave, evalUiCondition, newWidget, openScreen, serializeGame, type UiNode, type UiScreen, type VariableValue } from '@tilewright/runtime';
-import { activateWidget, autoFocus, findOnScreens, focusables, openScreens, rowsOf, setChoice, setSlider, setUiBridge, swapRows, uiBridge, writeTarget, readTarget, resolveScreen, type UiBridge } from './ui/screens-logic';
+import { activateWidget, autoFocus, findOnScreens, focusables, openScreens, rowsOf, setChoice, setSlider, setUiBridge, stepWidget, swapRows, uiBridge, writeTarget, readTarget, resolveScreen, type UiBridge } from './ui/screens-logic';
 import { newAction, setActivePacks } from '@tilewright/behaviors';
 
 setActivePacks(undefined);
@@ -194,6 +194,34 @@ describe('doing things', () => {
     expect(sim.runtime.vars.muted).toBe(true);
     expect(readTarget(sim, 'settings.music')).toBe(100);
     expect(view()[2]!.value).toBe(1);
+  });
+
+  it('a row of choices reads and sets a value as one control, and screens know the buttons and the page on top', () => {
+    const settings: Record<string, VariableValue> = { picture: 'best' };
+    const row = w('tabs', { value: 'settings.picture', source: 'choices:picture' });
+    const plain = w('tabs', { options: 'One, Two' });
+    const words = w('text', { text: '{key.jump} on {host.screen}' });
+    const sim = game([screen('Settings', [row, plain, words])]);
+    sim.compat.uiControls = true;
+    setUiBridge(sim, {
+      getSetting: (k) => settings[k],
+      setSetting: (k, v) => void (settings[k] = v),
+      choices: () => [{ value: 'fast', label: 'Fast' }, { value: 'best', label: 'Best' }],
+      keyNames: () => ({ jump: 'Space' }),
+    });
+    openScreen({ runtime: sim.runtime, assets: sim.assets }, 'Settings');
+    const view = () => openScreens(sim)[0]!.view;
+    const tabs = () => view().children[0]!;
+    expect([tabs().choice, tabs().optionLabels]).toEqual(['best', ['Fast', 'Best']]);
+    // the row is reached once (its pieces are clicked); ordinary tabs are reached one by one
+    expect(focusables(view()).map((n) => n.node.type)).toEqual(['tabs', 'panel', 'panel']);
+    expect(stepWidget(sim, tabs(), -1)).toBe(true);
+    expect(settings.picture).toBe('fast');
+    activateWidget(sim, tabs().parts!.find((p) => p.act?.kind === 'tab' && p.act.value === 'best')!);
+    expect(settings.picture).toBe('best');
+    activateWidget(sim, tabs());
+    expect(settings.picture).toBe('fast');
+    expect(view().children[2]!.text).toBe('Space on Settings');
   });
 
   it('drag one inventory cell onto another and the rows swap; the swap is saved and restored', () => {

@@ -50,6 +50,10 @@ export interface Transform3D {
 
 export type Shader3DPreset = 'standard' | 'toon' | 'hologram' | 'water' | 'fresnelGlow' | 'custom';
 
+/** Procedural surface drawn by the shader (no image files): it drives colour, relief and roughness together. */
+export type Surface3DKind = 'none' | 'sand' | 'rock' | 'rust' | 'dirt';
+export type ToneMapping3D = 'aces' | 'agx' | 'neutral' | 'none';
+
 export interface Material3D {
   /** Base albedo colour (0xRRGGBB). */
   color: number;
@@ -97,6 +101,27 @@ export interface Material3D {
   customFragmentShader?: string;
   /** Optional custom GLSL vertex shader (used when shaderPreset === 'custom'). */
   customVertexShader?: string;
+  /** Procedural surface on a standard material (default 'none'). */
+  surface?: Surface3DKind;
+  /** Pattern size: 2 = twice as fine (default 1, features are about a metre). */
+  surfaceScale?: number;
+  /** Procedural noise in the colour (0..1, default 0.6). */
+  surfaceColor?: number;
+  /** Procedural normal relief: cracks, ripples, pits (0..2, default 0.6). */
+  surfaceBump?: number;
+  /** Procedural roughness variation (0..1, default 0.5). */
+  surfaceRoughness?: number;
+  /** How much of a 'rust' surface has rusted (0..1, default 0.4). */
+  surfaceWear?: number;
+  /** Sunlight that shines through from behind: flags, leaves, wax, skin (0..3, default 0). */
+  subsurface?: number;
+  /** Colour of the light coming through (default: the albedo). */
+  subsurfaceColor?: number;
+  /** Fresnel rim light on the silhouette of a standard material (0..3, default 0). */
+  rimStrength?: number;
+  rimColor?: number;
+  /** Rim width: lower is wider (1..8, default 3). */
+  rimPower?: number;
 }
 
 export type Mesh3DShape =
@@ -181,6 +206,8 @@ export interface Mesh3D {
   visible: boolean;
   /** Relative asset path for GLB/GLTF/VRM models (e.g. "models/hero.glb"). */
   modelAsset?: string;
+  /** Keep an imported model at the size and origin it was made with, for scenery (default: scaled to a person when far off, centred, feet on the ground). */
+  modelOwnSize?: boolean;
   /** Optional animation clip index/name inside a GLTF model. */
   modelClip?: string;
   material: Material3D;
@@ -208,6 +235,8 @@ export interface Light3D {
   penumbra: number;
   castShadow: boolean;
   enabled: boolean;
+  /** Spot lights: how strongly the cone itself shows in volumetric fog, like a lighthouse or a torch in mist (0..5, default 0). */
+  beam?: number;
 }
 
 export type Sprite3DMode = 'billboardY' | 'billboard' | 'card' | 'groundDecal';
@@ -274,6 +303,8 @@ export interface Camera3D {
   lookAhead?: number;
   /** Enable pointer-lock mouse-look orbiting around target (FPS / TPS). */
   mouseLook?: boolean;
+  /** When the player presses Esc to let go of the mouse, the Pause screen opens (the browser keeps that press of Esc for itself). */
+  pauseOnRelease?: boolean;
   /** Mouse look sensitivity (default 0.18). */
   mouseSensitivity?: number;
   /** Minimum pitch angle in degrees (default -70). */
@@ -478,6 +509,32 @@ export const PostProcess3DSchema = z.object({
 });
 export type PostProcess3D = z.infer<typeof PostProcess3DSchema>;
 
+/** Screen-space ground-truth ambient occlusion: darkens gaps, corners and contact points. */
+export const AmbientOcclusion3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  intensity: z.number().min(0).max(2).default(1),
+  /** How far (m) nearby geometry darkens a point. */
+  radius: z.number().min(0.05).max(5).default(1.2),
+});
+export type AmbientOcclusion3D = z.infer<typeof AmbientOcclusion3DSchema>;
+
+/** Ray-marched fog with height falloff, drifting noise and sun shafts cut by the shadow map. */
+export const VolumetricFog3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  density: z.number().min(0).max(1).default(0.014),
+  /** How quickly the fog thins with height (0 = same everywhere). */
+  heightFalloff: z.number().min(0).max(2).default(0.18),
+  baseY: z.number().default(0),
+  maxDistance: z.number().min(5).max(400).default(120),
+  /** Glow of the sun through the fog. */
+  sunScatter: z.number().min(0).max(4).default(1),
+  /** Drifting clumps (0 = smooth). */
+  noise: z.number().min(0).max(1).default(0.5),
+  /** Fog colour (default: the environment's fog colour). */
+  color: z.number().int().min(0).max(0xffffff).optional(),
+});
+export type VolumetricFog3D = z.infer<typeof VolumetricFog3DSchema>;
+
 export const Terrain3DSchema = z.object({
   enabled: z.boolean().default(false),
   /** World width & depth in meters. */
@@ -500,6 +557,10 @@ export const Terrain3DSchema = z.object({
   cliffColor: z.number().int().min(0).max(0xffffff).default(0x5b6472),
   peakColor: z.number().int().min(0).max(0xffffff).default(0xe2e8f0),
   roughness: z.number().min(0).max(1).default(0.88),
+  /** Procedural ground surface, as on materials (default 'none'). */
+  surface: z.enum(['none', 'sand', 'rock', 'rust', 'dirt']).optional(),
+  surfaceScale: z.number().min(0.05).max(10).optional(),
+  surfaceBump: z.number().min(0).max(2).optional(),
 });
 export type Terrain3D = z.infer<typeof Terrain3DSchema>;
 
@@ -513,8 +574,32 @@ export const Water3DSchema = z.object({
   opacity: z.number().min(0.1).max(1).default(0.82),
   waveHeight: z.number().min(0).max(1.5).default(0.12),
   waveSpeed: z.number().min(0).max(5).default(1.2),
+  /** Planar reflection: draws the scene a second time, mirrored in the water (default off). */
+  reflections: z.boolean().optional(),
+  reflectionStrength: z.number().min(0).max(2).optional(),
+  /** Reflection resolution: 1 = 1024 pixels, 0.5 is four times cheaper. */
+  reflectionQuality: z.number().min(0.25).max(2).optional(),
+  /** Rippling light on everything below the water line (default off). */
+  caustics: z.boolean().optional(),
+  causticsStrength: z.number().min(0).max(3).optional(),
 });
 export type Water3D = z.infer<typeof Water3DSchema>;
+
+/** Rain around the camera: one draw call, moved on the graphics card. Things in front of it hide it, but it falls through roofs that are nearer than `nearest`. */
+export const Rain3DSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** Streaks around the camera. */
+  drops: z.number().int().min(50).max(12000).default(2500),
+  /** Metres a second. */
+  speed: z.number().min(2).max(60).default(16),
+  /** Sideways, metres a second: positive blows toward +X. */
+  wind: z.number().min(-30).max(30).default(2),
+  opacity: z.number().min(0).max(1).default(0.35),
+  color: z.number().int().min(0).max(0xffffff).default(0xa9bdd6),
+  /** None falls nearer to the camera than this (metres), so a player under a roof stays dry. */
+  nearest: z.number().min(0).max(20).default(1.2),
+});
+export type Rain3D = z.infer<typeof Rain3DSchema>;
 
 export const Environment3DSchema = z.object({
   enabled: z.boolean().default(true),
@@ -541,6 +626,13 @@ export const Environment3DSchema = z.object({
   hdriAsset: z.string().optional(),
   iblIntensity: z.number().min(0).max(3).default(0.85),
   postProcess: PostProcess3DSchema.optional(),
+  /** Shadow blur in shadow-map texels (default 1; 3 to 5 is soft). */
+  shadowSoftness: z.number().min(0).max(12).optional(),
+  /** How bright light is rolled off to the screen (default ACES filmic). */
+  toneMapping: z.enum(['aces', 'agx', 'neutral', 'none']).optional(),
+  ambientOcclusion: AmbientOcclusion3DSchema.optional(),
+  volumetricFog: VolumetricFog3DSchema.optional(),
+  rain: Rain3DSchema.optional(),
   terrain: Terrain3DSchema.optional(),
   water: Water3DSchema.optional(),
   optimization: Optimization3DSchema.optional(),
@@ -901,4 +993,16 @@ export function defaultTerrain3D(partial: Partial<Terrain3D> = {}): Terrain3D {
 
 export function defaultWater3D(partial: Partial<Water3D> = {}): Water3D {
   return Water3DSchema.parse(partial);
+}
+
+export function resolveAmbientOcclusion3D(partial: Partial<AmbientOcclusion3D> = {}): AmbientOcclusion3D {
+  return AmbientOcclusion3DSchema.parse(partial);
+}
+
+export function resolveRain3D(partial: Partial<Rain3D> = {}): Rain3D {
+  return Rain3DSchema.parse(partial);
+}
+
+export function resolveVolumetricFog3D(partial: Partial<VolumetricFog3D> = {}): VolumetricFog3D {
+  return VolumetricFog3DSchema.parse(partial);
 }

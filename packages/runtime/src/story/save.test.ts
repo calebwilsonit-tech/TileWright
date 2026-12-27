@@ -186,3 +186,26 @@ describe('SaveManager', () => {
     expect((await m.list()).find((s) => s.slot === 'slot2')).toMatchObject({ exists: true, damaged: true });
   });
 });
+
+describe('what a game remembers between plays', () => {
+  it('comes back as it was, apart from the saved games, and nothing yet is an empty list', async () => {
+    const m = memory();
+    const saves = new SaveManager(m, 'saves');
+    expect(await saves.readKept()).toEqual({});
+    await saves.writeKept({ coins: 40, best: 'night 3', open: true });
+    expect(await new SaveManager(m, 'saves').readKept()).toEqual({ coins: 40, best: 'night 3', open: true });
+  });
+
+  it('a damaged file falls back on the one before it, and never replaces it', async () => {
+    const m = memory();
+    const saves = new SaveManager(m, 'saves');
+    await saves.writeKept({ coins: 1 });
+    await saves.writeKept({ coins: 2 });
+    const [file] = [...m.files].find(([, text]) => text.includes('2'))!;
+    m.files.set(file, '{ "keptVer');
+    expect(await saves.readKept()).toEqual({ coins: 1 });
+    await saves.writeKept({ coins: 3 });
+    m.files.set(file, 'broken');
+    expect(await saves.readKept()).toEqual({ coins: 1 });
+  });
+});

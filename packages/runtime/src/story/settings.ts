@@ -26,6 +26,16 @@ export const SettingsSchema = z.object({
   skin: z.string().default(''),
   /** The language of conversations and menus: a code from the game's languages, or '' for the text as written. */
   language: z.string().default(''),
+  /** How fast the mouse and the stick turn a 3D camera (1 is as the game was made). */
+  lookSpeed: z.number().min(0.1).max(4).default(1),
+  /** Pushing up looks down, for a 3D camera. */
+  invertLook: z.boolean().default(false),
+  /** How much work the 3D picture may be: 'best' is as the game was made, the others leave things out on a slower computer. */
+  picture: z.enum(['fast', 'balanced', 'best']).default('best'),
+  /** The pad shakes when the game asks it to. */
+  vibration: z.boolean().default(true),
+  /** Which pad's buttons the game shows: 'auto' goes by the pad itself (some systems present every pad as an Xbox one). */
+  padStyle: z.enum(['auto', 'xbox', 'ps', 'switch']).default('auto'),
   bindings: z.record(z.string(), z.array(z.string())).default({}),
 });
 export type GameSettings = z.infer<typeof SettingsSchema>;

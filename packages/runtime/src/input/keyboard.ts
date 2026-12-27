@@ -33,9 +33,12 @@ export function readGamepads(pads: readonly (PadLike | null)[]): RawInput {
 }
 
 /** Browser keyboard + mouse-button + gamepad source. Produces raw bindings "key:<KeyboardEvent.code>", "mouse:<button>" and "pad:...". */
+export type PadKind = 'xbox' | 'ps' | 'switch';
+
 /** Which family of pad it is, from the name the browser gives it: the button pictures differ (A B X Y, cross circle square triangle). */
-export function padKindOf(id: string | undefined): 'xbox' | 'ps' | 'switch' {
+export function padKindOf(id: string | undefined): PadKind {
   const n = (id ?? '').toLowerCase();
+  if (/045e|xbox|xinput/.test(n)) return 'xbox'; // (first: an "Xbox Wireless Controller" is a "wireless controller" too)
   if (/054c|sony|playstation|dualshock|dualsense|wireless controller|ps[345]/.test(n)) return 'ps';
   if (/057e|nintendo|switch|joy-con|pro controller/.test(n)) return 'switch';
   return 'xbox';
@@ -45,9 +48,20 @@ export class DomInputSource {
   private readonly raw: RawInput = {};
   /** What the player touched last: the keys and the mouse, or a pad (a game shows the buttons of that one in its prompts). */
   device: 'keyboard' | 'pad' = 'keyboard';
-  /** The kind of the pad that is connected (the first one). */
-  padKind(): 'xbox' | 'ps' | 'switch' {
-    return padKindOf(this.pads().find((p) => p && p.connected)?.id);
+  /** The kind of the pad that is used (the one touched last). */
+  padKind(): PadKind {
+    const pads = this.pads();
+    return padKindOf((pads[this.lastPad]?.connected ? pads[this.lastPad] : pads.find((p) => p && p.connected))?.id);
+  }
+  /** The place of the pad used last, when more than one is connected. */
+  private lastPad = 0;
+  /** Shake the pad in use (0 to 1). Nothing happens while the keys are used, or on a pad that cannot. */
+  rumble(strength: number, seconds: number): void {
+    if (this.device !== 'pad') return;
+    const pads = this.pads();
+    const pad = (pads[this.lastPad] ?? pads.find((p) => p && p.connected)) as { vibrationActuator?: { playEffect?(kind: string, o: Record<string, number>): Promise<unknown> } } | null | undefined;
+    const s = Math.max(0, Math.min(1, strength));
+    void pad?.vibrationActuator?.playEffect?.('dual-rumble', { duration: Math.max(0, Math.min(5, seconds)) * 1000, strongMagnitude: s, weakMagnitude: s * 0.7 }).catch(() => undefined);
   }
   /** Buttons pressed since the last read, so a tap shorter than one frame (a quick click, a touchpad tap) is still seen once. */
   private latched: RawInput = {};
@@ -79,6 +93,7 @@ export class DomInputSource {
     delete this.raw[`ptr:${['left', 'middle', 'right'][e.button] ?? 'left'}`];
   };
   private readonly onMouseMove = (e: MouseEvent): void => {
+    if (this.device === 'pad' && Math.abs(e.movementX) + Math.abs(e.movementY) > 3) this.device = 'keyboard'; // (more than a knock of the desk)
     this.mouse = { x: e.clientX, y: e.clientY, over: this.overWorld(e) };
   };
   private readonly onWheel = (e: WheelEvent): void => {
@@ -124,8 +139,13 @@ export class DomInputSource {
   }
 
   read(): RawInput {
-    const padState = readGamepads(this.pads());
-    if (Object.keys(padState).length > 0) this.device = 'pad';
+    const pads = this.pads();
+    const padState = readGamepads(pads);
+    if (Object.keys(padState).length > 0) {
+      this.device = 'pad';
+      const used = pads.findIndex((p) => p !== null && Object.keys(readGamepads([p])).length > 0);
+      if (used >= 0) this.lastPad = used;
+    }
     const out: RawInput = { ...this.raw, ...this.latched, ...padState };
     this.latched = {};
     const el = this.pointerEl;
@@ -290,4 +310,23 @@ export function bindingLabel(id: string): string {
     if (a) return `Gamepad ${a[1] === '0' ? (a[2] === '-' ? 'stick left' : 'stick right') : a[1] === '1' ? (a[2] === '-' ? 'stick up' : 'stick down') : `axis ${a[1]}${a[2]}`}`;
   }
   return id;
+}
+
+const PAD_BUTTONS: Record<PadKind, string[]> = {
+  xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS'],
+  ps: ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3'],
+  switch: ['B', 'A', 'Y', 'X', 'L', 'R', 'ZL', 'ZR', '−', '+', 'LS', 'RS'],
+};
+const KEY_NAMES: Record<string, string> = { Escape: 'Esc', ShiftLeft: 'Shift', ShiftRight: 'Shift', ControlLeft: 'Ctrl', ControlRight: 'Ctrl', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+
+/** What is printed on the key or button that does something, for a prompt: "E" on the keyboard, "A" on an Xbox pad, "✕" on a PlayStation one. */
+export function buttonName(bindings: readonly string[], device: 'keyboard' | PadKind): string {
+  const pad = device !== 'keyboard';
+  const id = bindings.find((b) => b.startsWith('pad:') === pad);
+  if (!id) return '';
+  const rest = id.slice(id.indexOf(':') + 1);
+  if (!pad) return id.startsWith('mouse:') ? bindingLabel(id) : (KEY_NAMES[rest] ?? bindingLabel(id));
+  const b = /^button(\d+)$/.exec(rest);
+  if (b) return PAD_BUTTONS[device][Number(b[1])] ?? (Number(b[1]) >= 12 && Number(b[1]) <= 15 ? 'D-pad' : `Button ${b[1]}`);
+  return /^axis[01]/.test(rest) ? 'Left stick' : 'Right stick';
 }

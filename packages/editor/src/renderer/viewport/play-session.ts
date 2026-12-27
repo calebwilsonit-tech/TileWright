@@ -2,9 +2,9 @@ import { Container, Graphics } from 'pixi.js';
 import {
   AudioEngine,
   C,
-  C3D,
   activeInputMap,
   camera3dState,
+  sceneLook3d,
   DomInputSource,
   GameRunner,
   InputMap,
@@ -162,6 +162,14 @@ export class PlaySession {
   private traveling = false;
   private startedAt = 0;
   private disposed = false;
+  private keepTimer = 0;
+  /** One write at a time, in order. */
+  private keeping: Promise<void> = Promise.resolve();
+  private writeKept(): void {
+    this.keepTimer = 0;
+    const kept = { ...this.sim.runtime.kept };
+    this.keeping = this.keeping.then(() => this.saves.writeKept(kept)).catch(() => this.o.notify('warn', 'What the game remembers could not be written down.'));
+  }
   private readonly debugLayer = new Container();
   private readonly debugG = new Graphics();
   private readonly fpsEl = document.createElement('div');
@@ -242,7 +250,21 @@ export class PlaySession {
       say(which.then((s) => this.loadFrom(s)));
     });
     sim.events.on('quit-request', () => o.quit());
-    sim.events.on('restart-request', () => this.hostObj.restart());
+    // what the game remembers between plays (after the first steps: the file has to be read)
+    sim.runtime.today = new Date().toLocaleDateString('en-CA');
+    void this.saves.readKept().then((kept) => {
+      Object.assign(sim.runtime.kept, { ...kept, ...sim.runtime.kept });
+      sim.events.emit('kept-loaded', {});
+    });
+    sim.events.on('keep', () => {
+      window.clearTimeout(this.keepTimer);
+      this.keepTimer = window.setTimeout(() => this.writeKept(), 150);
+    });
+    sim.events.on('rumble', (e) => {
+      if (this.settings.vibration) this.source.rumble(Number(e.strength), Number(e.seconds));
+    });
+    // after the step that asked: a script may ask half way through its turn, and its objects must still be there for the rest of it
+    sim.events.on('restart-request', () => queueMicrotask(() => this.hostObj.restart()));
     sim.events.on('reset-controls-request', () => this.hostObj.resetBindings());
     sim.events.on('travel-place-request', (e) => {
       const node = sim.assets.worldMap?.nodes.find((n) => n.id === String(e.place ?? ''));
@@ -454,6 +476,7 @@ export class PlaySession {
     const s = this.settings;
     if (!this.sim.runtime.view.cameraZoom) this.o.renderer.camera.zoom = s.cameraZoom;
     this.fpsEl.style.display = s.showFps ? 'block' : 'none';
+    camera3dState.player = { lookSpeed: s.lookSpeed, invertLook: s.invertLook, picture: s.picture };
     if (initial && s.fullscreen !== undefined) this.o.setFullscreen?.(s.fullscreen);
     if (initial) this.applyResolution();
   }
@@ -814,7 +837,7 @@ export class PlaySession {
         } else void this.enterScene(scene, spawn !== '' ? { spawn } : {});
       },
       quit: () => this.o.quit(),
-      device: () => ({ pad: this.source.device === 'pad', kind: this.source.padKind() }),
+      device: () => ({ pad: this.source.device === 'pad', kind: this.settings.padStyle === 'auto' ? this.source.padKind() : this.settings.padStyle }),
       windowSize: this.o.setWindowSize ? { set: (w, h) => this.o.setWindowSize?.(w, h) } : undefined,
       fullscreen: this.o.setFullscreen ? { get: () => window.outerWidth >= screen.width && window.outerHeight >= screen.height, set: (on) => this.o.setFullscreen?.(on) } : undefined,
     };
@@ -848,11 +871,17 @@ export class PlaySession {
 
   dispose(): void {
     this.disposed = true;
+    if (this.keepTimer) {
+      window.clearTimeout(this.keepTimer);
+      this.writeKept();
+    }
+    sceneLook3d.set(null);
     cancelAnimationFrame(this.raf);
     this.runner.stop();
     this.source.dispose();
     window.removeEventListener('keydown', this.unlockAudio);
     window.removeEventListener('pointerdown', this.unlockAudio);
+    camera3dState.player = { lookSpeed: 1, invertLook: false, picture: 'best' };
     this.offMixer?.();
     this.audio.dispose();
     spatialAudio3d.stopAll();

@@ -1,3 +1,4 @@
+import { attachMouseLook } from './mouse-look';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -6,7 +7,6 @@ import {
   LEVEL_HEIGHT_3D,
   Renderer3D,
   World,
-  camera3dState,
   defaultTerrain3D,
   makeTransform3D,
   mocapHub,
@@ -14,7 +14,6 @@ import {
   sampleWorldGroundY,
   sculptTerrainHeights,
   tilesetFromList,
-  type Camera3D,
   type EntityData,
   type RenderStats3D,
   type TerrainBrushMode,
@@ -163,13 +162,7 @@ export class Viewport3DController {
     };
 
     on(canvas, 'pointerdown', (e: PointerEvent) => {
-      if (store.state.mode === 'play') {
-        // Click 3D canvas in Play mode to enter Pointer-Lock mouse-look if active Camera3D enables it!
-        if (e.button === 0 && this.activePlayCameraHasMouseLook()) {
-          void canvas.requestPointerLock?.();
-        }
-        return;
-      }
+      if (store.state.mode === 'play') return;
       if (e.button === 2) this.rightMouseDown = true;
       if (e.button === 0) {
         if (this.editTool !== 'gizmo') {
@@ -183,23 +176,13 @@ export class Viewport3DController {
     });
 
     on(window, 'pointermove', (e: PointerEvent) => {
-      if (store.state.mode === 'play') {
-        if (document.pointerLockElement === canvas) {
-          camera3dState.pointerLocked = true;
-          const cam = this.getActivePlayCamera();
-          const sens = (cam?.mouseSensitivity ?? 0.18) * 0.018;
-          camera3dState.addMouseLook(e.movementX, e.movementY, sens, cam?.minPitch ?? -70, cam?.maxPitch ?? 75);
-        }
-        return;
-      }
+      if (store.state.mode === 'play') return;
       if (this.sculpting && this.editTool !== 'gizmo') {
         this.apply3DBrushAt(e);
       }
     });
 
-    on(document as unknown as Window, 'pointerlockchange', () => {
-      camera3dState.pointerLocked = document.pointerLockElement === canvas;
-    });
+    this.cleanup.push(attachMouseLook(canvas, () => (store.state.mode === 'play' ? (getPlay()?.sim ?? null) : null)));
 
     on(window, 'pointerup', (e: PointerEvent) => {
       if (e.button === 2) this.rightMouseDown = false;
@@ -438,20 +421,6 @@ export class Viewport3DController {
       }
     }
     if (!e.shiftKey) store.select([]);
-  }
-
-  private getActivePlayCamera(): Camera3D | null {
-    const play = getPlay();
-    if (!play) return null;
-    for (const e of play.sim.world.all()) {
-      const c = e.get<Camera3D>(C3D.Camera3D);
-      if (c && c.active) return c;
-    }
-    return null;
-  }
-
-  private activePlayCameraHasMouseLook(): boolean {
-    return Boolean(this.getActivePlayCamera()?.mouseLook);
   }
 
   private apply3DBrushAt(e: PointerEvent): void {

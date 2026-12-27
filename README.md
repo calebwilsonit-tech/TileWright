@@ -104,6 +104,7 @@ Full documentation lives in [`docs/`](docs/README.md):
 | Browse all event sheet blocks | [event-blocks.md](docs/event-blocks.md) |
 | Make something specific (a lever door, a boss...) | [recipes.md](docs/recipes.md) |
 | Design menus and HUDs | [ui-designer.md](docs/ui-designer.md) |
+| Make a 3D scene look realistic | [realism.md](docs/realism.md) |
 | Draw sprites and tiles | [sprite-studio.md](docs/sprite-studio.md), [tile-studio.md](docs/tile-studio.md) |
 | Export a standalone game | [export.md](docs/export.md) |
 | Write a plugin | [plugins/](docs/plugins/README.md) |

@@ -286,7 +286,7 @@ export function pointerPosition(angle: number, rect: { w: number; h: number }, p
 /** The words a value is shown as ("{value}%"). */
 export function formatSlider(spec: SliderSpec, value: number): string {
   const text = String(Math.round(value * 10 ** spec.decimals) / 10 ** spec.decimals);
-  return spec.format ? spec.format.replace(/\{value\}/g, text) : text;
+  return spec.format ? spec.format.replace(/\{value\}/g, text).replace(/\{percent\}/g, String(Math.round(value * 100))) : text;
 }
 
 export interface SliderView {

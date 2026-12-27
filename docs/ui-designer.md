@@ -63,6 +63,17 @@ A widget that needs a flag the project has not got says so in its inspector and 
 ### Look
 Fill, border, text colour, size, rounding, shadow, see-through, for the normal state and for **mouse over**, **pressed**, **disabled** and **selected by keys**. Colours can be a colour from the theme (so changing the theme changes everything) or any colour. **Movement** adds a fade, slide, pop, pulse or wipe (the widget sweeps across its whole width, like a sheet pulled over the screen) when the widget appears, goes, is pointed at or is clicked.
 
+**Fonts:** put a font file in `assets/fonts` and write its name in a widget's *Font*: `Caveat.woff2` is `Caveat`. The font also applies to everything inside the widget. Several names, separated by commas, fill in for each other. End a file's name in `-Bold` for the bold of a font, or `-Variable` for a font with every weight in one file.
+
+### Buttons and keys in prompts
+
+`{key.interact}` is what is printed on the key or button for an action, on whatever the player used last: **E** on the keyboard, **A** on an Xbox pad, **✕** on a PlayStation one. It changes the moment the player touches the other device. Any action works, also your own. To draw a different shape for each, show widgets by `{host.pad}`, `{host.xbox}`, `{host.ps}` and `{host.switch}` (1 or 0). The project's font must have the symbols ✕ ○ □ △; otherwise the computer's own are used.
+
+- **Menu buttons of their own:** if the arrow keys or D-pad do something else in play, add the actions `ui_up`, `ui_down`, `ui_left`, `ui_right` and `ui_back` in Project settings, Controls. The menus use them as well as the walking buttons.
+- **A row of choices:** tabs whose *Repeats for* is `choices:textSize`, `choices:picture` or `choices:padStyle` (or any other list of choices) read and set their value, and left and right change it.
+- **Pages over pages:** `{host.screen}` is the name of the screen on top, so a menu can step aside (`{host.screen} = Pause`) while Settings is open over it.
+- **The mouse in 3D:** a screen that takes the buttons lets go of the mouse, and the camera takes it back when the screen closes.
+
 ### Binding data, without typing
 Next to every text, value and condition field is **Bind to...**. It opens a tree of everything the project has: variables, game state (`run.count`, `time.clock`, `wave.index`), player settings (`settings.music`), carried items, every cell of every table, objects of the open scene, and inside a list the values of the row being repeated (`row.name`, `item.count`, `unit.hp`). Pick one and it is written into the field (`{gold}` in a text, a plain name for a bar). Texts can combine them: `{gold} coins`, `{row.name}: {row.cost}`.
 

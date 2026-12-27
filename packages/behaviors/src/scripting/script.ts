@@ -11,6 +11,7 @@ import {
   nav3dHub,
   physics3dState,
   raycast3D,
+  sceneLook3d,
   spatialAudio3d,
   teleportBody,
   type Body,
@@ -299,6 +300,20 @@ class GameView implements ScriptGame {
   get vars(): Record<string, VariableValue> {
     return this.ctx.runtime.vars;
   }
+  get kept(): ScriptGame['kept'] {
+    return this.ctx.runtime.kept;
+  }
+  keep(name: string, value: ScriptValue): void {
+    if (this.ctx.runtime.kept[name] === value) return;
+    this.ctx.runtime.kept[name] = value;
+    this.ctx.events.emit('keep', { name });
+  }
+  get today(): string {
+    return this.ctx.runtime.today;
+  }
+  look3d(changes: Record<string, unknown> | null): void {
+    sceneLook3d.set(changes);
+  }
   random(): number {
     return this.ctx.rng.next();
   }
@@ -363,7 +378,7 @@ class GameView implements ScriptGame {
   }
   get input(): ScriptGame['input'] {
     const i = this.ctx.input;
-    return { pressed: (a) => i.pressed(a), down: (a) => i.down(a), released: (a) => i.released(a) };
+    return { pressed: (a) => i.pressed(a), down: (a) => i.down(a), released: (a) => i.released(a), value: (a) => i.value(a) };
   }
   get gravity(): string {
     return this.ctx.runtime.gravity;
@@ -511,6 +526,9 @@ class GameView implements ScriptGame {
       },
       get pointerLocked() {
         return camera3dState.pointerLocked;
+      },
+      turn(yaw: number, pitch: number) {
+        camera3dState.addMouseLook(-yaw, -pitch, Math.PI / 180);
       },
     };
   }

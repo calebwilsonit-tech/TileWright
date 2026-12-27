@@ -4,7 +4,7 @@
 
 An event sheet is a list of rows, each reading like a line of instructions: **when** its conditions hold, **do** its actions. Rows can have sub-events that run only while the row holds. Objects are chosen as "the player", "anything tagged ...", or a particular object. See [logic.md](logic.md).
 
-There are 37 conditions and 84 actions.
+There are 37 conditions and 85 actions.
 
 ## Conditions
 
@@ -458,6 +458,15 @@ Id: `sound`.
 | Volume (0 to 1) | `volume` | number | 1 | 0 to 1 |
 | Heard from (optional: quieter and to one side when far from the player) | `at` | entity | (empty) |  |
 | Farthest it can be heard (cells) | `far` | number | 16 | 2 to 80 |
+
+#### Shake the gamepad
+
+Id: `rumble`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| How hard (0 to 1) | `strength` | number | 0.5 | 0 to 1 |
+| For how long (seconds) | `seconds` | number | 0.3 | 0 to 5 |
 
 #### Change the music
 

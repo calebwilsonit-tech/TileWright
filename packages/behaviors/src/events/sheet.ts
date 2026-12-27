@@ -847,6 +847,17 @@ export const ACTIONS: ActionDef[] = [
     },
   },
   {
+    id: 'rumble',
+    label: 'Shake the gamepad',
+    category: 'Basics',
+    params: [
+      { key: 'strength', label: 'How hard (0 to 1)', type: 'number', default: 0.5, min: 0, max: 1, step: 0.1 },
+      { key: 'seconds', label: 'For how long (seconds)', type: 'number', default: 0.3, min: 0, max: 5, step: 0.1 },
+    ],
+    describe: (p) => `shake the gamepad for ${p.seconds === undefined ? 0.3 : num(p, 'seconds')} seconds`,
+    run: (ctx, p) => void ctx.events.emit('rumble', { strength: p.strength === undefined ? 0.5 : num(p, 'strength'), seconds: p.seconds === undefined ? 0.3 : num(p, 'seconds') }),
+  },
+  {
     id: 'music',
     label: 'Change the music',
     category: 'Basics',

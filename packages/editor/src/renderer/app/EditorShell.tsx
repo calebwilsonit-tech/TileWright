@@ -269,7 +269,9 @@ function Toolbar() {
               <button
                 data-testid="btn-play"
                 className="play"
-                onClick={() => {
+                onClick={(e) => {
+                  // the button turns into Pause: if it kept the keyboard, the game's first Space or Enter would press it
+                  e.currentTarget.blur();
                   if (ws !== 'world') store.set({ workspace: 'world' });
                   store.play();
                 }}
@@ -281,14 +283,14 @@ function Toolbar() {
                 Window
               </button>
               {ws === 'world' && (
-                <button data-testid="btn-play-here" onClick={run('play.fromHere')} title="Play starting at the cell under the mouse (Ctrl+Enter)">
+                <button data-testid="btn-play-here" onClick={(e) => (e.currentTarget.blur(), run('play.fromHere')())} title="Play starting at the cell under the mouse (Ctrl+Enter)">
                   ▶ From here
                 </button>
               )}
             </>
           ) : (
             <>
-              <button data-testid="btn-pause" onClick={() => store.togglePause()} aria-pressed={paused} title="Pause or resume (F6)">
+              <button data-testid="btn-pause" onClick={(e) => (e.currentTarget.blur(), store.togglePause())} aria-pressed={paused} title="Pause or resume (F6)">
                 {paused ? '▶ Resume' : '❚❚ Pause'}
               </button>
               <button data-testid="btn-step" onClick={() => store.step()} title="Advance one frame (F10)">

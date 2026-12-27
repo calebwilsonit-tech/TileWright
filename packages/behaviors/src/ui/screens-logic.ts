@@ -35,6 +35,8 @@ export interface UiBridge {
   rebind?(action: string): void;
   /** The key or button an action is bound to, as words. */
   bindingText?(action: string): string;
+  /** What is printed on the key or button for every action, on what the player is using now: the values `{key.interact}`, `{key.jump}`. */
+  keyNames?(): Record<string, string>;
   /** The picture of a sprite as an image address, for image widgets and icons. */
   spriteUrl?(name: string): string | null;
   /** The save slots as last read (the list source "saves"); the host reads them again when asked. */
@@ -255,11 +257,14 @@ export function hostScope(sim: Simulation): Record<string, VariableValue> {
     'host.xbox': b?.device?.().pad && b.device().kind === 'xbox' ? 1 : 0,
     'host.ps': b?.device?.().pad && b.device().kind === 'ps' ? 1 : 0,
     'host.switch': b?.device?.().pad && b.device().kind === 'switch' ? 1 : 0,
+    ...Object.fromEntries(Object.entries(b?.keyNames?.() ?? {}).map(([a, name]) => [`key.${a}`, name])),
     'host.skins': b?.choices?.('skin').length ?? 0,
     'host.languages': b?.choices?.('language').length ?? 0,
     'host.hasSave': saves.length > 0 ? 1 : 0,
     'host.latestSave': saves[0]?.label ?? '',
     'host.titleOpen': title ? 1 : 0,
+    // the screen on top: a page that others open over it can step aside while they are up
+    'host.screen': sim.runtime.ui.stack[sim.runtime.ui.stack.length - 1] ?? '',
     'game.title': title?.text ?? '',
     'game.subtitle': title?.subtitle ?? '',
     'map.title': sim.assets.strings.t(sim.assets.worldMap?.title || 'Map'),
@@ -391,7 +396,7 @@ export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Re
     } else if (node.type === 'toggle') {
       const v = node.value ? readTarget(sim, node.value) : undefined;
       out.value = v === true || (typeof v === 'number' && v !== 0) || v === 'true' || v === 'on' ? 1 : 0;
-    } else if (node.type === 'dropdown') {
+    } else if (node.type === 'dropdown' || setsValue(node)) {
       if (node.source.startsWith('choices:')) {
         const list = uiBridge(sim)?.choices?.(node.source.slice(8)) ?? [];
         out.options = list.map((c) => c.value);
@@ -585,9 +590,9 @@ const INTERACTIVE = new Set(['button', 'toggle', 'slider', 'dropdown', 'keybind'
 export function isFocusable(n: ViewNode): boolean {
   if (!n.visible || !n.enabled) return false;
   // a piece of a control is reached through the control, except the pieces that mean something on their own (an option, a tab)
-  if (n.part) return n.act !== undefined && n.act.kind !== 'marker';
-  // tabs drawn from parts are reached tab by tab
-  if (n.node.type === 'tabs' && n.engine) return false;
+  if (n.part) return n.act !== undefined && n.act.kind !== 'marker' && !(n.act.kind === 'tab' && n.owner && setsValue(n.owner.node));
+  // tabs drawn from parts are reached tab by tab (a row of choices is one control: left and right change it)
+  if (n.node.type === 'tabs' && n.engine) return setsValue(n.node);
   return INTERACTIVE.has(n.node.type) || n.node.on.click.length > 0;
 }
 
@@ -695,6 +700,9 @@ export function activateWidget(sim: Simulation, n: ViewNode): void {
       if (n.options.length > 0) setChoice(sim, n, n.options[(i + 1) % n.options.length]!);
       break;
     }
+    case 'tabs':
+      if (setsValue(n.node)) stepWidget(sim, n, 1);
+      break;
     default:
       break;
   }
@@ -716,7 +724,7 @@ export function stepWidget(sim: Simulation, n: ViewNode, delta: -1 | 1): boolean
   if (!n.visible || !n.enabled) return false;
   if (n.engine && n.node.type === 'dropdown') return n.popup?.spec.stepClosed === false ? false : stepPopup(sim, n, delta);
   if (n.node.type === 'numberfield') return stepNumberField(sim, n, delta);
-  if (n.node.type === 'dropdown' && n.options.length > 0) {
+  if ((n.node.type === 'dropdown' || setsValue(n.node)) && n.options.length > 0) {
     const i = Math.max(0, n.options.indexOf(n.choice));
     setChoice(sim, n, n.options[(i + delta + n.options.length) % n.options.length]!);
     return true;
@@ -737,8 +745,11 @@ export function setSlider(sim: Simulation, n: ViewNode, value: number): void {
   run(sim, n, 'change');
 }
 
+/** Tabs whose choices come from the game (`choices:picture`) are a row of choices: they read and set their value as a choice list does. */
+const setsValue = (n: UiNode): boolean => n.type === 'tabs' && n.source.startsWith('choices:');
+
 export function setChoice(sim: Simulation, n: ViewNode, choice: string): void {
-  if (n.node.type === 'tabs') sim.runtime.ui.tabs[n.key] = choice;
+  if (n.node.type === 'tabs' && !setsValue(n.node)) sim.runtime.ui.tabs[n.key] = choice;
   else if (n.node.value) writeTarget(sim, n.node.value, choice);
   run(sim, n, 'change');
 }

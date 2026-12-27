@@ -88,6 +88,8 @@ export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, pre
     const cx = Math.floor(t.x);
     const cy = Math.floor(t.y);
     if (!map.inBounds(cx, cy)) {
+      // (the tile map does not limit a 3D scene: an object with a 3D position may stand far outside it)
+      if (e.components.transform3d) continue;
       out.push({ id: `outside-${e.id}`, severity: 'error', message: `"${e.name}" is outside the map.`, target: pos('entity', e.id, t) });
       continue;
     }
