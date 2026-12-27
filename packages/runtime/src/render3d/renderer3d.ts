@@ -334,21 +334,6 @@ function makeLabelSprite(label: Label): THREE.Sprite {
   return spr;
 }
 
-function createMaterial3D(m: Material3D): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color: m.color,
-    emissive: m.emissive,
-    emissiveIntensity: m.emissiveIntensity,
-    roughness: m.roughness,
-    metalness: m.metalness,
-    opacity: m.opacity,
-    transparent: m.transparent || m.opacity < 0.999,
-    wireframe: m.wireframe,
-    flatShading: m.flatShading,
-    side: m.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-  });
-}
-
 /**
  * Create a primitive geometry scaled cleanly by `quality` (0.08..1.0) so reducing quality or
  * switching to Medium/Low LOD dramatically lowers triangle count while preserving silhouette!

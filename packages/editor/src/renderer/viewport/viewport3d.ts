@@ -507,7 +507,7 @@ export class Viewport3DController {
     const cx = doc ? doc.map.width / 2 : 8;
     const cz = doc ? doc.map.height / 2 : 8;
 
-    let target = new THREE.Vector3(cx, 0.8, cz);
+    const target = new THREE.Vector3(cx, 0.8, cz);
     if (preset === 'frame' && store.state.selection[0]) {
       const eid = this.entityIdByDocId.get(store.state.selection[0]);
       const obj = eid !== undefined ? this.renderer3d.getEntityObject(eid) : undefined;

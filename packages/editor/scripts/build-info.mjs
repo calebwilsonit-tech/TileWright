@@ -26,4 +26,4 @@ const info = {
 };
 fs.mkdirSync(path.join(here, '..', 'dist'), { recursive: true });
 fs.writeFileSync(path.join(here, '..', 'dist', 'build-info.json'), JSON.stringify(info, null, 2) + '\n');
-process.stdout.write(`build-info: ${info.version} (${commit || 'no git'})${info.release ? ' release' : ' development build'}\n`);
+globalThis.process.stdout.write(`build-info: ${info.version} (${commit || 'no git'})${info.release ? ' release' : ' development build'}\n`);

@@ -230,7 +230,6 @@ function analyzeSilhouette(mask: Uint8Array, gw: number, gh: number, chibiMode: 
   const rowWidth = (normY: number): { width: number; gaps: number } => {
     const iy = Math.max(minY, Math.min(maxY, Math.round(maxY - normY * spanH)));
     let cnt = 0;
-    let gaps = 0;
     let inRun = false;
     let runs = 0;
     for (let x = minX; x <= maxX; x++) {
@@ -245,7 +244,7 @@ function analyzeSilhouette(mask: Uint8Array, gw: number, gh: number, chibiMode: 
         inRun = false;
       }
     }
-    gaps = Math.max(0, runs - 1);
+    const gaps = Math.max(0, runs - 1);
     return { width: cnt / spanW, gaps };
   };
 

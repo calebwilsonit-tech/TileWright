@@ -845,7 +845,7 @@ export function raycast3D(
     if (((col.layer ?? 1) & layerMask) === 0) continue;
 
     const box = colliderWorldAABB(t3, col);
-    let hit: { t: number; normal: Vec3 } | null = null;
+    let hit: { t: number; normal: Vec3 } | null;
     if (col.shape === 'sphere') {
       const cx = (box.minX + box.maxX) * 0.5;
       const cy = (box.minY + box.maxY) * 0.5;
@@ -919,7 +919,6 @@ export function raycast3D(
           else lo = mid;
         }
         if (hi < bestDist) {
-          bestDist = hi;
           best = {
             kind: hitKind,
             distance: hi,

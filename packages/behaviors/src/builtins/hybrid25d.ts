@@ -252,7 +252,7 @@ export const topDown25d = defineBehavior<TopDown25DSettings>({
   ],
   requires: { [C3D.Transform3D]: makeTransform3D() },
   update(ctx, e, s) {
-    const t3 = ensureT3(e);
+    ensureT3(e);
     if (!e.has(C3D.Collider3D)) {
       e.set(C3D.Collider3D, makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.5, offsetY: 0.75 }));
     }

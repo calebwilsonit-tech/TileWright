@@ -266,8 +266,8 @@ export class MocapRetargeter {
     let rWristRel = new THREE.Vector3();
     let lShoulderV = new THREE.Vector3();
     let rShoulderV = new THREE.Vector3();
-    let hipCenter2dY = 0.5;
-    let hipCenter2dX = 0.5;
+    let hipCenter2dY: number;
+    let hipCenter2dX: number;
 
     if (input.poseWorld && input.poseWorld.length >= 33) {
       const pw = input.poseWorld;
@@ -301,8 +301,6 @@ export class MocapRetargeter {
 
       lShoulderV = vLS;
       rShoulderV = vRS;
-      lWristRel = vLW.clone().sub(vLS);
-      rWristRel = vRW.clone().sub(vRS);
 
       const visSum =
         (pw[iLS]?.visibility ?? 0.5) +
@@ -676,10 +674,6 @@ export class MocapRetargeter {
 
     // Temporal gestures: wave, headNod, headShake, punch
     if (this.history.length >= 6) {
-      let lSpan = 0;
-      let rSpan = 0;
-      let pitchSpan = 0;
-      let yawSpan = 0;
       let minLX = Infinity, maxLX = -Infinity;
       let minRX = Infinity, maxRX = -Infinity;
       let minPitch = Infinity, maxPitch = -Infinity;
@@ -694,10 +688,10 @@ export class MocapRetargeter {
         if (h.headYaw < minYaw) minYaw = h.headYaw;
         if (h.headYaw > maxYaw) maxYaw = h.headYaw;
       }
-      lSpan = maxLX - minLX;
-      rSpan = maxRX - minRX;
-      pitchSpan = maxPitch - minPitch;
-      yawSpan = maxYaw - minYaw;
+      const lSpan = maxLX - minLX;
+      const rSpan = maxRX - minRX;
+      const pitchSpan = maxPitch - minPitch;
+      const yawSpan = maxYaw - minYaw;
 
       scores.waveLeft = lWrist.y > 0.05 ? clamp((lSpan - 0.14) / 0.25, 0, 1) : 0;
       out.waveLeft = scores.waveLeft > 0.5;
