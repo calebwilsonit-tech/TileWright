@@ -126,6 +126,8 @@ function registerIpc(): void {
   ipcMain.handle('project:unsaved', async (e, detail: string) => {
     const parent = BrowserWindow.fromWebContents(e.sender);
     if (!parent) return 'cancel';
+    // an automated run has nobody to answer a native box (never true in the installed app)
+    if (TEST_DIR && !app.isPackaged) return process.env.TILEWRIGHT_TEST_UNSAVED ?? 'discard';
     const { response } = await dialog.showMessageBox(parent, {
       type: 'warning', title: 'Unsaved changes', message: 'Save your changes before leaving?',
       detail, buttons: ['Save', 'Discard', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
@@ -136,6 +138,7 @@ function registerIpc(): void {
   ipcMain.handle('project:trust-scripts', async (e, projectDir: string) => {
     const parent = BrowserWindow.fromWebContents(e.sender);
     if (!parent) return false;
+    if (TEST_DIR && !app.isPackaged && process.env.TILEWRIGHT_TEST_TRUST !== 'ask') return true;
     const dir = await fs.realpath(resolveInside(projectDir));
     const file = userFile('trusted-projects.json');
     if ((await readJsonFile<string[]>(file, [])).includes(dir)) return true;
