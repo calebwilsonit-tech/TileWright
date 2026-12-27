@@ -253,7 +253,13 @@ hr {
   padding: 6px 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.toolbar > :not(.grow, .project-name) {
+  flex-shrink: 0;
 }
 
 .toolbar .brand {
