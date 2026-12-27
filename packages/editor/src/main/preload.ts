@@ -30,7 +30,24 @@ const door = {
     remove: (file: string) => invoke<void>('fs:remove', file),
     list: (dir: string) => invoke<{ name: string; dir: boolean; size?: number }[]>('fs:list', dir),
   },
+  projectsFolder: {
+    get: () => invoke<string>('projects:folder'),
+    choose: () => invoke<string | null>('projects:choose-folder'),
+    prepare: () => invoke<string>('projects:prepare-folder'),
+    checkDestination: (dir: string) => invoke<void>('projects:check-destination', dir),
+  },
+  editorClose: (confirm: () => Promise<boolean>) => {
+    ipcRenderer.on('editor:close-request', () => {
+      void confirm().then(
+        (approved) => ipcRenderer.send('editor:close-response', approved),
+        () => ipcRenderer.send('editor:close-response', false),
+      );
+    });
+    ipcRenderer.send('editor:close-ready');
+  },
   project: {
+    unsaved: (detail: string) => invoke<'save' | 'discard' | 'cancel'>('project:unsaved', detail),
+    trustScripts: (dir: string) => invoke<boolean>('project:trust-scripts', dir),
     watch: (dir: string) => invoke<void>('project:watch', dir),
     unwatch: () => invoke<void>('project:unwatch'),
     onChanged: (fn: (ev: { dir: string; relPath: string }) => void) => {
