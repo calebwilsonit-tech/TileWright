@@ -5,7 +5,9 @@ import type { VariableValue } from '../project/schema';
 import type { Simulation } from '../core/simulation';
 import type { Entity } from '../scene/world';
 import { C, type TransformIso } from '../scene/components';
-import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Body3D, type Transform3D } from '../render3d/types';
+import { sampleWorldGroundY } from '../render3d/physics3d';
+import type { TileMap } from '../tilemap/tilemap';
+import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Body3D, type Terrain3D, type Transform3D } from '../render3d/types';
 import { applyTableEdits } from '../data/tables';
 import { GRAVITY_DIRS } from '../physics/gravity';
 
@@ -182,6 +184,24 @@ function restorePose3D(e: Entity, saved: NonNullable<SaveData['player']>): void 
   // (a child of another object has a position relative to it, which the isometric one cannot give)
   if (saved.t3) Object.assign(t3, saved.t3);
   else if (!t3.parent) Object.assign(t3, { x: saved.x, y: saved.h * LEVEL_HEIGHT_3D, z: saved.y });
+  stopFalling(e);
+}
+
+/**
+ * After a game has moved an object on the map (arriving through a door, a spawn, a checkpoint), stand its 3D
+ * position there too, on the ground of this scene (or at `h` levels, when that is higher than the ground).
+ */
+export function settleIn3D(e: Entity, map: TileMap | null | undefined, terrain: Terrain3D | null | undefined, h?: number): void {
+  const t = e.get<TransformIso>(C.Transform);
+  const t3 = e.get<Transform3D>(C3D.Transform3D);
+  if (!t || !t3 || t3.parent) return;
+  const ground = sampleWorldGroundY(t.x, t.y, map, terrain, h === undefined ? 0 : h * LEVEL_HEIGHT_3D);
+  Object.assign(t3, { x: t.x, y: ground, z: t.y });
+  t.h = ground / LEVEL_HEIGHT_3D;
+  stopFalling(e);
+}
+
+function stopFalling(e: Entity): void {
   const body = e.get<Body3D>(C3D.Body3D);
   if (body) body.vx = body.vy = body.vz = 0;
   for (const [key, state] of e.components) if (key.startsWith('state:') && typeof (state as { vy?: unknown }).vy === 'number') (state as { vy: number }).vy = 0;

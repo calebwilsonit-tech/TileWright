@@ -4,8 +4,8 @@ import { CURRENT_SCHEMA_VERSION } from '../project/schema';
 import { loadScene, tileMapToRows } from '../project/scene';
 import { TileMap } from '../tilemap/tilemap';
 import { C, type TransformIso } from '../scene/components';
-import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Transform3D } from '../render3d/types';
-import { applySave, parseSave, serializeGame } from './save';
+import { C3D, LEVEL_HEIGHT_3D, defaultTerrain3D, makeTransform3D, type Transform3D } from '../render3d/types';
+import { applySave, parseSave, serializeGame, settleIn3D } from './save';
 
 function game(): Simulation {
   const map = new TileMap(12, 12);
@@ -47,5 +47,22 @@ describe('saving a 3D player', () => {
     const b = game();
     applySave(b, parseSave(JSON.stringify(save)));
     expect(hero(b).t3).toMatchObject({ x: 8, y: 2 * LEVEL_HEIGHT_3D, z: 6, ry: 0 });
+  });
+});
+
+describe('arriving in a 3D scene', () => {
+  it('stands the 3D player where the map position is, on the terrain of that scene', () => {
+    const s = game();
+    Object.assign(hero(s).t, { x: 9, y: 9 });
+    const terrain = defaultTerrain3D({ enabled: true, width: 12, depth: 12, offsetX: 6, offsetZ: 6, baseY: 3 });
+    settleIn3D(s.world.withTag('player')[0]!, s.map, terrain);
+    expect(hero(s).t3).toMatchObject({ x: 9, y: 3, z: 9 });
+    expect(hero(s).t.h).toBeCloseTo(3 / LEVEL_HEIGHT_3D);
+  });
+
+  it('keeps the height asked for when it is above the ground', () => {
+    const s = game();
+    settleIn3D(s.world.withTag('player')[0]!, s.map, null, 4);
+    expect(hero(s).t3.y).toBeCloseTo(4 * LEVEL_HEIGHT_3D);
   });
 });

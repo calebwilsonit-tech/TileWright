@@ -315,6 +315,55 @@ export interface Camera3D {
   springArmCollision?: boolean;
   /** Spring arm collision probe radius in meters (default 0.3). */
   springArmRadius?: number;
+  /** Third person without mouse look: swing round to stay behind the target as it turns. Absent means off. */
+  followHeading?: boolean;
+  /** How quickly it swings round (higher is quicker, default 3). */
+  headingDamping?: number;
+}
+
+/**
+ * The turn (degrees) to give a follow camera's offset so it stays behind a target heading `targetRy` (a yaw of 180 keeps
+ * the offset as authored), eased from `yaw`. A target heading back toward the camera does not swing it round: walking
+ * toward the camera would otherwise turn the view, and with it what "back" means, over and over.
+ * `yaw` null is the first frame: it starts behind the target, or as authored if the target faces the camera.
+ */
+export function followHeadingYaw(yaw: number | null, targetRy: number, dt: number, damping = 3): number {
+  const from = yaw ?? 0;
+  const diff = ((((targetRy - 180 - from) % 360) + 540) % 360) - 180;
+  if (Math.abs(diff) > 135) return from;
+  if (yaw === null) return diff;
+  return from + diff * Math.min(1, dt * damping);
+}
+
+/**
+ * Where to centre the sun's shadow box: on the ground the camera is looking at (no further than `reach` ahead),
+ * moved in whole shadow-map texels across the sun's view so shadow edges do not crawl as the camera moves.
+ * `sun` is the direction toward the sun.
+ */
+export function sunShadowFocus(
+  camera: { x: number; y: number; z: number },
+  forward: { x: number; y: number; z: number },
+  sun: { x: number; y: number; z: number },
+  texel: number,
+  reach = 24,
+): { x: number; y: number; z: number } {
+  const down = forward.y < -0.05 ? camera.y / -forward.y : reach;
+  const dist = Math.max(0, Math.min(reach, down));
+  const focus = { x: camera.x + forward.x * dist, y: 0, z: camera.z + forward.z * dist };
+  const len = Math.hypot(sun.x, sun.y, sun.z) || 1;
+  const n = { x: sun.x / len, y: sun.y / len, z: sun.z / len };
+  const flat = Math.hypot(n.x, n.z);
+  // right and up of the sun's view (a sun straight overhead has no "right" of its own: take x)
+  const r = flat > 1e-4 ? { x: n.z / flat, y: 0, z: -n.x / flat } : { x: 1, y: 0, z: 0 };
+  const u = { x: n.y * r.z - n.z * r.y, y: n.z * r.x - n.x * r.z, z: n.x * r.y - n.y * r.x };
+  for (const axis of [r, u]) {
+    const a = focus.x * axis.x + focus.y * axis.y + focus.z * axis.z;
+    const shift = Math.round(a / texel) * texel - a;
+    focus.x += axis.x * shift;
+    focus.y += axis.y * shift;
+    focus.z += axis.z * shift;
+  }
+  return focus;
 }
 
 export interface Particles3D {
@@ -866,6 +915,9 @@ export function makeCamera3D(partial: Partial<Camera3D> = {}): Camera3D {
     offsetZ: 8.5,
     lookAtHeight: 1.2,
     smoothing: 8,
+    // (cameras saved before this setting do not have it, so older projects keep their fixed view)
+    followHeading: true,
+    headingDamping: 3,
     ...partial,
   };
 }

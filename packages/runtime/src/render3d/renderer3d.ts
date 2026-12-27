@@ -31,6 +31,8 @@ import {
   type Scatter3D,
   type Sprite3D,
   type Transform3D,
+  followHeadingYaw,
+  sunShadowFocus,
 } from './types';
 import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
 import {
@@ -146,6 +148,7 @@ export const camera3dState = {
 };
 
 const DEG2RAD = Math.PI / 180;
+const _camDir = new THREE.Vector3();
 
 export interface Renderer3DOptions {
   antialias?: boolean;
@@ -661,6 +664,10 @@ export class Renderer3D {
   }
 
   private envAsMade: Partial<Environment3D> | undefined;
+  /** How far the follow camera has swung round behind its target; null until the first frame of a scene. */
+  private headingYaw: number | null = null;
+  /** Put the play camera straight where it belongs on the next frame instead of easing there. */
+  private snapCamera = false;
   private picture: PictureQuality3D = 'best';
   private look = 0;
   private rain: THREE.LineSegments | null = null;
@@ -1290,6 +1297,25 @@ export class Renderer3D {
     }
   }
 
+  /** The game went to another scene: forget every object and the camera's place (ids start again in a new scene). */
+  resetScene(): void {
+    for (const [id, node] of this.nodes) this.removeNode(id, node);
+    this.pendingPoses.clear();
+    this.lastMapSig = '';
+    this.headingYaw = null;
+    this.snapCamera = true;
+  }
+
+  private removeNode(id: number, node: EntityNode3D): void {
+    node.group.parent?.remove(node.group);
+    this.clearVisual(node);
+    node.particles?.dispose();
+    node.sprite3d?.dispose();
+    disposeObject3D(node.group);
+    this.nodes.delete(id);
+    this.pendingPoses.delete(id);
+  }
+
   syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
     this.elapsed += dt;
     if (this.rain) (this.rain.material as THREE.ShaderMaterial).uniforms.uTime!.value = this.elapsed;
@@ -1312,15 +1338,7 @@ export class Renderer3D {
     }
 
     for (const [id, node] of this.nodes) {
-      if (!aliveIds.has(id)) {
-        node.group.parent?.remove(node.group);
-        this.clearVisual(node);
-        node.particles?.dispose();
-        node.sprite3d?.dispose();
-        disposeObject3D(node.group);
-        this.nodes.delete(id);
-        this.pendingPoses.delete(id);
-      }
+      if (!aliveIds.has(id)) this.removeNode(id, node);
     }
 
     for (const e of world.all()) {
@@ -2053,7 +2071,9 @@ export class Renderer3D {
       }
     }
 
-    const alpha = Math.min(1, dt * (camCfg?.smoothing ?? 8));
+    const snap = this.snapCamera;
+    this.snapCamera = false;
+    const alpha = snap ? 1 : Math.min(1, dt * (camCfg?.smoothing ?? 8));
     const targetEntity = world.withTag(camCfg?.targetTag || 'player')[0];
     const targetNode = targetEntity ? this.nodes.get(targetEntity.id) : undefined;
 
@@ -2142,7 +2162,13 @@ export class Renderer3D {
               pivot.z + Math.cos(yaw) * Math.cos(pitch) * dist,
             );
           } else {
-            desiredVec = new THREE.Vector3(tp.x + camCfg.offsetX, tp.y + camCfg.offsetY, tp.z + camCfg.offsetZ);
+            const offset = new THREE.Vector3(camCfg.offsetX, camCfg.offsetY, camCfg.offsetZ);
+            const heading = targetEntity?.get<Transform3D>(C3D.Transform3D)?.ry;
+            if (camCfg.followHeading && camCfg.followMode === 'thirdPerson' && heading !== undefined) {
+              this.headingYaw = followHeadingYaw(this.headingYaw, heading, dt, camCfg.headingDamping);
+              offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.headingYaw * DEG2RAD);
+            }
+            desiredVec = new THREE.Vector3(tp.x + offset.x, tp.y + offset.y, tp.z + offset.z);
           }
 
           // Spring-Arm wall collision: pull camera inward if blocked by walls/colliders/terrain!
@@ -2359,9 +2385,25 @@ export class Renderer3D {
     return null;
   }
 
+  /** The sun's shadows cover a box of limited size: keep it where the camera is looking. */
+  private aimSun(): void {
+    const cam = this.activeCamera;
+    cam.updateMatrixWorld();
+    const box = this.sunLight.shadow.camera;
+    const focus = sunShadowFocus(
+      cam.getWorldPosition(_camPos),
+      cam.getWorldDirection(_camDir),
+      { x: this.env.sunX, y: this.env.sunY, z: this.env.sunZ },
+      (box.right - box.left) / this.sunLight.shadow.mapSize.x,
+    );
+    this.sunLight.target.position.set(focus.x, focus.y, focus.z);
+    this.sunLight.position.set(focus.x + this.env.sunX, focus.y + this.env.sunY, focus.z + this.env.sunZ);
+  }
+
   render(): void {
     if (this.disposed) return;
     if (this.picture !== camera3dState.player.picture || this.look !== sceneLook3d.version) this.applyEnvironment(this.envAsMade);
+    this.aimSun();
     this.applyCullingAndLod();
     this.syncBeams();
     if (this.postProcess?.enabled) {

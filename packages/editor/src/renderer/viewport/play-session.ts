@@ -37,6 +37,7 @@ import {
   rebind,
   saveSettings,
   serializeGame,
+  settleIn3D,
   teleportBody,
   type FxEvent,
   type GameSettings,
@@ -156,6 +157,10 @@ export class PlaySession {
   /** Stops listening to the editor's mixer. */
   private offMixer: (() => void) | null = null;
   settings: GameSettings;
+  /** The look of the scene being played (sky, fog, lights, terrain), for whoever draws it in 3D. */
+  env3d: SceneData['env3d'];
+  /** Goes up each time the game loads a scene, so a 3D view knows to draw it afresh. */
+  sceneVersion = 0;
   private readonly saves: SaveManager;
   private scenePath: string;
   private raf = 0;
@@ -178,6 +183,7 @@ export class PlaySession {
     const { sim } = this;
     const renderer = o.renderer;
     this.scenePath = o.scenePath;
+    this.env3d = o.scene.env3d;
     if (o.compat) sim.compat = o.compat;
     renderer.occlusionMode = sim.compat.fadeBySight ? 'swept' : 'legacy';
     this.settings = loadSettings(typeof localStorage === 'undefined' ? undefined : localStorage);
@@ -226,7 +232,7 @@ export class PlaySession {
     });
     addStandardSystems(sim, physicsSystem);
     sim.addSystem('physics3d', (ctx) => {
-      stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: o.scene.env3d?.terrain ?? null, events: ctx.events }, ctx.dt);
+      stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: this.env3d?.terrain ?? null, events: ctx.events }, ctx.dt);
     });
     const warned = new Set<string>();
     sim.events.on('problem', (e) => {
@@ -589,13 +595,19 @@ export class PlaySession {
         const p = sim.world.withTag('player')[0];
         if (p) {
           if (travel.x !== undefined && travel.y !== undefined) this.placeAt(p, travel.x, travel.y);
-          else if (!placeAtSpawn(contextOf(sim), p, travel.spawn)) o.notify('warn', `There is no place called "${travel.spawn}" to go to.`);
+          else this.goToSpawn(p, travel.spawn);
         }
         done();
       } else {
         void this.enterScene(travel.scene, { spawn: travel.spawn, at: travel.x !== undefined && travel.y !== undefined ? { x: travel.x, y: travel.y } : undefined }).finally(done);
       }
     }
+  }
+
+  /** Stand the player at a named place of this scene. */
+  private goToSpawn(player: ReturnType<Simulation['world']['withTag']>[number], spawn: string): void {
+    if (placeAtSpawn(contextOf(this.sim), player, spawn)) settleIn3D(player, this.sim.map, this.env3d?.terrain);
+    else this.o.notify('warn', `There is no place called "${spawn}" to go to.`);
   }
 
   private placeAt(player: ReturnType<Simulation['world']['withTag']>[number], x: number, y: number, h?: number): void {
@@ -606,6 +618,7 @@ export class PlaySession {
     t.y = y;
     t.h = floor;
     if (player.get(C.Body)) teleportBody(contextOf(this.sim), player, x, y, floor);
+    settleIn3D(player, map, this.env3d?.terrain, h);
   }
 
   // ---------- scenes ----------
@@ -624,12 +637,19 @@ export class PlaySession {
     this.scenePath = path;
     const byId = loadScene(sim, scene, { prefabs: o.prefabs, tileset: o.tileset(), scene: path, travel: true });
     for (const problem of byId.problems) o.notify('warn', problem);
+    // what the last scene left in the shared 3D state: its ground, its trigger volumes, its paths and sounds
+    this.env3d = scene.env3d;
+    this.sceneVersion++;
+    physics3dState.reset();
+    physics3dState.terrain = scene.env3d?.terrain ?? null;
+    nav3dHub.clear();
+    spatialAudio3d.stopAll();
     o.renderer.setTileMap(sim.map!, o.tileset());
     const player = sim.world.withTag('player')[0];
     this.runner.follow = player?.id;
     o.renderer.focus = player?.id;
     if (player && opts.at) this.placeAt(player, opts.at.x, opts.at.y, opts.at.h);
-    else if (player && opts.spawn) placeAtSpawn(contextOf(sim), player, opts.spawn);
+    else if (player && opts.spawn) this.goToSpawn(player, opts.spawn);
     if (player && hp !== null && !opts.save) {
       // health comes along between scenes (it is created fresh on the first tick)
       player.set('state:health', { hp, iframes: 1, dead: false, spawn: null, trail: [], knock: null, blinking: false });
@@ -833,7 +853,7 @@ export class PlaySession {
       travelToScene: (scene, spawn) => {
         if (scene === this.scenePath || scene === '') {
           const p = this.sim.world.withTag('player')[0];
-          if (p && spawn !== '' && !placeAtSpawn(contextOf(this.sim), p, spawn)) this.o.notify('warn', `There is no place called "${spawn}" to go to.`);
+          if (p && spawn !== '') this.goToSpawn(p, spawn);
         } else void this.enterScene(scene, spawn !== '' ? { spawn } : {});
       },
       quit: () => this.o.quit(),

@@ -605,10 +605,21 @@ export class Viewport3DController {
     }
   }
 
+  /** The run and scene last drawn in Play, or null while editing. */
+  private playShown: { play: object; scene: string } | null = null;
+
   private frame(dt: number): void {
     if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
 
     const play = getPlay();
+    if (this.playShown && !(play && store.state.mode === 'play')) {
+      // back to editing: the edited scene's own look and objects
+      this.playShown = null;
+      this.renderer3d.resetScene();
+      this.renderer3d.applyEnvironment(this.doc?.env3d);
+      this.mapDirty = true;
+      this.editDirty = true;
+    }
     if (play && store.state.mode === 'play') {
       // Live Play-in-3D mode powered by Tilewright's full Simulation!
       this.orbit.enabled = false;
@@ -616,6 +627,13 @@ export class Viewport3DController {
       this.gizmoHelper.visible = false;
       this.renderer3d.setSelection(null);
 
+      // (a new run or another scene: its own sky, lights, terrain and objects)
+      const shown = `${play.session.sceneVersion}`;
+      if (this.playShown?.play !== play || this.playShown.scene !== shown) {
+        this.playShown = { play, scene: shown };
+        this.renderer3d.resetScene();
+        this.renderer3d.applyEnvironment(play.session.env3d);
+      }
       if (play.sim.map) {
         this.renderer3d.syncMap(play.sim.map, this.tilesetFor(), false);
       }

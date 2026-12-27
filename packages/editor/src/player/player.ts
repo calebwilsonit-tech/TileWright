@@ -294,10 +294,16 @@ async function boot(): Promise<void> {
     attachMouseLook(renderer3d.canvas, () => s.sim);
 
     let prev = performance.now();
+    let shown = s.sceneVersion;
     const renderLoop = (now: number): void => {
       requestAnimationFrame(renderLoop);
       const dt = Math.min(0.1, Math.max(0.001, (now - prev) / 1000));
       prev = now;
+      if (shown !== s.sceneVersion) {
+        shown = s.sceneVersion;
+        renderer3d!.resetScene();
+        renderer3d!.applyEnvironment(s.env3d);
+      }
       if (s.sim.map) renderer3d!.syncMap(s.sim.map, tileset, false);
       renderer3d!.syncWorld(s.sim.world, dt, true);
       renderer3d!.render();
