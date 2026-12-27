@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const shot = (name: string): string => path.join(root, 'screenshots', name);
+const shot = (name: string): string => path.join(root, 'e2e', '.artifacts', name);
 
 type Snapshot = Record<string, number>;
 

@@ -94,7 +94,7 @@
             "entities": 1,
             "world": "4afe310e0a8be211",
             "vars": "72e34eb506ff98ea",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 600,
@@ -102,7 +102,7 @@
             "entities": 1,
             "world": "4afe310e0a8be211",
             "vars": "72e34eb506ff98ea",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 660,
@@ -110,7 +110,7 @@
             "entities": 1,
             "world": "4afe310e0a8be211",
             "vars": "72e34eb506ff98ea",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 660,
@@ -118,7 +118,7 @@
             "entities": 1,
             "world": "4afe310e0a8be211",
             "vars": "72e34eb506ff98ea",
-            "screen": "Inventory (modal)"
+            "screen": ""
           }
         ],
         "error": ""
@@ -208,10 +208,10 @@
       "assets/prefabs/House.prefab.json": "b4f868b8ec3551d3",
       "assets/prefabs/Wall.prefab.json": "5a35f3b493f1d7f8",
       "assets/tables/Buildings.table.json": "dfc807f4cbb0a995",
-      "project.json": "f2d839cd83d3302b",
+      "project.json": "b7a8d59c37eeb7a4",
       "scenes/main.scene.json": "c7e60732e553f1cf"
     },
-    "manifest": "ea035c29dfe0e9e4",
+    "manifest": "ce61a35cda2b3d0c",
     "settingsProblems": []
   }
 }

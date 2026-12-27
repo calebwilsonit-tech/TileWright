@@ -5,6 +5,7 @@
  *   npm run compat                      compare every project with its baseline
  *   COMPAT_UPDATE=1 npm run compat      write the baselines (only for an intended, documented change)
  *   COMPAT_ONLY=Demo npm run compat     one project
+ *   COMPAT_KIND=code-template COMPAT_ONLY=Demo npm run compat   restrict by kind as well as id
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import { apiSurface } from './harness/scripts';
 
 const update = process.env.COMPAT_UPDATE === '1';
 const only = process.env.COMPAT_ONLY;
+const kind = process.env.COMPAT_KIND;
 
 const baselineFile = (e: CorpusEntry): string => path.join(COMPAT, 'baselines', e.kind, `${e.id}.json`);
 
@@ -54,7 +56,7 @@ const entries = await corpus();
 
 describe('the compatibility corpus', () => {
   for (const e of entries) {
-    if (only && e.id !== only) continue;
+    if ((only && e.id !== only) || (kind && e.kind !== kind)) continue;
     it(`${e.kind}: ${e.id} opens, plays, saves and exports as before`, async () => {
       const report = await buildReport(e.dir);
       compare(baselineFile(e), report);

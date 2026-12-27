@@ -379,7 +379,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   expect(Math.hypot(run.game.position.x - exit.x, run.game.position.y - exit.y)).toBeLessThan(0.5);
   expect(run.game.problems).toEqual([]);
   const seconds = run.game.sim.tick / 60;
-  fs.writeFileSync(path.join(root, 'screenshots', 'm13-bot-run.txt'), `${run.log.join('\n')}\n\nThe bot got from the first frame to the exit in ${seconds.toFixed(1)} s of game time (${run.game.sim.tick} steps), pressing only buttons.\n`);
+  fs.writeFileSync(shot('m13-bot-run.txt'), `${run.log.join('\n')}\n\nThe bot got from the first frame to the exit in ${seconds.toFixed(1)} s of game time (${run.game.sim.tick} steps), pressing only buttons.\n`);
   expect(seconds).toBeLessThan(120);
 
   // the run is kept as a playthrough: replaying the same buttons gives the same game, every time, and quickly
@@ -453,7 +453,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   const meter = (await page.getByTestId('tw-profiler').textContent()) ?? '';
   const fps = Number(/(\d+) frames per second/.exec(meter)?.[1]);
   const stepMs = Number(/game step ([\d.]+) ms/.exec(meter)?.[1]);
-  fs.writeFileSync(path.join(root, 'screenshots', 'm13-speed.txt'), meter);
+  fs.writeFileSync(shot('m13-speed.txt'), meter);
   expect(stepMs, meter).toBeLessThan(5);
   expect(fps, meter).toBeGreaterThanOrEqual(30);
   await page.getByTestId('btn-stop').click();
