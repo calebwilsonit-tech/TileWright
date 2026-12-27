@@ -104,8 +104,9 @@ export function buildCommands(): Command[] {
     { id: 'view.uiStyle', label: 'Switch editor UI style (Classic / Studio)', category: 'View', keys: '', run: () => store.setUiStyle(store.state.uiStyle === 'studio' ? 'classic' : 'studio') },
     { id: 'app.updates', label: 'Check for Tilewright updates…', category: 'App', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:updates')) },
     { id: 'help.tutorial', label: 'Start the tutorial', category: 'Help', keys: '', run: () => void import('../tutorial/store').then((m) => m.tutorial.start()), enabled: inEditor },
-    { id: 'file.export', label: 'Export the game…', category: 'File', keys: '', run: () => document.dispatchEvent(new CustomEvent('tw:export')), enabled: inEditor },
-    { id: 'file.close', label: 'Close project', category: 'File', keys: '', run: () => void store.closeProject(), enabled: inEditor },
+    { id: 'file.export', label: 'Export the game…', category: 'File', keys: '', run: () => { if (store.allowScriptExecution()) document.dispatchEvent(new CustomEvent('tw:export')); }, enabled: inEditor },
+    { id: 'scripts.trust', label: 'Trust project scripts…', category: 'Scripts', keys: '', run: () => void store.trustProjectScripts(), enabled: () => store.state.scriptsRestricted },
+    { id: 'file.close', label: 'Close project', category: 'File', keys: '', run: () => void store.requestCloseProject(), enabled: inEditor },
     {
       id: 'edit.undo',
       label: 'Undo',

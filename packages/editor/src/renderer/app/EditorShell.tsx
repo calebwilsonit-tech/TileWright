@@ -33,7 +33,7 @@ import { ExportDialog } from '../export/ExportDialog';
 import { TutorialCard } from '../tutorial/TutorialCard';
 import { openUpdateDialog, useUpdateStatus } from './UpdateDialog';
 import { AssistantPanel } from '../assistant/AssistantPanel';
-import { assistant } from '../assistant/store';
+import { assistant, useAssistant } from '../assistant/store';
 import { PluginPanelView, syncPluginPanels } from '../plugins/PluginPanel';
 
 const components: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {
@@ -55,12 +55,22 @@ const components: Record<string, React.FunctionComponent<IDockviewPanelProps>> =
   generate: () => <GeneratePanel />,
   playbot: () => <PlaybotPanel />,
   mixer: () => <MixerPanel />,
-  assistant: () => <AssistantPanel />,
+  assistant: AssistantDockPanel,
   problems: () => <ProblemsPanel />,
   console: () => <ConsolePanel />,
   trace: () => <TracePanel />,
   plugin: (props) => <PluginPanelView panelId={String((props.params as { panelId?: string }).panelId ?? '')} />,
 };
+
+function AssistantDockPanel() {
+  const canStoreKey = useAssistant((s) => s.status?.canStoreKey);
+  return (
+    <>
+      {canStoreKey === false && <p className="hint" role="status">API key storage requires a system keyring. Set up and unlock your keyring, then restart Tilewright.</p>}
+      <AssistantPanel />
+    </>
+  );
+}
 
 const CodeView = lazy(() => import('../code/CodeView'));
 
@@ -115,7 +125,7 @@ function placePanel(api: DockviewApi, id: string): void {
 
 function buildDefault(api: DockviewApi): void {
   for (const p of PANELS) placePanel(api, p.id);
-  api.getPanel('sceneTree')?.api.setActive();
+  api.getPanel(store.state.renderMode === '2d' ? 'tools' : 'sceneTree')?.api.setActive();
   api.getPanel('tiles')?.api.setActive();
   api.getPanel('inspector')?.api.setActive();
   api.getPanel('problems')?.api.setActive();
@@ -143,7 +153,7 @@ function PanelsMenu() {
         Panels
       </button>
       {open && (
-        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 190, background: 'var(--bg-2, #1d2129)', border: '1px solid var(--line, #333)', padding: 4 }}>
+        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 190, background: 'var(--panel)', border: '1px solid var(--line)', padding: 4 }}>
           {PANELS.map((p) => (
             <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
               {shown.has(p.id) ? '✓ ' : '\u2003'}
@@ -189,15 +199,10 @@ function Toolbar() {
   const errors = problems.filter((p) => p.severity === 'error').length;
   const run = (id: string) => () => COMMANDS.find((c) => c.id === id)?.run();
 
-  const switchScene = async (path: string): Promise<void> => {
-    if (path === scenePath) return;
-    if (doc?.dirty) await store.save();
-    await store.guard('Opening the scene', () => store.openScene(path));
-  };
 
   return (
     <header className="toolbar" data-testid="toolbar">
-      <strong className="brand" title="Back to the project list" onClick={() => void store.closeProject()}>
+      <strong className="brand" title="Back to the project list" onClick={() => void store.requestCloseProject()}>
         Tilewright 3D
       </strong>
       {build.text && (
@@ -234,31 +239,31 @@ function Toolbar() {
           Code
         </button>
       </nav>
-      {ws === 'world' && (
+      {ws === 'world' && mode === 'edit' && (
         <>
-      <select data-testid="scene-select" aria-label="Scene" value={scenePath ?? ''} onChange={(e) => void switchScene(e.target.value)} disabled={mode === 'play'}>
-        {project?.project.scenes.map((s) => (
-          <option key={s} value={s}>
-            {s.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}
-          </option>
-        ))}
-      </select>
-      <button data-testid="btn-new-scene" onClick={() => document.dispatchEvent(new CustomEvent('tw:new-scene'))} disabled={mode === 'play'} title="Add a new empty scene">
-        + Scene
-      </button>
-      <span className="sep" />
-      <button data-testid="btn-undo" onClick={run('edit.undo')} disabled={mode === 'play' || !doc?.history.canUndo} title={`Undo ${doc?.history.undoLabel ?? ''} (Ctrl+Z)`}>
-        Undo
-      </button>
-      <button data-testid="btn-redo" onClick={run('edit.redo')} disabled={mode === 'play' || !doc?.history.canRedo} title={`Redo ${doc?.history.redoLabel ?? ''} (Ctrl+Y)`}>
-        Redo
-      </button>
-      <button data-testid="btn-save" className={doc?.dirty ? 'primary' : ''} onClick={run('file.save')} disabled={mode === 'play'} title="Save the scene (Ctrl+S)">
-        Save
-      </button>
-      <button data-testid="btn-export" onClick={run('file.export')} disabled={mode === 'play'} title="Make the game into a program you can give to other people">
-        Export…
-      </button>
+          <select data-testid="scene-select" aria-label="Scene" value={scenePath ?? ''} onChange={(e) => void store.openScene(e.target.value)}>
+            {project?.project.scenes.map((s) => (
+              <option key={s} value={s}>
+                {s.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}
+              </option>
+            ))}
+          </select>
+          <button data-testid="btn-new-scene" onClick={() => document.dispatchEvent(new CustomEvent('tw:new-scene'))} title="Add a new empty scene">
+            + Scene
+          </button>
+          <span className="sep" />
+          <button data-testid="btn-undo" onClick={run('edit.undo')} disabled={!doc?.history.canUndo} title={`Undo ${doc?.history.undoLabel ?? ''} (Ctrl+Z)`}>
+            Undo
+          </button>
+          <button data-testid="btn-redo" onClick={run('edit.redo')} disabled={!doc?.history.canRedo} title={`Redo ${doc?.history.redoLabel ?? ''} (Ctrl+Y)`}>
+            Redo
+          </button>
+          <button data-testid="btn-save" className={doc?.dirty ? 'primary' : ''} onClick={run('file.save')} title="Save the scene (Ctrl+S)">
+            Save
+          </button>
+          <button data-testid="btn-export" onClick={run('file.export')} title="Make the game into a program you can give to other people">
+            Export…
+          </button>
         </>
       )}
       {(ws === 'world' || ws === 'code' || ws === 'ui') && (
@@ -339,6 +344,10 @@ function Toolbar() {
 export function EditorShell() {
   const theme = useApp((s) => s.theme);
   const ws = useApp((s) => s.workspace);
+  const navigating = useApp((s) => s.navigating);
+  const projectDir = useApp((s) => s.project?.dir);
+  const renderMode = useApp((s) => s.renderMode);
+  const scriptsRestricted = useApp((s) => s.scriptsRestricted);
   const [overrides, setKeys] = useShortcuts();
   useKeyDispatcher(overrides);
   const apiRef = useRef<DockviewApi | null>(null);
@@ -355,13 +364,11 @@ export function EditorShell() {
     const show = (e: Event): void => {
       store.set({ workspace: 'world' });
       const id = (e as CustomEvent<string>).detail;
-      window.setTimeout(() => {
-        const api = apiRef.current;
-        if (!api) return;
-        // a closed panel comes back to its usual place
-        if (!api.getPanel(id)) placePanel(api, id);
-        api.getPanel(id)?.api.setActive();
-      }, 0);
+      const api = apiRef.current;
+      if (!api) return;
+      // a closed panel comes back to its usual place
+      placePanel(api, id);
+      api.getPanel(id)?.api.setActive();
     };
     document.addEventListener('tw:reset-layout', reset);
     document.addEventListener('tw:show-panel', show);
@@ -371,6 +378,14 @@ export function EditorShell() {
       document.removeEventListener('tw:show-panel', show);
     };
   }, []);
+
+  useEffect(() => {
+    const api = apiRef.current;
+    if (api && projectDir && renderMode === '2d') {
+      placePanel(api, 'tools');
+      api.getPanel('tools')?.api.setActive();
+    }
+  }, [projectDir, renderMode]);
 
   const stopPanels = useRef<(() => void) | null>(null);
   useEffect(() => () => stopPanels.current?.(), []);
@@ -393,6 +408,10 @@ export function EditorShell() {
         e.api.clear();
         buildDefault(e.api);
       }
+      if (store.state.renderMode === '2d') {
+        placePanel(e.api, 'tools');
+        e.api.getPanel('tools')?.api.setActive();
+      }
       stopPanels.current?.();
       stopPanels.current = syncPluginPanels(e.api);
       e.api.onDidLayoutChange(() => {
@@ -403,7 +422,7 @@ export function EditorShell() {
   };
 
   return (
-    <div className="shell" data-testid="editor-shell">
+    <div className="shell" data-testid="editor-shell" inert={navigating}>
       <Toolbar />
       <div className="dock" style={ws === 'world' ? undefined : { display: 'none' }}>
         <DockviewReact className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
@@ -412,11 +431,16 @@ export function EditorShell() {
       {ws === 'anim3d' && <Animator3DView />}
       {ws === 'sprites' && <StudioView />}
       {ws === 'ui' && <UiDesigner />}
-      {ws === 'code' && (
+      {ws === 'code' && (scriptsRestricted ? (
+        <div className="panel">
+          <p>This folder’s scripts are disabled.</p>
+          <button onClick={() => void store.trustProjectScripts()}>Trust project scripts…</button>
+        </div>
+      ) : (
         <Suspense fallback={<p className="hint">Loading the code editor...</p>}>
           <CodeView />
         </Suspense>
-      )}
+      ))}
       <StatusBar extra={<PanelsMenu />} />
       <Toasts />
       <CommandPalette overrides={overrides} />

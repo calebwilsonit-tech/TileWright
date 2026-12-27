@@ -49,6 +49,8 @@ import { isWallTile } from '../model/layers';
 import { cubeSlot, type HotbarSlot } from '../tools/block-edit';
 import { loadLanguages } from '../project/localization';
 import { api, joinPath } from '../project/api';
+import { ProjectScriptTrust } from '../project/trust';
+import { resolveUnsaved } from './unsaved';
 import { applyAccessibility, cleanAccessibility } from './accessibility';
 import { assetFs } from '../project/assetFs';
 import { deletePrefab, loadAllPrefabs, prefabNameProblem, savePrefab } from '../project/prefabs';
@@ -237,6 +239,9 @@ export interface AppState {
   log: { time: number; kind: Notice['kind']; text: string }[];
   recent: { dir: string; name: string; opened: number }[];
   busy: boolean;
+  navigating: boolean;
+  projectsFolder: string;
+  scriptsRestricted: boolean;
   /** Names of the project's prefabs. */
   prefabNames: string[];
   /** The box of blocks the Box select tool has marked (cells and levels), for copying, filling, hollowing and saving. */
@@ -338,6 +343,9 @@ const initial: AppState = {
   log: [],
   recent: [],
   busy: false,
+  navigating: false,
+  projectsFolder: '',
+  scriptsRestricted: false,
   prefabNames: [],
   blockBox: null,
   placing: null,
@@ -376,6 +384,7 @@ export const realFs: ProjectFs = {
 };
 
 type Listener = () => void;
+const NO_SCRIPTS: ReadonlyMap<string, string> = new Map();
 
 /**
  * App-wide state. Panels read it with `useApp`, tools and commands change it with `set`.
@@ -401,6 +410,9 @@ class AppStore {
   private unsubProjectWatch: (() => void) | null = null;
   private suppressWatchUntil = 0;
   private autosaveTimer: number | undefined;
+  private autosaveWrite: Promise<void> | undefined;
+  private scriptTrust: ProjectScriptTrust | null = null;
+  private scriptsAllowed = false;
   private noticeId = 1;
   private docTick: number | null = null;
 
@@ -436,7 +448,7 @@ class AppStore {
     try {
       return await fn();
     } catch (e) {
-      const msg = e instanceof UserError ? e.message : `${what} did not work: ${(e as Error).message}`;
+      const msg = e instanceof UserError ? e.message : `${what} did not work: ${(e as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')}`;
       this.notify('error', msg);
       return undefined;
     } finally {
@@ -447,11 +459,13 @@ class AppStore {
   // ---- startup ----
 
   async init(): Promise<void> {
+    api().editorClose(() => this.requestCloseProject());
     const info = await api().info();
     const settings = await api().settings.get();
     const recent = await api().recent.list();
     this.set({
       testMode: info.testMode,
+      projectsFolder: await api().projectsFolder.get(),
       recent,
       theme: settings.theme === 'light' ? 'light' : 'dark',
       uiStyle: settings.uiStyle === 'studio' ? 'studio' : 'classic',
@@ -481,55 +495,64 @@ class AppStore {
 
   // ---- projects ----
 
-  async chooseParentFolder(): Promise<string | null> {
-    return api().chooseFolder('Choose where to create the project');
-  }
-
-  async newProject(name: string, templateId: string): Promise<void> {
-    await this.guard('Creating the project', async () => {
-      const parent = await this.chooseParentFolder();
-      if (!parent) return;
-      const created = await createProject(realFs, parent, name, templateId);
-      await this.openLoaded(created);
+  async chooseProjectsFolder(): Promise<void> {
+    await this.guard('Changing the Projects folder', async () => {
+      const dir = await api().projectsFolder.choose();
+      if (dir) this.set({ projectsFolder: dir });
     });
   }
 
-  /** Create a project whose name is not taken yet ("Tutorial Room", "Tutorial Room 2"...). Returns whether one was made. */
+  private async navigate(what: string, action: () => Promise<boolean>): Promise<boolean> {
+    if (this.state.navigating || this.state.busy) return false;
+    this.set({ navigating: true });
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    try {
+      return (await this.guard(what, action)) === true;
+    } finally {
+      this.set({ navigating: false });
+    }
+  }
+
+  private async createInProjectsFolder(parent: string, name: string, templateId: string): Promise<boolean> {
+    await api().projectsFolder.checkDestination(joinPath(parent, safeFolderName(name)));
+    return this.openLoaded(await createProject(realFs, parent, name, templateId));
+  }
+
+  async newProject(name: string, templateId: string): Promise<boolean> {
+    return this.navigate('Creating the project', async () => {
+      return this.createInProjectsFolder(await api().projectsFolder.prepare(), name, templateId);
+    });
+  }
+
+  /** Create a project whose name is not taken yet ("Tutorial Room", "Tutorial Room 2"...). */
   async newProjectUnique(baseName: string, templateId: string): Promise<boolean> {
-    let ok = false;
-    await this.guard('Creating the project', async () => {
-      const parent = await this.chooseParentFolder();
-      if (!parent) return;
+    return this.navigate('Creating the project', async () => {
+      const parent = await api().projectsFolder.prepare();
       let name = baseName;
       for (let i = 2; await realFs.exists(joinPath(parent, safeFolderName(name), 'project.json')); i++) name = `${baseName} ${i}`;
-      await this.openLoaded(await createProject(realFs, parent, name, templateId));
-      ok = true;
-    });
-    return ok;
-  }
-
-  /** Copy a finished sample game into a folder the user picks, and open the copy. */
-  async openSample(id: string): Promise<void> {
-    await this.guard('Opening the sample', async () => {
-      const parent = await this.chooseParentFolder();
-      if (!parent) return;
-      const dir = await api().samples.copy(id, parent);
-      await this.openLoaded(await openProject(realFs, dir));
+      return this.createInProjectsFolder(parent, name, templateId);
     });
   }
 
-  async openProjectDialog(): Promise<void> {
-    await this.guard('Opening the project', async () => {
+  /** Copy a finished sample game into the Projects folder and open the copy. */
+  async openSample(id: string): Promise<boolean> {
+    return this.navigate('Opening the sample', async () => {
+      const dir = await api().samples.copy(id, await api().projectsFolder.prepare());
+      return this.openLoaded(await openProject(realFs, dir));
+    });
+  }
+
+  async openProjectDialog(): Promise<boolean> {
+    return this.navigate('Opening the project', async () => {
       const dir = await api().chooseFolder('Open a Tilewright project folder');
-      if (!dir) return;
-      await this.openLoaded(await openProject(realFs, dir));
+      return dir ? this.openLoaded(await openProject(realFs, dir)) : false;
     });
   }
 
-  async openRecent(dir: string): Promise<void> {
-    await this.guard('Opening the project', async () => {
-      await api().recent.allow(dir);
-      await this.openLoaded(await openProject(realFs, dir));
+  async openRecent(dir: string): Promise<boolean> {
+    return this.navigate('Opening the project', async () => {
+      const allowed = await api().recent.allow(dir);
+      return this.openLoaded(await openProject(realFs, allowed));
     });
   }
 
@@ -550,7 +573,7 @@ class AppStore {
     const projApi = api().project;
     if (!projApi) return;
     this.unsubProjectWatch = projApi.onChanged((ev) => {
-      if (Date.now() < this.suppressWatchUntil) return;
+      if (this.state.navigating || Date.now() < this.suppressWatchUntil) return;
       if (this.state.project?.dir !== ev.dir) return;
       void this.handleExternalProjectChange(ev.relPath);
     });
@@ -591,8 +614,8 @@ class AppStore {
       return;
     }
 
-    if (rel.startsWith('scripts/')) {
-      await this.loadScripts();
+    if (rel.startsWith('assets/scripts/')) {
+      await this.guard('Reloading the scripts', () => this.loadScripts());
       this.notify('info', `Live reload: updated script ${rel} from disk.`);
       return;
     }
@@ -603,6 +626,7 @@ class AppStore {
       } else {
         try {
           const fresh = await loadScene(realFs, p.dir, rel);
+          if (this.state.navigating || this.state.project !== p || this.state.scenePath !== rel || this.doc?.dirty) return;
           this.attachDoc(EditorDoc.fromScene(fresh, this.prefabs), rel);
           this.notify('info', `Live reload: updated scene ${rel} from external edit!`);
         } catch {
@@ -612,7 +636,21 @@ class AppStore {
     }
   }
 
-  private async openLoaded(p: OpenProject): Promise<void> {
+  private async openLoaded(p: OpenProject): Promise<boolean> {
+    const path = p.project.startScene;
+    const target = await loadScene(realFs, p.dir, path);
+    if (!(await this.confirmDeparture(true))) return false;
+    const scene = this.state.project?.dir === p.dir ? await loadScene(realFs, p.dir, path) : target;
+    const { studio } = await import('../studio/store');
+    this.stopProjectWatch();
+    window.clearInterval(this.autosaveTimer);
+    window.clearTimeout(this.recompileTimer);
+    this.unsubDoc?.();
+    this.doc = null;
+    this.stop();
+    studio.closeSprite();
+    this.scriptsAllowed = false;
+    this.scriptTrust = new ProjectScriptTrust(() => api().project?.trustScripts(p.dir) ?? Promise.resolve(false));
     if (p.migratedFrom !== undefined) {
       this.notify('warn', `This project was made in an older format (${p.migratedFrom}). Tilewright reads it as the newest, and nothing on disk changes until you save. The first save keeps a copy of the project file as it was, because an older Tilewright cannot open the newer format.`);
     }
@@ -625,33 +663,44 @@ class AppStore {
     useProject(p.project);
     setPlayerRequired(p.project.plugins === undefined);
     await api().recent.add(p.dir, p.project.name);
-    this.set({ project: p, workspace: 'world', recent: await api().recent.list() });
+    this.set({ project: p, workspace: 'world', openScript: null, recent: await api().recent.list() });
     await this.loadPrefabs();
     await this.loadStory();
     await this.loadStructureFiles();
     await this.loadPlaythroughNames();
     await this.loadScripts();
     await this.loadMocapAssets();
-    await this.openScene(p.project.startScene);
-    const prefer3D = p.project.renderMode === '3d' || Boolean(this.doc?.env3d?.enabled) || Boolean(this.doc?.entities.some((e) => e.components[C3D.Mesh3D] || e.components[C3D.Transform3D]));
+    const doc = await this.attachScene(p.dir, path, scene);
+    const prefer3D = p.project.renderMode === '3d' || (p.project.renderMode === undefined && (Boolean(doc.env3d?.enabled) || doc.entities.some((e) => e.components[C3D.Mesh3D] || e.components[C3D.Transform3D])));
     this.set({ renderMode: prefer3D ? '3d' : '2d' });
     // a game that has a player needs to keep one; a game with none (a tactics battle, a builder) plays without
-    setPlayerRequired(p.project.plugins === undefined || (this.doc?.entities.some((e) => e.tags.includes('player')) ?? false));
+    setPlayerRequired(p.project.plugins === undefined || doc.entities.some((e) => e.tags.includes('player')));
     this.set({ screen: 'editor' });
     this.startAutosave();
     this.startProjectWatch(p.dir);
-    const { studio } = await import('../studio/store');
     await studio.loadAssets();
     for (const problem of studio.state.problems) this.notify('warn', problem);
+    return true;
   }
 
-  async openScene(scenePath: string): Promise<void> {
-    const p = this.state.project;
-    if (!p) return;
-    const scene = await loadScene(realFs, p.dir, scenePath);
-    const recovered = await readAutosave(realFs, p.dir, scenePath);
-    this.attachDoc(EditorDoc.fromScene(scene, this.prefabs), scenePath);
+  async openScene(scenePath: string): Promise<boolean> {
+    return this.navigate('Opening the scene', async () => {
+      const p = this.state.project;
+      if (!p) return false;
+      if (scenePath === this.state.scenePath) return true;
+      const scene = await loadScene(realFs, p.dir, scenePath);
+      if (!(await this.confirmDeparture(false))) return false;
+      await this.attachScene(p.dir, scenePath, scene);
+      return true;
+    });
+  }
+
+  private async attachScene(dir: string, path: string, scene: SceneData): Promise<EditorDoc> {
+    const recovered = await readAutosave(realFs, dir, path);
+    const doc = EditorDoc.fromScene(scene, this.prefabs);
+    this.attachDoc(doc, path);
     if (recovered && JSON.stringify(recovered) !== JSON.stringify(scene)) this.set({ recovery: { scene: recovered } });
+    return doc;
   }
 
   /** Replace the open scene with the recovered unsaved work. */
@@ -725,7 +774,7 @@ class AppStore {
     this.doc = doc;
     this.refreshTileContext();
     this.unsubDoc = doc.subscribe(() => this.bumpDoc());
-    this.set({ scenePath, selection: [], selectedRegion: null, mode: 'edit', paused: false, docVersion: this.state.docVersion + 1 });
+    this.set({ scenePath, recovery: null, selection: [], selectedRegion: null, mode: 'edit', paused: false, docVersion: this.state.docVersion + 1 });
   }
 
   /** Coalesce bursts of document events into one React update per frame. */
@@ -741,10 +790,17 @@ class AppStore {
   async save(): Promise<boolean> {
     const p = this.state.project;
     const doc = this.doc;
-    if (!p || !doc || !this.state.scenePath) return false;
+    const path = this.state.scenePath;
+    if (!p || !doc || !path) return false;
     this.suppressWatchUntil = Date.now() + 1000;
     const ok = await this.guard('Saving', async () => {
-      await saveScene(realFs, p.dir, this.state.scenePath!, doc.toScene());
+      await this.autosaveWrite;
+      const snapshot = doc.toScene();
+      await saveScene(realFs, p.dir, path, snapshot);
+      if (JSON.stringify(snapshot) !== JSON.stringify(doc.toScene())) {
+        this.notify('warn', 'More edits arrived while saving. Save again before leaving.');
+        return false;
+      }
       doc.markSaved();
       this.bumpDoc();
       return true;
@@ -756,10 +812,10 @@ class AppStore {
     return ok === true;
   }
 
-  async newSceneInProject(name: string): Promise<void> {
-    const p = this.state.project;
-    if (!p) return;
-    await this.guard('Adding the scene', async () => {
+  async newSceneInProject(name: string): Promise<boolean> {
+    return this.navigate('Adding the scene', async () => {
+      const p = this.state.project;
+      if (!p || !(await this.confirmDeparture(false))) return false;
       const path = scenePathFor(name, p.project.scenes);
       // a project that has the pause button as a Quick Action starts every scene with it
       const scene = newScene(name.trim() || 'Scene', 32, 32, 1, compatOf(p.project).pauseAction ? [pauseButtonRow()] : []);
@@ -767,19 +823,61 @@ class AppStore {
       const project = { ...p.project, scenes: [...p.project.scenes, path] };
       await this.saveProjectFile(p.dir, project);
       this.set({ project: { ...p, project } });
-      await this.openScene(path);
+      await this.attachScene(p.dir, path, scene);
+      return true;
     });
   }
 
-  async closeProject(): Promise<void> {
-    this.stopProjectWatch();
-    window.clearInterval(this.autosaveTimer);
-    this.unsubDoc?.();
-    this.doc = null;
+  private async confirmDeparture(leavingProject: boolean): Promise<boolean> {
+    if (!this.state.project) return true;
+    await this.autosaveWrite;
+    const pendingRecovery = this.state.recovery !== null;
+    const scene = !!this.doc?.dirty || pendingRecovery;
     const { studio } = await import('../studio/store');
-    if (studio.isDirty()) await studio.save(); // leaving the project never silently drops drawing work
-    studio.closeSprite();
-    this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, selection: [], mode: 'edit', recent: await api().recent.list() });
+    const sprite = leavingProject && studio.isDirty();
+    const files = [scene && 'Scene edits', sprite && 'Sprite edits', leavingProject && this.pendingWrites.size > 0 && 'Project file edits'];
+    return resolveUnsaved(
+      files.filter((file): file is string => typeof file === 'string'),
+      (detail) => api().project?.unsaved(detail) ?? Promise.resolve('cancel'),
+      async () => {
+        if (sprite && !(await studio.save())) return false;
+        if (leavingProject) await this.flushPendingWrites();
+        if (pendingRecovery) this.acceptRecovery();
+        return !scene || (await this.save());
+      },
+      async () => {
+        if (scene) await clearAutosave(realFs, this.state.project!.dir, this.state.scenePath!);
+        if (leavingProject) {
+          for (const key of this.pendingWrites.keys()) this.cancelPendingWrite(key);
+          await Promise.allSettled(this.projectWrites.values());
+        }
+      },
+    );
+  }
+
+  /** Callers that require a closed project must stop if saving fails or closing is cancelled. */
+  async closeProject(): Promise<void> {
+    if (!(await this.requestCloseProject())) throw new UserError('The project stayed open.');
+  }
+
+  async requestCloseProject(): Promise<boolean> {
+    return this.navigate('Closing the project', async () => {
+      if (!this.state.project) return true;
+      if (!(await this.confirmDeparture(true))) return false;
+      const { studio } = await import('../studio/store');
+      this.stopProjectWatch();
+      window.clearInterval(this.autosaveTimer);
+      window.clearTimeout(this.recompileTimer);
+      this.unsubDoc?.();
+      this.doc = null;
+      studio.closeSprite();
+      this.scriptTrust = null;
+      this.scriptsAllowed = false;
+      this.scriptSources = new Map();
+      await this.recompileScripts();
+      this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, recovery: null, selection: [], mode: 'edit' });
+      return true;
+    });
   }
 
   private startAutosave(): void {
@@ -809,11 +907,12 @@ class AppStore {
   async autosaveNow(): Promise<void> {
     const p = this.state.project;
     const doc = this.doc;
-    if (!p || !doc || !doc.dirty || !this.state.scenePath) return;
+    if (!p || !doc || !doc.dirty || !this.state.scenePath || this.state.navigating || this.state.busy || this.autosaveWrite) return;
+    this.autosaveWrite = autosaveScene(realFs, p.dir, this.state.scenePath, doc.toScene()).catch(() => undefined);
     try {
-      await autosaveScene(realFs, p.dir, this.state.scenePath, doc.toScene());
-    } catch {
-      /* autosave is best effort; a failed one must never interrupt editing */
+      await this.autosaveWrite;
+    } finally {
+      this.autosaveWrite = undefined;
     }
   }
 
@@ -887,9 +986,9 @@ class AppStore {
   uiDoc: UiDoc = emptyUiDoc();
   /** Something to start as soon as the next Play begins (the Story panel's "Test" buttons). */
   autoPlay: { action: string; params: Record<string, unknown> } | null = null;
-  private storyTimers = new Map<string, number>();
+  private pendingWrites = new Map<string, { timer: number; write: () => Promise<void> }>();
   /** Writes that have started but not finished, so a delete can wait for them instead of being undone by them. */
-  private storyWrites = new Map<string, Promise<void>>();
+  private projectWrites = new Map<string, Promise<void>>();
 
   // ---- undo for story edits (items, conversations, cutscenes, skins, minigames, the world map) ----
 
@@ -988,24 +1087,46 @@ class AppStore {
     for (const problem of [...data.problems, ...dialogues.problems, ...cutscenes.problems, ...skins.problems, ...world.problems, ...inputFile.problems, ...uiFile.problems, ...uiDocFile.problems, ...tablesFile.problems, ...componentsFile.problems, ...behaviorsFile.problems, ...eventsFile.problems]) this.notify('warn', problem);
   }
 
-  /** Save a story file a moment after the last edit (typing in a field must not write a file per keystroke). */
+  /** Save a project file a moment after the last edit, keeping failed writes available for retry. */
   private persistLater(key: string, write: () => Promise<void>): void {
-    window.clearTimeout(this.storyTimers.get(key));
-    this.storyTimers.set(
-      key,
-      window.setTimeout(() => {
-        this.storyTimers.delete(key);
-        const done = write().catch((e) => this.notify('error', e instanceof UserError ? e.message : `Could not save: ${(e as Error).message}`));
-        this.storyWrites.set(key, done);
-        void done.finally(() => this.storyWrites.get(key) === done && this.storyWrites.delete(key));
-      }, 350),
-    );
+    this.cancelPendingWrite(key);
+    const timer = window.setTimeout(() => {
+      void this.runPendingWrite(key).catch((e) => this.notify('error', `Could not save: ${(e as Error).message}`));
+    }, 350);
+    this.pendingWrites.set(key, { timer, write });
+  }
+
+  private cancelPendingWrite(key: string): void {
+    window.clearTimeout(this.pendingWrites.get(key)?.timer);
+    this.pendingWrites.delete(key);
+  }
+
+  private async runPendingWrite(key: string): Promise<void> {
+    while (this.projectWrites.has(key)) await this.projectWrites.get(key)?.catch(() => undefined);
+    const entry = this.pendingWrites.get(key);
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    const done = entry.write();
+    this.projectWrites.set(key, done);
+    try {
+      await done;
+      if (this.pendingWrites.get(key) === entry) this.pendingWrites.delete(key);
+    } finally {
+      if (this.projectWrites.get(key) === done) this.projectWrites.delete(key);
+    }
+  }
+
+  private async flushPendingWrites(prefix = ''): Promise<void> {
+    for (const key of this.pendingWrites.keys()) {
+      if (key.startsWith(prefix)) await this.runPendingWrite(key);
+    }
   }
 
   /** Write any story edits that are still waiting (before playing, saving or closing). */
   async flushStory(): Promise<void> {
-    for (const t of this.storyTimers.values()) window.clearTimeout(t);
-    this.storyTimers.clear();
+    for (const key of this.pendingWrites.keys()) {
+      if (!key.startsWith('script:')) await this.runPendingWrite(key);
+    }
     const p = this.state.project;
     if (!p) return;
     await saveAllData(assetFs, p.dir, this.data);
@@ -1081,10 +1202,10 @@ class AppStore {
 
   async removeTable(name: string): Promise<void> {
     this.tables = this.tables.filter((t) => t.name !== name);
-    window.clearTimeout(this.storyTimers.get(`t:${name}`));
+    this.cancelPendingWrite(`t:${name}`);
     this.set({ storyVersion: this.state.storyVersion + 1 });
     this.maybeHotReload();
-    await this.storyWrites.get(`t:${name}`);
+    await this.projectWrites.get(`t:${name}`);
     const p = this.state.project;
     if (p) await deleteTable(assetFs, p.dir, name).catch(() => undefined);
   }
@@ -1100,7 +1221,7 @@ class AppStore {
 
   async removeComponent(name: string): Promise<void> {
     this.components = this.components.filter((c) => c.name !== name);
-    window.clearTimeout(this.storyTimers.get(`c:${name}.cmp`));
+    this.cancelPendingWrite(`c:${name}.cmp`);
     this.resyncCustom();
     const p = this.state.project;
     if (p) await deleteComponent(assetFs, p.dir, name).catch(() => undefined);
@@ -1116,7 +1237,7 @@ class AppStore {
 
   async removeCustomBehavior(name: string): Promise<void> {
     this.customBehaviors = this.customBehaviors.filter((b) => b.name !== name);
-    window.clearTimeout(this.storyTimers.get(`b:${name}`));
+    this.cancelPendingWrite(`b:${name}`);
     this.resyncCustom();
     const p = this.state.project;
     if (p) await deleteCustomBehavior(assetFs, p.dir, name).catch(() => undefined);
@@ -1171,7 +1292,7 @@ class AppStore {
       await this.saveProjectFile(p.dir, project);
       if (patch.collisionLayers) setProjectLayers(patch.collisionLayers);
       if (patch.plugins) {
-        if (this.storyTimers.size > 0) await this.flushStory(); // (edits still waiting to be written belong to the plugins that were on)
+        if (this.pendingWrites.size > 0) await this.flushStory(); // (edits still waiting to be written belong to the plugins that were on)
         setActivePacks(patch.plugins);
         await this.reloadData();
         setPlayerRequired(this.doc?.entities.some((e) => e.tags.includes('player')) ?? false);
@@ -1230,9 +1351,9 @@ class AppStore {
     const before = this.storySnapshot();
     this.story = { ...this.story, dialogues: next };
     this.recordStory(`Delete the conversation "${name}"`, `d-del:${name}`, before);
-    window.clearTimeout(this.storyTimers.get(`d:${name}`));
+    this.cancelPendingWrite(`d:${name}`);
     this.set({ storyVersion: this.state.storyVersion + 1 });
-    await this.storyWrites.get(`d:${name}`);
+    await this.projectWrites.get(`d:${name}`);
     if (p) await deleteDialogue(assetFs, p.dir, name).catch(() => undefined);
   }
 
@@ -1253,27 +1374,36 @@ class AppStore {
     const before = this.storySnapshot();
     this.story = { ...this.story, cutscenes: next };
     this.recordStory(`Delete the cutscene "${name}"`, `c-del:${name}`, before);
-    window.clearTimeout(this.storyTimers.get(`c:${name}`));
+    this.cancelPendingWrite(`c:${name}`);
     this.set({ storyVersion: this.state.storyVersion + 1 });
-    await this.storyWrites.get(`c:${name}`);
+    await this.projectWrites.get(`c:${name}`);
     if (p) await deleteCutscene(assetFs, p.dir, name).catch(() => undefined);
   }
   // ---- scripts (code) ----
 
-  scripts = new Map<string, string>();
+  private scriptSources = new Map<string, string>();
+
+  /** Renderers and exporters only receive sources from a trusted project folder. */
+  get scripts(): ReadonlyMap<string, string> {
+    return this.scriptsAllowed ? this.scriptSources : NO_SCRIPTS;
+  }
+
   /** Where the game is stopped at a breakpoint: the script object and the game, for the watch window. */
   hitContext: BreakHit | null = null;
-  private scriptTimers = new Map<string, number>();
   private recompileTimer: number | undefined;
 
   async loadScripts(): Promise<void> {
     const p = this.state.project;
     if (!p) {
-      this.scripts = new Map();
+      this.scriptSources = new Map();
       return;
     }
     const { scripts, problems } = await loadScriptFiles(assetFs, p.dir);
-    this.scripts = scripts;
+    if (this.state.project?.dir !== p.dir) return;
+    for (const [name, source] of this.scriptSources) {
+      if (this.pendingWrites.has(`script:${name}`)) scripts.set(name, source);
+    }
+    this.scriptSources = scripts;
     for (const problem of problems) this.notify('warn', problem);
     // (kept in the settings file, not localStorage: the first localStorage read after a crash can stall for seconds)
     const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
@@ -1283,6 +1413,12 @@ class AppStore {
 
   /** Compile every script and register it as a behaviour (the running game picks up the new code at once). */
   async recompileScripts(): Promise<void> {
+    const trust = this.scriptTrust;
+    const hasScripts = this.scriptSources.size > 0;
+    const allowed = await trust?.allowsScripts(hasScripts);
+    if (this.scriptTrust !== trust) return;
+    this.scriptsAllowed = allowed === true;
+    this.set({ scriptsRestricted: hasScripts && !this.scriptsAllowed });
     const r = await reloadScripts(this.scripts, this.state.breakpoints, {
       log: (kind, text) => this.logLine(kind === 'log' ? 'info' : kind === 'warn' ? 'warn' : 'error', text),
       onBreak: (hit) => {
@@ -1300,30 +1436,36 @@ class AppStore {
   }
 
   putScript(name: string, source: string): void {
-    this.scripts = new Map(this.scripts).set(name, source);
+    this.scriptSources = new Map(this.scriptSources).set(name, source);
     this.set({ scriptVersion: this.state.scriptVersion + 1 });
     const p = this.state.project;
-    window.clearTimeout(this.scriptTimers.get(name));
-    this.scriptTimers.set(
-      name,
-      window.setTimeout(() => {
-        this.scriptTimers.delete(name);
-        if (p) void saveScriptFile(assetFs, p.dir, name, source).catch((e) => this.notify('error', e instanceof Error ? e.message : 'The script could not be saved.'));
-        window.clearTimeout(this.recompileTimer);
-        this.recompileTimer = window.setTimeout(() => void this.recompileScripts(), 150);
-      }, 450),
-    );
+    if (p) this.persistLater(`script:${name}`, () => saveScriptFile(assetFs, p.dir, name, source));
+    window.clearTimeout(this.recompileTimer);
+    this.recompileTimer = window.setTimeout(() => void this.guard('Compiling the scripts', () => this.recompileScripts()), 500);
+  }
+
+  async trustProjectScripts(): Promise<void> {
+    await this.guard('Trusting project scripts', async () => {
+      if (await this.scriptTrust?.askAgain()) await this.recompileScripts();
+    });
+  }
+
+  allowScriptExecution(): boolean {
+    if (this.state.navigating) return false;
+    if (!this.scriptSources.size || this.scriptsAllowed) return true;
+    this.notify('warn', 'Trust this project folder to run its scripts. Use “Trust project scripts” in Commands.');
+    return false;
   }
 
   async newScript(name: string, source: string): Promise<boolean> {
-    const problem = storyNameProblem(name, [...this.scripts.keys()], 'script');
+    const problem = storyNameProblem(name, [...this.scriptSources.keys()], 'script');
     if (problem) {
       this.notify('warn', problem);
       return false;
     }
     const p = this.state.project;
     if (!p) return false;
-    this.scripts = new Map(this.scripts).set(name.trim(), source);
+    this.scriptSources = new Map(this.scriptSources).set(name.trim(), source);
     await saveScriptFile(assetFs, p.dir, name.trim(), source);
     this.set({ scriptVersion: this.state.scriptVersion + 1 });
     await this.recompileScripts();
@@ -1332,10 +1474,11 @@ class AppStore {
 
   async removeScript(name: string): Promise<void> {
     const p = this.state.project;
-    const next = new Map(this.scripts);
+    const next = new Map(this.scriptSources);
     next.delete(name);
-    this.scripts = next;
-    window.clearTimeout(this.scriptTimers.get(name));
+    this.scriptSources = next;
+    this.cancelPendingWrite(`script:${name}`);
+    await this.projectWrites.get(`script:${name}`)?.catch(() => undefined);
     if (p) await deleteScriptFile(assetFs, p.dir, name).catch(() => undefined);
     const bps = { ...this.state.breakpoints };
     delete bps[name];
@@ -1345,11 +1488,7 @@ class AppStore {
 
   /** Write script edits that are still waiting (before playing or closing). */
   async flushScripts(): Promise<void> {
-    for (const t of this.scriptTimers.values()) window.clearTimeout(t);
-    this.scriptTimers.clear();
-    const p = this.state.project;
-    if (!p) return;
-    for (const [name, source] of this.scripts) await saveScriptFile(assetFs, p.dir, name, source).catch(() => undefined);
+    await this.flushPendingWrites('script:');
   }
 
   toggleBreakpoint(script: string, line: number): void {
@@ -1365,7 +1504,7 @@ class AppStore {
         .catch(() => undefined); // breakpoints just will not be remembered
     }
     window.clearTimeout(this.recompileTimer);
-    this.recompileTimer = window.setTimeout(() => void this.recompileScripts(), 150);
+    this.recompileTimer = window.setTimeout(() => void this.guard('Compiling the scripts', () => this.recompileScripts()), 150);
   }
 
   /** Turn the open scene's event sheet into a script file and open it. Returns the script's name. */
@@ -1377,7 +1516,7 @@ class AppStore {
       return null;
     }
     let name = 'Event sheet';
-    for (let i = 2; this.scripts.has(name); i++) name = `Event sheet ${i}`;
+    for (let i = 2; this.scriptSources.has(name); i++) name = `Event sheet ${i}`;
     const names = { entity: (id: string): string | undefined => doc.getEntity(id)?.name };
     if (!(await this.newScript(name, eventsToScript(doc.events, names, name)))) return null;
     this.set({ openScript: name });
@@ -1616,6 +1755,7 @@ class AppStore {
 
   /** Start the game in a window of its own, beside the editor (saves the open scene first). */
   async runInWindow(): Promise<void> {
+    if (!this.allowScriptExecution()) return;
     await this.guard('Starting the game window', async () => {
       const { runInWindow } = await import('../export/export');
       const problem = await runInWindow();

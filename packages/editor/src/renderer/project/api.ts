@@ -49,7 +49,16 @@ export interface TilewrightApi {
     remove(file: string): Promise<void>;
     list(dir: string): Promise<{ name: string; dir: boolean; size?: number }[]>;
   };
+  projectsFolder: {
+    get(): Promise<string>;
+    choose(): Promise<string | null>;
+    prepare(): Promise<string>;
+    checkDestination(dir: string): Promise<void>;
+  };
+  editorClose(confirm: () => Promise<boolean>): void;
   project?: {
+    unsaved(detail: string): Promise<'save' | 'discard' | 'cancel'>;
+    trustScripts(dir: string): Promise<boolean>;
     watch(dir: string): Promise<void>;
     unwatch(): Promise<void>;
     onChanged(fn: (ev: { dir: string; relPath: string }) => void): () => void;
@@ -146,7 +155,41 @@ export const testHooks: boolean = given?.testHooks === true;
  * A game exported for web browsers makes its door in the page (player/web-door.ts). The bundler may run this file before that, so
  * a door that was not there at startup is taken the first time it is asked for: by the player, before any plugin is loaded.
  */
-export const api = (): TilewrightApi => (door ??= take(typeof window === 'undefined' ? undefined : window.tilewright)) as TilewrightApi;
+function rawApi(): TilewrightApi {
+  return (door ??= take(typeof window === 'undefined' ? undefined : window.tilewright)) as TilewrightApi;
+}
+
+let editorApi: TilewrightApi | undefined;
+
+async function credentialId(id: string): Promise<string> {
+  if (id === 'ai:openai' || id === 'ai:gemini') return id;
+  const { host } = await import('@tilewright/behaviors');
+  const provider = host.ext.imageProviders.get(id);
+  if (!provider?.needsKey) throw new Error('That picture provider is not registered.');
+  return `picture:${provider.plugin}:${provider.id}`;
+}
+
+export function api(): TilewrightApi {
+  const raw = rawApi();
+  if (!raw?.assistant) return raw;
+  const keys = raw.assistant.providerKey;
+  return editorApi ??= {
+    ...raw,
+    assistant: {
+      ...raw.assistant,
+      providerKey: {
+        has: async (id) => keys.has(await credentialId(id)),
+        set: async (id, key) => keys.set(await credentialId(id), key),
+        clear: async (id) => keys.clear(await credentialId(id)),
+        fetch: async (req) => {
+          const id = await credentialId(req.provider);
+          if (id !== `picture:${req.plugin}:${req.provider}`) throw new Error('That picture provider belongs to another plugin.');
+          return keys.fetch(req);
+        },
+      },
+    },
+  };
+}
 
 /** Join path parts with the separator the file already uses (Windows or POSIX). */
 export function joinPath(base: string, ...parts: string[]): string {

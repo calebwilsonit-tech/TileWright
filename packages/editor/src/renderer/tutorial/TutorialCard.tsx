@@ -13,9 +13,23 @@ export function TutorialCard() {
 
   useEffect(() => {
     if (!active || !step?.highlight) return;
-    const els = step.highlight.flatMap((id) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)]);
-    for (const el of els) el.classList.add('tw-tutorial-pulse');
+    const ids = step.highlight;
+    if (step.id === 'floor') {
+      for (const panel of ['tiles', 'tools']) {
+        document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: panel }));
+      }
+    }
+    const els = new Set<HTMLElement>();
+    const frame = window.requestAnimationFrame(() => {
+      for (const id of ids) {
+        for (const el of document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)) {
+          el.classList.add('tw-tutorial-pulse');
+          els.add(el);
+        }
+      }
+    });
     return () => {
+      window.cancelAnimationFrame(frame);
       for (const el of els) el.classList.remove('tw-tutorial-pulse');
     };
   }, [active, index, step]);

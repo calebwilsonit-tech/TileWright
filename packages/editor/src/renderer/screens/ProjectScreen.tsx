@@ -8,7 +8,8 @@ import { api } from '../project/api';
 
 export function ProjectScreen() {
   const recent = useApp((s) => s.recent);
-  const busy = useApp((s) => s.busy);
+  const busy = useApp((s) => s.busy || s.navigating);
+  const projectsFolder = useApp((s) => s.projectsFolder);
   const theme = useApp((s) => s.theme);
   const uiStyle = useApp((s) => s.uiStyle);
   const update = useUpdateStatus();
@@ -77,7 +78,7 @@ export function ProjectScreen() {
             <>
               <hr />
               <h2>See a finished game</h2>
-              <p className="hint">A small complete game, made only with this editor. It is copied into a folder you choose, so you can change it freely.</p>
+              <p className="hint">A small complete game, made only with this editor. A copy is saved in your Projects folder.</p>
               {samples.map((s) => (
                 <button key={s.id} data-testid={`sample-${s.id}`} disabled={busy} onClick={() => void store.openSample(s.id)}>
                   Open "{s.name}"…
@@ -89,6 +90,11 @@ export function ProjectScreen() {
 
         <section className="card">
           <h2>New project</h2>
+          <div className="row">
+            <span>Projects folder</span>
+            <button data-testid="btn-projects-folder" disabled={busy} onClick={() => void store.chooseProjectsFolder()}>Change…</button>
+          </div>
+          <p className="hint" data-testid="projects-folder">{projectsFolder}</p>
           {!showNew ? (
             <button className="primary" data-testid="btn-new-project" onClick={() => setShowNew(true)}>
               Start a new project…
@@ -111,7 +117,7 @@ export function ProjectScreen() {
               <div className="row">
                 <button onClick={() => setShowNew(false)}>Cancel</button>
                 <button className="primary" data-testid="btn-create-project" disabled={busy || !name.trim()} onClick={() => void store.newProject(name, template)}>
-                  Choose a folder and create
+                  Create project
                 </button>
               </div>
             </>

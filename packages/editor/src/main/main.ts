@@ -10,6 +10,7 @@ import { registerSamples } from './samples';
 import { registerPlugins } from './plugins';
 import { registerPreview } from './preview';
 import { registerUpdater } from './updater';
+import { assertOutsideEngine } from './settings-projects';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -91,6 +92,63 @@ function registerIpc(): void {
     const r = await dialog.showOpenDialog({ title, properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || r.filePaths.length === 0) return null;
     return allow(r.filePaths[0]!);
+  });
+
+  const projectsLocation = async (): Promise<string> => {
+    if (TEST_DIR) return TEST_DIR;
+    return (await readJsonFile<{ dir?: string }>(userFile('projects-folder.json'), {})).dir
+      ?? path.join(app.getPath('documents'), 'TileWright Games');
+  };
+
+  ipcMain.handle('projects:folder', projectsLocation);
+  ipcMain.handle('projects:choose-folder', async (e) => {
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    const options = { title: 'Choose your Projects folder', defaultPath: await projectsLocation(), properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
+    const choice = TEST_DIR ? { canceled: false, filePaths: [TEST_DIR] }
+      : await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+    const folder = choice.filePaths[0];
+    if (choice.canceled || !folder) return null;
+    const dir = await fs.realpath(folder);
+    await assertOutsideEngine(dir);
+    await fs.mkdir(app.getPath('userData'), { recursive: true });
+    await fs.writeFile(userFile('projects-folder.json'), JSON.stringify({ dir }), 'utf8');
+    return dir;
+  });
+
+  ipcMain.handle('projects:prepare-folder', async () => {
+    const dir = await projectsLocation();
+    await assertOutsideEngine(dir);
+    await fs.mkdir(dir, { recursive: true });
+    return allow(await fs.realpath(dir));
+  });
+  ipcMain.handle('projects:check-destination', (_e, dir: string) => assertOutsideEngine(resolveInside(dir)));
+
+  ipcMain.handle('project:unsaved', async (e, detail: string) => {
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    if (!parent) return 'cancel';
+    const { response } = await dialog.showMessageBox(parent, {
+      type: 'warning', title: 'Unsaved changes', message: 'Save your changes before leaving?',
+      detail, buttons: ['Save', 'Discard', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
+    });
+    return (['save', 'discard', 'cancel'] as const)[response] ?? 'cancel';
+  });
+
+  ipcMain.handle('project:trust-scripts', async (e, projectDir: string) => {
+    const parent = BrowserWindow.fromWebContents(e.sender);
+    if (!parent) return false;
+    const dir = await fs.realpath(resolveInside(projectDir));
+    const file = userFile('trusted-projects.json');
+    if ((await readJsonFile<string[]>(file, [])).includes(dir)) return true;
+    const { response } = await dialog.showMessageBox(parent, {
+      type: 'warning', title: 'Trust project scripts?', message: 'This project contains scripts.',
+      detail: `Only trust scripts from a source you know. Trusting this folder allows its scripts to run, including future changes.\n\n${dir}`,
+      buttons: ['Open with scripts disabled', 'Trust folder and run scripts'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (response !== 1) return false;
+    const trusted = await readJsonFile<string[]>(file, []);
+    await fs.mkdir(app.getPath('userData'), { recursive: true });
+    await fs.writeFile(file, JSON.stringify([...new Set([...trusted, dir])]), 'utf8');
+    return true;
   });
 
   ipcMain.handle('fs:read', async (_e, file: string) => fs.readFile(resolveInside(file), 'utf8'));
@@ -320,6 +378,9 @@ function registerIpc(): void {
   });
 }
 
+let quitting = false;
+app.on('before-quit', () => { quitting = true; });
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1440,
@@ -337,8 +398,35 @@ function createWindow(): BrowserWindow {
     },
   });
 
-  // closing the editor closes any game windows it started
-  win.on('close', () => {
+  let closeReady = false;
+  let closePending = false;
+  let closeApproved = false;
+  win.webContents.on('ipc-message', (event, channel, approved: unknown) => {
+    if (event.senderFrame !== win.webContents.mainFrame) return;
+    if (channel === 'editor:close-ready') closeReady = true;
+    if (channel !== 'editor:close-response' || !closePending) return;
+    closePending = false;
+    if (approved !== true) {
+      quitting = false;
+      return;
+    }
+    closeApproved = true;
+    if (quitting) app.quit();
+    else win.close();
+  });
+  win.webContents.on('render-process-gone', () => {
+    closeReady = false;
+    closePending = false;
+  });
+  win.on('close', (event) => {
+    if (closeReady && !closeApproved) {
+      event.preventDefault();
+      if (!closePending) {
+        closePending = true;
+        win.webContents.send('editor:close-request');
+      }
+      return;
+    }
     for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
   });
 

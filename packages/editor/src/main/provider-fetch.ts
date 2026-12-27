@@ -5,7 +5,7 @@
  * key blanked out of it in case the service repeats it. No code in the page ever holds the key.
  */
 
-const PROVIDER = /^[A-Za-z0-9_.-]{1,80}$/;
+import { pictureKeyId } from './assistant-keys';
 const MAX_ANSWER = 20 * 1024 * 1024;
 
 export interface ProviderFetchRequest {
@@ -29,7 +29,7 @@ export interface ProviderFetchDeps {
 const LOCAL = ['localhost', '127.0.0.1', '[::1]', '::1'];
 
 export async function providerFetch(deps: ProviderFetchDeps, req: ProviderFetchRequest): Promise<{ status: number; body: Uint8Array }> {
-  if (typeof req.provider !== 'string' || !PROVIDER.test(req.provider)) throw new Error('That is not a picture provider.');
+  const id = pictureKeyId(req.plugin, req.provider);
   if (typeof req.url !== 'string') throw new Error('That is not an address.');
   const marker = '{{key}}';
   // where the request goes is read from the address as written: the key may not be part of it
@@ -50,7 +50,7 @@ export async function providerFetch(deps: ProviderFetchDeps, req: ProviderFetchR
   if (!(permissions.includes('network') || permissions.includes(`network:${parsed.hostname}`))) {
     throw new Error(`The plugin was not allowed to use the network for ${parsed.hostname}. It needs the "network" or "network:${parsed.hostname}" permission.`);
   }
-  const key = await deps.key(req.provider);
+  const key = await deps.key(id);
   if (!key) throw new Error(`There is no key saved for "${req.provider}". Add it in the assistant's settings (Picture providers).`);
   const put = (s: string): string => s.split(marker).join(key);
   const headers: Record<string, string> = {};

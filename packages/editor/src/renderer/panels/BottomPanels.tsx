@@ -49,7 +49,7 @@ export function goTo(p: Pick<Problem, 'target'>): void {
 }
 
 async function openAndGo(p: ProjectProblem): Promise<void> {
-  if (p.scene && p.scene !== store.state.scenePath) await store.guard('Opening the scene', () => store.openScene(p.scene));
+  if (p.scene && p.scene !== store.state.scenePath && !(await store.openScene(p.scene))) return;
   if (p.x === undefined || p.y === undefined) return;
   goTo({ target: p.entity ? { kind: 'entity', id: p.entity, x: p.x + 0.5, y: p.y + 0.5 } : { kind: 'cell', x: p.x, y: p.y } });
 }

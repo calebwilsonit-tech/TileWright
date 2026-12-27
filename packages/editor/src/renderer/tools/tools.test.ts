@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FLAG, SLOPE, newScene } from '@tilewright/runtime';
 import { EditorDoc } from '../model/doc';
 import type { ToolOptions } from '../app/store';
-import { TOOLS, toolState, type Pointer, type Preview, type ToolEnv } from './tools';
+import { TOOLS, TOOL_META, toolState, type Pointer, type Preview, type ToolEnv } from './tools';
 import { cubeSlot } from './block-edit';
 import type { ToolId } from '../app/store';
 
@@ -541,4 +541,9 @@ describe('the blocker tool with levels', () => {
     expect(doc.map.getBlockBand(5, 5)).toBeNull();
     expect(doc.map.getFlags(5, 5)).toBe(0);
   });
+});
+
+it('gives each tool a unique default hotkey', () => {
+  const keys = TOOL_META.flatMap((tool) => tool.hotkey ? [tool.hotkey.toUpperCase()] : []);
+  expect(new Set(keys).size).toBe(keys.length);
 });

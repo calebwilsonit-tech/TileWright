@@ -29,7 +29,7 @@ export function useShortcuts(): [Record<string, string>, (id: string, keys: stri
 export function useKeyDispatcher(overrides: Record<string, string>): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (store.state.screen !== 'editor') return;
+      if (store.state.screen !== 'editor' || store.state.navigating) return;
       if (isTyping(e)) {
         // Saving works from inside a field too: leave the field first so its pending edit is committed.
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {

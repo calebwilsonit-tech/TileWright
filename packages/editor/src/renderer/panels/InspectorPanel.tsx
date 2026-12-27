@@ -106,6 +106,7 @@ function SpriteAssetFields({ e, edit }: { e: EntityData; edit: (label: string, f
   );
 }
 function EntityInspector({ ids }: { ids: string[] }) {
+  const is3D = useApp((s) => s.renderMode === '3d');
   const doc = store.doc!;
   const ents = ids.map((id) => doc.getEntity(id)).filter((e): e is EntityData => !!e);
   if (ents.length === 0) return <p className="hint">Nothing selected.</p>;
@@ -188,7 +189,7 @@ function EntityInspector({ ids }: { ids: string[] }) {
           <NumberField label="Jump speed (0 = no jump)" step={0.5} min={0} max={30} value={pc.jumpSpeed} onCommit={(v) => setC('playerController', 'jumpSpeed', v, 'Change jump')} />
         </fieldset>
       )}
-      <Inspector3DSection entity={e} edit={edit} />
+      {is3D && <Inspector3DSection entity={e} edit={edit} />}
       <BehaviorsSection entity={e} edit={edit} />
       <PluginComponentsSection entity={e} edit={edit} />
       <AttachSection entity={e} />
@@ -235,6 +236,7 @@ function RegionInspector({ id }: { id: string }) {
 }
 
 function SceneInspector() {
+  const is3D = useApp((s) => s.renderMode === '3d');
   const doc = store.doc!;
   const project = store.state.project;
   const resize = (w: number, h: number): void => {
@@ -244,7 +246,7 @@ function SceneInspector() {
     <div data-testid="inspector-scene">
       <h3>Scene</h3>
       <TextField label="Scene name" value={doc.name} onCommit={(v) => doc.rename(v.trim() || doc.name)} />
-      <SceneEnvironment3DSection />
+      {is3D && <SceneEnvironment3DSection />}
       <fieldset>
         <legend>Map size (cells)</legend>
         <NumberField testId="scene-w" label="Width" min={4} max={256} value={doc.map.width} onCommit={(v) => resize(Math.round(v), doc.map.height)} />
