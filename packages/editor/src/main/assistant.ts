@@ -22,7 +22,10 @@ const KEY_FILE = (): string => path.join(app.getPath('userData'), 'assistant-key
 /** Tests and proxies can point the SDK somewhere else; the editor says so when this is in use. */
 const BASE_URL = process.env.TILEWRIGHT_ASSISTANT_BASE_URL || undefined;
 
-const canStoreKey = (): boolean => secureKeyStorage(
+/** An automated run on a machine with no keyring (never true in the installed app). */
+const testKeys = (): boolean => !!process.env.TILEWRIGHT_TEST_DIR && !app.isPackaged && process.platform === 'linux';
+
+const canStoreKey = (): boolean => (testKeys() && (safeStorage.setUsePlainTextEncryption(true), true)) || secureKeyStorage(
   process.platform,
   safeStorage.isEncryptionAvailable(),
   process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : '',

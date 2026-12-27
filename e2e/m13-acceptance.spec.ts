@@ -555,7 +555,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   await page.getByTestId('export-go').click();
   await expect(page.getByTestId('export-result')).toBeVisible({ timeout: 240_000 });
   const exe = (await page.getByTestId('export-exe').textContent())!;
-  expect(path.basename(exe)).toBe('The Last Storytender.exe');
+  expect(path.basename(exe)).toBe(process.platform === 'win32' ? 'The Last Storytender.exe' : 'The Last Storytender');
   await page.getByTestId('export-close').click();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
   const game = await electron.launch({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });

@@ -92,8 +92,8 @@ test('M12: export a game from the editor, run it with no editor, see its script 
   const exe = (await page.getByTestId('export-exe').textContent())!;
   const zip = (await page.getByTestId('export-zip').textContent())!;
   const folder = path.dirname(exe);
-  expect(path.basename(folder)).toBe('Cave Quest-1.2-windows');
-  expect(path.basename(exe)).toBe('Cave Quest.exe');
+  expect(path.basename(folder)).toBe(`Cave Quest-1.2-${process.platform === 'win32' ? 'windows' : 'linux'}`);
+  expect(path.basename(exe)).toBe(process.platform === 'win32' ? 'Cave Quest.exe' : 'Cave Quest');
   expect(fs.existsSync(exe)).toBe(true);
   expect(fs.statSync(zip).size).toBeGreaterThan(5_000_000);
 
@@ -157,8 +157,8 @@ test('M12: export a game from the editor, run it with no editor, see its script 
     const attempt = async (f: () => Promise<unknown>): Promise<string> => f().then(() => 'allowed', (e) => String(e.message));
     return {
       outside: await attempt(() => fsApi.read('C:\\Windows\\win.ini')),
-      writeData: await attempt(() => fsApi.write(`${info.dataDir}\\game.json`, '{}')),
-      writeSaves: await attempt(() => fsApi.write(`${info.savesDir}\\probe.json`, '{}')),
+      writeData: await attempt(() => fsApi.write(`${info.dataDir}/game.json`, '{}')),
+      writeSaves: await attempt(() => fsApi.write(`${info.savesDir}/probe.json`, '{}')),
     };
   });
   expect(probe.outside).toContain('outside its own folders');
