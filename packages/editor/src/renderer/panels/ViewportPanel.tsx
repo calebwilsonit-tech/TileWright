@@ -160,7 +160,7 @@ export function ViewportPanel() {
       )}
 
       {/* Clean, Minimal Floating 3D Toolbar */}
-      <div className="vp3d-bar" data-testid="viewport-3d-bar">
+      <div className="vp3d-bar" data-testid="viewport-3d-bar" style={mode === 'play' ? { display: 'none' } : undefined}>
         {/* 1. 3D / 2D Iso Mode Switch */}
         <div className="tw-pill-group">
           <button

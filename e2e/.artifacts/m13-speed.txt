@@ -1,0 +1,10 @@
+60 frames per second
+game step 0.15 ms (worst 0.30)
+drawing 0.90 ms, sorting 0.80 ms
+5 objects, 960 tiles, 0 lights
+slowest:
+  Health 0.02 ms (1 per tick)
+  Lantern Post (checkpoint) 0.01 ms (1 per tick)
+  Echo Recorder 0.01 ms (1 per tick)
+  [behaviours:control] 0.05 ms
+  [physics] 0.02 ms

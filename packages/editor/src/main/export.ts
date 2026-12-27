@@ -61,7 +61,7 @@ export async function writeZip(zipPath: string, folder: string, prefix = '', ski
     const packed = data.length > 0 ? await deflate(data) : data;
     const stored = packed.length >= data.length;
     const body = stored ? data : packed;
-    if (offset + body.length >= 0xffffffff || data.length >= 0xffffffff || central.length >= 0xfffe) tooBig();
+    if (offset + 30 + Buffer.byteLength(name) + body.length >= 0xffffffff || data.length >= 0xffffffff || central.length >= 0xfffe) tooBig();
     const file = Buffer.from(name, 'utf8');
     // the fields the local header and the central directory share: version, flags (UTF-8 names), method, time, date, crc, sizes, name length
     const common = Buffer.alloc(26);

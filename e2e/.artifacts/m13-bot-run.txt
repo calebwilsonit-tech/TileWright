@@ -1,0 +1,12 @@
+talk to the elder: Reached "Elder" in 0.5s.
+light the hub lantern: Reached "Hub lantern" in 0.8s.
+go through the portal: Went on to dungeon on the way to "Portal".
+hold both plates (one with an echo): Held 2 plates (1 with echoes) in 11.7s.
+clear the guard: Defeated "Guard" in 5.7s.
+push the crate onto its plate: Pushed the crates into place in 28.8s.
+swap the stone's word: Reached "Sentence stone" in 5.9s.
+light the dungeon lantern: Reached "Dungeon lantern" in 2.7s.
+beat the boss: Defeated "Boss" in 4.5s.
+walk out through the exit gate: Reached "Exit" in 1.3s.
+
+The bot got from the first frame to the exit in 46.8 s of game time (2807 steps), pressing only buttons.

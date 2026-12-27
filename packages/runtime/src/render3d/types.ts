@@ -349,7 +349,8 @@ export function sunShadowFocus(
 ): { x: number; y: number; z: number } {
   const down = forward.y < -0.05 ? camera.y / -forward.y : reach;
   const dist = Math.max(0, Math.min(reach, down));
-  const focus = { x: camera.x + forward.x * dist, y: 0, z: camera.z + forward.z * dist };
+  // the height the camera is looking at, so high ground and upper floors stay under the sun
+  const focus = { x: camera.x + forward.x * dist, y: camera.y + forward.y * dist, z: camera.z + forward.z * dist };
   const len = Math.hypot(sun.x, sun.y, sun.z) || 1;
   const n = { x: sun.x / len, y: sun.y / len, z: sun.z / len };
   const flat = Math.hypot(n.x, n.z);

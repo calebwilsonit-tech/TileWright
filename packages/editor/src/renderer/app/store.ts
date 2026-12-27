@@ -842,7 +842,8 @@ class AppStore {
       async () => {
         if (sprite && !(await studio.save())) return false;
         if (leavingProject) await this.flushPendingWrites();
-        if (pendingRecovery) this.acceptRecovery();
+        // never put an older recovery copy over edits made since it was offered
+        if (pendingRecovery && !this.doc?.dirty) this.acceptRecovery();
         return !scene || (await this.save());
       },
       async () => {

@@ -1428,7 +1428,8 @@ button.small {
   bottom: 44px;
   width: 340px;
   max-width: calc(100vw - 32px);
-  z-index: 60;
+  /* above the dock's sashes, which otherwise take clicks on its buttons */
+  z-index: 120;
   background: var(--panel);
   color: var(--fg);
   border: 2px solid var(--accent);

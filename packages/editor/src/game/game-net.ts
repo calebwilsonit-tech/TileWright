@@ -257,7 +257,7 @@ export function registerGameNet(
     if (!node) {
       node = new NetNode((ev) => {
         if (!sender.isDestroyed()) sender.send(prefix + 'net:event', ev);
-      }, { name, ...(steamAppId ? { appId: steamAppId } : {}) });
+      }, { name });
       nodes.set(sender.id, node);
       sender.once('destroyed', () => {
         nodes.get(sender.id)?.leave();
@@ -275,7 +275,7 @@ export function registerGameNet(
       const name = gameNameFor(sender.id) ?? 'Game';
       s = new SteamNetNode((ev) => {
         if (!sender.isDestroyed()) sender.send(prefix + 'net:event', ev);
-      }, { name });
+      }, { name, ...(steamAppId ? { appId: steamAppId } : {}) });
       steams.set(sender.id, s);
     }
     return s;

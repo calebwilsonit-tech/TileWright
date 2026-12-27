@@ -48,6 +48,14 @@ async function treeChanged(from: string, to: string): Promise<boolean> {
   return false;
 }
 
+async function versionIn(dir: string): Promise<unknown> {
+  try {
+    return (JSON.parse(await fs.readFile(path.join(dir, 'plugin.json'), 'utf8')) as { version?: unknown }).version;
+  } catch {
+    return undefined; // no readable manifest: nothing says it is another version
+  }
+}
+
 /** If an installed plugin came from a local folder, refresh it automatically when the source changes. */
 export async function syncPluginFromSource(dir: string): Promise<string | null> {
   let source = '';
@@ -59,7 +67,9 @@ export async function syncPluginFromSource(dir: string): Promise<string | null> 
   }
   if (!source) return null;
   try {
-    if (await treeChanged(source, dir)) await copyTree(source, dir);
+    // a new version is installed beside the old one by the plugin manager; copying it over would make the old version vanish
+    const [from, to] = await Promise.all([versionIn(source), versionIn(dir)]);
+    if (from === to && (await treeChanged(source, dir))) await copyTree(source, dir);
   } catch {
     /* source folder moved or unavailable: keep installed copy */
   }

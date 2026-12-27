@@ -2,14 +2,12 @@ import { _electron as electron, expect, test, type Page } from '@playwright/test
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, screenLayer, shot, ui } from './helpers';
 import { newSliceGame, nodeFs, playSlice } from './slice-bot';
 import { newPlaythrough, replayPlaythrough } from '@tilewright/playbot';
 import { serializeGame } from '@tilewright/runtime';
 import { savePlaythrough } from '../packages/editor/src/renderer/project/playthroughs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GRID_PLUS_X: Snapshot = { move_right: 1, move_down: 1 };
 const GRID_MINUS_Y: Snapshot = { move_right: 1, move_up: 1 };
 const GRID_PLUS_Y: Snapshot = { move_left: 1, move_down: 1 };
