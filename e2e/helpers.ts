@@ -77,6 +77,7 @@ export async function dragCells(page: Page, from: [number, number], to: [number,
 }
 
 export async function pickTool(page: Page, id: string): Promise<void> {
+  await page.locator('.dv-tab').getByText('Tools', { exact: true }).click();
   await page.getByTestId(`tool-${id}`).click();
 }
 
