@@ -7,6 +7,7 @@ import { createCliClient, findClaudeCli } from '@tilewright/assistant/src/cli-cl
 import { PROVIDERS, createOpenAiClient, localModels } from '@tilewright/assistant/src/openai-client';
 import { providerFetch, type ProviderFetchRequest } from './provider-fetch';
 import { cleanAttachments } from './attachments';
+import { checkProviderKeyId, secureKeyStorage } from './assistant-keys';
 
 /**
  * The Claude assistant's side of the editor that must not live in the window: the API key and every call to
@@ -21,13 +22,20 @@ const KEY_FILE = (): string => path.join(app.getPath('userData'), 'assistant-key
 /** Tests and proxies can point the SDK somewhere else; the editor says so when this is in use. */
 const BASE_URL = process.env.TILEWRIGHT_ASSISTANT_BASE_URL || undefined;
 
+const canStoreKey = (): boolean => secureKeyStorage(
+  process.platform,
+  safeStorage.isEncryptionAvailable(),
+  process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : '',
+);
+const KEYRING_ERROR = 'No secure system keyring is available. Set up and unlock your keyring, then restart Tilewright to save an API key.';
+
 let keyCache: string | null | undefined;
 
 async function readKey(): Promise<string | null> {
   if (keyCache !== undefined) return keyCache;
   try {
     const bytes = await fs.readFile(KEY_FILE());
-    keyCache = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(bytes) : null;
+    keyCache = canStoreKey() ? safeStorage.decryptString(bytes) : null;
   } catch {
     keyCache = null;
   }
@@ -35,7 +43,7 @@ async function readKey(): Promise<string | null> {
 }
 
 async function saveKey(key: string): Promise<void> {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer has no secure place to keep the key (no system keychain is available), so Tilewright will not store it. Nothing was saved.');
+  if (!canStoreKey()) throw new Error(KEYRING_ERROR);
   await fs.mkdir(app.getPath('userData'), { recursive: true });
   await fs.writeFile(KEY_FILE(), safeStorage.encryptString(key));
   keyCache = key;
@@ -55,16 +63,31 @@ const PROVIDER_KEYS_FILE = (): string => path.join(app.getPath('userData'), 'ima
 async function readProviderKeys(): Promise<Record<string, string>> {
   try {
     const bytes = await fs.readFile(PROVIDER_KEYS_FILE());
-    return safeStorage.isEncryptionAvailable() ? (JSON.parse(safeStorage.decryptString(bytes)) as Record<string, string>) : {};
+    return canStoreKey() ? (JSON.parse(safeStorage.decryptString(bytes)) as Record<string, string>) : {};
   } catch {
     return {};
   }
 }
 
 async function writeProviderKeys(keys: Record<string, string>): Promise<void> {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer has no secure place to keep the key (no system keychain is available), so Tilewright will not store it. Nothing was saved.');
+  if (!canStoreKey()) throw new Error(KEYRING_ERROR);
   await fs.mkdir(app.getPath('userData'), { recursive: true });
-  await fs.writeFile(PROVIDER_KEYS_FILE(), safeStorage.encryptString(JSON.stringify(keys)));
+  const temporary = `${PROVIDER_KEYS_FILE()}.tmp`;
+  await fs.writeFile(temporary, safeStorage.encryptString(JSON.stringify(keys)), { mode: 0o600 });
+  await fs.rename(temporary, PROVIDER_KEYS_FILE());
+}
+
+let keyWrites = Promise.resolve();
+
+function updateProviderKeys(update: (keys: Record<string, string>) => void): Promise<void> {
+  const next = keyWrites.then(async () => {
+    if (!canStoreKey()) throw new Error(KEYRING_ERROR);
+    const keys = await readProviderKeys();
+    update(keys);
+    await writeProviderKeys(keys);
+  });
+  keyWrites = next.catch(() => undefined);
+  return next;
 }
 
 type Event =
@@ -154,7 +177,7 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
 
   async function status(): Promise<{ hasKey: boolean; canStoreKey: boolean; customEndpoint: boolean; busy: boolean; started: boolean; cli: string | null; keys: { openai: boolean; gemini: boolean }; local: string[] }> {
     const keys = await readProviderKeys();
-    return { keys: { openai: typeof keys['ai:openai'] === 'string', gemini: typeof keys['ai:gemini'] === 'string' }, local: await localModels(), cli: findClaudeCli(), hasKey: (await readKey()) !== null, canStoreKey: safeStorage.isEncryptionAvailable(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
+    return { keys: { openai: typeof keys['ai:openai'] === 'string', gemini: typeof keys['ai:gemini'] === 'string' }, local: await localModels(), cli: findClaudeCli(), hasKey: (await readKey()) !== null, canStoreKey: canStoreKey(), customEndpoint: BASE_URL !== undefined, busy, started: conversation.started };
   }
 
   async function turn(run: (signal: AbortSignal) => Promise<TurnResult>): Promise<{ started: boolean; reason?: string }> {
@@ -199,21 +222,20 @@ export function registerAssistant(deps: { /** What the person allowed a plugin (
     return status();
   });
 
-  ipcMain.handle('assistant:provider-key-has', async (_e, id: string) => typeof id === 'string' && typeof (await readProviderKeys())[id] === 'string');
+  ipcMain.handle('assistant:provider-key-has', async (_e, id: string) => typeof (await readProviderKeys())[checkProviderKeyId(id)] === 'string');
   // the key itself never leaves this process: a picture provider asks for a request, and the key is put in here
   ipcMain.handle('assistant:provider-fetch', async (_e, req: ProviderFetchRequest) =>
     providerFetch({ key: async (id) => (await readProviderKeys())[id] ?? null, permissions: deps.pluginPermissions, fetch }, req),
   );
   ipcMain.handle('assistant:provider-key-set', async (_e, id: string, key: string) => {
     const k = typeof key === 'string' ? key.trim() : '';
-    if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(id)) throw new Error('That is not a picture provider.');
+    const storageId = checkProviderKeyId(id);
     if (!k || /\s/.test(k) || k.length > 400) throw new Error('That does not look like a key. Copy the whole key from the service.');
-    await writeProviderKeys({ ...(await readProviderKeys()), [id]: k });
+    await updateProviderKeys((keys) => { keys[storageId] = k; });
   });
   ipcMain.handle('assistant:provider-key-clear', async (_e, id: string) => {
-    const keys = await readProviderKeys();
-    delete keys[id];
-    await writeProviderKeys(keys);
+    const storageId = checkProviderKeyId(id);
+    await updateProviderKeys((keys) => { delete keys[storageId]; });
   });
 
   ipcMain.handle('assistant:clear-key', async () => {

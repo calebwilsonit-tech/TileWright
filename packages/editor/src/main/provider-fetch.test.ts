@@ -8,7 +8,7 @@ function rig(permissions: string[] | null = ['network:api.pictures.example']): {
   return {
     sent,
     deps: {
-      key: async (id) => (id === 'pics' ? KEY : null),
+      key: async (id) => (id === 'picture:pictures:pics' ? KEY : null),
       permissions: async () => permissions,
       fetch: (async (url: string | URL, init?: RequestInit) => {
         sent.push({ url: String(url), init: init ?? {} });
@@ -63,6 +63,14 @@ describe('a picture provider asks for its own key without holding it', () => {
     await expect(providerFetch(deps, ask({ url: 'http://api.pictures.example/x' }))).rejects.toThrow(/https/);
     await expect(providerFetch(deps, ask({ provider: 'nokey' }))).rejects.toThrow(/no key/);
     await expect(providerFetch(deps, ask({ provider: '../x' }))).rejects.toThrow(/provider/);
+  });
+
+  it('keeps picture keys scoped to their plugin and refuses assistant keys', async () => {
+    const { deps, sent } = rig(['network']);
+    await expect(providerFetch(deps, ask({ plugin: 'other' }))).rejects.toThrow(/no key/);
+    await expect(providerFetch(deps, ask({ provider: 'ai:openai' }))).rejects.toThrow(/picture provider/);
+    await expect(providerFetch(deps, ask({ provider: 'ai:gemini' }))).rejects.toThrow(/picture provider/);
+    expect(sent).toEqual([]);
   });
 
   it('blanks the key out of anything the answer says back', async () => {
