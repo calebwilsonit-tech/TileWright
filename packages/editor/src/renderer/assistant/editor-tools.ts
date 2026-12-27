@@ -25,6 +25,7 @@ import { ToolProblem, fail, json, requireDoc, requireEditing, undoTop, type Prop
 import { prepareStoryAction, runStoryRead } from './story-tools';
 import { runFileRead } from './file-tools';
 import { runDiagnosticsRead } from './diagnostics-tools';
+import { prepareAssetAction, runAssetRead } from './asset-tools';
 import { prepareBlockAction } from './block-tools';
 import { prepareImageAction } from './image-tools';
 import { prepareSystemsAction, runSystemsRead } from './systems-tools';
@@ -313,7 +314,7 @@ export async function runReadTool(name: string, input: Record<string, unknown>):
         return text(notes.trim() ? notes : '(The project notes file is empty or does not exist yet.)');
       }
       default: {
-        const story = (await runStoryRead(name, input)) ?? (await runSystemsRead(name, input)) ?? (await runFileRead(name, input)) ?? (await runDiagnosticsRead(name, input));
+        const story = (await runStoryRead(name, input)) ?? (await runSystemsRead(name, input)) ?? (await runFileRead(name, input)) ?? (await runDiagnosticsRead(name, input)) ?? (await runAssetRead(name, input));
         return story ?? { isError: true, content: `"${name}" is not a reading tool.` };
       }
     }
@@ -796,7 +797,7 @@ export async function prepareAction(name: string, input: Record<string, unknown>
       return p;
     }
     default: {
-      const story = (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? preparePlan(name, input);
+      const story = (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? (await prepareAssetAction(name, input)) ?? preparePlan(name, input);
       return story ?? fail(`"${name}" is not a tool that changes the project.`);
     }
   }

@@ -99,6 +99,12 @@ export interface TilewrightApi {
     build(job: ExportJob): Promise<ExportResult>;
     onProgress(fn: (text: string) => void): () => void;
   };
+  assets: {
+    /** One of the 3D asset tools (packages/asset-tools), inside a project folder. */
+    run(projectDir: string, name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[] }>;
+    cancel(): Promise<void>;
+    onProgress(fn: (line: string) => void): () => void;
+  };
   preview: {
     open(job: PreviewJob): Promise<{ windows: number }>;
   };

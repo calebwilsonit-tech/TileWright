@@ -3,16 +3,20 @@
  * can go ahead (the whole run can be rolled back); three kinds of change never do:
  *   - taking things away (objects, wires, event rows, blocks, behaviours, a whole map or screen layout),
  *   - changing which plugins are on (a plugin is code),
+ *   - running a script Claude wrote on this computer (a modelling script can do anything the person's account can),
  *   - anything that goes out over the network (a picture from a paid service).
  * No Electron and no editor in here, so it is tested on its own (approval.test.ts).
  */
 
-export type ApprovalClass = 'edit' | 'delete' | 'plugins' | 'network';
+import { assetToolSpec } from '@tilewright/asset-tools/specs';
+
+export type ApprovalClass = 'edit' | 'delete' | 'plugins' | 'code' | 'network';
 
 const WHY: Record<Exclude<ApprovalClass, 'edit'>, string> = {
   delete: 'Claude always asks before it takes something away.',
   plugins: 'Claude always asks before it changes which plugins are on, or runs a plugin\'s tool (a plugin is code).',
-  network: 'Claude always asks before it uses the network (a service may charge for it).',
+  code: 'Claude always asks before it runs a script on your computer: a script can do anything your account can.',
+  network: 'Claude always asks before it uses the network (a service may charge for it, and downloads can be large).',
 };
 
 export const whyAsked = (cls: ApprovalClass): string => (cls === 'edit' ? '' : WHY[cls]);
@@ -43,6 +47,8 @@ function removes(name: string, input: Record<string, unknown>): boolean {
 export function approvalClass(name: string, input: Record<string, unknown>): ApprovalClass {
   if (name === 'set_plugins') return 'plugins';
   if (name === 'generate_image') return 'network';
+  const asset = assetToolSpec(name)?.permission;
+  if (asset === 'code' || asset === 'network') return asset;
   return removes(name, input) ? 'delete' : 'edit';
 }
 
