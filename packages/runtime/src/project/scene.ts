@@ -1,4 +1,5 @@
 import { Simulation } from '../core/simulation';
+import { disposePhysics3D } from '../render3d/physics3d';
 import { C } from '../scene/components';
 import type { Entity } from '../scene/world';
 import { FLAG, TileMap, type TileSet } from '../tilemap/tilemap';
@@ -170,7 +171,9 @@ export interface LoadOptions {
  * that could not be loaded (such as a missing prefab).
  */
 export function loadScene(sim: Simulation, scene: SceneData, opts: LoadOptions = {}): Map<string, Entity> & { problems: string[] } {
+  disposePhysics3D(sim.world);
   if (opts.travel) sim.world.clear();
+  sim.runtime.terrain3d = scene.env3d?.terrain ?? null;
   sim.map = tileMapFromRows(scene.map);
   if (opts.tileset) {
     sim.assets.tileset = opts.tileset;

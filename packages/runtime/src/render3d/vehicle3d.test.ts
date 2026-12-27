@@ -1,0 +1,130 @@
+import { describe, expect, it } from 'vitest';
+import { TICK_DT } from '../core/timestep';
+import { World } from '../scene/world';
+import { raycast3D, stepPhysics3D } from './physics3d';
+import { attachVehicle3D, driveVehicles3D, setVehicleInput3D, vehicleState3D, VEHICLE_PRESETS_3D } from './vehicle3d';
+import type { VehicleInput3D, VehiclePreset3D } from './physics-api3d';
+import { C3D, chaseHeadingYaw, defaultTerrain3D, makeMesh3D, makeTransform3D, type Terrain3D, type Transform3D } from './types';
+
+function car(preset: VehiclePreset3D = 'rally', surface?: string) {
+  const world = new World();
+  const entity = world.spawn().set(C3D.Transform3D, makeTransform3D({ y: 0.6 }));
+  attachVehicle3D(entity, preset);
+  const terrain: Terrain3D | null = surface ? defaultTerrain3D({ enabled: true, width: 256, depth: 256, segments: 8, heights: new Array<number>(81).fill(0), baseY: 0, offsetX: 0, offsetZ: 0, physicsSurface: surface }) : null;
+  const run = (seconds: number, input: VehicleInput3D = {}) => {
+    setVehicleInput3D(entity, input);
+    for (let i = 0; i < Math.round(seconds / TICK_DT); i++) stepPhysics3D({ world, terrain }, TICK_DT);
+    return vehicleState3D(entity)!;
+  };
+  run(1.5);
+  return { world, entity, run, at: () => ({ ...entity.require<Transform3D>(C3D.Transform3D) }) };
+}
+
+describe('raycast vehicle', () => {
+  it.each(VEHICLE_PRESETS_3D)('%s rests level on its four wheels, then pulls away', (preset) => {
+    const { run, at } = car(preset);
+    const rest = run(0.5);
+    expect(rest.wheels.every((w) => w.grounded && w.normalLoad > 0)).toBe(true);
+    expect(Math.abs(rest.speed)).toBeLessThan(0.1);
+    expect(Math.abs(at().rx)).toBeLessThan(3);
+    expect(Math.abs(at().rz)).toBeLessThan(3);
+    const moving = run(3, { throttle: 1 });
+    expect(moving.speed).toBeGreaterThan(6);
+    expect(at().z).toBeGreaterThan(8);
+    expect(Math.abs(at().x)).toBeLessThan(1);
+  });
+
+  it('shifts up through the gears and brakes to a stop', () => {
+    const { run } = car();
+    const fast = run(6, { throttle: 1 });
+    expect(fast.gear).toBeGreaterThan(1);
+    expect(fast.speed).toBeGreaterThan(18);
+    expect(Math.abs(run(4, { brake: 1 }).speed)).toBeLessThan(0.3);
+  });
+
+  it('steers to the driver\'s right (-X) and left (+X)', () => {
+    for (const [steer, side] of [[0.5, -1], [-0.5, 1]] as const) {
+      const { run, at } = car();
+      run(2, { throttle: 0.6 });
+      const state = run(1.2, { throttle: 0.4, steer });
+      expect(at().x * side).toBeGreaterThan(1);
+      expect(state.heading * side).toBeGreaterThan(15);
+    }
+  });
+
+  it('drifts with the handbrake, and more on sand than asphalt', () => {
+    const slide = (surface: string, handbrake: number) => {
+      const { run } = car('rally', surface);
+      run(3, { throttle: 1 });
+      let most = 0;
+      for (let i = 0; i < 40; i++) most = Math.max(most, Math.abs(run(TICK_DT, { steer: 0.7, throttle: 0.3, handbrake }).wheels[2]!.slipAngle));
+      return most;
+    };
+    expect(slide('asphalt', 1)).toBeGreaterThan(slide('asphalt', 0) + 0.1);
+    expect(slide('sand', 0)).toBeGreaterThan(slide('asphalt', 0));
+  });
+
+  it('brakes then reverses on one button, drives forward again, and rights itself', () => {
+    const { world, entity, at } = car();
+    entity.require<{ bindings: unknown }>(C3D.Vehicle3D).bindings = { throttle: 'up', brakeReverse: 'down', left: 'l', right: 'r', handbrake: 'h', reset: 'e' };
+    const held = new Set<string>();
+    const tapped = new Set<string>();
+    const run = (seconds: number, ...keys: string[]) => {
+      held.clear();
+      keys.forEach((k) => held.add(k));
+      for (let i = 0; i < seconds * 60; i++) {
+        driveVehicles3D([entity], { down: (a) => held.has(a), pressed: (a) => tapped.delete(a), value: (a) => (held.has(a) ? 1 : 0) });
+        stepPhysics3D({ world }, TICK_DT);
+      }
+      return vehicleState3D(entity)!;
+    };
+    expect(run(2, 'up').speed).toBeGreaterThan(4);
+    const back = run(5, 'down');
+    expect(back.gear).toBe(-1);
+    expect(back.speed).toBeLessThan(-2);
+    expect(run(4, 'up').speed).toBeGreaterThan(2);
+    Object.assign(entity.require<Transform3D>(C3D.Transform3D), { y: 1, rx: 0, rz: 180 });
+    tapped.add('e');
+    run(2);
+    expect(Math.abs(at().rz)).toBeLessThan(5);
+  });
+
+  it('is deterministic for the same inputs', () => {
+    const drive = () => {
+      const { run, at } = car();
+      run(2, { throttle: 1 });
+      const state = run(1.5, { throttle: 0.5, steer: 0.8, handbrake: 1 });
+      return [at(), state];
+    };
+    expect(drive()).toEqual(drive());
+  });
+
+  it('gets the same place for wheel models that follow the suspension', () => {
+    const { world, entity, run } = car('buggy');
+    entity.set('meta', { sceneId: 'car' });
+    const wheel = world.spawn().set(C3D.Transform3D, makeTransform3D({ parent: 'car' })).set('meta', { sceneId: 'w1' });
+    entity.require<{ wheels: { node?: string }[] }>(C3D.Vehicle3D).wheels[0]!.node = 'w1';
+    const state = run(1, { throttle: 0.3, steer: 1 });
+    const t = wheel.require<Transform3D>(C3D.Transform3D);
+    expect(t.z).toBeCloseTo(1.1);
+    expect(t.y).toBeCloseTo(0.76 - state.wheels[0]!.suspensionLength);
+    expect(state.wheels[0]!.steer).toBeLessThan(-0.2);
+  });
+});
+
+describe('decoration and the chase camera', () => {
+  it('does not treat a mesh with no collider as solid unless asked', () => {
+    const world = new World();
+    world.spawn({ tags: ['deco'] }).set(C3D.Transform3D, makeTransform3D({ y: 2 })).set(C3D.Mesh3D, makeMesh3D({ shape: 'box' }));
+    const down = (opts = {}) => raycast3D({ world }, { x: 0, y: 8, z: 0 }, { x: 0, y: -1, z: 0 }, opts);
+    expect(down()).toBeNull();
+    expect(down({ includeVisuals: true })?.kind).toBe('entity');
+    expect(down({ tag: 'deco' })?.kind).toBe('entity');
+  });
+
+  it('comes round behind a car however far it has turned', () => {
+    let yaw = chaseHeadingYaw(null, 180, TICK_DT);
+    for (let i = 0; i < 600; i++) yaw = chaseHeadingYaw(yaw, 0, TICK_DT, 4);
+    expect(Math.abs(yaw)).toBeCloseTo(180, 0);
+  });
+});
