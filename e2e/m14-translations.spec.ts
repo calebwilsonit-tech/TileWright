@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor, root, screenLayer, ui } from './helpers';
+import { launchEditor, root, screenLayer, shot, ui } from './helpers';
 
 const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
 
@@ -53,7 +53,7 @@ test('M14: add a language, translate a conversation and the menus, see them in t
   await page.getByTestId('tr-only-missing').check();
   await expect(page.getByLabel('Translation of: Resume')).toHaveCount(0); // translated lines are hidden by the filter
   await page.getByTestId('tr-only-missing').uncheck();
-  await page.screenshot({ path: path.join(root, 'screenshots', 'm14-translations.png') });
+  await page.screenshot({ path: shot('m14-translations.png') });
   await page.getByTestId('tr-save').click();
   const file = path.join(dir, 'assets', 'localization', 'fr.strings.json');
   await expect.poll(() => fs.existsSync(file) && (JSON.parse(fs.readFileSync(file, 'utf8')) as { strings: Record<string, string> }).strings.Resume === 'Reprendre').toBe(true);
@@ -83,7 +83,7 @@ test('M14: add a language, translate a conversation and the menus, see them in t
   await ui(page, 'Settings').click();
   await expect(screenLayer(page, 'Settings')).toContainText('Réglages');
   await expect(ui(page, 'Language choice').locator('option:checked')).toHaveText('Français');
-  await page.screenshot({ path: path.join(root, 'screenshots', 'm14-translations-menu.png') });
+  await page.screenshot({ path: shot('m14-translations-menu.png') });
   await ui(page, 'Language choice').locator('select').selectOption({ label: 'Default' }); // Français -> the original text
   await expect(screenLayer(page, 'Settings')).toContainText('Settings');
   await expect(ui(page, 'Language choice').locator('option:checked')).toHaveText('Default');

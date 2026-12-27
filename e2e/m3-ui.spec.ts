@@ -74,6 +74,7 @@ test('M3: objects, inspector, copy/paste, problems, palette, shortcuts, themes, 
   // ---- tool hotkeys and the tool hint ----
   await page.keyboard.press('b');
   expect(await page.evaluate(() => window.__store!.state.tool)).toBe('paint');
+  await page.locator('.dv-tab').getByText('Tools', { exact: true }).click();
   await expect(page.getByTestId('tool-options')).toContainText('Paint the chosen tile');
 
   // ---- a locked layer refuses edits, with an explanation ----

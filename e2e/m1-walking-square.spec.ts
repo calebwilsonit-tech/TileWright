@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const shot = (name: string): string => path.join(root, 'screenshots', name);
+const shot = (name: string): string => path.join(root, 'e2e', '.artifacts', name);
 
 test('M1: the square walks on the tiled floor and the camera follows', async () => {
   // (the handles these tests read, such as the sample's, exist only when the editor is started for tests)

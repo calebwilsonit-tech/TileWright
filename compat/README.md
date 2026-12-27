@@ -46,3 +46,24 @@ COMPAT_UPDATE=1 npm run compat      write the baselines
 A difference fails the run. The only good reasons to update a baseline are an **intended fix** (write it in
 `DECISIONS.md` with the reason, and check that the project still works) or a new project in the corpus. Never update to
 make a red run green without reading the difference.
+
+### Baseline review, 2026-12-27
+
+The nine pre-existing generated code-template baselines were refreshed for the
+`menuButtonsClose` flag. Comparing their current `project.json` with the version
+at baseline commit `e1e8aa6`, removing this one new flag reproduces each of the
+nine old file hashes. New projects opt in; projects without the flag retain
+its old, off behavior. The changed inventory checkpoints and subsequent movement
+follow from the second inventory press closing the menu. The three new 3D/2.5D
+code templates were baselined for the first time; these traces do not validate
+3D rendering.
+
+The existing sample and legacy-sample baselines were deliberately not refreshed.
+For each of the 17 persisted sample baselines (10 samples, six legacy samples,
+and the Storytender sample), reconstructing the old manifest without
+`splashImage` and `madeWith` reproduces the stored hash. The current exporter
+adds `splashImage: ""` and `madeWith: true` by default; a newly exported old
+project therefore displays an additional branding card. Old exported manifests
+are still read with `madeWith: false`. The generated no-list legacy project has
+the same manifest-only failure. These differences require an explicit
+compatibility decision before replacing historical expectations.

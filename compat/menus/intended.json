@@ -31,7 +31,7 @@
   },
   {
     "step": "^settings row \\d+: chosen$",
-    "note": "^(rows new: ✓(, ✓)*|focus: .* -> ✓)$",
+    "note": "^(rows new: \u2713(, \u2713)*|focus: .* -> \u2713)$",
     "why": "E on a choice list (Difficulty) opens its list, which the new menu draws itself (flag uiControls, D060): its options are rows, one of them chosen with a tick, and the focus is in the list. The script closes it with Back straight after, so every later step is played from the same place."
   },
   {
@@ -48,5 +48,10 @@
     "step": ".*",
     "note": "^setting (uiScale|resolution): undefined -> (1|\"auto\")$",
     "why": "The video settings (interface scale and resolution) came after the old menus: every game now has them, at their defaults (scale 1, resolution auto)."
+  },
+  {
+    "step": ".*",
+    "note": "^setting (lookSpeed: undefined -> 1|invertLook: undefined -> false|picture: undefined -> \"best\"|vibration: undefined -> true|padStyle: undefined -> \"auto\")$",
+    "why": "The 3D camera, graphics and gamepad features add these five settings with explicit defaults; the old menu recording predates the settings. Other values remain compared."
   }
 ]

@@ -1,5 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
+// An Electron-based host may pass this through; it would make the editor launch as Node.
+delete process.env.ELECTRON_RUN_AS_NODE;
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 60_000,

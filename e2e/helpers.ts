@@ -5,7 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const shot = (name: string): string => path.join(root, 'screenshots', name);
+export const shot = (name: string): string => {
+  const dir = path.join(root, 'e2e', '.artifacts');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, name);
+};
 
 export interface Launched {
   app: ElectronApplication;
@@ -77,6 +81,7 @@ export async function dragCells(page: Page, from: [number, number], to: [number,
 }
 
 export async function pickTool(page: Page, id: string): Promise<void> {
+  await page.locator('.dv-tab').getByText('Tools', { exact: true }).click();
   await page.getByTestId(`tool-${id}`).click();
 }
 

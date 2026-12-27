@@ -132,43 +132,43 @@
             "entities": 4,
             "world": "804b6907bd4a2daa",
             "vars": "0e6bf79c0b086ece",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 600,
             "player": {
-              "x": 9.706,
-              "y": 12.123,
+              "x": 6.877,
+              "y": 9.294,
               "h": 0
             },
             "entities": 4,
-            "world": "804b6907bd4a2daa",
+            "world": "c3eb3e0842709806",
             "vars": "0e6bf79c0b086ece",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 9.706,
-              "y": 12.123,
+              "x": 6.877,
+              "y": 9.294,
               "h": 0
             },
             "entities": 4,
-            "world": "804b6907bd4a2daa",
+            "world": "c3eb3e0842709806",
             "vars": "0e6bf79c0b086ece",
-            "screen": "Inventory (modal)"
+            "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 9.706,
-              "y": 12.123,
+              "x": 6.877,
+              "y": 9.294,
               "h": 0
             },
             "entities": 4,
-            "world": "804b6907bd4a2daa",
+            "world": "c3eb3e0842709806",
             "vars": "0e6bf79c0b086ece",
-            "screen": "Inventory (modal)"
+            "screen": ""
           }
         ],
         "error": ""
@@ -287,10 +287,10 @@
   "playthroughs": {},
   "exported": {
     "files": {
-      "project.json": "120cd55c8c00efa2",
+      "project.json": "32eb50bdb2c33ba3",
       "scenes/main.scene.json": "9d46a311c905d3b8"
     },
-    "manifest": "da0bd169ff1a3b5a",
+    "manifest": "64821a20e9adc42b",
     "settingsProblems": []
   }
 }

@@ -238,7 +238,7 @@ test('M5: prefabs follow their source, keep overrides, and survive save and relo
   expect(Object.keys(plain.components)).toEqual(['transform']);
 
   // reopen: everything resolves again, with the override intact
-  await page.getByText('Tilewright', { exact: true }).first().click();
+  await page.getByText('Tilewright 3D', { exact: true }).first().click();
   await page.getByTestId('recent-item').first().click();
   await page.getByTestId('editor-shell').waitFor();
   await page.waitForFunction(() => window.__store!.doc?.entities.filter((e) => e.prefab).length === 3);

@@ -77,6 +77,7 @@ test('plugins: the examples appear where they belong in the editor', async () =>
   await expect(page.getByTestId('plugin-panel-example-object-count')).toContainText(/\d+ objects in the scene/);
 
   // a tool in the Tools panel, used on the map
+  await page.locator('.dv-tab').getByText('Tools', { exact: true }).click();
   await page.getByTestId('plugin-tool-example-probe').click();
   await clickCell(page, 6, 6);
   await expect(page.getByText(/Cell 6, 6/).first()).toBeVisible();

@@ -1,6 +1,7 @@
 import '../packages/editor/src/bundled-editor';
 import { expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { C, compatOf, tilesetFromList, type SceneData, type TransformIso } from '@tilewright/runtime';
 import { syncCustomBlocks, useProject } from '@tilewright/behaviors';
@@ -70,13 +71,12 @@ export async function setFields(page: Page, behaviour: string, fields: Record<st
   }
 }
 
-/** Write the project to disk and copy it into samples/<name> (without editor leftovers). */
+/** Save a disposable copy of the project without modifying the committed samples. */
 export async function saveSample(page: Page, name: string): Promise<string> {
   await page.evaluate(() => window.__store!.save());
   await page.evaluate(() => window.__store!.flushStory());
   const dir = await page.evaluate(() => window.__store!.state.project!.dir);
-  const to = path.join(SAMPLES_DIR, name);
-  fs.rmSync(to, { recursive: true, force: true });
+  const to = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-e2e-sample-')), name);
   fs.cpSync(dir, to, { recursive: true, filter: (src) => !/[\\/](\.tilewright|saves|logs)([\\/]|$)/.test(src) });
   return to;
 }
