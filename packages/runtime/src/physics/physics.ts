@@ -1,3 +1,4 @@
+import { C3D, LEVEL_HEIGHT_3D, type Transform3D } from '../render3d/types';
 import type { SimContext } from '../core/simulation';
 import { C, type TransformIso } from '../scene/components';
 import type { Entity, EntityId } from '../scene/world';
@@ -166,6 +167,9 @@ export function teleportBody(ctx: SimContext, e: Entity, x: number, y: number, z
   } else if (z !== undefined) {
     t.h = z;
   }
+  // a 3D object is drawn and driven from its own pose, so it has to move too (a child's pose is relative to its parent)
+  const t3 = e.get<Transform3D>(C3D.Transform3D);
+  if (t3 && !t3.parent) Object.assign(t3, { x, y: t.h * LEVEL_HEIGHT_3D, z: y });
 }
 
 export interface SolidRef {
