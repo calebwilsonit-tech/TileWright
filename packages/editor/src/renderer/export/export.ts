@@ -1,5 +1,5 @@
 import { defaultImporter, loadScript } from '@tilewright/behaviors';
-import { SETTINGS_FILE, buildCredits, shouldInclude, buildManifest, creditProblems, creditsOf, exeFileName, exportFolderName, listGameFiles, parseSettings, settingsProblems, type ExportJob, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
+import { SETTINGS_FILE, buildCredits, shouldInclude, buildManifest, creditProblems, creditsOf, exeFileName, exportFolderName, listGameFiles, parseSettings, settingsProblems, usesMotionCapture, type ExportJob, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
 import { host } from '@tilewright/behaviors';
 import { store } from '../app/store';
 import { pluginManager } from '../plugins/manager';
@@ -177,7 +177,10 @@ export async function exportGame(settings: ExportSettings, scripts: ScriptsBundl
   const shipped = pluginsForGame();
   if (shipped.problems.length > 0) throw new Error(shipped.problems.map((x) => x.text).join(' '));
   const manifest = buildManifest(settings, p.project.startScene, scriptNames, info.version, shipped.bundle.plugins.map((x) => String(x.manifest.id)));
+  const data = await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => assetFs.read(joinPath(p.dir, ...f.split('/')))));
+  const mocap = usesMotionCapture([...data, ...store.scripts.values(), ...shipped.bundle.plugins.map((x) => x.code)]);
   const job: ExportJob = {
+    mocap,
     projectDir: p.dir,
     outRoot,
     platform,

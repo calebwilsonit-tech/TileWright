@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { crc32, deflateRaw } from 'node:zlib';
 import { webFileIndex, type ExportJob, type ExportResult } from '@tilewright/exporter';
 
 const run = promisify(execFile);
@@ -23,6 +24,93 @@ async function copyTree(from: string, to: string): Promise<void> {
   for (const e of await fs.readdir(from, { withFileTypes: true })) {
     if (e.isDirectory()) await copyTree(path.join(from, e.name), path.join(to, e.name));
     else await fs.copyFile(path.join(from, e.name), path.join(to, e.name));
+  }
+}
+
+/**
+ * The player page and what it loads. The motion-capture files (tens of MB) go only into a game that uses the webcam,
+ * and never the second build of their engine, which nothing loads.
+ */
+export async function copyPlayer(from: string, to: string, mocap: boolean): Promise<void> {
+  await fs.mkdir(to, { recursive: true });
+  for (const e of await fs.readdir(from, { withFileTypes: true })) {
+    if (e.name === 'mediapipe' && !mocap) continue;
+    if (/^vision_wasm_module_internal\./.test(e.name)) continue;
+    if (e.isDirectory()) await copyPlayer(path.join(from, e.name), path.join(to, e.name), mocap);
+    else await fs.copyFile(path.join(from, e.name), path.join(to, e.name));
+  }
+}
+
+const deflate = promisify(deflateRaw);
+
+/**
+ * Write `folder` as a zip file, without needing a `zip` program on the computer. Names are below `prefix`; Unix
+ * permissions are kept, so a game's program can still be run after unpacking.
+ */
+export async function writeZip(zipPath: string, folder: string, prefix = '', skip: ReadonlySet<string> = new Set()): Promise<void> {
+  const out = await fs.open(zipPath, 'w');
+  const central: Buffer[] = [];
+  let offset = 0;
+  const now = new Date();
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const tooBig = (): never => {
+    throw new Error('The game is too big for a zip file (4 GB or 65,535 files at most).');
+  };
+  const add = async (name: string, data: Buffer, mode: number): Promise<void> => {
+    const packed = data.length > 0 ? await deflate(data) : data;
+    const stored = packed.length >= data.length;
+    const body = stored ? data : packed;
+    if (offset + body.length >= 0xffffffff || data.length >= 0xffffffff || central.length >= 0xfffe) tooBig();
+    const file = Buffer.from(name, 'utf8');
+    // the fields the local header and the central directory share: version, flags (UTF-8 names), method, time, date, crc, sizes, name length
+    const common = Buffer.alloc(26);
+    common.writeUInt16LE(20, 0);
+    common.writeUInt16LE(0x800, 2);
+    common.writeUInt16LE(stored ? 0 : 8, 4);
+    common.writeUInt16LE(time, 6);
+    common.writeUInt16LE(date, 8);
+    common.writeUInt32LE(crc32(data), 10);
+    common.writeUInt32LE(body.length, 14);
+    common.writeUInt32LE(data.length, 18);
+    common.writeUInt16LE(file.length, 22);
+    const local = Buffer.alloc(4);
+    local.writeUInt32LE(0x04034b50, 0);
+    const head = Buffer.concat([local, common, file]);
+    await out.write(head);
+    await out.write(body);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(0x031e, 4); // made on Unix, so the permissions below are read
+    common.copy(entry, 6);
+    entry.writeUInt32LE((mode << 16) >>> 0, 38);
+    entry.writeUInt32LE(offset, 42);
+    central.push(Buffer.concat([entry, file]));
+    offset += head.length + body.length;
+  };
+  const walk = async (rel: string): Promise<void> => {
+    const entries = await fs.readdir(path.join(folder, rel), { withFileTypes: true });
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const child = rel === '' ? e.name : `${rel}/${e.name}`;
+      const full = path.join(folder, child);
+      if (skip.has(child)) continue;
+      if (e.isDirectory()) await walk(child);
+      else if (e.isSymbolicLink()) await add(prefix + child, Buffer.from(await fs.readlink(full), 'utf8'), 0o120777);
+      else await add(prefix + child, await fs.readFile(full), (await fs.stat(full)).mode);
+    }
+  };
+  try {
+    await walk('');
+    const directory = Buffer.concat(central);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(central.length, 8);
+    end.writeUInt16LE(central.length, 10);
+    end.writeUInt32LE(directory.length, 12);
+    end.writeUInt32LE(offset, 16);
+    await out.write(Buffer.concat([directory, end]));
+  } finally {
+    await out.close();
   }
 }
 
@@ -103,6 +191,7 @@ export function registerExport(deps: Deps): void {
       if (job.credits) await fs.writeFile(path.join(target, 'CREDITS.txt'), job.credits, 'utf8');
       say('Adding the game page...');
       await copyTree(path.join(deps.distDir, 'player', 'assets'), path.join(target, 'assets'));
+      if (job.mocap) await copyPlayer(path.join(deps.distDir, 'player', 'mediapipe'), path.join(target, 'mediapipe'), true);
       await fs.copyFile(path.join(deps.distDir, 'player', 'web.html'), path.join(target, 'index.html'));
       const dataDir = path.join(target, 'data');
       await copyData(dataDir);
@@ -116,7 +205,7 @@ export function registerExport(deps: Deps): void {
       try {
         await fs.rm(zipPath, { force: true });
         if (process.platform === 'win32') await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zipPath, '-C', target, '.'], { timeout: 10 * 60_000, windowsHide: true });
-        else await run('zip', ['-r', '-q', zipPath, '.', '-x', MARKER], { cwd: target, timeout: 10 * 60_000 });
+        else await writeZip(zipPath, target, '', new Set([MARKER]));
       } catch (err) {
         zip = null;
         zipProblem = `The game was made, but the zip file could not be: ${err instanceof Error ? err.message : String(err)}`;
@@ -157,7 +246,7 @@ export function registerExport(deps: Deps): void {
     );
     await fs.copyFile(path.join(deps.distDir, 'game', 'game-main.mjs'), path.join(appDir, 'game-main.mjs'));
     await fs.copyFile(path.join(deps.distDir, 'game', 'game-preload.cjs'), path.join(appDir, 'game-preload.cjs'));
-    await copyTree(path.join(deps.distDir, 'player'), path.join(appDir, 'player'));
+    await copyPlayer(path.join(deps.distDir, 'player'), path.join(appDir, 'player'), job.mocap === true);
     // optional Steamworks runtime so exported games support Steam online play alongside LAN
     for (const cand of [
       path.join((process as unknown as { resourcesPath?: string }).resourcesPath ?? '', 'steamworks.js'),
@@ -181,7 +270,7 @@ export function registerExport(deps: Deps): void {
       await fs.rm(zipPath, { force: true });
       // the Windows tar (bsdtar) writes zip files; a GNU tar earlier in PATH (from Git, say) cannot, so name it in full
       if (process.platform === 'win32') await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zipPath, '-C', outRoot, job.folderName], { timeout: 10 * 60_000, windowsHide: true });
-      else await run('zip', ['-r', '-q', zipPath, job.folderName], { cwd: outRoot, timeout: 10 * 60_000 });
+      else await writeZip(zipPath, target, `${job.folderName}/`);
     } catch (err) {
       zip = null;
       zipProblem = `The game was made, but the zip file could not be: ${err instanceof Error ? err.message : String(err)}`;

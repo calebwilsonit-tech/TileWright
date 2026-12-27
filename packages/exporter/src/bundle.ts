@@ -72,6 +72,8 @@ export const GameManifestSchema = z.object({
   /** Ids of the plugins (not from the editor) whose game part is in `plugins.json`. */
   plugins: z.array(z.string()).default([]),
   builtWith: z.string(),
+  /** The game's Steam app ID, when it has its own. */
+  steamAppId: z.number().int().positive().optional(),
 });
 export type GameManifest = z.infer<typeof GameManifestSchema>;
 
@@ -89,6 +91,7 @@ export function buildManifest(s: ExportSettings, startScene: string, scripts: st
     scripts,
     plugins,
     builtWith: `Tilewright ${engineVersion}`,
+    ...(s.steamAppId ? { steamAppId: s.steamAppId } : {}),
   };
 }
 
@@ -101,6 +104,14 @@ export interface PreviewJob {
   version: string;
   width: number;
   height: number;
+}
+
+/**
+ * Whether any of these texts (the game's data files, script sources, plugin code) can switch the webcam on. Only then
+ * does a game need the motion-capture files: recorded clips and the built-in demo movement play without them.
+ */
+export function usesMotionCapture(texts: readonly string[]): boolean {
+  return texts.some((t) => /mocapStartWebcam|startWebcam|"autoStartCamera"\s*:\s*true/.test(t));
 }
 
 /**
@@ -126,6 +137,8 @@ export interface ExportJob {
   icon: string;
   gameName: string;
   version: string;
+  /** Put the motion-capture (webcam tracking) files in the game. */
+  mocap?: boolean;
   /** Text of a CREDITS.txt to put beside the game (art and parts by other people), or empty. */
   credits?: string;
 }

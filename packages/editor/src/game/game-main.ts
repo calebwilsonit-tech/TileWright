@@ -21,6 +21,7 @@ interface Manifest {
   version: string;
   window: { width: number; height: number; fullscreen: boolean };
   icon: string;
+  steamAppId?: number;
 }
 
 function readManifest(): Manifest | null {
@@ -68,7 +69,7 @@ process.on('unhandledRejection', (e) => fatal('Unhandled promise rejection in th
 
 function registerIpc(): void {
   // hosting and joining games on the network (only plugins given the "lan" permission can use it)
-  registerGameNet(ipcMain, '', () => gameName);
+  registerGameNet(ipcMain, '', () => gameName, manifest?.steamAppId);
   // asking Claude with the player's own key (only plugins given the "ai" permission can use it)
   registerGameAi(ipcMain, '', new GameAi({ safeStorage, userData: () => app.getPath('userData'), baseURL: process.env.TILEWRIGHT_AI_BASE_URL || undefined, localURL: process.env.TILEWRIGHT_LOCAL_AI_URL || undefined, providerURL: (p) => process.env[`TILEWRIGHT_${p.toUpperCase()}_BASE_URL`] || undefined }), () => true);
   registerGameIpc('', () => ({

@@ -21,6 +21,8 @@ export const ExportSettingsSchema = z.object({
   madeWith: z.boolean().default(true),
   /** A PNG in the project (for example `assets/icon.png`) used as the window and taskbar icon. Empty means the default. */
   icon: z.string().default(''),
+  /** The game's own Steam app ID, for Steam online play. Left out, the game uses Valve's test ID (480). */
+  steamAppId: z.number().int('A Steam app ID is a whole number.').positive('A Steam app ID is a whole number above 0.').max(4294967295, 'That Steam app ID is too large.').optional(),
 });
 export type ExportSettings = z.infer<typeof ExportSettingsSchema>;
 

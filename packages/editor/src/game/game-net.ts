@@ -246,6 +246,7 @@ export function registerGameNet(
   ipc: { handle(channel: string, fn: (e: { sender: { id: number; send(channel: string, ...args: unknown[]): void; isDestroyed(): boolean; once(ev: 'destroyed', fn: () => void): void } }, ...args: unknown[]) => unknown): void },
   prefix: string,
   gameNameFor: (senderId: number) => string | null,
+  steamAppId?: number,
 ): void {
   const nodes = new Map<number, NetNode>();
   const steams = new Map<number, SteamNetNode>();
@@ -256,7 +257,7 @@ export function registerGameNet(
     if (!node) {
       node = new NetNode((ev) => {
         if (!sender.isDestroyed()) sender.send(prefix + 'net:event', ev);
-      }, { name });
+      }, { name, ...(steamAppId ? { appId: steamAppId } : {}) });
       nodes.set(sender.id, node);
       sender.once('destroyed', () => {
         nodes.get(sender.id)?.leave();

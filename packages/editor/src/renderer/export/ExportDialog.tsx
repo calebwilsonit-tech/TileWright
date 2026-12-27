@@ -153,6 +153,10 @@ export function ExportDialog() {
             <span>Window icon (a PNG in the project, optional)</span>
             <input data-testid="export-icon" placeholder="assets/icon.png" value={settings.icon} onChange={(e) => change({ icon: e.target.value.trim() })} onBlur={() => void recheck(settings)} />
           </label>
+          <label className="field wide">
+            <span>Steam app ID (optional, for Steam online play; without one the game uses Valve's test ID, 480)</span>
+            <input data-testid="export-steam-id" type="number" min={1} value={settings.steamAppId ?? ''} onChange={(e) => change({ steamAppId: e.target.value === '' ? undefined : Number(e.target.value) })} onBlur={() => void recheck(settings)} />
+          </label>
         </div>
 
         {[...host.ext.exportTargets.values()].filter((t) => !t.platforms || t.platforms.includes(platform)).length > 0 && (
