@@ -347,6 +347,7 @@ export function EditorShell() {
   const navigating = useApp((s) => s.navigating);
   const projectDir = useApp((s) => s.project?.dir);
   const renderMode = useApp((s) => s.renderMode);
+  const scriptsRestricted = useApp((s) => s.scriptsRestricted);
   const [overrides, setKeys] = useShortcuts();
   useKeyDispatcher(overrides);
   const apiRef = useRef<DockviewApi | null>(null);
@@ -430,11 +431,16 @@ export function EditorShell() {
       {ws === 'anim3d' && <Animator3DView />}
       {ws === 'sprites' && <StudioView />}
       {ws === 'ui' && <UiDesigner />}
-      {ws === 'code' && (
+      {ws === 'code' && (scriptsRestricted ? (
+        <div className="panel">
+          <p>This folder’s scripts are disabled.</p>
+          <button onClick={() => void store.trustProjectScripts()}>Trust project scripts…</button>
+        </div>
+      ) : (
         <Suspense fallback={<p className="hint">Loading the code editor...</p>}>
           <CodeView />
         </Suspense>
-      )}
+      ))}
       <StatusBar extra={<PanelsMenu />} />
       <Toasts />
       <CommandPalette overrides={overrides} />

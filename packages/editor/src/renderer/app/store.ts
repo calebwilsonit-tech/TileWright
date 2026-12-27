@@ -384,6 +384,7 @@ export const realFs: ProjectFs = {
 };
 
 type Listener = () => void;
+const NO_SCRIPTS: ReadonlyMap<string, string> = new Map();
 
 /**
  * App-wide state. Panels read it with `useApp`, tools and commands change it with `set`.
@@ -872,7 +873,7 @@ class AppStore {
       studio.closeSprite();
       this.scriptTrust = null;
       this.scriptsAllowed = false;
-      this.scripts = new Map();
+      this.scriptSources = new Map();
       await this.recompileScripts();
       this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, recovery: null, selection: [], mode: 'edit' });
       return true;
@@ -1380,7 +1381,13 @@ class AppStore {
   }
   // ---- scripts (code) ----
 
-  scripts = new Map<string, string>();
+  private scriptSources = new Map<string, string>();
+
+  /** Renderers and exporters only receive sources from a trusted project folder. */
+  get scripts(): ReadonlyMap<string, string> {
+    return this.scriptsAllowed ? this.scriptSources : NO_SCRIPTS;
+  }
+
   /** Where the game is stopped at a breakpoint: the script object and the game, for the watch window. */
   hitContext: BreakHit | null = null;
   private recompileTimer: number | undefined;
@@ -1388,15 +1395,15 @@ class AppStore {
   async loadScripts(): Promise<void> {
     const p = this.state.project;
     if (!p) {
-      this.scripts = new Map();
+      this.scriptSources = new Map();
       return;
     }
     const { scripts, problems } = await loadScriptFiles(assetFs, p.dir);
     if (this.state.project?.dir !== p.dir) return;
-    for (const [name, source] of this.scripts) {
+    for (const [name, source] of this.scriptSources) {
       if (this.pendingWrites.has(`script:${name}`)) scripts.set(name, source);
     }
-    this.scripts = scripts;
+    this.scriptSources = scripts;
     for (const problem of problems) this.notify('warn', problem);
     // (kept in the settings file, not localStorage: the first localStorage read after a crash can stall for seconds)
     const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
@@ -1407,12 +1414,12 @@ class AppStore {
   /** Compile every script and register it as a behaviour (the running game picks up the new code at once). */
   async recompileScripts(): Promise<void> {
     const trust = this.scriptTrust;
-    const hasScripts = this.scripts.size > 0;
+    const hasScripts = this.scriptSources.size > 0;
     const allowed = await trust?.allowsScripts(hasScripts);
     if (this.scriptTrust !== trust) return;
     this.scriptsAllowed = allowed === true;
     this.set({ scriptsRestricted: hasScripts && !this.scriptsAllowed });
-    const r = await reloadScripts(allowed ? this.scripts : new Map(), this.state.breakpoints, {
+    const r = await reloadScripts(this.scripts, this.state.breakpoints, {
       log: (kind, text) => this.logLine(kind === 'log' ? 'info' : kind === 'warn' ? 'warn' : 'error', text),
       onBreak: (hit) => {
         this.hitContext = hit;
@@ -1429,7 +1436,7 @@ class AppStore {
   }
 
   putScript(name: string, source: string): void {
-    this.scripts = new Map(this.scripts).set(name, source);
+    this.scriptSources = new Map(this.scriptSources).set(name, source);
     this.set({ scriptVersion: this.state.scriptVersion + 1 });
     const p = this.state.project;
     if (p) this.persistLater(`script:${name}`, () => saveScriptFile(assetFs, p.dir, name, source));
@@ -1445,20 +1452,20 @@ class AppStore {
 
   allowScriptExecution(): boolean {
     if (this.state.navigating) return false;
-    if (!this.scripts.size || this.scriptsAllowed) return true;
+    if (!this.scriptSources.size || this.scriptsAllowed) return true;
     this.notify('warn', 'Trust this project folder to run its scripts. Use “Trust project scripts” in Commands.');
     return false;
   }
 
   async newScript(name: string, source: string): Promise<boolean> {
-    const problem = storyNameProblem(name, [...this.scripts.keys()], 'script');
+    const problem = storyNameProblem(name, [...this.scriptSources.keys()], 'script');
     if (problem) {
       this.notify('warn', problem);
       return false;
     }
     const p = this.state.project;
     if (!p) return false;
-    this.scripts = new Map(this.scripts).set(name.trim(), source);
+    this.scriptSources = new Map(this.scriptSources).set(name.trim(), source);
     await saveScriptFile(assetFs, p.dir, name.trim(), source);
     this.set({ scriptVersion: this.state.scriptVersion + 1 });
     await this.recompileScripts();
@@ -1467,9 +1474,9 @@ class AppStore {
 
   async removeScript(name: string): Promise<void> {
     const p = this.state.project;
-    const next = new Map(this.scripts);
+    const next = new Map(this.scriptSources);
     next.delete(name);
-    this.scripts = next;
+    this.scriptSources = next;
     this.cancelPendingWrite(`script:${name}`);
     await this.projectWrites.get(`script:${name}`)?.catch(() => undefined);
     if (p) await deleteScriptFile(assetFs, p.dir, name).catch(() => undefined);
@@ -1509,7 +1516,7 @@ class AppStore {
       return null;
     }
     let name = 'Event sheet';
-    for (let i = 2; this.scripts.has(name); i++) name = `Event sheet ${i}`;
+    for (let i = 2; this.scriptSources.has(name); i++) name = `Event sheet ${i}`;
     const names = { entity: (id: string): string | undefined => doc.getEntity(id)?.name };
     if (!(await this.newScript(name, eventsToScript(doc.events, names, name)))) return null;
     this.set({ openScript: name });
