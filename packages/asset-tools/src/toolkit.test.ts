@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cli, type CliIo } from './cli';
 import { resolveIn } from './paths';
 import { blenderEnv, type BlenderJob } from './run';
-import { ASSET_TOOL_SPECS } from './specs';
+import { ASSET_TOOL_SPECS, CHARACTER_SLIDERS, FACE_SETTINGS, SKIN_SETTINGS } from './specs';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
 
 let root: string;
@@ -22,14 +22,15 @@ const report = { objects: [], materials: [], totals: { triangles: 12 }, warnings
 /** Stands in for Blender: writes what the job asked for. */
 const fake: NonNullable<ToolkitOptions['run']> = async (job) => {
   jobs.push(job);
-  if (job.kind === 'tw_model' || job.kind === 'tw_face') await fs.writeFile(job.job.glb as string, 'glb');
+  if (job.kind === 'tw_model' || job.kind === 'tw_face') if (job.job.glb) await fs.writeFile(job.job.glb as string, 'glb');
+  if (job.kind === 'tw_drawing') return { report: { silhouette: 0.9, places: [], regions: [] }, log: '' };
   return { report: job.kind === 'tw_render' ? { device: 'CPU' } : report, log: 'noise\nTW: built body' };
 };
 const opts = (): ToolkitOptions => ({ root, run: fake });
 
 describe('the asset tool layer', () => {
   it('says what each tool needs permission for', () => {
-    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write' });
+    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', character_guide: 'read', read_drawing: 'read', make_character: 'write', compare_drawing: 'read', save_style: 'write' });
   });
 
   it('keeps the model and its script in the project', async () => {
@@ -55,13 +56,77 @@ describe('the asset tool layer', () => {
     await expect(runAssetTool('make_face', { name: 'b', skin: { tone: 'red' } }, opts())).rejects.toThrow(/not valid/);
   });
 
-  it('offers exactly the settings the recipe has', async () => {
-    const py = await fs.readFile(new URL('../py/face/settings.py', import.meta.url), 'utf8');
-    const skinPy = (await fs.readFile(new URL('../py/face/skin.py', import.meta.url), 'utf8')).match(/^SKIN = \{[\s\S]*?^\}/m)![0];
-    const keys = (text: string): string[] => [...text.matchAll(/"(\w+)":/g)].map((m) => m[1]!).sort();
-    const shape = ASSET_TOOL_SPECS.find((t) => t.name === 'make_face')!.schema.shape as unknown as Record<string, { unwrap(): { shape: object } }>;
-    expect(Object.keys(shape.face!.unwrap().shape).sort()).toEqual(keys(py.match(/^FACE = \{[\s\S]*?^\}/m)![0]));
-    expect(Object.keys(shape.skin!.unwrap().shape).sort()).toEqual(keys(skinPy));
+  it('starts a face from a kind of head', async () => {
+    await runAssetTool('make_face', { name: 'grub', kind: 'goblin' }, opts());
+    expect(jobs[0]!.job.args).toEqual({ style: 'goblin' });
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/grub.face.json'), 'utf8'))).toEqual({ kind: 'goblin' });
+    await expect(runAssetTool('make_face', { name: 'b', kind: 'toaster' }, opts())).rejects.toThrow(/not valid/);
+  });
+
+  it('has a sensible range, a name and a meaning for every slider', () => {
+    for (const table of [FACE_SETTINGS, SKIN_SETTINGS, CHARACTER_SLIDERS]) {
+      for (const [key, s] of Object.entries(table)) {
+        expect(s.label && s.group && s.what, key).toBeTruthy();
+        if (s.colour) expect(s.default, key).toMatch(/^#[0-9a-f]{6}$/);
+        else {
+          expect(s.min!, key).toBeLessThanOrEqual(s.default as number);
+          expect(s.max!, key).toBeGreaterThanOrEqual(s.default as number);
+          expect(s.step!, key).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it('makes a character from a sheet, then changes only what is asked', async () => {
+    const sheet = { what: 'an owl', style: 'facet' };
+    const res = await runAssetTool('make_character', { name: 'owl', sheet, adjust: { eyeSize: 1.2 } }, opts());
+    expect(res.files).toEqual(['assets/models/owl.glb', 'assets/models/owl.character.json']);
+    expect(jobs[0]).toMatchObject({ kind: 'tw_face', job: { args: { sheet, adjust: { eyeSize: 1.2 }, styles: {} } } });
+    await expect(runAssetTool('make_character', { name: 'owl', adjust: { headWidth: 1.1 } }, opts())).rejects.toThrow(/already a model/);
+    await runAssetTool('make_character', { name: 'owl', adjust: { headWidth: 1.1 }, replace: true }, opts());
+    expect(jobs[1]!.job.args).toMatchObject({ sheet, adjust: { eyeSize: 1.2, headWidth: 1.1 } });
+    // a slider put back where it was is no longer a setting
+    await runAssetTool('make_character', { name: 'owl', adjust: { eyeSize: 1, headWidth: 1 }, replace: true }, opts());
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/owl.character.json'), 'utf8'))).toEqual({ sheet });
+    await expect(runAssetTool('make_character', { name: 'nobody' }, opts())).rejects.toThrow(/character_guide/);
+    await expect(runAssetTool('make_character', { name: 'b', sheet, adjust: { eyeSize: 40 } }, opts())).rejects.toThrow(/not valid/);
+    await expect(runAssetTool('make_character', { name: 'b', sheet, drawing: '../secret.png' }, opts())).rejects.toThrow(/outside/);
+  });
+
+  it('keeps a style in the project and gives it to the next character', async () => {
+    const style = { what: 'black paper cut-outs', shading: { kind: 'flat' } };
+    const res = await runAssetTool('save_style', { name: 'cut-paper', style }, opts());
+    expect(res.files).toEqual(['assets/styles/cut-paper.style.json']);
+    expect(jobs[0]).toMatchObject({ kind: 'tw_face', job: { onlyRead: true, args: { style } } });
+    await expect(runAssetTool('save_style', { name: 'cut-paper', style }, opts())).rejects.toThrow(/already a style/);
+    await runAssetTool('make_character', { name: 'fox', sheet: {}, style: 'cut-paper' }, opts());
+    expect(jobs[1]!.job.args).toMatchObject({ style: 'cut-paper', styles: { 'cut-paper': style } });
+    expect((await runAssetTool('character_guide', { style: 'cut-paper' }, opts())).text).toContain('cut-outs');
+  });
+
+  it('compares with the drawing and the frame the character was made with', async () => {
+    const frame = { crown: [50, 10], chin: [50, 90] };
+    await fs.writeFile(path.join(root, 'keeper.png'), 'png');
+    await runAssetTool('make_character', { name: 'keeper', sheet: { frame }, drawing: 'keeper.png', colours: 9 }, opts());
+    const res = await runAssetTool('compare_drawing', { model: 'assets/models/keeper.glb' }, { ...opts(), previewDir: path.join(root, 'p') });
+    expect(jobs[1]).toMatchObject({ kind: 'tw_drawing', job: { frame, colours: 9, drawing: path.join(root, 'keeper.png') } });
+    expect(res.images.map((i) => i.name)).toEqual(['compare']);
+    expect(res.text).toContain('"silhouette":0.9');
+    await fs.writeFile(path.join(root, 'other.glb'), 'glb');
+    await expect(runAssetTool('compare_drawing', { model: 'other.glb' }, opts())).rejects.toThrow(/which drawing/);
+  });
+
+  it('gives a guide that names every key, slider and style', async () => {
+    const { text } = await runAssetTool('character_guide', {}, opts());
+    for (const key of Object.keys(CHARACTER_SLIDERS)) expect(text).toContain(`- ${key}: `);
+    for (const word of ['- follows', '- front', '- layers', 'storybook-gouache', 'compare_drawing', 'poses']) expect(text).toContain(word);
+  });
+
+  it('names a picture for every pose at every angle', async () => {
+    await fs.writeFile(path.join(root, 'a.glb'), 'glb');
+    const res = await runAssetTool('render_model', { model: 'a.glb', angles: ['front', 'left'], poses: { open: { jawOpen: 1 }, shut: { eyeBlink: 1 } } }, { ...opts(), previewDir: path.join(root, 'p') });
+    expect(res.images.map((i) => i.name)).toEqual(['front-open', 'front-shut', 'left-open', 'left-shut']);
+    await expect(runAssetTool('render_model', { model: 'a.glb', poses: { '../x': {} } }, opts())).rejects.toThrow(/not valid/);
   });
 
   it('refuses names and paths that leave the project', async () => {
@@ -133,6 +198,14 @@ describe('the command line', () => {
     expect(r.err).toBe('');
     expect(r.out).toContain('assets/models/elder.glb');
     expect(jobs[0]!.job.args).toEqual({ face: { folds: 2 } });
+  });
+
+  it('makes a character from a sheet, and moves one slider of it afterwards', async () => {
+    await fs.writeFile(path.join(root, 'owl.json'), '{"what":"an owl"}');
+    expect((await call(['character', 'owl', '--sheet', 'owl.json', '--style', 'facet'], null)).err).toBe('');
+    const r = await call(['character', 'owl', '--adjust', 'eyeSize=1.2', '--replace'], null);
+    expect(r.err).toBe('');
+    expect(jobs[1]!.job.args).toMatchObject({ sheet: { what: 'an owl' }, style: 'facet', adjust: { eyeSize: 1.2 } });
   });
 
   it('lists the tools for outside AIs', async () => {

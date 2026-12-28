@@ -4,8 +4,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { resolveIn } from './paths';
-import { runBlender, type BlenderJob, type RunResult } from './run';
-import { assetToolSpec } from './specs';
+import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
+import { CHARACTER_SLIDERS, assetToolSpec } from './specs';
 import { formatReport, type ModelReport } from './report';
 
 /**
@@ -86,35 +86,180 @@ async function runModelScript(input: { name: string; script: string; args?: Reco
   }
 }
 
-interface FaceInput {
+type Json = Record<string, unknown>;
+
+const isFile = (file: string): Promise<boolean> => fs.stat(file).then((s) => s.isFile(), () => false);
+const readJson = async (file: string): Promise<Json> => JSON.parse(await fs.readFile(file, 'utf8')) as Json;
+
+interface RecipeModel {
   name: string;
-  face?: Record<string, unknown>;
-  skin?: Record<string, unknown>;
-  textureSize?: number;
-  seed?: number;
   maxTriangles?: number;
   replace?: boolean;
 }
 
-/** A face from the engine's own recipe: only numbers and colours go in, so unlike a script there is nothing to ask about. */
-async function makeFace({ name, maxTriangles, replace, ...recipe }: FaceInput, opts: ToolkitOptions): Promise<AssetResult> {
+/** Build with the engine's own recipe and keep what it was made from beside the model. Only data goes in, so unlike a script there is nothing to ask about. */
+async function fromRecipe(input: RecipeModel, kind: 'face' | 'character', prepare: (before: Json | null) => Promise<{ job: Json; keep: Json }>, opts: ToolkitOptions): Promise<AssetResult> {
+  const { name, maxTriangles, replace } = input;
   const dir = opts.modelsDir ?? 'assets/models';
   const glb = await resolveIn(opts.root, path.join(dir, `${name}.glb`));
-  const settings = await resolveIn(opts.root, path.join(dir, `${name}.face.json`));
-  if (!replace && (await fs.stat(glb).then(() => true, () => false))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
+  const beside = await resolveIn(opts.root, path.join(dir, `${name}.${kind}.json`));
+  if (!replace && (await isFile(glb))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
+  const { job, keep } = await prepare((await isFile(beside)) ? await readJson(beside) : null);
   await fs.mkdir(path.dirname(glb), { recursive: true });
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-face-'));
   try {
     const made = path.join(out, `${name}.glb`);
-    const run = await blender({ kind: 'tw_face', job: { glb: made, outDir: out, args: recipe, maxTriangles } }, opts);
+    const run = await blender({ kind: 'tw_face', job: { glb: made, outDir: out, maxTriangles, ...job } }, opts);
     await fs.copyFile(made, glb);
-    await fs.writeFile(settings, `${JSON.stringify(recipe, null, 2)}\n`);
+    await fs.writeFile(beside, `${JSON.stringify(keep, null, 2)}\n`);
     const report = run.report as ModelReport;
-    const files = [relative(opts.root, glb), relative(opts.root, settings)];
-    return result([`Made ${files[0]} (its settings are ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
+    const files = [relative(opts.root, glb), relative(opts.root, beside)];
+    return result([`Made ${files[0]} (${kind === 'face' ? 'its settings are' : 'what it was made from is'} ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
   } finally {
     await fs.rm(out, { recursive: true, force: true });
   }
+}
+
+async function makeFace({ name, maxTriangles, replace, ...recipe }: RecipeModel & { kind?: string }, opts: ToolkitOptions): Promise<AssetResult> {
+  const { kind, ...rest } = recipe;
+  return fromRecipe({ name, maxTriangles, replace }, 'face', async () => ({ job: { args: { ...rest, ...(kind ? { style: kind } : {}) } }, keep: recipe }), opts);
+}
+
+const STYLES_DIR = 'assets/styles';
+const STYLE_FILE = /^(.+)\.style\.json$/;
+
+/** The styles the project has saved, by name. */
+async function projectStyles(opts: ToolkitOptions): Promise<Record<string, Json>> {
+  const dir = await resolveIn(opts.root, STYLES_DIR);
+  const out: Record<string, Json> = {};
+  for (const file of (await fs.readdir(dir).catch(() => [] as string[])).sort()) {
+    const name = STYLE_FILE.exec(file)?.[1];
+    if (!name) continue;
+    out[name] = await readJson(path.join(dir, file)).catch(() => {
+      throw new Error(`${STYLES_DIR}/${file} is not readable JSON.`);
+    });
+  }
+  return out;
+}
+
+async function existingDrawing(opts: ToolkitOptions, file: unknown): Promise<string> {
+  const full = await resolveIn(opts.root, String(file));
+  if (!/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(full)) throw new Error('Give a PNG, JPEG, WebP, BMP or TIFF picture.');
+  if (!(await isFile(full))) throw new Error(`There is no file "${String(file)}".`);
+  return full;
+}
+
+interface CharacterInput extends RecipeModel {
+  sheet?: Json;
+  style?: string | Json;
+  adjust?: Record<string, number>;
+  drawing?: string;
+  colours?: number;
+  textureSize?: number;
+}
+
+/** A character from a sheet. Made again, it keeps whatever was left out, so that one slider or one corrected outline is all a call needs. */
+async function makeCharacter({ name, maxTriangles, replace, ...given }: CharacterInput, opts: ToolkitOptions): Promise<AssetResult> {
+  return fromRecipe({ name, maxTriangles, replace }, 'character', async (before) => {
+    const keep = { ...before, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) } as Omit<CharacterInput, 'name'>;
+    if (!keep.sheet) throw new Error('Give a sheet: character_guide says how to write one.');
+    const adjust = Object.fromEntries(Object.entries({ ...(before?.adjust as Record<string, number> | undefined), ...given.adjust }).filter(([k, v]) => v !== CHARACTER_SLIDERS[k]?.default));
+    if (Object.keys(adjust).length) keep.adjust = adjust;
+    else delete keep.adjust;
+    const { sheet, style, textureSize, drawing, colours } = keep;
+    return { keep: keep as Json, job: { args: { sheet, style, adjust, textureSize: textureSize ?? 1024, styles: await projectStyles(opts) }, drawing: drawing ? await existingDrawing(opts, drawing) : undefined, colours } };
+  }, opts);
+}
+
+async function saveStyle({ name, style, replace }: { name: string; style: Json; replace?: boolean }, opts: ToolkitOptions): Promise<AssetResult> {
+  const file = await resolveIn(opts.root, path.join(STYLES_DIR, `${name}.style.json`));
+  if (!replace && (await isFile(file))) throw new Error(`There is already a style called "${name}". Say "replace" to write it again.`);
+  // the recipe itself reads it, so that a mistake is found now and not by the next character
+  await blender({ kind: 'tw_face', job: { onlyRead: true, args: { sheet: {}, style, styles: await projectStyles(opts) } } }, opts);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, `${JSON.stringify(style, null, 2)}\n`);
+  const saved = relative(opts.root, file);
+  return result(`Saved ${saved}. Characters use it with "style": "${name}".`, { files: [saved] });
+}
+
+/** The guide and the tables, read from the recipe's own files so that they cannot say anything else than what it does. */
+async function characterGuide(style: string | undefined, opts: ToolkitOptions): Promise<AssetResult> {
+  const from = path.join(await scriptsDir(opts.env ?? process.env), 'face', 'drawn');
+  const styles: Record<string, Json> = {};
+  for (const file of (await fs.readdir(path.join(from, 'styles'))).sort()) styles[file.replace(/\.json$/, '')] = await readJson(path.join(from, 'styles', file));
+  Object.assign(styles, await projectStyles(opts));
+  if (style !== undefined) {
+    if (!styles[style]) throw new Error(`There is no style called "${style}". There are: ${Object.keys(styles).join(', ')}.`);
+    return result(JSON.stringify(styles[style], null, 1));
+  }
+  const fields = await readJson(path.join(from, 'fields.json'));
+  const line = ([key, [kind, what, standard, low, high]]: [string, unknown[]]): string =>
+    `- ${key} (${String(kind)}): ${String(what).trim()}${standard === undefined || standard === null ? '' : ` Default ${JSON.stringify(standard)}${low === undefined ? '' : `, ${String(low)} to ${String(high)}`}.`}`;
+  return result(
+    [
+      await fs.readFile(path.join(from, 'guide.md'), 'utf8'),
+      '# Every key',
+      ...Object.entries(fields).map(([group, keys]) => `## ${group}\n${Object.entries(keys as Record<string, unknown[]>).map(line).join('\n')}`),
+      '# Sliders (adjust)',
+      ...Object.entries(CHARACTER_SLIDERS).map(([k, s]) => `- ${k}: ${s.what} ${s.min} to ${s.max}, default ${s.default}.`),
+      '# Styles there are (character_guide with "style" shows one)',
+      ...Object.entries(styles).map(([k, s]) => `- ${k}: ${String(s.what ?? '')}`),
+    ].join('\n'),
+  );
+}
+
+interface Drawing {
+  width: number;
+  height: number;
+  background: string;
+  texture: number;
+  palette: { colour: string; area: number; regions: number[] }[];
+  regions: { id: number; colour: string; area: number; middle: number[]; box: number[] }[];
+  strokes: { id: number; path: number[][]; width: number }[];
+  line: { colour: string; width: number } | null;
+}
+
+const outFolder = async (opts: ToolkitOptions): Promise<string> => {
+  const dir = opts.previewDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'tw-preview-')));
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
+};
+
+async function readDrawing({ drawing, colours }: { drawing: string; colours?: number }, opts: ToolkitOptions): Promise<AssetResult> {
+  const outDir = await outFolder(opts);
+  const d = (await blender({ kind: 'tw_drawing', job: { drawing: await existingDrawing(opts, drawing), colours, outDir } }, opts)).report as Drawing;
+  const point = (p: number[] | undefined): string => (p ?? []).map(Math.round).join(',');
+  return result(
+    [
+      `${drawing} is ${d.width} x ${d.height} pixels; everything here is in pixels from its top left.`,
+      `Background ${d.background}. ${d.line ? `Ink lines ${d.line.colour}, ${d.line.width} pixels wide.` : 'No ink outline.'} Texture inside the colours: ${d.texture} (under 1 is flat colour).`,
+      `Palette: ${d.palette.map((p) => `${p.colour} ${(p.area * 100).toFixed(1)}% (regions ${p.regions.join(', ')})`).join('; ')}.`,
+      'Regions (number, colour, middle, box as left,top,right,bottom, share of the picture):',
+      ...d.regions.map((r) => `  ${r.id} ${r.colour} at ${point(r.middle)} box ${point(r.box)} ${(r.area * 100).toFixed(2)}%`),
+      d.strokes.length ? 'Strokes (number, from, to, width):' : 'No separate ink strokes.',
+      ...d.strokes.map((s) => `  ${s.id} from ${point(s.path[0])} to ${point(s.path.at(-1))}, ${s.width} wide`),
+      'The picture shows the numbers. Look at it and decide what each region is.',
+    ].join('\n'),
+    { images: [{ name: 'regions', path: path.join(outDir, 'regions.png') }] },
+  );
+}
+
+async function compareDrawing(input: { model: string; drawing?: string; colours?: number; frame?: unknown; view?: unknown; expression?: unknown }, opts: ToolkitOptions): Promise<AssetResult> {
+  const model = await existingModel(opts, input.model);
+  const beside = model.replace(/\.(glb|gltf)$/i, '.character.json');
+  const from = ((await isFile(beside)) ? await readJson(beside) : {}) as { sheet?: { frame?: unknown }; drawing?: string; colours?: number };
+  const drawing = input.drawing ?? from.drawing;
+  const frame = input.frame ?? from.sheet?.frame;
+  if (!drawing) throw new Error('Say which drawing: this model was not made from one.');
+  if (!frame) throw new Error('Say where the crown and the chin are in the drawing ("frame"): the sheet does not.');
+  const outDir = await outFolder(opts);
+  const job = { model, drawing: await existingDrawing(opts, drawing), colours: input.colours ?? from.colours, frame, view: input.view, expression: input.expression, outDir };
+  const run = await blender({ kind: 'tw_drawing', job }, opts);
+  const { places, regions, ...totals } = run.report as { places: unknown[]; regions: unknown[] } & Json;
+  const lines = (what: string, list: unknown[]): string[] => [what, ...list.map((x) => `  ${JSON.stringify(x)}`)];
+  return result([JSON.stringify(totals), ...lines('Where the outline is off, in hundredths of the head:', places), ...lines('Regions, the worst first:', regions)].join('\n'), {
+    images: [{ name: 'compare', path: path.join(outDir, 'compare.png') }],
+  });
 }
 
 /** Run one tool. The input is checked against the tool's schema first. */
@@ -136,7 +281,17 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     case 'run_model_script':
       return runModelScript(value as Parameters<typeof runModelScript>[0], opts);
     case 'make_face':
-      return makeFace(value as unknown as FaceInput, opts);
+      return makeFace(value as unknown as RecipeModel, opts);
+    case 'make_character':
+      return makeCharacter(value as unknown as CharacterInput, opts);
+    case 'save_style':
+      return saveStyle(value as Parameters<typeof saveStyle>[0], opts);
+    case 'character_guide':
+      return characterGuide(value.style as string | undefined, opts);
+    case 'read_drawing':
+      return readDrawing(value as Parameters<typeof readDrawing>[0], opts);
+    case 'compare_drawing':
+      return compareDrawing(value as Parameters<typeof compareDrawing>[0], opts);
     case 'check_model': {
       const model = await existingModel(opts, value.model);
       const run = await blender({ kind: 'tw_check', job: { model, maxTriangles: value.maxTriangles } }, opts);
@@ -145,12 +300,12 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     }
     case 'render_model': {
       const model = await existingModel(opts, value.model);
-      const outDir = opts.previewDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'tw-preview-')));
-      await fs.mkdir(outDir, { recursive: true });
+      const outDir = await outFolder(opts);
       const angles = (value.angles as string[] | undefined) ?? ['front-left', 'left', 'rear-left', 'front'];
-      const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup } }, opts);
+      const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup, poses: value.poses } }, opts);
       const { device } = run.report as { device: string };
-      const images = angles.map((a) => ({ name: a, path: path.join(outDir, `${a}.png`) }));
+      const poses = Object.keys((value.poses as object | undefined) ?? {});
+      const images = angles.flatMap((a) => (poses.length ? poses.map((p) => `${a}-${p}`) : [a])).map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
       return result(`Rendered ${String(value.model)} on the ${device} from: ${angles.join(', ')}.`, { images });
     }
     default:

@@ -15,7 +15,7 @@ export function blenderEnv(env: Env, userDir: string): Env {
 }
 
 /** Where the scripts that run inside Blender are: beside this file when bundled, one folder up in the source. */
-async function scriptsDir(env: Env): Promise<string> {
+export async function scriptsDir(env: Env): Promise<string> {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const places = [env.TILEWRIGHT_ASSET_SCRIPTS, path.join(here, 'py'), path.join(here, '..', 'py')].filter((p): p is string => !!p);
   for (const p of places) if (await fs.stat(path.join(p, 'tw_common.py')).then(() => true, () => false)) return p;
@@ -24,7 +24,7 @@ async function scriptsDir(env: Env): Promise<string> {
 
 export interface BlenderJob {
   /** The script in py/ that does it. */
-  kind: 'tw_model' | 'tw_check' | 'tw_render' | 'tw_face';
+  kind: 'tw_model' | 'tw_check' | 'tw_render' | 'tw_face' | 'tw_drawing';
   job: Record<string, unknown>;
   /** A modelling script, written into the job's folder and named in the job as "script". */
   source?: string;
@@ -44,8 +44,15 @@ export interface RunResult {
   log: string;
 }
 
-/** Folders of Python a job's script imports from, beside the shared file. */
-const PACKAGES: Partial<Record<BlenderJob['kind'], string>> = { tw_face: 'face' };
+/** What each job's script imports, beside the shared file. A modelling script may build with the face recipe too. */
+const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face'] };
+
+/** Copy a file or a folder out by reading it: a packaged editor's archive can be read, but not copied from. */
+async function copyOut(from: string, to: string): Promise<void> {
+  if (!(await fs.stat(from)).isDirectory()) return fs.writeFile(to, await fs.readFile(from));
+  await fs.mkdir(to, { recursive: true });
+  await Promise.all((await fs.readdir(from)).filter((name) => name !== '__pycache__').map((name) => copyOut(path.join(from, name), path.join(to, name))));
+}
 
 const LOG_LIMIT = 16_000;
 
@@ -67,12 +74,7 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
   try {
     // copied out, because Blender cannot read files inside the editor's packaged archive
     const from = await scriptsDir(env);
-    for (const name of ['tw_common.py', `${job.kind}.py`]) await fs.writeFile(path.join(work, name), await fs.readFile(path.join(from, name)));
-    const folder = PACKAGES[job.kind];
-    if (folder) {
-      await fs.mkdir(path.join(work, folder));
-      for (const name of await fs.readdir(path.join(from, folder))) if (name.endsWith('.py')) await fs.writeFile(path.join(work, folder, name), await fs.readFile(path.join(from, folder, name)));
-    }
+    for (const name of ['tw_common.py', `${job.kind}.py`, ...(NEEDS[job.kind] ?? [])]) await copyOut(path.join(from, name), path.join(work, name));
     const report = path.join(work, 'report.json');
     const data: Record<string, unknown> = { ...job.job, report };
     if (job.source !== undefined) {

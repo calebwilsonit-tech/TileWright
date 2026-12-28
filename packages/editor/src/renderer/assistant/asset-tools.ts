@@ -23,6 +23,26 @@ async function run(name: string, input: unknown): Promise<{ text: string; images
   }
 }
 
+const listed = (settings: object): string => Object.entries(settings).map(([k, v]) => `${k} ${String(v)}`).join(', ');
+
+function faceLines(input: Record<string, unknown>, glb: string): string[] {
+  const set = listed({ ...(input.face as object | undefined), ...(input.skin as object | undefined) });
+  return [`Builds a realistic head (${String(input.kind ?? 'realistic')}) in Blender and writes ${glb}.`, set ? `Settings: ${set}.` : 'Everything as this kind of head has it.'];
+}
+
+function characterLines(input: Record<string, unknown>, glb: string): string[] {
+  const sheet = input.sheet as { what?: unknown; style?: unknown } | undefined;
+  const style = input.style ?? sheet?.style;
+  const adjust = listed((input.adjust as object | undefined) ?? {});
+  return [
+    `Builds a character from its sheet in Blender and writes ${glb}.`,
+    ...(sheet?.what ? [String(sheet.what)] : []),
+    ...(typeof style === 'string' ? [`Style: ${style}.`] : []),
+    ...(input.drawing ? [`From the drawing ${String(input.drawing)}.`] : []),
+    ...(adjust ? [`Sliders: ${adjust}.`] : []),
+  ];
+}
+
 /** The tools that only look. Null when the name is not one of them. */
 export async function runAssetRead(name: string, input: Record<string, unknown>): Promise<ToolOutput | null> {
   if (assetToolSpec(name)?.permission !== 'read') return null;
@@ -59,15 +79,22 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
       },
     };
   }
-  if (name === 'make_face') {
+  if (name === 'save_style') {
+    const style = input.style as Record<string, unknown>;
+    return {
+      tool: name,
+      title: `Save the style "${String(input.name)}"`,
+      lines: [`Writes assets/styles/${String(input.name)}.style.json, for characters to be made in.`, ...(style.what ? [String(style.what)] : [])],
+      apply: async () => (await run(name, input)).text,
+    };
+  }
+  if (name === 'make_face' || name === 'make_character') {
     const model = String(input.name);
     const glb = `assets/models/${model}.glb`;
-    const settings = { ...(input.face as Record<string, unknown> | undefined), ...(input.skin as Record<string, unknown> | undefined) };
-    const set = Object.entries(settings).map(([k, v]) => `${k} ${String(v)}`);
     const made: Proposal = {
       tool: name,
-      title: `Make the face "${model}"`,
-      lines: [`Builds a human head in Blender and writes ${glb}.`, set.length ? `Settings: ${set.join(', ')}.` : 'An average adult face.'],
+      title: `Make the ${name === 'make_face' ? 'face' : 'character'} "${model}"`,
+      lines: name === 'make_face' ? faceLines(input, glb) : characterLines(input, glb),
       async apply() {
         const { text } = await run(name, input);
         await store.loadMocapAssets();

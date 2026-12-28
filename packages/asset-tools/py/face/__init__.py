@@ -3,7 +3,7 @@
 
 Two ways of making one, which share only contract.py:
   measured/  a human or human-like creature head from anatomical measurements, rendered realistically
-  drawn/     anything that can be drawn: free outlines, given features and a style, all in one sheet (see docs/character-sheets.md)"""
+  drawn/     anything that can be drawn: free outlines, given features and a style, all in one sheet (see drawn/guide.md)"""
 
 
 def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):

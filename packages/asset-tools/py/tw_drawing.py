@@ -14,27 +14,6 @@ import tw_common  # noqa: E402
 import tw_look  # noqa: E402
 from face.drawn import compare, trace  # noqa: E402
 
-BIGGEST = 2048
-
-
-def load(path):
-    """A picture file as (height, width, 3) sRGB, row 0 at the top; see-through is white."""
-    img = bpy.data.images.load(path)
-    img.colorspace_settings.name = "Non-Color"
-    w, h = img.size
-    if not w or not h:
-        raise SystemExit("That file is not a picture Blender can read.")
-    if max(w, h) > BIGGEST:
-        s = BIGGEST / max(w, h)
-        img.scale(max(1, round(w * s)), max(1, round(h * s)))
-        w, h = img.size
-    data = np.empty(w * h * 4, np.float32)
-    img.pixels.foreach_get(data)
-    bpy.data.images.remove(img)
-    data = data.reshape(h, w, 4)[::-1].astype(float)
-    return data[..., :3] * data[..., 3:] + (1 - data[..., 3:]), data[..., 3]
-
-
 def save(path, data):
     h, w = data.shape[:2]
     img = bpy.data.images.new("out", w, h, alpha=False)
@@ -49,7 +28,7 @@ def look(width, height, frame, view, folder, name):
     """The model as the drawing sees it: no perspective, and pixel for pixel where the sheet put it."""
     skeleton = next(o for o in bpy.context.scene.objects if o.type == "ARMATURE")
     if "tw_marks" not in skeleton:
-        raise SystemExit("This model was not made by make_character.")
+        raise SystemExit("This model was not made by make_character, so it cannot be laid over a drawing.")
     marks = json.loads(skeleton["tw_marks"])
     zero, hundred = mathutils.Vector(marks["zero"]), mathutils.Vector(marks["hundred"])
     unit = (hundred - zero).length / 100
@@ -90,7 +69,7 @@ def look(width, height, frame, view, folder, name):
 def main():
     job = tw_common.job()
     tw_common.empty_scene()
-    picture, _ = load(job["drawing"])
+    picture = tw_common.picture(job["drawing"])
     found, whole, back, scale = trace.read(picture, limit=int(job.get("colours") or 12))
     os.makedirs(job["outDir"], exist_ok=True)
     if not job.get("model"):

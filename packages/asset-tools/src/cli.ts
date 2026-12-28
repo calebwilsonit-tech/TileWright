@@ -15,8 +15,16 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
   run <script.py> [--name N] [--replace] [--arg key=value ...] [--max-triangles N]
                                        run a modelling script and export <name>.glb
   face <name> [--settings face.json] [--replace] [--max-triangles N]
-                                       make a human head with 52 face shapes; the settings are listed by "tools"
-  render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--out DIR]
+                                       make a realistic human or creature head with 52 face shapes; the settings are listed by "tools"
+  guide [style]                        how to write a character sheet or a style, with every key, slider and style
+  drawing <picture> [--out DIR]        number the shapes in a drawing, for a character's sheet
+  character <name> [--sheet sheet.json] [--style NAME] [--drawing picture] [--adjust slider=value ...] [--replace]
+                                       make a character in any style from its sheet; with --replace, what is left out stays as it was
+  compare <model.glb> [--drawing picture] [--out DIR]
+                                       lay a character over the drawing it was made from
+  style <name> --settings style.json [--replace]
+                                       keep a style in the project
+  render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--poses poses.json] [--out DIR]
   check <model.glb> [--max-triangles N] [--json]
   tools                                the tools and their inputs, as JSON
   call <tool> '<json input>'           run a tool by name
@@ -59,6 +67,11 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         out: { type: 'string' },
         json: { type: 'boolean' },
         settings: { type: 'string' },
+        sheet: { type: 'string' },
+        style: { type: 'string' },
+        drawing: { type: 'string' },
+        adjust: { type: 'string', multiple: true },
+        poses: { type: 'string' },
         'max-triangles': { type: 'string' },
         'allow-run': { type: 'boolean' },
         help: { type: 'boolean' },
@@ -81,6 +94,8 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       return target;
     };
 
+    const json = async (file: string | undefined): Promise<Record<string, unknown> | undefined> => (file ? (JSON.parse(await readFile(path.resolve(io.cwd, file), 'utf8')) as Record<string, unknown>) : undefined);
+
     let name: string;
     let input: Record<string, unknown>;
     if (command === 'status') [name, input] = ['blender_status', {}];
@@ -92,11 +107,17 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       const args = Object.fromEntries((values.arg ?? []).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
       [name, input] = ['run_model_script', { name: modelName, script: await readFile(file, 'utf8'), args, maxTriangles, replace: values.replace }];
     } else if (command === 'face') {
-      const settings = values.settings ? (JSON.parse(await readFile(path.resolve(io.cwd, values.settings), 'utf8')) as Record<string, unknown>) : {};
-      [name, input] = ['make_face', { ...settings, name: need('a name for the face'), maxTriangles, replace: values.replace }];
-    } else if (command === 'render') {
+      [name, input] = ['make_face', { ...(await json(values.settings)), name: need('a name for the face'), maxTriangles, replace: values.replace }];
+    } else if (command === 'character') {
+      const adjust = values.adjust?.map((a) => a.split('=')).map(([k, v]) => [k, Number(v)] as const);
+      [name, input] = ['make_character', { name: need('a name for the character'), sheet: await json(values.sheet), style: values.style, drawing: values.drawing, adjust: adjust && Object.fromEntries(adjust), maxTriangles, replace: values.replace }];
+    } else if (command === 'guide') [name, input] = ['character_guide', { style: target }];
+    else if (command === 'drawing') [name, input] = ['read_drawing', { drawing: need('the drawing') }];
+    else if (command === 'compare') [name, input] = ['compare_drawing', { model: need('the model'), drawing: values.drawing }];
+    else if (command === 'style') [name, input] = ['save_style', { name: need('a name for the style'), style: await json(values.settings), replace: values.replace }];
+    else if (command === 'render') {
       const [width, height] = (values.size ?? '1280x800').split('x').map(Number);
-      [name, input] = ['render_model', { model: need('the model'), angles: values.angles?.split(','), width, height, clay: values.clay, backfaces: values.backfaces, closeup: values.closeup ? parseCloseup(values.closeup) : undefined }];
+      [name, input] = ['render_model', { model: need('the model'), angles: values.angles?.split(','), width, height, clay: values.clay, backfaces: values.backfaces, closeup: values.closeup ? parseCloseup(values.closeup) : undefined, poses: await json(values.poses) }];
     } else if (command === 'check') [name, input] = ['check_model', { model: need('the model'), maxTriangles }];
     else if (command === 'call') [name, input] = [need('the tool'), JSON.parse(extra ?? '{}') as Record<string, unknown>];
     else throw new Error(`There is no command "${command}". See "tilewright-assets help".`);

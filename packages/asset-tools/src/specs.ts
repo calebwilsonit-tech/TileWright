@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import sliders from '../py/face/drawn/adjust.json';
+import measured from '../py/face/measured/settings.json';
 
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to
@@ -25,56 +27,41 @@ export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 const model = z.string().min(1).max(300).describe('The GLB file, as a path inside the project (like "assets/models/barrel.glb").');
 const maxTriangles = z.number().int().min(1).max(5_000_000).optional().describe('The triangle budget to check against.');
 
-const share = (what: string, low = 0.7, high = 1.3) => z.number().min(low).max(high).optional().describe(`${what}. 1 is average.`);
-const colour = (what: string) => z.string().regex(/^#[0-9a-f]{6}$/i).optional().describe(`${what}, as #rrggbb.`);
+/** One setting of a recipe, as its JSON table lists it. The tables are the only list there is: the recipe, these inputs and any sliders read them. */
+export interface RecipeSetting {
+  default: number | string;
+  min?: number;
+  max?: number;
+  step?: number;
+  colour?: boolean;
+  group: string;
+  label: string;
+  what: string;
+}
 
-/** What can be set on a face (see py/face/settings.py and py/face/skin.py, which hold the defaults). */
-const face = z.strictObject({
-  width: share('The whole face', 0.88, 1.12),
-  jawWidth: share('Width of the jaw', 0.8, 1.2),
-  chinWidth: share('Width of the chin'),
-  chinForward: z.number().min(-5).max(5).optional().describe('How far the chin stands out, in mm from average.'),
-  chinLength: z.number().min(-7).max(7).optional().describe('How much longer the chin is, in mm.'),
-  cheekbones: share('How strong the cheekbones are', 0.7, 1.4),
-  cheekFullness: share('Fat in the cheeks', 0.6, 1.5),
-  browRidge: share('How strong the brow ridge is', 0.3, 1.6),
-  foreheadSlope: z.number().min(-8).max(6).optional().describe('Tilt of the forehead in mm at its top: minus slopes back.'),
-  muzzle: share('How far the mouth stands forward', 0.5, 1.5),
-  neck: share('Thickness of the neck', 0.75, 1.2),
-  noseWidth: share('Width of the nose'),
-  noseLength: share('Length of the nose', 0.8, 1.2),
-  noseProjection: share('How far the nose stands out'),
-  noseBridge: share('Height of the bridge of the nose', 0.4, 1.6),
-  mouthWidth: share('Width of the mouth', 0.85, 1.15),
-  upperLip: share('Fullness of the upper lip', 0.6, 1.5),
-  lowerLip: share('Fullness of the lower lip', 0.6, 1.5),
-  eyeSize: share('Length of the opening of the eyes', 0.9, 1.08),
-  eyeOpen: share('How far the lids are open', 0.75, 1.2),
-  eyeTilt: z.number().min(-3).max(4).optional().describe('How much higher the outer corners of the eyes are, in mm. The average is 2.2.'),
-  lidFold: share('Depth of the fold of the upper lid', 0, 1.6),
-  earSize: share('Size of the ears', 0.85, 1.15),
-  earFlare: share('How far the ears stand out', 0.6, 1.6),
-  folds: share('Depth of the folds beside the mouth and under the eyes: more looks older', 0, 2.5),
-  asymmetry: share('How uneven the two sides are', 0, 2),
-});
+/** The sliders of make_face: how the head is shaped, and its skin. */
+export const FACE_SETTINGS: Record<string, RecipeSetting> = measured.face;
+export const SKIN_SETTINGS: Record<string, RecipeSetting> = measured.skin;
+/** The kinds of head make_face starts from. */
+export const FACE_KINDS = Object.keys(measured.styles) as [string, ...string[]];
+/** The sliders that work on every character of make_character, whatever its outlines are. */
+export const CHARACTER_SLIDERS: Record<string, RecipeSetting> = sliders;
 
-const skin = z.strictObject({
-  tone: colour('The skin'),
-  redness: z.number().min(0).max(2).optional().describe('Blood showing in the cheeks, nose and ears.'),
-  freckles: z.number().min(0).max(1).optional(),
-  stubble: z.number().min(0).max(1).optional().describe('Beard shadow: 0 for none.'),
-  pores: z.number().min(0).max(2).optional(),
-  roughness: z.number().min(0.25).max(0.8).optional().describe('0.5 is normal skin, less is oily.'),
-  lipColor: colour('The lips'),
-  hairColor: colour('Brows, lashes, stubble and hair'),
-  scalp: z.number().min(0).max(1).optional().describe('How dark the hair roots on the scalp are: 0 is bald.'),
-  hairCount: z.number().int().min(0).max(30_000).optional().describe('Short hairs on the head, 5 triangles each. Default 0: only the painted roots.'),
-  hairLength: z.number().min(2).max(25).optional().describe('In mm.'),
-  browDensity: z.number().min(0).max(2).optional(),
-  lashLength: z.number().min(0).max(1.6).optional(),
-  eyeColor: colour('The iris'),
-  toothColor: colour('The teeth'),
-});
+const table = (settings: Record<string, RecipeSetting>) =>
+  z.strictObject(
+    Object.fromEntries(
+      Object.entries(settings).map(([key, s]) => [
+        key,
+        (s.colour ? z.string().regex(/^#[0-9a-f]{6}$/i) : z.number().min(s.min ?? -Infinity).max(s.max ?? Infinity)).optional().describe(`${s.what} ${s.colour ? 'As #rrggbb.' : `Default ${s.default}.`}`),
+      ]),
+    ),
+  );
+
+const textureSize = (standard: number) => z.union([z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]).optional().describe(`Pixels across the skin's pictures. Default ${standard}.`);
+const drawing = z.string().min(1).max(300).describe('The drawing, as a path inside the project (PNG, JPEG, WebP, BMP or TIFF).');
+const colours = z.number().int().min(2).max(24).optional().describe('How many colours to look for in the drawing. Default 12. Use the same number in every call about one drawing: the regions are numbered by it.');
+const part = z.record(z.string(), z.unknown());
+const weights = z.record(z.string(), z.number().min(0).max(1));
 
 export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
   {
@@ -116,6 +103,10 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
         .object({ at: z.tuple([z.number(), z.number(), z.number()]).describe('The point to look at, in the model\'s coordinates (Y up, metres).'), radius: z.number().min(0.01).max(1000).describe('About how much around it to show, in metres.') })
         .optional()
         .describe('Look closely at one part instead of the whole model.'),
+      poses: z
+        .record(z.string().regex(/^[a-z0-9-]{1,30}$/i), weights)
+        .optional()
+        .describe('Face shapes to pull, one picture of each at every angle, like {"open": {"jawOpen": 1}, "smile": {"mouthSmile": 1}}. A name without Left or Right pulls both sides.'),
       backfaces: z.boolean().optional().describe('Paint faces that are seen from behind red, to find inside-out faces (a game would not draw them).'),
     }),
   },
@@ -129,15 +120,73 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     name: 'make_face',
     permission: 'write',
     description:
-      'Make a realistic adult human head from settings, with the engine\'s own recipe (no script needed): skin with painted colour, relief and roughness, real eyeballs, lids that close, lips that seal and open onto teeth and a tongue, ears, brows and lashes. It has the 52 ARKit face shapes under their usual names (jawOpen, eyeBlinkLeft, mouthSmileLeft...), so face capture and lip sync drive it as it is, and the bones neck, head, jaw, leftEye and rightEye. Saves assets/models/<name>.glb and the settings beside it as <name>.face.json. Real size, so turn on "the model\'s own size" when placing it. Everything left out is an average adult. Then call render_model with a close-up and look at it.',
+      'Make a realistic head from measurements, with the engine\'s own recipe (no script needed): a human, or a human-like creature. Skin with painted colour, relief and roughness, real eyeballs, lids that close, lips that seal and open onto teeth and a tongue, ears, brows and lashes. It has the 52 ARKit face shapes under their usual names (jawOpen, eyeBlinkLeft, mouthSmileLeft...), so face capture and lip sync drive it as it is, and the bones neck, head, jaw, leftEye and rightEye. Saves assets/models/<name>.glb and the settings beside it as <name>.face.json. Real size, so turn on "the model\'s own size" when placing it. Everything left out is as its kind has it. For anything that should look drawn, painted, carved, moulded, or not human at all, use make_character instead: do not bend this one into a cartoon. Then call render_model with a close-up and look at it.',
     schema: z.object({
       name: z.string().regex(MODEL_NAME).describe('The model\'s file name without .glb: letters, numbers, - and _.'),
-      face: face.optional().describe('The shape of the face.'),
-      skin: skin.optional().describe('Colours and surface.'),
-      textureSize: z.union([z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]).optional().describe('Pixels across the skin\'s pictures. Default 2048.'),
+      kind: z.enum(FACE_KINDS).optional().describe(`Which head to start from. ${Object.entries(measured.styles).map(([k, v]) => `${k}: ${v.what}`).join(' ')}`),
+      face: table(FACE_SETTINGS).optional().describe('The shape of the face.'),
+      skin: table(SKIN_SETTINGS).optional().describe('Colours and surface.'),
+      textureSize: textureSize(2048),
       seed: z.number().int().min(1).max(1_000_000).optional().describe('Another number gives other moles, blotches and hairs.'),
       maxTriangles,
       replace: z.boolean().optional().describe('True to replace a model of this name.'),
+    }),
+  },
+  {
+    name: 'character_guide',
+    permission: 'read',
+    description: 'How to write a character for make_character, and a style for save_style: the whole guide, every key with its meaning and range, the sliders and the styles there are. Read it before the first character of a conversation.',
+    schema: z.object({ style: z.string().max(60).optional().describe('Give a style\'s name to read that style alone, for example to learn from it.') }),
+  },
+  {
+    name: 'read_drawing',
+    permission: 'read',
+    description:
+      'Read a drawing: every patch of colour and every ink stroke in it, numbered, with where they are, the palette, the line width and the texture. Gives a picture with the numbers on it. Then use the drawing\'s own shapes in make_character ({"region": 7}, {"stroke": 2}), or describe how it is drawn in a style (save_style) and make other characters in it.',
+    schema: z.object({ drawing, colours }),
+  },
+  {
+    name: 'make_character',
+    permission: 'write',
+    description:
+      'Make a 3D character in any style from a sheet: its outlines, features, colours and the way it is drawn. From a drawing (its shapes become the model\'s shapes), from words alone, or from words in the style of a drawing. Nothing in it starts from a human head. Every character gets the 52 ARKit face shapes, named bones and its materials (toon steps, ink outline, flat colour or real light) which the engine shows. Read character_guide first. Saves assets/models/<name>.glb and everything it was made from as <name>.character.json. To change one that is there, give its name, "replace": true and only what is different: "adjust" for the sliders, "sheet" to replace the sheet.',
+    schema: z.object({
+      name: z.string().regex(MODEL_NAME).describe('The model\'s file name without .glb: letters, numbers, - and _.'),
+      sheet: part.optional().describe('The character, as character_guide describes it. Leave it out to keep the one the model was made from.'),
+      style: z.union([z.string().max(60), part]).optional().describe('A style\'s name, or a style written out. The sheet is laid over it. The sheet may also name one itself.'),
+      adjust: table(CHARACTER_SLIDERS).optional().describe('The sliders. They work on any character.'),
+      drawing: drawing.optional(),
+      colours,
+      textureSize: textureSize(1024),
+      maxTriangles,
+      replace: z.boolean().optional().describe('True to replace a model of this name.'),
+    }),
+  },
+  {
+    name: 'compare_drawing',
+    permission: 'read',
+    description:
+      'Compare a character with the drawing it was made from: the model is seen from the drawing\'s own place, and the answer says where its outline is missing or too much, how each region should move or be resized, how the colours and the line width agree, with a picture of both and the drawing\'s edges over the model. Correct the sheet and compare again until nothing you can see is off.',
+    schema: z.object({
+      model,
+      drawing: drawing.optional().describe('Default: the drawing it was made from.'),
+      colours,
+      frame: z
+        .object({ crown: z.tuple([z.number(), z.number()]), chin: z.tuple([z.number(), z.number()]) })
+        .optional()
+        .describe('Where the top of the skull and the bottom of the chin are in the drawing, in its pixels. Default: what the sheet says.'),
+      view: z.object({ yaw: z.number().min(-180).max(180).optional(), pitch: z.number().min(-80).max(80).optional() }).optional().describe('Where the drawing is seen from, in degrees: yaw towards the character\'s left, pitch from above. Default: straight ahead.'),
+      expression: weights.optional().describe('The face the drawing pulls, as face shapes.'),
+    }),
+  },
+  {
+    name: 'save_style',
+    permission: 'write',
+    description: 'Keep a style under a name, as assets/styles/<name>.style.json, so that any number of characters can be made in it ("style": "<name>"). A style says how things are drawn, never who: see character_guide. It is checked before it is saved.',
+    schema: z.object({
+      name: z.string().regex(MODEL_NAME).describe('Say what it looks like ("lino-print"): letters, numbers, - and _.'),
+      style: part.describe('The style: the same keys as a sheet, without the character.'),
+      replace: z.boolean().optional().describe('True to replace a style of this name.'),
     }),
   },
 ];
