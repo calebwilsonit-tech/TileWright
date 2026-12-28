@@ -1,5 +1,5 @@
 """Runs a list of ComfyUI steps on this machine, without its web page: ComfyUI (GPL-3.0) is a separate program that we start, hand a job to,
-and stop. It listens to this computer only, with its paid online steps and all add-ons switched off.
+and stop. It listens to this computer only, with its paid online steps and all add-ons switched off but one step of ours (comfy_views.py).
 
     with Comfy() as c:
         g = Graph()
@@ -57,7 +57,7 @@ class Step:
 
 class Comfy:
     def __init__(self, log=None):
-        for d in ("input/3d", "output", "temp", "user", "page"):
+        for d in ("input/3d", "output", "temp", "user", "page", "nodes"):
             (WORK / d).mkdir(parents=True, exist_ok=True)
         (WORK / "page/index.html").write_text("no page")
         places = ["models:"]
@@ -65,12 +65,14 @@ class Comfy:
             dirs = [str(p) for p in sorted((HOME / "models").glob(f"*/{kind}"))]
             if dirs:
                 places += [f"  {kind}: |"] + [f"    {d}" for d in dirs]
+        shutil.copyfile(Path(__file__).with_name("comfy_views.py"), WORK / "nodes/comfy_views.py")
+        places += ["  custom_nodes: |", f"    {WORK / 'nodes'}"]
         (WORK / "places.yaml").write_text("\n".join(places) + "\n")
         self.log = Path(log or WORK / "comfy.log")
 
     def __enter__(self):
         env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"}
-        cmd = [str(HOME / "venv/bin/python"), "main.py", "--listen", "127.0.0.1", "--port", str(PORT), "--disable-api-nodes", "--disable-all-custom-nodes", "--disable-auto-launch",
+        cmd = [str(HOME / "venv/bin/python"), "main.py", "--listen", "127.0.0.1", "--port", str(PORT), "--disable-api-nodes", "--disable-all-custom-nodes", "--whitelist-custom-nodes", "comfy_views.py", "--disable-auto-launch",
                "--front-end-root", str(WORK / "page"), "--input-directory", str(WORK / "input"), "--output-directory", str(WORK / "output"), "--temp-directory", str(WORK), "--user-directory", str(WORK / "user"), "--extra-model-paths-config", str(WORK / "places.yaml")]
         self.process = subprocess.Popen(cmd, cwd=HOME / "ComfyUI", env=env, stdout=self.log.open("w"), stderr=subprocess.STDOUT)
         for _ in range(240):

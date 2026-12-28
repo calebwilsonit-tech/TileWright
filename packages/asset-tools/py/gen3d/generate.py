@@ -56,7 +56,7 @@ def coarse(g, c, views, seed, up=1024, colour=False):
     vae = g.VAELoader(vae_name="trellis_2_shape_vae_bf16.safetensors")
     eyes = g.CLIPVisionLoader(clip_name="dino_v3_L_naf_fp32.safetensors")
     pic = {k: g.LoadImage(image=c.give(p)) for k, p in views.items()}
-    seen = g.Pixal3DMultiViewConditioning(clip_vision_model=eyes, fov=20.0, **pic)
+    seen = g.TilewrightViews(clip_vision_model=eyes, fov=20.0, **pic)
     first = g.ModelSamplingSD3(model=g.RescaleCFG(model=g.CFGOverride(model=model, cfg=1.0, start_percent=0.667, end_percent=1.0), multiplier=0.7), shift=5.0)
     shape = g.RescaleCFG(model=g.CFGOverride(model=model, cfg=1.0, start_percent=0.769, end_percent=1.0), multiplier=0.5)
     sample = lambda m, p, n, l, steps, cfg, sch, s: g.KSampler(model=m, positive=p, negative=n, latent_image=l, seed=s, steps=steps, cfg=cfg, sampler_name="euler", scheduler=sch, denoise=1.0)  # noqa: E731
