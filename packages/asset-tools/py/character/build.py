@@ -109,7 +109,8 @@ def bind(obj, rig, skeleton, weights):
 
 def set_look(material, surface, thickness, ink=True):
     """Toon shading and the ink line, as material extras under the face recipe's names (see face/contract.py): the engine draws them."""
-    if surface["shading"] == "toon":
+    # eyeballs sit in the shade of their sockets and read black in bands of light, so they stay as they are
+    if surface["shading"] == "toon" and not material.name.startswith("eye"):
         material["tw_shading"] = "toon"
         material["tw_bands"] = 3
         material["tw_shade"] = "#b9a9c4"

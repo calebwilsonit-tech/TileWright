@@ -66,7 +66,11 @@ function outline(mesh: THREE.Mesh, width: number, ink: string): THREE.Mesh {
   const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(ink), side: THREE.BackSide });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.twOutline = { value: width };
-    shader.vertexShader = `uniform float twOutline;\n${shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed += normalize( normal ) * twOutline;')}`;
+    // Grown along the normals, then set back from the camera along its own line of sight: that leaves the picture of the line where
+    // it is, and keeps it from showing through in creases (nostrils, the corners of a mouth, ears) where the shell crosses the skin.
+    shader.vertexShader = `uniform float twOutline;\n${shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed += normalize( normal ) * twOutline;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n\tmvPosition.xyz *= 1.0 + twOutline * 2.5 / max( length( mvPosition.xyz ), 0.001 );\n\tgl_Position = projectionMatrix * mvPosition;')}`;
   };
   material.customProgramCacheKey = () => 'tw-outline';
   let shell: THREE.Mesh;
