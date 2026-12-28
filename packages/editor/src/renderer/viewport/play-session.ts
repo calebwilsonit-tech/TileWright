@@ -19,11 +19,10 @@ import {
   bindingChanges,
   effectiveBindings,
   nav3dHub,
-  physics3dState,
+  disposePhysics3D,
   projectActionLabels,
   projectDefaults,
   spatialAudio3d,
-  stepPhysics3D,
   type InputMapDef,
   type ProjectInput,
   type UiLayout,
@@ -214,7 +213,6 @@ export class PlaySession {
     if (o.from && player) this.placeAt(player, o.from.x, o.from.y);
     this.skinsNow = o.skins ?? [];
     this.applySkinToPlayer();
-    physics3dState.reset();
     nav3dHub.clear();
     camera3dState.reset();
     spatialAudio3d.stopAll();
@@ -231,9 +229,6 @@ export class PlaySession {
       }
     });
     addStandardSystems(sim, physicsSystem);
-    sim.addSystem('physics3d', (ctx) => {
-      stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: this.env3d?.terrain ?? null, events: ctx.events }, ctx.dt);
-    });
     const warned = new Set<string>();
     sim.events.on('problem', (e) => {
       const text = String(e.text ?? '');
@@ -640,8 +635,6 @@ export class PlaySession {
     // what the last scene left in the shared 3D state: its ground, its trigger volumes, its paths and sounds
     this.env3d = scene.env3d;
     this.sceneVersion++;
-    physics3dState.reset();
-    physics3dState.terrain = scene.env3d?.terrain ?? null;
     nav3dHub.clear();
     spatialAudio3d.stopAll();
     o.renderer.setTileMap(sim.map!, o.tileset());
@@ -905,7 +898,7 @@ export class PlaySession {
     this.offMixer?.();
     this.audio.dispose();
     spatialAudio3d.stopAll();
-    physics3dState.reset();
+    disposePhysics3D(this.sim.world);
     nav3dHub.clear();
     camera3dState.reset();
     this.o.renderer.particles.system.clear();

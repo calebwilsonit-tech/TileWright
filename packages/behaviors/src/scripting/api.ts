@@ -6,6 +6,8 @@
  * heights are in levels; time is in seconds.
  */
 
+import type { Body3D, Collider3D, Joint3D, Vec3, VehicleInput3D, VehiclePreset3D, VehicleSettings3D, VehicleState3D } from '@tilewright/runtime';
+
 /** A number, true/false, or text. */
 export type ScriptValue = number | boolean | string;
 
@@ -189,13 +191,35 @@ export interface ScriptGame {
   /** 3D physics, gameplay raycasting, trigger queries, and rigidbody impulses. */
   readonly physics3d: {
     raycast(
-      origin: { x: number; y: number; z: number },
-      direction: { x: number; y: number; z: number },
-      opts?: { maxDistance?: number; exclude?: ScriptEntity; tag?: string; includeTriggers?: boolean },
-    ): { kind: 'entity' | 'tilemap' | 'terrain'; distance: number; point: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; entity?: ScriptEntity } | null;
+      origin: Vec3,
+      direction: Vec3,
+      opts?: { maxDistance?: number; exclude?: ScriptEntity; tag?: string; includeTriggers?: boolean; layerMask?: number; includeVisuals?: boolean; ignoreTileMap?: boolean; ignoreTerrain?: boolean },
+    ): { kind: 'entity' | 'tilemap' | 'terrain'; distance: number; point: Vec3; normal: Vec3; entity?: ScriptEntity; isTrigger?: boolean; surface?: string } | null;
+    configureBody(target: ScriptEntity, settings: Partial<Body3D>): boolean;
+    configureCollider(target: ScriptEntity, settings: Partial<Collider3D>): boolean;
+    setJoint(target: ScriptEntity, joint: Joint3D | null): boolean;
     applyImpulse(target: ScriptEntity, x: number, y: number, z: number): boolean;
+    applyImpulseAtPoint(target: ScriptEntity, impulse: Vec3, worldPoint: Vec3): boolean;
+    applyTorqueImpulse(target: ScriptEntity, impulse: Vec3): boolean;
     setVelocity(target: ScriptEntity, x: number, y: number, z: number): void;
+    setAngularVelocity(target: ScriptEntity, radiansPerSecond: Vec3): void;
+    moveAndSlide(target: ScriptEntity, delta: Vec3, options?: { floorY?: number; stepHeight?: number }): {
+      grounded: boolean; hitWall: boolean; hitCeiling: boolean; collidedEntities: number[]; groundY: number;
+    } | null;
     inTrigger(trigger: ScriptEntity): ScriptEntity[];
+  };
+  /** Cars with raycast suspension, tyres, an engine and gears (docs/physics-3d.md). The nose points along the object's +Z. */
+  readonly vehicle3d: {
+    /** Make an object a vehicle: "rally", "buggy", "kart" or "truck". Sets its body and collider too. */
+    attach(target: ScriptEntity, preset: VehiclePreset3D, settings?: VehicleSettings3D): boolean;
+    /** Change tuning while the game runs: engine, grip per surface, brakes, anti-roll, or `bindings` for player controls. */
+    configure(target: ScriptEntity, settings: VehicleSettings3D): boolean;
+    /** The controls, held until you change them. A vehicle with `bindings` is driven by the player, which replaces these. */
+    drive(target: ScriptEntity, input: VehicleInput3D): boolean;
+    /** Speed (m/s), heading, gear, rpm and each wheel's slip and load, or null before its first update. */
+    state(target: ScriptEntity): VehicleState3D | null;
+    /** Stand it back on its wheels where it is. */
+    reset(target: ScriptEntity): boolean;
   };
   /** 3D multi-level NavMesh pathfinding. */
   readonly nav3d: {

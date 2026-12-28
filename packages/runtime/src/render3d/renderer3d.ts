@@ -32,8 +32,10 @@ import {
   type Sprite3D,
   type Transform3D,
   followHeadingYaw,
+  chaseHeadingYaw,
   sunShadowFocus,
 } from './types';
+import type { VehicleState3D } from './physics-api3d';
 import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
 import {
   InflatedSpriteAvatar,
@@ -56,7 +58,7 @@ import {
   simplifyGeometry,
   simplifyObject3D,
 } from './optimize';
-import { physics3dState, resolveSpringArm3D } from './physics3d';
+import { resolveSpringArm3D } from './physics3d';
 import { spatialAudio3d } from './audio3d';
 import { nav3dHub } from './nav3d';
 import {
@@ -668,6 +670,9 @@ export class Renderer3D {
   private envAsMade: Partial<Environment3D> | undefined;
   /** How far the follow camera has swung round behind its target; null until the first frame of a scene. */
   private headingYaw: number | null = null;
+  /** Where the followed vehicle was last frame, and how far speed has widened the view. */
+  private chaseFrom: THREE.Vector3 | null = null;
+  private fovBoost = 0;
   /** Put the play camera straight where it belongs on the next frame instead of easing there. */
   private snapCamera = false;
   private picture: PictureQuality3D = 'best';
@@ -1305,6 +1310,8 @@ export class Renderer3D {
     this.pendingPoses.clear();
     this.lastMapSig = '';
     this.headingYaw = null;
+    this.chaseFrom = null;
+    this.fovBoost = 0;
     this.snapCamera = true;
   }
 
@@ -2095,8 +2102,8 @@ export class Renderer3D {
         this.orthoCamera.updateProjectionMatrix();
         this.activeCamera = this.orthoCamera;
       } else {
-        if (this.camera.fov !== camCfg.fov) {
-          this.camera.fov = camCfg.fov;
+        if (this.camera.fov !== camCfg.fov + this.fovBoost) {
+          this.camera.fov = camCfg.fov + this.fovBoost;
           this.camera.updateProjectionMatrix();
         }
         this.activeCamera = this.camera;
@@ -2157,6 +2164,15 @@ export class Renderer3D {
           }
         } else {
           const pivot = { x: tp.x, y: tp.y + camCfg.lookAtHeight, z: tp.z };
+          const car = targetEntity?.has(C3D.Vehicle3D) ? targetEntity : undefined;
+          const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(targetNode.group.quaternion);
+          const speed = car?.get<VehicleState3D>('state:vehicle3d')?.speed ?? 0;
+          // the damping eases the camera's place around the car, so it does not fall further behind the faster the car goes
+          if (car && this.chaseFrom && this.chaseFrom.distanceTo(tp) < 8) cam.position.add(tp.clone().sub(this.chaseFrom));
+          this.chaseFrom = car ? tp.clone() : null;
+          const boost = car ? (camCfg.speedFov ?? 0) * Math.min(1, Math.abs(speed) / 35) : 0;
+          this.fovBoost += (boost - this.fovBoost) * Math.min(1, dt * 3);
+          const ahead = car ? (camCfg.lookAhead ?? 0) * Math.max(0, Math.min(1, speed / 30)) : 0;
           let desiredVec: THREE.Vector3;
           if (camCfg.mouseLook) {
             const dist = Math.max(1.5, Math.hypot(camCfg.offsetX, camCfg.offsetY - camCfg.lookAtHeight, camCfg.offsetZ));
@@ -2171,16 +2187,19 @@ export class Renderer3D {
             const offset = new THREE.Vector3(camCfg.offsetX, camCfg.offsetY, camCfg.offsetZ);
             const heading = targetEntity?.get<Transform3D>(C3D.Transform3D)?.ry;
             if (camCfg.followHeading && camCfg.followMode === 'thirdPerson' && heading !== undefined) {
-              this.headingYaw = followHeadingYaw(this.headingYaw, heading, dt, camCfg.headingDamping);
+              // a tilted car's `ry` is not its heading: take it from where the nose points
+              this.headingYaw = car
+                ? chaseHeadingYaw(this.headingYaw, Math.atan2(nose.x, nose.z) / DEG2RAD, dt, camCfg.headingDamping)
+                : followHeadingYaw(this.headingYaw, heading, dt, camCfg.headingDamping);
               offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.headingYaw * DEG2RAD);
             }
             desiredVec = new THREE.Vector3(tp.x + offset.x, tp.y + offset.y, tp.z + offset.z);
           }
 
           // Spring-Arm wall collision: pull camera inward if blocked by walls/colliders/terrain!
-          if (camCfg.springArmCollision !== false && physics3dState.world) {
+          if (camCfg.springArmCollision !== false) {
             const safe = resolveSpringArm3D(
-              { world: physics3dState.world, map: physics3dState.map, terrain: this.env.terrain },
+              { world, map: this.lastMapRef, terrain: this.env.terrain },
               pivot,
               { x: desiredVec.x, y: desiredVec.y, z: desiredVec.z },
               { radius: camCfg.springArmRadius ?? 0.3, excludeEntityId: targetEntity?.id },
@@ -2189,7 +2208,8 @@ export class Renderer3D {
           }
 
           cam.position.lerp(desiredVec, alpha);
-          cam.lookAt(pivot.x, pivot.y, pivot.z);
+          const flat = Math.hypot(nose.x, nose.z) || 1;
+          cam.lookAt(pivot.x + (nose.x / flat) * ahead, pivot.y, pivot.z + (nose.z / flat) * ahead);
         }
       }
       return;

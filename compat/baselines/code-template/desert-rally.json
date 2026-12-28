@@ -8,7 +8,7 @@
   },
   "scenes": {
     "scenes/main.scene.json": {
-      "entities": 50,
+      "entities": 58,
       "map": "df6d0c0e86a47ec5",
       "loadProblems": [],
       "roundTrip": true,
@@ -21,152 +21,152 @@
               "y": 52,
               "h": 0
             },
-            "entities": 50,
-            "world": "13189d7080090c3d",
+            "entities": 58,
+            "world": "ebe456fb544c41d3",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 60,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.006,
+              "y": 51.941,
+              "h": 1.303
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "a63b753ff2deeb35",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 120,
             "player": {
-              "x": 39.65,
-              "y": 67.15,
-              "h": -6.154
+              "x": 32.039,
+              "y": 51.825,
+              "h": 1.295
             },
-            "entities": 50,
-            "world": "60e1132b7f1f4d0a",
+            "entities": 58,
+            "world": "e5d6fc6e6403a8ef",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 180,
             "player": {
-              "x": 35.15,
-              "y": 71.65,
-              "h": -6.154
+              "x": 32.122,
+              "y": 53.358,
+              "h": 1.392
             },
-            "entities": 50,
-            "world": "041dac978031a14c",
+            "entities": 58,
+            "world": "096c2b6aaee9ad40",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 240,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.102,
+              "y": 53.966,
+              "h": 1.39
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "151264119f30b119",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 300,
             "player": {
-              "x": 43.567,
-              "y": 64.9,
-              "h": -5.071
+              "x": 32.462,
+              "y": 53.46,
+              "h": 1.396
             },
-            "entities": 50,
-            "world": "5c1b21e5d747f977",
+            "entities": 58,
+            "world": "f101606c59c91c01",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 360,
             "player": {
-              "x": 43.567,
-              "y": 69.4,
-              "h": -6.154
+              "x": 32.493,
+              "y": 53.392,
+              "h": 2.797
             },
-            "entities": 50,
-            "world": "f62f3653ff7cd31f",
+            "entities": 58,
+            "world": "cca56366eb768335",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 420,
             "player": {
-              "x": 39.967,
-              "y": 69.4,
-              "h": -6.154
+              "x": 32.5,
+              "y": 53.367,
+              "h": 1.386
             },
-            "entities": 50,
-            "world": "758ad977b1d82b17",
+            "entities": 58,
+            "world": "5617d757697edbf6",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 480,
             "player": {
-              "x": 37.267,
-              "y": 69.4,
-              "h": -6.154
+              "x": 32.5,
+              "y": 53.361,
+              "h": 1.395
             },
-            "entities": 50,
-            "world": "a6d44f384400b022",
+            "entities": 58,
+            "world": "f4812eed232e3339",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 540,
             "player": {
-              "x": 39.667,
-              "y": 69.4,
-              "h": -6.154
+              "x": 32.501,
+              "y": 53.358,
+              "h": 1.392
             },
-            "entities": 50,
-            "world": "97aff60282b89dad",
+            "entities": 58,
+            "world": "9080aa3c76a7c1a9",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 600,
             "player": {
-              "x": 39.667,
-              "y": 64.9,
-              "h": -6.154
+              "x": 33.402,
+              "y": 51.524,
+              "h": 1.236
             },
-            "entities": 50,
-            "world": "ae719adc1efc0718",
+            "entities": 58,
+            "world": "ace331218bef5bcf",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 39.667,
-              "y": 64.9,
-              "h": -6.154
+              "x": 35.081,
+              "y": 48.12,
+              "h": 0.688
             },
-            "entities": 50,
-            "world": "ae719adc1efc0718",
+            "entities": 58,
+            "world": "693841d4a527de75",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 39.667,
-              "y": 64.9,
-              "h": -6.154
+              "x": 35.081,
+              "y": 48.12,
+              "h": 0.688
             },
-            "entities": 50,
-            "world": "ae719adc1efc0718",
+            "entities": 58,
+            "world": "693841d4a527de75",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           }
@@ -182,92 +182,92 @@
               "y": 52,
               "h": 0
             },
-            "entities": 50,
-            "world": "13189d7080090c3d",
+            "entities": 58,
+            "world": "ebe456fb544c41d3",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 30,
             "player": {
-              "x": 32.9,
-              "y": 59.9,
-              "h": -1.74
+              "x": 32.003,
+              "y": 52.005,
+              "h": 1.182
             },
-            "entities": 50,
-            "world": "ff018ccfba4e8a84",
+            "entities": 58,
+            "world": "333ea63316716eb9",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 126,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.009,
+              "y": 51.761,
+              "h": 1.29
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "4b8da956330c8aba",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 222,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.015,
+              "y": 51.311,
+              "h": 1.248
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "265fcd3ab7692ff4",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 318,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.023,
+              "y": 50.686,
+              "h": 1.183
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "45523a90dc51f10c",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 414,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.036,
+              "y": 49.68,
+              "h": 1.061
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "9e30d53d3c034ee9",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 510,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.056,
+              "y": 48.41,
+              "h": 0.912
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "73ff731c745b77fe",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 640,
             "player": {
-              "x": 32.9,
-              "y": 64.9,
-              "h": -6.154
+              "x": 32.087,
+              "y": 46.709,
+              "h": 0.757
             },
-            "entities": 50,
-            "world": "4ba32f3024093192",
+            "entities": 58,
+            "world": "447928b64e71a95d",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           }
@@ -287,10 +287,10 @@
   "playthroughs": {},
   "exported": {
     "files": {
-      "project.json": "6000afd880328567",
-      "scenes/main.scene.json": "b2f93ad7a26466e1"
+      "project.json": "4bd79c72e3576035",
+      "scenes/main.scene.json": "d4125ccf16d76141"
     },
-    "manifest": "4dd184c980dea2bd",
+    "manifest": "489c56294d66f87a",
     "settingsProblems": []
   }
 }

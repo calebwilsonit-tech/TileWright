@@ -59,6 +59,7 @@ const nextId = (p: string): string => `${p}${++counter}`;
 export const TOOL_LABELS: Record<string, string> = {
   project_overview: 'Looked at the project',
   scene_summary: 'Looked at the scene',
+  get_3d_look: 'Looked at the 3D lighting and materials',
   get_objects: 'Looked at some objects',
   get_tiles: 'Looked at the map',
   get_selection: 'Looked at your selection',

@@ -1,6 +1,7 @@
 import { defaultImporter, loadScript } from '@tilewright/behaviors';
 import { SETTINGS_FILE, buildCredits, shouldInclude, buildManifest, creditProblems, creditsOf, exeFileName, exportFolderName, listGameFiles, parseSettings, settingsProblems, usesMotionCapture, type ExportJob, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
 import { host } from '@tilewright/behaviors';
+import { compatOf } from '@tilewright/runtime';
 import { store } from '../app/store';
 import { pluginManager } from '../plugins/manager';
 import { getTranspiler } from '../code/script-manager';
@@ -29,7 +30,7 @@ export async function loadExportSettings(): Promise<{ settings: ExportSettings; 
   if (!p) return { settings: parseSettings(null, '').settings };
   const file = joinPath(p.dir, SETTINGS_FILE);
   const text = (await assetFs.exists(file)) ? await assetFs.read(file) : null;
-  return parseSettings(text, p.project.name);
+  return parseSettings(text, p.project.name, compatOf(p.project).madeWithSplash);
 }
 
 export async function saveExportSettings(settings: ExportSettings): Promise<void> {

@@ -1,3 +1,4 @@
+import { PhysicsTransforms3D } from './collision-shapes3d';
 import type { World } from '../scene/world';
 import { FLAG, type TileMap } from '../tilemap/tilemap';
 import {
@@ -88,14 +89,16 @@ export class NavMesh3D {
 
     // Gather static obstacle AABBs and walkable platform tops
     const obstacles: AABB3D[] = [];
-    for (const e of world.all()) {
+    const entities = world.all();
+    const poses = new PhysicsTransforms3D(entities);
+    for (const e of entities) {
       const t3 = e.get<Transform3D>(C3D.Transform3D);
       if (!t3) continue;
       const body = e.get<Body3D>(C3D.Body3D);
       if (body && body.mode === 'dynamic') continue; // Don't bake moving rigidbodies into static navmesh
       const col = resolveEntityCollider3D(e);
       if (!col || col.isTrigger) continue;
-      obstacles.push(colliderWorldAABB(t3, col));
+      obstacles.push(colliderWorldAABB(t3, col, poses.matrix(e)));
     }
 
     // Build grid nodes

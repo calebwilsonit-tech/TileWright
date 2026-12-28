@@ -108,7 +108,7 @@ const manifest = {
     './editor-ui': { types: typeOf('src/editor-ui.ts') },
   },
   files: ['*.js', 'types', 'README.md'],
-  dependencies: { 'pixi.js': workspace.publishDependencies['pixi.js'], zod: workspace.publishDependencies.zod },
+  dependencies: { '@dimforge/rapier3d-compat': workspace.publishDependencies['@dimforge/rapier3d-compat'], 'pixi.js': workspace.publishDependencies['pixi.js'], zod: workspace.publishDependencies.zod },
   peerDependencies: { react: '>=19', vitest: '>=3' },
   peerDependenciesMeta: { react: { optional: true }, vitest: { optional: true } },
 };

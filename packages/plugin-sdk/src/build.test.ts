@@ -21,7 +21,7 @@ describe('the plugin SDK as a package', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(out, 'package.json'), 'utf8')) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(manifest.private).toBeUndefined();
     expect(manifest.name).toBe('@tilewright/plugin-sdk');
-    expect(manifest.dependencies).toEqual({ 'pixi.js': expect.stringMatching(/^\^\d/), zod: expect.stringMatching(/^\^\d/) });
+    expect(manifest.dependencies).toEqual({ '@dimforge/rapier3d-compat': expect.stringMatching(/^\^\d/), 'pixi.js': expect.stringMatching(/^\^\d/), zod: expect.stringMatching(/^\^\d/) });
     expect(JSON.stringify(manifest)).not.toContain('"*"');
     expect(Object.keys(manifest.exports)).toEqual(['.', './legacy', './testing', './editor-ui']);
     for (const f of ['index.js', 'legacy.js', 'testing.js']) expect(fs.existsSync(path.join(out, f))).toBe(true);
