@@ -79,10 +79,10 @@
             "player": {
               "x": 10.333,
               "y": 6,
-              "h": 0
+              "h": 0.002
             },
             "entities": 7,
-            "world": "9f3fcb141b0097d4",
+            "world": "cddfd5ef0070ca70",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -91,10 +91,10 @@
             "player": {
               "x": 10.333,
               "y": 6,
-              "h": 0
+              "h": 0.002
             },
             "entities": 7,
-            "world": "9f3fcb141b0097d4",
+            "world": "cddfd5ef0070ca70",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -102,11 +102,11 @@
             "tick": 420,
             "player": {
               "x": 7.733,
-              "y": 6,
+              "y": 5.999,
               "h": 0
             },
             "entities": 7,
-            "world": "b8e854207c6a252c",
+            "world": "5a21a4e55b6311c8",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -114,59 +114,59 @@
             "tick": 480,
             "player": {
               "x": 5.783,
-              "y": 6,
+              "y": 5.999,
               "h": 0
             },
             "entities": 7,
-            "world": "c87e0f9285f3bd3f",
+            "world": "60a7611835b85d67",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 540,
             "player": {
-              "x": 7.517,
-              "y": 6,
-              "h": 0
+              "x": 7.516,
+              "y": 5.999,
+              "h": 0.002
             },
             "entities": 7,
-            "world": "1be87d25653a2bb0",
+            "world": "06a4fce7e275da79",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 600,
             "player": {
-              "x": 7.517,
-              "y": 6,
-              "h": 0
+              "x": 7.516,
+              "y": 5.999,
+              "h": 0.002
             },
             "entities": 7,
-            "world": "1be87d25653a2bb0",
+            "world": "06a4fce7e275da79",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 7.517,
-              "y": 6,
-              "h": 0
+              "x": 7.516,
+              "y": 5.999,
+              "h": 0.002
             },
             "entities": 7,
-            "world": "1be87d25653a2bb0",
+            "world": "06a4fce7e275da79",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
           {
             "tick": 660,
             "player": {
-              "x": 7.517,
-              "y": 6,
-              "h": 0
+              "x": 7.516,
+              "y": 5.999,
+              "h": 0.002
             },
             "entities": 7,
-            "world": "1be87d25653a2bb0",
+            "world": "06a4fce7e275da79",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           }
@@ -287,10 +287,10 @@
   "playthroughs": {},
   "exported": {
     "files": {
-      "project.json": "3795ff02b5f2d33d",
-      "scenes/main.scene.json": "a3440a4c01d9aa04"
+      "project.json": "5c1ca842d93164d7",
+      "scenes/main.scene.json": "3b2d302f9814082e"
     },
-    "manifest": "97350a2c49dd4056",
+    "manifest": "df636bf330af7f32",
     "settingsProblems": []
   }
 }

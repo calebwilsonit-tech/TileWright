@@ -62,9 +62,9 @@ export const GameManifestSchema = z.object({
   window: z.object({ width: z.number(), height: z.number(), fullscreen: z.boolean() }),
   splashText: z.string(),
   /** Path of the splash picture inside the game's data folder, or ''. */
-  splashImage: z.string().default(''),
+  splashImage: z.string().optional(),
   /** Whether the splash screen ends with a "Made with Tilewright" card. */
-  madeWith: z.boolean().default(false),
+  madeWith: z.boolean().optional(),
   /** Path of the icon inside the game's data folder, or ''. */
   icon: z.string(),
   startScene: z.string(),
@@ -84,8 +84,9 @@ export function buildManifest(s: ExportSettings, startScene: string, scripts: st
     version: s.version,
     window: { width: s.windowWidth, height: s.windowHeight, fullscreen: s.fullscreen },
     splashText: s.splashText,
-    splashImage: s.splashImage,
-    madeWith: s.madeWith,
+    // the two splash extras are left out when unused, so such a game exports exactly as it did before they existed
+    ...(s.splashImage ? { splashImage: s.splashImage } : {}),
+    ...(s.madeWith ? { madeWith: true } : {}),
     icon: s.icon,
     startScene,
     scripts,

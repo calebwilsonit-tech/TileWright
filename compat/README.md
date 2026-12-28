@@ -74,3 +74,9 @@ New projects opt into authored 3D ground and collider-only untagged script rays.
 The generated templates record the two flags in their exported `project.json`.
 The template file hashes were refreshed only where removing the two flags
 reproduced the previous hash.
+
+## Recorded changes
+
+- 2026-12-27: starter-template baselines re-recorded. New projects get the `madeWithSplash` flag; `game.json` leaves
+  out the splash picture and the card when unused; the 3D starters changed with the 3D camera, save and ground fixes.
+  Samples and legacy samples were not re-recorded and match as before.

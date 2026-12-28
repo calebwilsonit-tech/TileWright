@@ -287,10 +287,10 @@
   "playthroughs": {},
   "exported": {
     "files": {
-      "project.json": "e4ef1b326b4ceff0",
-      "scenes/main.scene.json": "3dc71e2e168d7721"
+      "project.json": "cf657f3a77cffa67",
+      "scenes/main.scene.json": "442217d1f09b6790"
     },
-    "manifest": "0585a07ad98b425b",
+    "manifest": "176688f05d5e45af",
     "settingsProblems": []
   }
 }

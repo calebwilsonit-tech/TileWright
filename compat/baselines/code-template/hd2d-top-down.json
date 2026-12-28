@@ -91,10 +91,10 @@
             "player": {
               "x": 16.667,
               "y": 14.75,
-              "h": 0
+              "h": 0.002
             },
             "entities": 3,
-            "world": "6bca0e806cf908af",
+            "world": "32f5066b73f4aa9e",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -287,10 +287,10 @@
   "playthroughs": {},
   "exported": {
     "files": {
-      "project.json": "8535d238d1fefde1",
-      "scenes/main.scene.json": "40f09abdf44bc536"
+      "project.json": "aae26d8a9c77d872",
+      "scenes/main.scene.json": "27eae846667882a0"
     },
-    "manifest": "df0b279058c34c7f",
+    "manifest": "89880dbaeb8b6442",
     "settingsProblems": []
   }
 }
