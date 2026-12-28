@@ -13,7 +13,7 @@ import { runAssetTool } from './toolkit';
 const installed = (await blenderStatus()).installed;
 
 /** What a GLB says it holds. */
-async function glb(file: string): Promise<{ animations?: { name: string }[]; skins?: { joints: number[] }[]; nodes: { name: string }[] }> {
+async function glb(file: string): Promise<{ meshes: { extras?: { targetNames?: string[] } }[]; animations?: { name: string }[]; skins?: { joints: number[] }[]; nodes: { name: string }[] }> {
   const bytes = await fs.readFile(file);
   return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8'));
 }
@@ -36,6 +36,23 @@ async function abreast<T>(jobs: T[], run: (job: T) => Promise<void>): Promise<vo
 }
 
 describe.skipIf(!installed)('with a real Blender', () => {
+  it('generates and reduces a character with the same rig and expressions at distance', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-lods-'));
+    try {
+      await runAssetTool('generate_asset', { name: 'traveller', method: 'code', kind: 'character', prompt: 'a traveller in green', lods: [1, 0.4], texture: 512 }, { root });
+      const shapes = async (name: string) => {
+        const file = path.join(root, 'assets/models', name + '.glb');
+        await whole(file, name);
+        const names = new Set((await glb(file)).meshes.flatMap(m => m.extras?.targetNames ?? []));
+        expect(names.size, name).toBe(52);
+        return names;
+      };
+      expect(await shapes('traveller')).toEqual(await shapes('traveller-lod1'));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 600_000);
+
   it('runs a script, exports a GLB, measures it and renders it', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-real-'));
     try {

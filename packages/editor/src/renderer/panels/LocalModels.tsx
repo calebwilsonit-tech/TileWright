@@ -24,11 +24,27 @@ export function LocalModels() {
     if (!project || project.dir !== store.state.project?.dir) throw new Error('Open a project first.');
     return api().assets.run(project.dir, tool, input, project.project.assistantDeny);
   };
-  const refresh = async () => setStatus((await invoke('local_3d_status')).text);
+  const running = status.includes('Running •');
+  const occupied = busy || running;
+  const refresh = async () => {
+    try {
+      const next = (await invoke('local_3d_status')).text;
+      if (project?.dir !== store.state.project?.dir) return;
+      setStatus(next);
+      if (running && !next.includes('Running •')) await store.loadMocapAssets();
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
   useEffect(() => {
-    if (project) void refresh().catch(e => setMessage(String(e)));
+    if (project) void refresh();
     return api().assets.onProgress(setProgress);
   }, [project?.dir]);
+  useEffect(() => {
+    if (!project || busy || !running) return;
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => window.clearInterval(timer);
+  }, [project?.dir, busy, running]);
   const run = async (tool: string, input = {}) => {
     setBusy(true);
     setMessage('');
@@ -87,18 +103,18 @@ export function LocalModels() {
       <label>Triangle target <input style={{ width: 105 }} type="number" min={100} value={budget} placeholder="Override" onChange={e => setBudget(e.target.value)} /></label>
       <label><input type="checkbox" checked={tiers} onChange={e => setTiers(e.target.checked)} /> Bake LODs (40%, 12%)</label>
     </div>
-    <button className="primary" disabled={busy || !name || (method === 'reduce' ? !model : (!prompt && !drawing && !written)) || (method === 'local' && !installed)}
+    <button className="primary" disabled={occupied || !name || (method === 'reduce' ? !model : (!prompt && !drawing && !written)) || (method === 'local' && !installed)}
       onClick={make}>{method === 'reduce' ? 'Reduce into a new file' : 'Generate model'}</button>
     <strong>Optional local 3D models</strong>
     <div style={{ whiteSpace: 'pre-line' }}>{status || 'Checking this computer…'}</div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-      {!installed && <button className="primary" disabled={busy || !status} onClick={() => void run('install_local_3d')}>{partial ? 'Resume installation' : 'Review licences and install'}</button>}
-      {(partial || installed) && <button disabled={busy} onClick={() => void run('uninstall_local_3d')}>Uninstall local models</button>}
-      {!status.includes('Blender ready.') && <button disabled={busy} onClick={() => void run('install_blender')}>Install Blender (390 MB)</button>}
+      {!installed && <button className="primary" disabled={occupied || !status} onClick={() => void run('install_local_3d')}>{partial ? 'Resume installation' : 'Review licences and install'}</button>}
+      {(partial || installed) && <button disabled={occupied} onClick={() => void run('uninstall_local_3d')}>Uninstall local models</button>}
+      {!status.includes('Blender ready.') && <button disabled={occupied} onClick={() => void run('install_blender')}>Install Blender (390 MB)</button>}
       <button onClick={() => void refresh()}>Refresh status</button>
-      {(busy || status.includes('Running •')) && <button onClick={() => void (busy ? api().assets.cancel() : invoke('cancel_3d_job'))}>Cancel job</button>}
+      {occupied && <button onClick={() => void (busy ? api().assets.cancel() : invoke('cancel_3d_job'))}>Cancel job</button>}
     </div>
-    {busy && <div role="status"><progress /> {progress}</div>}
+    {occupied && <div role="status"><progress /> {progress}</div>}
     {message && <div role="status" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message}</div>}
   </section>;
 }

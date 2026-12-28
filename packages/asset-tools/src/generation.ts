@@ -56,7 +56,7 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
     return to;
   };
   for (const [index] of lods.entries()) await destination(name + (index ? '-lod' + index : '') + '.glb');
-  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generate-'));
+  const out = await fs.mkdtemp(path.join(local ? localHome(opts) : os.tmpdir(), 'tw-generate-'));
   const file = (part: string) => path.join(out, part);
   const run = (kind: BlenderJob['kind'], job: Record<string, unknown>) => blender({ kind, job }, { ...opts, timeoutMs: opts.timeoutMs ?? 3600_000 });
   try {

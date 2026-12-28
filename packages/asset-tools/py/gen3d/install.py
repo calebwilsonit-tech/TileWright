@@ -23,7 +23,10 @@ def fetch(root, item, progress=print, request=urllib.request.urlopen):
         if not file.exists() or file.stat().st_size != size:
             return False
         with file.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest() == item["sha256"]
+            digest = hashlib.sha256()
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+            return digest.hexdigest() == item["sha256"]
 
     if valid(dest):
         progress(f"Verified {item['path']}")

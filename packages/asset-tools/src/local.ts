@@ -69,14 +69,15 @@ export async function localStatus(opts: ToolkitOptions) {
 export async function worker(args: string[], opts: ToolkitOptions): Promise<void> {
   if (opts.local?.worker) return opts.local.worker(args, opts);
   const home = localHome(opts);
-  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-local-'));
+  // Large intermediates belong on the disk we measured. /tmp is often a RAM filesystem.
+  const work = await fs.mkdtemp(path.join(home, '.worker-'));
   try {
     const env = opts.env ?? process.env;
     await copyOut(path.join(await scriptsDir(env), 'gen3d'), work);
     const python = args[0] === 'install.py' ? 'python3' : path.join(home, 'venv/bin/python');
     const [exe, argv] = bounded(python, ['-E', '-s', '-u', ...args], env, true);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, TMPDIR: work, XDG_CACHE_HOME: path.join(home, 'cache'), HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let log = '';
       const abort = () => { if (child.pid) killTree(child.pid); };
       const timer = setTimeout(abort, opts.timeoutMs ?? 12 * 3600_000);

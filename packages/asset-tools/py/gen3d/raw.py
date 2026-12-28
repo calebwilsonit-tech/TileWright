@@ -84,4 +84,6 @@ def tint(fine, coarse, out):
 if __name__ == "__main__":
     import sys
 
-    globals()[sys.argv[1]](*sys.argv[2:])
+    if sys.argv[1] != 'tint':
+        raise ValueError('Expected tint')
+    tint(*sys.argv[2:])

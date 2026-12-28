@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import bmesh
 import bpy
+from mathutils import Matrix
 from mathutils.kdtree import KDTree
 import numpy as np
 
@@ -52,17 +53,34 @@ def bind_scan(source, rig, made):
             samples.append([(names.index(obj.vertex_groups[g.group].name), g.weight) for g in v.groups])
         bpy.data.objects.remove(obj, do_unlink=True)
     tree.balance()
+    existing = set(bpy.context.scene.objects)
     bpy.ops.import_scene.gltf(filepath=source, disable_bone_shape=True)
-    for obj in list(bpy.context.selected_objects):
-        if obj.type != "MESH":
-            continue
+    meshes = [o for o in bpy.context.scene.objects if o not in existing and o.type == "MESH"]
+    if not meshes:
+        raise ValueError("The generated body is empty.")
+    for obj in meshes:
+        obj.data = obj.data.copy() if obj.data.users > 1 else obj.data
+        obj.data.transform(obj.matrix_world.copy())
+        obj.parent = None
+        obj.matrix_world = Matrix.Identity(4)
+    low = min(v.co.z for obj in meshes for v in obj.data.vertices)
+    height = max(v.co.z for obj in meshes for v in obj.data.vertices) - low
+    if height <= 0:
+        raise ValueError("The generated body has no height.")
+    for obj in meshes:
         mesh = obj.data
-        mesh.transform(obj.matrix_world)
-        obj.matrix_world.identity()
+        mesh.transform(Matrix.Scale(1.8 / height, 4) @ Matrix.Translation((0, 0, -low)))
         bm = bmesh.new()
         bm.from_mesh(mesh)
         bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces),
                                plane_co=(0, 0, 1.49), plane_no=(0, 0, 1), clear_outer=True)
+        # Turn the cut edge in under the engine neck. Its base is at 1.452 m, centred on y = 8 mm.
+        for v in bm.verts:
+            if v.co.z > 1.45:
+                x, y = v.co.x, v.co.y - 0.008
+                blend = min(1.0, (v.co.z - 1.45) / 0.04)
+                factor = 1 - blend * (1 - min(1.0, 0.032 / max(math.hypot(x, y), 1e-6)))
+                v.co.x, v.co.y = x * factor, 0.008 + y * factor
         bm.to_mesh(mesh)
         bm.free()
         if not len(mesh.vertices):
@@ -73,6 +91,11 @@ def bind_scan(source, rig, made):
             for _, index, distance in tree.find_n(v.co, 6):
                 for bone, weight in samples[index]:
                     weights[v.index, bone] += weight / (0.002 + distance) ** 2
+            if v.co.z > 1.45:
+                blend = min(1.0, (v.co.z - 1.45) / 0.04)
+                total = weights[v.index].sum()
+                weights[v.index] *= 1 - blend
+                weights[v.index, names.index("neck")] += blend * total
         build.bind(obj, rig, SimpleNamespace(names=names), weights)
         obj.name = "Generated body"
 

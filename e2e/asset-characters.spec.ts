@@ -149,3 +149,43 @@ test('characters of every style go from the asset tools into the 3D view with th
   expect(errors).toEqual([]);
   await app.close();
 });
+
+test('a generated prop loads its independently baked meshes in the editor', async () => {
+  test.skip(!(await blenderStatus()).installed, 'Blender is not installed here.');
+  test.setTimeout(240_000);
+  const { app, page, errors } = await launchEditor(undefined, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
+  try {
+    await create3D(page, 'Kiln');
+    await page.getByTestId('btn-open-model-hub').click();
+    const panel = page.getByTestId('model-importer-modal');
+    await panel.getByText('Create or optimize 3D').click();
+    await panel.getByLabel('Asset type').selectOption('prop');
+    await panel.getByLabel('New file name').fill('cobalt');
+    await panel.getByLabel('Description').fill('blue vase');
+    await panel.getByLabel('Triangle target').fill('2000');
+    await panel.getByText('Generate model').click();
+    await expect(panel).toContainText('cobalt-lod2.glb', { timeout: 180_000 });
+    await panel.getByText('✕ Close').click();
+    const file = await page.evaluate(() => {
+      const doc = window.__store!.doc!;
+      doc.addEntities([{ name: 'cobalt', tags: [], components: {
+        transform: { x: 8, y: 14, h: 0, facing: 2 },
+        transform3d: { x: 10, y: 1, z: 14, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 },
+        mesh3d: { shape: 'gltf', modelAsset: 'assets/models/cobalt.glb', modelOwnSize: true, visible: true },
+      } }] as never);
+      return window.__store!.state.project!.dir;
+    });
+    const report = JSON.parse(fs.readFileSync(path.join(file, 'assets/models/cobalt-slim.json'), 'utf8')) as { lods: { triangles: number }[] };
+    const expected = report.lods.map(l => l.triangles);
+    expect(expected[2]).toBeLessThan(expected[1]!);
+    await expect.poll(() => page.evaluate(() => {
+      type Node = { follow?: object; tierTris: { high: number; medium: number; low: number } };
+      const view = (window as unknown as { __viewport3d: { renderer3d: { nodes: Map<number, Node> } } }).__viewport3d;
+      const tier = [...view.renderer3d.nodes.values()].find(node => node.follow)?.tierTris;
+      return tier && [tier.high, tier.medium, tier.low];
+    }), { timeout: 30_000 }).toEqual(expected);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
