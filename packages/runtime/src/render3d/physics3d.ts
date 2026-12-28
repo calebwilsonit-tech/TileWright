@@ -5,6 +5,7 @@ import { colliderBounds3D, colliderDesc3D, colliderOffset3D, localMatrix3D, Phys
 import { C, type TransformIso } from '../scene/components';
 import type { Entity, World } from '../scene/world';
 import type { EventBus } from '../core/events';
+import type { CompatFlags } from '../project/compat';
 import { FLAG, SLOPE, type TileMap } from '../tilemap/tilemap';
 import {
   C3D,
@@ -64,6 +65,7 @@ export interface Physics3DContext {
   terrain?: Terrain3D | null;
   events?: EventBus;
   gravity?: number;
+  compat?: Pick<CompatFlags, 'authoredGround3D'>;
 }
 
 export interface MoveAndSlideResult {
@@ -209,6 +211,19 @@ function groups(col: Collider3D): number {
   return (((col.layer ?? 1) & 0xffff) << 16) | ((col.mask ?? 0xffff) & 0xffff);
 }
 
+function groupsMatch(a: number, b: number): boolean {
+  return ((a >>> 16) & b & 0xffff) !== 0 && ((b >>> 16) & a & 0xffff) !== 0;
+}
+
+function samplesChanged(samples?: ArrayLike<number>, snapshot?: ArrayLike<number>): boolean {
+  if (samples?.length !== snapshot?.length) return true;
+  if (!samples || !snapshot) return false;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i] !== snapshot[i]) return true;
+  }
+  return false;
+}
+
 function sameVector(a: Vec3, b: Vec3): boolean {
   return Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b.y) < EPS && Math.abs(a.z - b.z) < EPS;
 }
@@ -231,6 +246,7 @@ interface BodyEntry {
   collider: RAPIER.Collider | null;
   shapeKey: string;
   motionKey: string;
+  kinematicStart?: { position: Vec3; rotation: RAPIER.Rotation };
   vertices?: number[];
   indices?: number[];
   heights?: number[];
@@ -290,6 +306,8 @@ class RapierScene3D {
   private floor: RAPIER.Collider | null = null;
   private mapCache: Uint8Array[] = [];
   private terrainSignature: unknown[] = [];
+  private terrainHeights?: number[];
+  authoredGround = false;
   private dirty = true;
   map: TileMap | null = null;
   terrain: Terrain3D | null = null;
@@ -307,33 +325,46 @@ class RapierScene3D {
     this.dirty = true;
   }
 
+  private get environmentGroups(): number {
+    return this.authoredGround ? 0x1ffff : 0xffffffff;
+  }
+
   private environmentCollider(desc: RAPIER.ColliderDesc | null, kind: ContactKind, surface = 'default'): RAPIER.Collider | null {
     if (!desc) return null;
-    const collider = this.rapier.createCollider(desc.setCollisionGroups(0x1ffff));
+    const collider = this.rapier.createCollider(desc.setCollisionGroups(this.environmentGroups));
     this.sources.set(collider.handle, { kind, surface });
     this.dirty = true;
     return collider;
   }
 
-  private syncEnvironment(ctx: Physics3DContext, checkMapEdits: boolean): void {
+  private syncEnvironment(ctx: Physics3DContext): void {
     const map = ctx.map !== undefined ? ctx.map : this.map;
     const terrain = ctx.terrain !== undefined ? ctx.terrain : this.terrain;
+    const authoredGround = ctx.compat?.authoredGround3D ?? this.authoredGround;
+    if (authoredGround !== this.authoredGround) {
+      this.authoredGround = authoredGround;
+      for (const collider of [this.mapCollider, this.terrainCollider, this.floor]) {
+        collider?.setCollisionGroups(this.environmentGroups);
+      }
+    }
     const layers = map ? [map.heights, map.slopes, map.flags] : [];
-    if (map !== this.map || (checkMapEdits && layers.some((layer, i) => layer.some((v, j) => v !== this.mapCache[i]?.[j])))) {
+    if (map !== this.map || layers.some((layer, i) => samplesChanged(layer, this.mapCache[i]))) {
       this.removeCollider(this.mapCollider);
       this.mapCollider = this.environmentCollider(map ? tileCollider3D(map) : null, 'tilemap');
       this.mapCache = layers.map((layer) => layer.slice());
       this.map = map;
     }
-    const signature = terrain?.enabled ? [terrain.width, terrain.depth, terrain.segments, terrain.offsetX, terrain.offsetZ, terrain.baseY, terrain.heights, terrain.surface, terrain.physicsSurface] : [];
-    if (signature.length !== this.terrainSignature.length || signature.some((value, i) => value !== this.terrainSignature[i])) {
+    const heights = terrain?.enabled ? terrain.heights : undefined;
+    const signature = terrain?.enabled ? [terrain.width, terrain.depth, terrain.segments, terrain.offsetX, terrain.offsetZ, terrain.baseY, terrain.surface, terrain.physicsSurface] : [];
+    if (signature.length !== this.terrainSignature.length || signature.some((value, i) => value !== this.terrainSignature[i])
+      || samplesChanged(heights, this.terrainHeights)) {
       this.removeCollider(this.terrainCollider);
       this.terrainCollider = this.environmentCollider(terrain?.enabled ? terrainCollider3D(terrain) : null, 'terrain', terrain?.physicsSurface ?? terrain?.surface);
       this.terrainSignature = signature;
+      this.terrainHeights = heights?.slice();
     }
     this.terrain = terrain;
-    // Unmapped scenes historically have an invisible ground at Y=0.
-    if (!map && !terrain?.enabled) {
+    if (!this.authoredGround || (!map && !terrain?.enabled)) {
       this.floor ??= this.environmentCollider(new RAPIER.ColliderDesc(new RAPIER.HalfSpace(up)).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max), 'floor');
     } else if (this.floor) {
       this.removeCollider(this.floor);
@@ -341,7 +372,7 @@ class RapierScene3D {
     }
   }
 
-  private syncEntry(entity: Entity, matrix: Matrix4, col: Collider3D, body: Body3D | undefined, forStep: boolean): void {
+  private syncEntry(entity: Entity, matrix: Matrix4, col: Collider3D, body: Body3D | undefined): void {
     const mode = body?.mode ?? 'static';
     let entry = this.entries.get(entity.id);
     if (entry && (entry.entity !== entity || entry.mode !== mode)) {
@@ -365,20 +396,16 @@ class RapierScene3D {
       const moved = !entry.shapeKey || position.distanceToSquared(new Vector3().copy(rigid.translation())) > 1e-4;
       if (moved) position.y += this.buried(entity, matrix, col);
     }
-    if (mode === 'kinematic') {
-      if (forStep) {
-        rigid.setNextKinematicTranslation(position);
-        rigid.setNextKinematicRotation(rotation);
-      }
-    } else {
-      if (!sameVector(rigid.translation(), position)) {
-        rigid.setTranslation(position, true);
-        this.dirty = true;
-      }
-      if (!sameRotation(rotation, rigid.rotation())) {
-        rigid.setRotation(rotation, true);
-        this.dirty = true;
-      }
+    const prevPosition = rigid.translation();
+    const prevRotation = rigid.rotation();
+    const translated = !sameVector(prevPosition, position);
+    const rotated = !sameRotation(rotation, prevRotation);
+    if (translated || rotated) {
+      // Queries see the authored pose immediately. The next solver tick still needs the starting pose to compute platform velocity.
+      if (mode === 'kinematic') entry.kinematicStart ??= { position: prevPosition, rotation: prevRotation };
+      if (translated) rigid.setTranslation(position, true);
+      if (rotated) rigid.setRotation(rotation, true);
+      this.dirty = true;
     }
     const mass = Math.max(0.05, body?.mass || 1);
     const key = [
@@ -425,24 +452,26 @@ class RapierScene3D {
     }
   }
 
-  /** How far an object must rise for its collider, and a vehicle's wheels, to stand on the ground instead of in it. */
+  private collidesWithWorld(col: Collider3D): boolean {
+    return !this.authoredGround || groupsMatch(groups(col), this.environmentGroups);
+  }
+
+  groundHeight(x: number, z: number, col: Collider3D, floorY: number): number {
+    return this.collidesWithWorld(col) ? sampleWorldGroundY(x, z, this.map, this.terrain, floorY) : floorY;
+  }
+
+  /** How far a teleported body and its wheels need to rise to stand on the world surface. */
   private buried(entity: Entity, matrix: Matrix4, col: Collider3D): number {
+    if (!this.collidesWithWorld(col)) return 0;
+    const floorY = this.floor ? 0 : -Infinity;
     const bounds = colliderBounds3D(matrix, col);
     const center = bounds.getCenter(new Vector3());
-    const points = [new Vector3(center.x, bounds.min.y, center.z)];
+    let rise = Math.max(0, this.groundHeight(center.x, center.z, col, floorY) - bounds.min.y);
     for (const wheel of entity.get<Vehicle3D>(C3D.Vehicle3D)?.wheels ?? []) {
       const at = new Vector3().copy(wheel.connection);
       at.y -= wheel.restLength;
       at.applyMatrix4(matrix);
-      at.y -= wheel.radius;
-      points.push(at);
-    }
-    let rise = 0;
-    for (const p of points) {
-      const terrain = sampleTerrainHeight3D(p.x, p.z, this.terrain);
-      const tile = sampleTileMapHeight3D(p.x, p.z, this.map);
-      const ground = Math.max(terrain ?? -Infinity, tile ?? -Infinity);
-      rise = Math.max(rise, ground - p.y);
+      rise = Math.max(rise, this.groundHeight(at.x, at.z, col, floorY) - at.y + wheel.radius);
     }
     return rise;
   }
@@ -484,14 +513,14 @@ class RapierScene3D {
   }
 
   sync(ctx: Physics3DContext, entities: readonly Entity[], forStep = false): PhysicsTransforms3D {
-    this.syncEnvironment(ctx, forStep);
+    this.syncEnvironment(ctx);
     const transforms = new PhysicsTransforms3D(entities);
     const seen = new Set<number>();
     for (const entity of entities) {
       if (!entity.has(C3D.Transform3D)) continue;
       const col = resolveEntityCollider3D(entity);
       if (!col) continue;
-      this.syncEntry(entity, transforms.matrix(entity), col, entity.get(C3D.Body3D), forStep);
+      this.syncEntry(entity, transforms.matrix(entity), col, entity.get(C3D.Body3D));
       seen.add(entity.id);
     }
     for (const entry of this.entries.values()) if (!seen.has(entry.entity.id)) this.removeEntry(entry);
@@ -500,7 +529,7 @@ class RapierScene3D {
     return transforms;
   }
 
-  updateQueries(): void {
+  private updateQueries(): void {
     if (!this.dirty) return;
     this.rapier.propagateModifiedBodyPositionsToColliders();
     this.rapier.updateSceneQueries();
@@ -527,6 +556,18 @@ class RapierScene3D {
       simulateVehicle3D(entity, vehicle, rigid, collider, this.rapier, transforms, byId,
         (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT);
     }
+    for (const entry of this.entries.values()) {
+      const start = entry.kinematicStart;
+      if (!start) continue;
+      const { rigid } = entry;
+      const position = rigid.translation();
+      const rotation = rigid.rotation();
+      rigid.setTranslation(start.position, true);
+      rigid.setRotation(start.rotation, true);
+      rigid.setNextKinematicTranslation(position);
+      rigid.setNextKinematicRotation(rotation);
+      entry.kinematicStart = undefined;
+    }
     this.rapier.step();
 
     // Resolve every final pose before converting any dynamic child back to its parent's local space.
@@ -544,7 +585,7 @@ class RapierScene3D {
       const body = entity.require<Body3D>(C3D.Body3D);
       const transform = entity.require<Transform3D>(C3D.Transform3D);
       const local = final.parent(transform).clone().invert().multiply(poses.get(entity.id)!);
-      writeLocalPose(transform, local);
+      writeLocalPose(transform, local, body.lockRotation ?? true);
       syncIsoFrom3D(entity, rigid.translation());
       const v = rigid.linvel();
       const w = rigid.angvel();
@@ -603,12 +644,22 @@ function jointData(cfg: Joint3D): RAPIER.JointData {
   }
 }
 
-function writeLocalPose(transform: Transform3D, local: Matrix4): void {
+function writeLocalPose(transform: Transform3D, local: Matrix4, lockRotation: boolean): void {
   const position = new Vector3();
   const rotation = new Quaternion();
   local.decompose(position, rotation, new Vector3());
+  Object.assign(transform, { x: position.x, y: position.y, z: position.z });
+  if (lockRotation) return;
   const euler = new Euler().setFromQuaternion(rotation);
-  Object.assign(transform, { x: position.x, y: position.y, z: position.z, rx: euler.x * toDegrees, ry: euler.y * toDegrees, rz: euler.z * toDegrees });
+  Object.assign(transform, { rx: euler.x * toDegrees, ry: euler.y * toDegrees, rz: euler.z * toDegrees });
+}
+
+/** Horizontal heading in radians, measured from local +Z. Unlocked bodies can pitch or roll as they turn. */
+export function heading3DRadians(transform: Transform3D, body?: Body3D): number {
+  const yaw = (transform.ry || 0) * Math.PI / 180;
+  if (body?.lockRotation !== false) return yaw;
+  const forward = new Vector3(0, 0, 1).transformDirection(localMatrix3D(transform));
+  return forward.x ** 2 + forward.z ** 2 > EPS * EPS ? Math.atan2(forward.x, forward.z) : yaw;
 }
 
 const scenes = new WeakMap<World, RapierScene3D>();
@@ -692,17 +743,28 @@ export function moveAndSlide3D(
   const transforms = scene.sync(ctx, ctx.world.all());
   const matrix = transforms.matrix(entity);
   const col = opts.collider ?? resolveEntityCollider3D(entity) ?? makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 });
-  const pose = shapePose(matrix, col);
+  const bounds = colliderBounds3D(matrix, col);
+  const at = new Vector3().setFromMatrixPosition(matrix);
+  const hasPit = (x: number, z: number) => scene.authoredGround && !scene.terrain?.enabled
+    && !!((scene.map?.getFlags(Math.floor(x), Math.floor(z)) ?? 0) & FLAG.PIT);
+  const center = bounds.getCenter(new Vector3());
+  const groundY = scene.groundHeight(center.x, center.z, col, hasPit(at.x, at.z) ? -Infinity : floorY);
+  const rise = col.isTrigger ? 0 : Math.max(0, groundY - bounds.min.y);
+  const start = new Matrix4().makeTranslation(0, rise, 0).multiply(matrix);
+  const pose = shapePose(start, col);
   const existing = scene.entries.get(entity.id)?.collider;
-  const temporary = !existing || !!opts.collider;
+  const temporary = !existing || !!opts.collider || rise > 0;
   const collider = temporary && pose.desc ? scene.rapier.createCollider(pose.desc.setTranslation(pose.position.x, pose.position.y, pose.position.z).setRotation(pose.rotation)) : existing;
   if (!collider) return result;
   const step = opts.stepHeight ?? 0.45;
   if (step > 0) scene.character.enableAutostep(step, 0.1, false);
   else scene.character.disableAutostep();
-  scene.character.computeColliderMovement(collider, { x: dx, y: dy, z: dz }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(col), (other) => {
+  const interactionGroups = groups(col);
+  scene.character.computeColliderMovement(collider, { x: dx, y: dy, z: dz }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, (other) => {
     if (other.handle === existing?.handle) return false;
-    return scene.sources.get(other.handle)?.kind !== 'floor' || floorY === 0;
+    const kind = scene.sources.get(other.handle)?.kind;
+    if (kind === 'floor' && floorY !== 0) return false;
+    return (!scene.authoredGround && kind !== 'entity') || groupsMatch(interactionGroups, other.collisionGroups());
   });
   const move = scene.character.computedMovement();
   const hits = new Set<number>();
@@ -716,17 +778,13 @@ export function moveAndSlide3D(
     if (target) hits.add(target.id);
   }
   result.collidedEntities = [...hits];
-  const foot = colliderBounds3D(matrix, col).min.y;
-  // the invisible floor does not cover a pit
-  const at = new Vector3().setFromMatrixPosition(matrix);
-  const gx = Math.floor(at.x + move.x);
-  const gz = Math.floor(at.z + move.z);
-  const pit = !!ctx.map?.inBounds(gx, gz) && (ctx.map.getFlags(gx, gz) & FLAG.PIT) !== 0 && !ctx.terrain?.enabled;
-  if (!pit && foot + move.y <= floorY + 0.002 && dy <= 0) {
+  const foot = bounds.min.y + rise;
+  if (!hasPit(at.x + move.x, at.z + move.z) && foot + move.y <= floorY + 0.002 && dy <= 0) {
     move.y = Math.max(move.y, floorY - foot);
     result.grounded = true;
   } else result.grounded = scene.character.computedGrounded();
-  const updated = new Matrix4().makeTranslation(move.x, move.y, move.z).multiply(matrix);
+  if (rise > 0) result.groundY = Math.max(result.groundY, groundY);
+  const updated = new Matrix4().makeTranslation(move.x, move.y, move.z).multiply(start);
   const local = transforms.parent(t3).clone().invert().multiply(updated);
   const position = new Vector3().setFromMatrixPosition(local);
   Object.assign(t3, { x: position.x, y: position.y, z: position.z });

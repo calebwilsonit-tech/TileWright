@@ -10,9 +10,11 @@
 | `collider3d` | `box`, `sphere`, `capsule`, `cylinder`, `convex` (`vertices`), `trimesh` (`vertices`, `indices`), `heightfield`. `isTrigger` detects without blocking. `layer` and `mask` filter. `surface` names the ground for tyres. |
 | `joint3d` | `fixed`, `ball`, `hinge`, `slider`, `spring` or `rope` to another object. |
 
-The terrain collider is made of the same triangles as the drawn ground. A dynamic body placed or teleported into the ground is stood on top of it. A car needs its `vehicle3d` component to ride on its wheels: with only a body and collider it rests on its chassis.
+The terrain collider is made of the same triangles as the drawn ground. Dynamic bodies and character controllers recover to the ground surface after spawning or teleporting into it. A car needs its `vehicle3d` component to ride on its wheels: with only a body and collider it rests on its chassis.
 
-Only colliders are solid. A mesh with no collider (decoration) is passed through, and `raycast` ignores it unless you give a `tag` or `includeVisuals: true`. A body without a collider takes its shape from its mesh. A scene with no tile map and no terrain has an invisible floor at height 0.
+Colliders provide solid geometry. A body without a collider takes its shape from its mesh. In new projects, tile maps and terrain use the default collision layer. Scenes without either have an invisible floor at Y=0. Older projects keep the Y=0 floor in every scene and support bodies on custom collision layers. The setting is in Project Settings → Compatibility.
+
+In new projects, `game.physics3d.raycast` can hit meshes without colliders when given a `tag` or `includeVisuals: true`. Older projects include visible meshes by default. Set `includeVisuals: false` to skip them in either case.
 
 Gravity is 18 m/s² at gravity scale 1 (quick, game-like). Vehicle presets use 9.81/18.
 

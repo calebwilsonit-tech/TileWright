@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { Simulation } from '../core/simulation';
 import { TICK_DT } from '../core/timestep';
 import { World } from '../scene/world';
-import { applyImpulseAtPoint3D, entitiesInTrigger3D, raycast3D, stepPhysics3D } from './physics3d';
-import { C3D, defaultTerrain3D, makeBody3D, makeCollider3D, makeTransform3D, type Body3D, type Collider3D, type Transform3D } from './types';
+import { TileMap } from '../tilemap/tilemap';
+import { applyImpulseAtPoint3D, entitiesInTrigger3D, moveAndSlide3D, raycast3D, stepPhysics3D } from './physics3d';
+import { C3D, LEVEL_HEIGHT_3D, defaultTerrain3D, makeBody3D, makeCollider3D, makeTransform3D, type Body3D, type Collider3D, type Transform3D } from './types';
 
 function makeTestBody(world: World, transform: Partial<Transform3D>, body?: Partial<Body3D>, collider?: Partial<Collider3D>) {
   const entity = world.spawn().set(C3D.Transform3D, makeTransform3D(transform)).set(C3D.Collider3D, makeCollider3D({ offsetY: 0, ...collider }));
@@ -107,5 +108,86 @@ describe('Rapier 3D rigid bodies', () => {
       return [position(box), body(box)];
     };
     expect(replay(TICK_DT, 120)).toEqual(replay(2 * TICK_DT, 60));
+  });
+});
+
+describe('3D ground and scene queries', () => {
+  it.each([0.75, 2.6])('raises a character spawned or teleported below terrain at Y=%s', (baseY) => {
+    const world = new World();
+    const terrain = defaultTerrain3D({ enabled: true, width: 10, depth: 10, segments: 8, baseY, offsetX: 0, offsetZ: 0 });
+    const character = makeTestBody(world, {}, { mode: 'kinematic' }, { shape: 'capsule', radius: 0.4, height: 1.75, offsetY: 0.875 });
+    const ctx = { world, terrain };
+    for (const y of [0, -2]) {
+      Object.assign(position(character), { x: -1, y });
+      const move = moveAndSlide3D(ctx, character, 0.5, -0.1, 0);
+      expect(position(character).y).toBeCloseTo(baseY, 2);
+      expect(position(character).x).toBeCloseTo(-0.5, 2);
+      expect(move.grounded).toBe(true);
+      expect(move.groundY).toBeCloseTo(baseY, 2);
+      stepPhysics3D(ctx, TICK_DT);
+    }
+  });
+
+  it.each([
+    { x: -2, layer: 1, height: 0, expected: 0 },
+    { x: 1.5, layer: 2, height: 0, expected: 0 },
+    { x: 1.5, layer: 2, height: 2, expected: 2 * LEVEL_HEIGHT_3D },
+  ])('keeps legacy ground under a layer $layer box at x=$x on tile height $height', ({ x, layer, height, expected }) => {
+    const world = new World();
+    const map = new TileMap(4, 4);
+    map.set(1, 1, 1, height);
+    const box = makeTestBody(world, { x, y: 4, z: 1.5 }, { bounciness: 0 }, { offsetY: 0.5, layer, mask: layer });
+    for (let i = 0; i < 90; i++) stepPhysics3D({ world, map }, TICK_DT);
+    expect(position(box).y).toBeCloseTo(expected, 2);
+    expect(body(box).grounded).toBe(true);
+  });
+
+  it('raycasts a moved kinematic body at its new translation and rotation before stepping', () => {
+    const world = new World();
+    const platform = makeTestBody(world, { x: 0, y: 2 }, { mode: 'kinematic' }, { w: 3, h: 1, d: 1 });
+    const trace = (x: number, z: number) => raycast3D({ world }, { x, y: 8, z }, down);
+    expect(trace(1, 0)?.entityId).toBe(platform.id);
+    Object.assign(position(platform), { x: 5, ry: 90 });
+    expect(trace(1, 0)).toBeNull();
+    expect(trace(5, 1)?.entityId).toBe(platform.id);
+    expect(trace(6, 0)).toBeNull();
+    stepPhysics3D({ world }, TICK_DT);
+    expect(trace(5, 1)?.entityId).toBe(platform.id);
+  });
+
+  it('keeps a moving platform carrying a body when rays query its new pose between ticks', () => {
+    const world = new World();
+    const platform = makeTestBody(world, { y: 2 }, { mode: 'kinematic' }, { w: 4, d: 4 });
+    const rider = makeTestBody(world, { y: 3 }, { friction: 1, bounciness: 0 });
+    for (let i = 0; i < 20; i++) stepPhysics3D({ world }, TICK_DT);
+    for (let i = 0; i < 60; i++) {
+      position(platform).x += TICK_DT;
+      raycast3D({ world }, { x: position(platform).x, y: 8, z: 1 }, down);
+      stepPhysics3D({ world }, TICK_DT);
+    }
+    expect(position(rider).x).toBeGreaterThan(0.85);
+    expect(body(rider).grounded).toBe(true);
+  });
+
+  it('updates a raycast after editing a tile without stepping', () => {
+    const world = new World();
+    const map = new TileMap(4, 4);
+    const trace = () => raycast3D({ world, map }, { x: 1.5, y: 8, z: 1.5 }, down);
+    expect(trace()?.point.y).toBeCloseTo(0);
+    map.set(1, 1, 1, 3);
+    expect(trace()?.point.y).toBeCloseTo(3 * LEVEL_HEIGHT_3D);
+  });
+
+  it.each([false, true])('updates a raycast after editing terrain heights in place (step: %s)', (step) => {
+    const world = new World();
+    makeTestBody(world, { x: 30 }, undefined);
+    const heights = new Array<number>(81).fill(0);
+    const terrain = defaultTerrain3D({ enabled: true, width: 10, depth: 10, segments: 8, baseY: 0, offsetX: 0, offsetZ: 0, heights });
+    const ctx = { world, terrain };
+    const trace = () => raycast3D(ctx, { x: 0, y: 8, z: 0 }, down);
+    expect(trace()?.point.y).toBeCloseTo(0);
+    terrain.heights!.fill(3);
+    if (step) stepPhysics3D(ctx, TICK_DT);
+    expect(trace()?.point.y).toBeCloseTo(3);
   });
 });

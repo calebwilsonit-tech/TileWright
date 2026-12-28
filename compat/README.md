@@ -67,3 +67,10 @@ project therefore displays an additional branding card. Old exported manifests
 are still read with `madeWith: false`. The generated no-list legacy project has
 the same manifest-only failure. These differences require an explicit
 compatibility decision before replacing historical expectations.
+
+### Rapier physics compatibility flags
+
+New projects opt into authored 3D ground and collider-only untagged script rays.
+The generated templates record the two flags in their exported `project.json`.
+The template file hashes were refreshed only where removing the two flags
+reproduced the previous hash.
