@@ -224,7 +224,11 @@ CLIPS = {
 }
 
 
-def add(arm, names, pace=1.0, flare=0.0, narrow=0.72):
+# how much of a stooped back each bone takes; the neck lifts the face again and the arms still hang straight down
+STOOP = {"spine": 0.45, "chest": 0.35, "upperChest": 0.2, "neck": -0.45, "head": -0.4, "leftUpperArm": -0.85, "rightUpperArm": -0.85}
+
+
+def add(arm, names, pace=1.0, flare=0.0, narrow=0.72, stoop=0.0):
     """Bake the named clips onto the armature, one NLA track each (the exporter names animations after the tracks).
     Short legs take quicker, shorter steps (`pace` is leg length against the base body)."""
     rig = Rig(arm)
@@ -243,6 +247,8 @@ def add(arm, names, pace=1.0, flare=0.0, narrow=0.72):
         before = {}
         for frame in range(frames + 1):
             local, world, move = make(rig, (frame % frames) / frames, period)
+            for name, share in STOOP.items() if stoop else ():
+                local[name] = rx(stoop * share) @ local.get(name, Quaternion())
             turns, place, _ = rig.pose(local, world, move)
             for name, turn in turns.items():
                 if name in ("jaw", "leftEye", "rightEye"):

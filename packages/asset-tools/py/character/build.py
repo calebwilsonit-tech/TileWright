@@ -49,6 +49,30 @@ def set_colours(obj, corners):
     attribute.data.foreach_set("color", data.ravel())
 
 
+def facet_colours(part):
+    """One colour for every face, read from the part's own painted texture, so a faceted style carries flat tones and
+    no skin detail. Returns a colour a corner, or None for a part that needs its texture (cut-outs, or none at all)."""
+    tree = part.material.node_tree
+    shader = tree.nodes["Principled BSDF"]
+    links = shader.inputs["Base Color"].links
+    if shader.inputs["Alpha"].links or not links or links[0].from_node.type != "TEX_IMAGE":
+        return None
+    image = links[0].from_node.image
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(height, width, 4)
+    corners = []
+    for face, uvs in zip(part.faces, part.uvs):
+        # the middle and three points towards the corners, so one dark speck does not colour a whole facet
+        middle = uvs.mean(axis=0)
+        spots = np.concatenate([middle[None], (uvs + middle) / 2])
+        x = np.clip((spots[:, 0] % 1) * width, 0, width - 1).astype(int)
+        y = np.clip((spots[:, 1] % 1) * height, 0, height - 1).astype(int)
+        corners.append(np.tile(np.median(pixels[y, x, :3], axis=0), (len(face), 1)))
+    return np.concatenate(corners)
+
+
 def armature(skeleton):
     data = bpy.data.armatures.new("skeleton")
     obj = bpy.data.objects.new("character", data)
@@ -204,7 +228,7 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
     # --- the head
     skin_asked = dict(spec["skin"])
     hair_asked = spec["hair"]
-    hair_asked.setdefault("style", "crop" if look["hair"] == "cards" else "short" if look["hair"] == "solid" else "none")
+    hair_asked.setdefault("style", look.get("hairStyle") or ("crop" if look["hair"] == "cards" else "short" if look["hair"] == "solid" else "none"))
     own_crop = hair_asked["style"] == "crop" and look["hair"] == "cards"
     skin_asked["hairCount"] = int(skin_asked.get("hairCount", 8000)) if own_crop else 0
     if "color" in hair_asked:
@@ -229,11 +253,15 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
 
     # --- every part, on the asked proportions
     pieces = []  # (part, material, corner colours or None)
-    for part in worn.values():
+    for name, part in worn.items():
         shape.apply(part)
-        if surface["shading"] and part.material.name.startswith("skin"):
-            part.material["tilewrightShading"] = surface["shading"]
-        pieces.append((part, part.material, None))
+        corners = facet_colours(part) if surface["flat"] and name in ("face", "mouth") else None
+        if corners is None:
+            if surface["shading"] and part.material.name.startswith("skin"):
+                part.material["tilewrightShading"] = surface["shading"]
+            pieces.append((part, part.material, None))
+        else:
+            pieces.append((part, flat_material(f"head_{name}", surface["roughness"], surface["coat"], surface["shading"]), corners))
     if made_hair:
         shape.apply(made_hair[0])
         pieces.append((made_hair[0], made_hair[1], None))
@@ -295,7 +323,7 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
     reach = np.linalg.norm(skeleton.head["leftHand"] - skeleton.head["leftUpperArm"])
     over = 215 * girth * shape.settings["hipWidth"] * skeleton.height / 1800 - abs(skeleton.head["leftUpperArm"][0])
     flare = max(0.0, float(np.degrees(np.arcsin(np.clip(over / reach, -1, 1)))) - 5)
-    anim.add(rig, clips, pace=pace, flare=flare, narrow=min(0.95, 0.72 + max(0.0, girth - 1) * 1.6))
+    anim.add(rig, clips, pace=pace, flare=flare, narrow=min(0.95, 0.72 + max(0.0, girth - 1) * 1.6), stoop=float(look.get("stoop", 0.0)))
     facts_out = {
         "style": spec["style"],
         "faceStyle": face_style,

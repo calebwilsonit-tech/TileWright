@@ -27,12 +27,12 @@ class Lofter:
 
     # --- the sweep ----------------------------------------------------------------------------------------------------
 
-    def tube(self, stations, material, sides, front=(0, 0, 1), caps=(True, True), power=None):
+    def tube(self, stations, material, sides, front=(0, 0, 1), caps=(True, True), power=None, knots=None):
         """`stations`: (centre, radius across, radius along `front`, {bone: weight}). `material` is a name, or a
         function of the station index giving the name of the band that starts there."""
         power = power or self.loft["power"]
         points = [np.asarray(s[0], float) for s in stations]
-        knots = self.loft.get("knots", 0.0)
+        knots = self.loft.get("knots", 0.0) if knots is None else knots
         verts, weights = [], []
         for i, (centre, across, deep, bones) in enumerate(stations):
             axis = _unit(points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)])
@@ -101,7 +101,8 @@ class Lofter:
         shoulder_half = abs(shoulder[0])
         neck_w, neck_d, neck_at = self.neck
         low = head["leftUpperLeg"][1] - 40 * self.scale
-        top = neck_at[1] + 10 * self.scale
+        top = neck_at[1] + 34 * self.scale
+        arm_top = loft["arm"][0] * r  # the shoulders slope over the tops of the arms, so neither stands proud of the other
         chest_y = head["upperChest"][1]
         depth = loft["depth"]
         # height, half width, half depth, how far forward the middle sits
@@ -110,8 +111,9 @@ class Lofter:
             (hips, hip_half * 1.0, hip_half * depth, -6),
             (head["spine"][1] + 30 * self.scale, hip_half * loft["waist"], hip_half * depth * loft["waist"], -4),
             (chest_y - 40 * self.scale, shoulder_half * loft["chest"], shoulder_half * depth * 1.05 * loft["chest"], -4),
-            (shoulder[1] - 8 * self.scale, shoulder_half * 0.98, shoulder_half * depth * 0.86, -10),
-            (shoulder[1] + 34 * self.scale, shoulder_half * 0.62, max(neck_d * 1.15, shoulder_half * depth * 0.6), neck_at[2]),
+            (shoulder[1] - 8 * self.scale, shoulder_half * 1.02, shoulder_half * depth * 0.86, -10),
+            (shoulder[1] + arm_top * 0.78, shoulder_half * 0.9, max(neck_d * 1.2, shoulder_half * depth * 0.72), (neck_at[2] - 10) / 2),
+            (shoulder[1] + arm_top * 1.16, max(neck_w * 1.3, shoulder_half * 0.52), max(neck_d * 1.1, shoulder_half * depth * 0.56), neck_at[2]),
             (top, neck_w * 1.02, neck_d * 1.02, neck_at[2]),
         ]
         ys = [row[0] for row in rows]
@@ -121,18 +123,19 @@ class Lofter:
         spine = body_maker.Body(sk).spine_weights
         stations = []
         belt = head["spine"][1] - 25 * self.scale
+        samples = sorted({*samples, belt})  # the shirt and trousers meet under the belt, however few rings there are
         for y in samples:
             width, deep, z = (float(np.interp(y, ys, [row[i] for row in rows])) for i in (1, 2, 3))
             w = spine(np.array([[0.0, y, 0.0]]))[0]
             bones = {sk.names[i]: float(w[i]) for i in np.nonzero(w)[0]}
             stations.append((np.array([0.0, y, z]), width, deep, bones))
-        self.tube(stations, lambda i: "trousers" if samples[i] < belt else "top", loft["sides"], caps=(True, False))
+        self.tube(stations, lambda i: "trousers" if samples[i] < belt else "top", loft["sides"], caps=(True, False), knots=loft.get("knots", 0.0) * 0.3)
         self.waist = (belt, float(np.interp(belt, ys, [r_[1] for r_ in rows])), float(np.interp(belt, ys, [r_[2] for r_ in rows])), spine(np.array([[0.0, belt, 0.0]]))[0])
         # the belt and collar stand proud, so the clothes read as layers
         y, width, deep, w = self.waist
         bones = {sk.names[i]: float(w[i]) for i in np.nonzero(w)[0]}
-        band = [(np.array([0.0, y + dy * self.scale, -5]), width * k, deep * k, bones) for dy, k in ((-22, 1.0), (-18, 1.06), (16, 1.06), (20, 1.0))]
-        self.tube(band, "belt", loft["sides"], caps=(False, False))
+        band = [(np.array([0.0, y + dy * self.scale, -5]), width * k, deep * k, bones) for dy, k in ((-22, 1.0), (-18, 1.06 + loft.get("knots", 0.0) * 0.5), (16, 1.06 + loft.get("knots", 0.0) * 0.5), (20, 1.0))]
+        self.tube(band, "belt", loft["sides"], caps=(False, False), knots=0.0)
         if loft["collar"]:
             z = neck_at[2]
             ring = [(np.array([0.0, top + dy * self.scale, z]), neck_w * k, neck_d * k, {"upperChest": 1.0}) for dy, k in ((-18, 1.3), (-2, 1.36), (16, 1.16), (12, 1.0))]
@@ -144,10 +147,10 @@ class Lofter:
         top, bicep, elbow, fore, wrist = (x * r for x in loft["arm"])
         upper, lower, hand, shoulder = f"{side}UpperArm", f"{side}LowerArm", f"{side}Hand", f"{side}Shoulder"
         sign = 1 if side == "left" else -1
-        joints = [sh + (-sign * top * 0.7, 0, 0), sh, sh + (el - sh) * 0.45, el - (el - sh) * 0.14, el, el + (wr - el) * 0.16, el + (wr - el) * 0.42, wr]
+        joints = [sh + (-sign * top * 0.9, -top * 0.35, 0), sh + (-sign * top * 0.26, -top * 0.14, 0), sh + (el - sh) * 0.45, el - (el - sh) * 0.14, el, el + (wr - el) * 0.16, el + (wr - el) * 0.42, wr]
         radii = [
-            (top * 0.85, top * 0.85, {"upperChest": 0.6, shoulder: 0.4}),
-            (top, top, {shoulder: 0.35, upper: 0.65}),
+            (top * 0.7, top * 0.7, {"upperChest": 0.6, shoulder: 0.4}),
+            (top * 0.92, top * 0.92, {shoulder: 0.35, upper: 0.65}),
             (bicep, bicep, {upper: 1.0}),
             (elbow * 1.05, elbow * 1.05, {upper: 0.85, lower: 0.15}),
             (elbow, elbow, {upper: 0.5, lower: 0.5}),
@@ -253,7 +256,17 @@ class Lofter:
             (0.0, 0.55, 0.6, {foot: 1.0}), (0.1, 0.84, 0.88, {foot: 1.0}), (0.34, 0.86, 1.0, {foot: 1.0}), (0.58, 0.98, 0.74, {foot: 0.8, toes: 0.2}),
             (0.76, 1.04, 0.6, {foot: 0.3, toes: 0.7}), (0.92, 0.9, 0.52, {toes: 1.0}), (1.0, 0.5, 0.34, {toes: 1.0}),
         ]
+        if bare:  # a bare foot ends at the ball and goes on as toes
+            spots = spots[:5]
         stations = [(np.array([x + (ball[0] - ankle[0]) * t, high * h / 2 + 2, back + length * t]), half * w, high * h / 2, bones) for t, w, h, bones in spots]
+        if bare:
+            inner = -1 if side == "left" else 1  # towards the other foot, where the big toe is
+            for k, (thick, long) in enumerate(((0.36, 1.12), (0.25, 1.08), (0.23, 1.02), (0.21, 0.95))):
+                across = inner * half * (0.7 - 0.47 * k)
+                r = half * thick
+                toe_line = [(np.array([x + (ball[0] - ankle[0]) * t + across * spread, r * lift + 2, back + length * t]), r * size_, r * size_ * 0.92, {toes: 1.0})
+                            for t, spread, lift, size_ in ((0.66, 0.85, 1.25, 1.05), (0.84, 1.0, 1.05, 1.0), (long - 0.04, 1.1, 0.9, 0.92), (long, 1.12, 0.8, 0.62))]
+                self.tube(toe_line, "skin", loft["finger"], front=(0, 1, 0), caps=(False, True))
         self.tube(stations, material, loft["sides"] + (loft["sides"] % 2), front=(0, 1, 0), power=2.8)
         collar = [(np.array([x, y, ankle[2] + 4]), loft["leg"][3] * self.r * k, loft["leg"][3] * self.r * k * 1.08, {foot: 1.0 - s, shin: s}) for y, k, s in ((high * 0.45, 1.16, 0.0), (ankle[1] + 16 * size, 1.06, 0.45), (ankle[1] + 40 * size, 1.02, 0.8))]
         self.tube(collar, material, loft["sides"], caps=(False, False))
