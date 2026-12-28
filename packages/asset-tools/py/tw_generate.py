@@ -39,7 +39,24 @@ def reference(job):
     return words, colour, profile
 
 
-def bind_scan(source, rig, made):
+def import_body(source):
+    # Import first so Blender builds its complete glTF material node group before the face uses its occlusion input.
+    meshes = tw_common.load_glb(source)
+    if not meshes:
+        raise ValueError("The generated body is empty.")
+    for obj in meshes:
+        obj.data = obj.data.copy() if obj.data.users > 1 else obj.data
+        obj.data.transform(obj.matrix_world.copy())
+        obj.parent = None
+        obj.matrix_world = Matrix.Identity(4)
+        for collection in list(obj.users_collection):
+            collection.objects.unlink(obj)
+    for empty in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(empty, do_unlink=True)
+    return meshes
+
+
+def bind_scan(meshes, rig, made):
     """Keep the engine face and animated rig. Transfer the clothing and limb weights onto the generated A-pose."""
     body = [obj for obj in made if min(v.co.z for v in obj.data.vertices) < 1.38 and not obj.data.shape_keys]
     if not body:
@@ -53,21 +70,12 @@ def bind_scan(source, rig, made):
             samples.append([(names.index(obj.vertex_groups[g.group].name), g.weight) for g in v.groups])
         bpy.data.objects.remove(obj, do_unlink=True)
     tree.balance()
-    existing = set(bpy.context.scene.objects)
-    bpy.ops.import_scene.gltf(filepath=source, disable_bone_shape=True)
-    meshes = [o for o in bpy.context.scene.objects if o not in existing and o.type == "MESH"]
-    if not meshes:
-        raise ValueError("The generated body is empty.")
-    for obj in meshes:
-        obj.data = obj.data.copy() if obj.data.users > 1 else obj.data
-        obj.data.transform(obj.matrix_world.copy())
-        obj.parent = None
-        obj.matrix_world = Matrix.Identity(4)
     low = min(v.co.z for obj in meshes for v in obj.data.vertices)
     height = max(v.co.z for obj in meshes for v in obj.data.vertices) - low
     if height <= 0:
         raise ValueError("The generated body has no height.")
     for obj in meshes:
+        bpy.context.scene.collection.objects.link(obj)
         mesh = obj.data
         mesh.transform(Matrix.Scale(1.8 / height, 4) @ Matrix.Translation((0, 0, -low)))
         bm = bmesh.new()
@@ -112,9 +120,10 @@ def character(job, words, colour, profile):
         spec.update(style="realistic", faceStyle=style)
     elif profile:
         spec["proportions"] = {"girth": float(np.clip(np.median(profile) * 6, 0.85, 1.18))}
+    meshes = import_body(job["scan"]) if job.get("scan") else None
     rig, made, facts, _ = build.build(spec, job["outDir"])
-    if job.get("scan"):
-        bind_scan(job["scan"], rig, made)
+    if meshes:
+        bind_scan(meshes, rig, made)
     if len(facts["blendshapes"]) != 52 or facts["bones"] != 55:
         raise ValueError("Incomplete character rig")
     build.export(job["glb"])
