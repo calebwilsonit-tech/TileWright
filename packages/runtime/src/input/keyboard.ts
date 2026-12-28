@@ -46,6 +46,23 @@ export function padKindOf(id: string | undefined): PadKind {
 
 export class DomInputSource {
   private readonly raw: RawInput = {};
+  private held = new Map<() => void, RawInput>();
+
+  /** Feed a bounded set of controls to this game session without sending DOM or OS events. */
+  hold(input: RawInput, durationMs: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        this.held.delete(finish);
+        signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, durationMs);
+      this.held.set(finish, input);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
+  }
   /** What the player touched last: the keys and the mouse, or a pad (a game shows the buttons of that one in its prompts). */
   device: 'keyboard' | 'pad' = 'keyboard';
   /** The kind of the pad that is used (the one touched last). */
@@ -148,6 +165,9 @@ export class DomInputSource {
     }
     const out: RawInput = { ...this.raw, ...this.latched, ...padState };
     this.latched = {};
+    for (const held of this.held.values()) {
+      for (const [binding, value] of Object.entries(held)) out[binding] = Math.max(value, out[binding] ?? 0);
+    }
     const el = this.pointerEl;
     if (el && this.probe) {
       const r = el.getBoundingClientRect();
@@ -210,6 +230,7 @@ export class DomInputSource {
     });
   }
   dispose(): void {
+    for (const finish of this.held.keys()) finish();
     this.target.removeEventListener('keydown', this.onKeyDown);
     this.target.removeEventListener('keyup', this.onKeyUp);
     this.target.removeEventListener('blur', this.onBlur);

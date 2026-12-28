@@ -176,6 +176,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   await expect(page.getByTestId('proposal').nth(2)).toContainText('Wire');
   await page.screenshot({ path: shot('m11-build-proposal.png') });
   await page.getByTestId('proposal-apply').click();
+  await page.getByTestId('proposal').filter({ hasText: 'Run the Playbot' }).getByTestId('proposal-apply').click();
   await expect(page.getByTestId('chat-assistant').last()).toContainText('The room is built', { timeout: 30_000 });
   await idle(page);
 
@@ -225,7 +226,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   expect(bad.every((b) => b.error)).toBe(true);
   expect(bad[0]!.text).toContain('There is no prefab "dragon"');
   expect(bad[1]!.text).toContain('cannot send "nonsense"');
-  await expect(page.getByTestId('proposal')).toHaveCount(5); // the two bad calls never became proposals
+  await expect(page.getByTestId('proposal')).toHaveCount(6); // the two bad calls never became proposals
 
   // ---- errors are explained, and Retry works ----
   mock.rejectFallbacks = true; // the API refuses the fallback beta: the editor carries on without it

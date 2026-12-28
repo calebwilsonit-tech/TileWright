@@ -13,3 +13,5 @@ export * from './search';
 export * from './references';
 export * from './plan-run';
 export * from './approval';
+
+export { cleanEditablePath } from './path-rules';

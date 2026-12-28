@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../../shared/mcp';
 import type { ExportJob, ExportResult, PreviewJob } from '@tilewright/exporter';
 
 export interface AssistantStatus {
@@ -57,6 +58,7 @@ export interface TilewrightApi {
   };
   editorClose(confirm: () => Promise<boolean>): void;
   project?: {
+    readViewportAsset(root: string, relative: string): Promise<Uint8Array>;
     unsaved(detail: string): Promise<'save' | 'discard' | 'cancel'>;
     trustScripts(dir: string): Promise<boolean>;
     watch(dir: string): Promise<void>;
@@ -80,7 +82,15 @@ export interface TilewrightApi {
     get(): Promise<Record<string, unknown>>;
     set(s: Record<string, unknown>): Promise<void>;
   };
+  mcp: {
+    ready(): void;
+    result(id: string, out: unknown): void;
+    onRequest(fn: (call: BridgeCall) => void): void;
+    onCancel(fn: (id: string) => void): void;
+  };
   assistant: {
+    projectFile<T>(request: { root: string; relative: string; deny: string[]; op: string; text?: string }): Promise<T>;
+    capture(): Promise<string>;
     status(): Promise<AssistantStatus>;
     setKey(key: string): Promise<AssistantStatus>;
     clearKey(): Promise<AssistantStatus>;

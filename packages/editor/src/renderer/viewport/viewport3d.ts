@@ -23,11 +23,13 @@ import {
 import type { EditorDoc } from '../model/doc';
 import { store, type GizmoMode } from '../app/store';
 import { studio } from '../studio/store';
-import { api, joinPath } from '../project/api';
+import { api } from '../project/api';
 import { getPlay, isTyping } from './controller';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
+
+export const viewport3DRef: { current: Viewport3DController | null } = { current: null };
 
 export type CameraPreset3D = 'perspective' | 'isometric' | 'top' | 'front' | 'frame';
 export type Viewport3DEditTool =
@@ -96,15 +98,21 @@ export class Viewport3DController {
       antialias: true,
       lookupSprite: (name: string) => studio.assets.get(name),
       loadAssetBytes: async (relPath: string) => {
-        const dir = store.state.project?.dir;
-        if (!dir) return null;
         try {
-          return await api().fs.readBinary(joinPath(dir, ...relPath.split('/')));
+          const root = store.state.project?.dir;
+          return root ? await api().project?.readViewportAsset(root, relPath) ?? null : null;
         } catch {
           return null;
         }
       },
     });
+  }
+
+  screenshot(): string | null {
+    if (this.disposed || !this.renderer3d.canvas.getClientRects().length) return null;
+    this.frame(0);
+    const capture = this.renderer3d.canvas.toDataURL('image/png');
+    return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
   }
 
   mount(host: HTMLElement): void {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isDeviceName } from '@tilewright/assistant/src/path-rules';
+import { isDeviceName } from '../../assistant/src/path-rules';
 
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to

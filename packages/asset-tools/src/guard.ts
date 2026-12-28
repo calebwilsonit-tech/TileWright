@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { cleanRelative, secretReason } from '@tilewright/assistant/src/path-rules';
+import { cleanRelative, secretReason } from '../../assistant/src/path-rules';
 import { resolveIn } from './paths';
 
 /**

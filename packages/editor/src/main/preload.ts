@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../shared/mcp';
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>;
@@ -46,6 +47,7 @@ const door = {
     ipcRenderer.send('editor:close-ready');
   },
   project: {
+    readViewportAsset: (root: string, relative: string) => invoke<Uint8Array>('project:read-viewport-asset', root, relative),
     unsaved: (detail: string) => invoke<'save' | 'discard' | 'cancel'>('project:unsaved', detail),
     trustScripts: (dir: string) => invoke<boolean>('project:trust-scripts', dir),
     watch: (dir: string) => invoke<void>('project:watch', dir),
@@ -76,7 +78,15 @@ const door = {
     get: () => invoke<Record<string, unknown>>('settings:get'),
     set: (s: Record<string, unknown>) => invoke<void>('settings:set', s),
   },
+  mcp: {
+    ready: () => ipcRenderer.send('mcp:ready'),
+    result: (id: string, out: unknown) => ipcRenderer.send('mcp:result', id, out),
+    onRequest: (fn: (call: BridgeCall) => void) => { ipcRenderer.on('mcp:request', (_e, call: BridgeCall) => fn(call)); },
+    onCancel: (fn: (id: string) => void) => { ipcRenderer.on('mcp:cancel', (_e, id: string) => fn(id)); },
+  },
   assistant: {
+    projectFile: (request: unknown) => invoke('assistant:project-file', request),
+    capture: () => invoke<string>('assistant:capture'),
     status: () => invoke('assistant:status'),
     setKey: (key: string) => invoke('assistant:set-key', key),
     clearKey: () => invoke('assistant:clear-key'),

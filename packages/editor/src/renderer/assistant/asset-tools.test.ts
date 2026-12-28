@@ -15,7 +15,8 @@ const assets = {
   onProgress: () => () => undefined,
   cancel: async () => undefined,
 };
-vi.mock('../project/api', () => ({ api: () => ({ assets, fs: { read: async (f: string) => saved.get(f)!, exists: async (f: string) => saved.has(f) } }) }));
+const projectFile = vi.fn(async (_request: { root: string; deny: string[]; op: string; relative: string }) => undefined);
+vi.mock('../project/api', () => ({ api: () => ({ assets, assistant: { projectFile }, fs: { read: async (f: string) => saved.get(f)!, exists: async (f: string) => saved.has(f) } }) }));
 
 const { prepareAssetAction, runAssetRead } = await import('./asset-tools');
 const SCRIPT = Array.from({ length: 40 }, (_, i) => `line_${i}`).join('\n');
@@ -74,5 +75,6 @@ describe('the card for a modelling script', () => {
   it('sends what is kept from the assistant with every look', async () => {
     await runAssetRead('check_model', { model: 'a.glb' });
     expect(assets.run.mock.calls[0]![3]).toEqual(['private/**']);
+    expect(projectFile).toHaveBeenCalledWith(expect.objectContaining({ root: '/a', deny: ['private/**'], op: 'check', relative: 'a.glb' }));
   });
 });

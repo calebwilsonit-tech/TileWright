@@ -48,6 +48,11 @@ test('Round 2 section 7.9: the Console, the profiler, the whole-project check an
     { content: [{ type: 'text', text: 'Looked everywhere.' }] },
   );
   await send(page, 'Is anything wrong, or slow?');
+  for (const title of ['Profile the game', 'Replay saved playthroughs']) {
+    const proposal = page.getByTestId('proposal').filter({ hasText: title });
+    await expect(proposal).toHaveAttribute('data-status', 'pending');
+    await proposal.getByTestId('proposal-apply').click();
+  }
   await expect(page.getByTestId('chat-assistant').last()).toContainText('Looked everywhere');
   const r = results(mock.requests.at(-1)!.body);
   const by = (id: string) => r.find((x) => x.id === id)!;
