@@ -31,7 +31,7 @@ interface Reduction {
 }
 
 /** What gen3d/check_person.py read back from the finished file. */
-interface Person {
+export interface Person {
   triangles: number;
   bones: number;
   shapes: number;
@@ -151,7 +151,7 @@ async function makePerson(job: string, folder: string, glb: string, opts: Toolki
 }
 
 /** What it was made from, and the face sliders that can still be turned: edit_model makes a new version from the first one. */
-function personRecipe({ name, kind, method, prompt, drawing, seed, texture }: Request, { face }: Person): Recipe {
+export function personRecipe({ name, kind, method, prompt, drawing, seed, texture }: Request, { face }: Person): Recipe {
   const fields = faceFields()
     .filter((field) => field.key.startsWith('face.') && !['face.neck', 'face.neckWidth'].includes(field.key)) // the neck is fitted to the collar
     .map((field) => ({ ...field, default: face[field.key.slice(5)] ?? field.default }));
