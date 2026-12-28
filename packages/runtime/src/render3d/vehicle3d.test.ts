@@ -112,6 +112,19 @@ describe('raycast vehicle', () => {
   });
 });
 
+describe('a vehicle put into the ground', () => {
+  it.each(VEHICLE_PRESETS_3D)('%s comes up to stand on its wheels, also after being moved', (preset) => {
+    const { entity, run, at } = car(preset, 'sand');
+    const rest = at().y;
+    for (const y of [-2, 0]) {
+      entity.require<Transform3D>(C3D.Transform3D).y = y;
+      const state = run(2);
+      expect(at().y).toBeCloseTo(rest, 1);
+      expect(state.wheels.every((w) => w.grounded)).toBe(true);
+    }
+  });
+});
+
 describe('decoration and the chase camera', () => {
   it('does not treat a mesh with no collider as solid unless asked', () => {
     const world = new World();

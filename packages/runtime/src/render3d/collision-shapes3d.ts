@@ -67,7 +67,7 @@ export function heightfield3D(rows: number, columns: number, heights: readonly n
 
 export function terrainCollider3D(terrain: Terrain3D): RAPIER.ColliderDesc | null {
   const side = Math.max(2, terrain.segments | 0) + 1;
-  const heights = terrain.heights?.length === side * side ? terrain.heights : new Array<number>(side * side).fill(0);
+  const heights = terrain.heights && terrain.heights.length >= side * side ? terrain.heights : new Array<number>(side * side).fill(0);
   return heightfield3D(side, side, heights, new Vector3(terrain.width, 1, terrain.depth))
     ?.setTranslation(terrain.offsetX, terrain.baseY, terrain.offsetZ) ?? null;
 }

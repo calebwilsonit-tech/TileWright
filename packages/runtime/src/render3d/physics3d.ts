@@ -77,7 +77,7 @@ export interface MoveAndSlideResult {
 const DEFAULT_GRAVITY = 18;
 const EPS = 1e-5;
 
-/** Sample smooth bilinear height from a Terrain3D heightmap at world (x, z), or null if outside terrain. */
+/** Height of the terrain at world (x, z), on the same triangles it is drawn and collided with, or null if outside it. */
 export function sampleTerrainHeight3D(x: number, z: number, terrain?: Terrain3D | null): number | null {
   if (!terrain || !terrain.enabled) return null;
   const seg = Math.max(2, terrain.segments | 0);
@@ -107,9 +107,11 @@ export function sampleTerrainHeight3D(x: number, z: number, terrain?: Terrain3D 
   const h01 = heights[(z0 + 1) * cols + x0] ?? 0;
   const h11 = heights[(z0 + 1) * cols + (x0 + 1)] ?? 0;
 
-  const h0 = h00 + (h10 - h00) * tx;
-  const h1 = h01 + (h11 - h01) * tx;
-  return terrain.baseY + h0 + (h1 - h0) * tz;
+  // each cell is split from its (0, 1) corner to its (1, 0) corner
+  const height = tx + tz <= 1
+    ? h00 + (h10 - h00) * tx + (h01 - h00) * tz
+    : h11 + (h01 - h11) * (1 - tx) + (h10 - h11) * (1 - tz);
+  return terrain.baseY + height;
 }
 
 /** Sample TileMap surface height in 3D meters at world (x, z), accounting for slopes. */
@@ -358,6 +360,11 @@ class RapierScene3D {
       this.entries.set(entity.id, entry);
     }
     const { rigid } = entry;
+    // Ground is a surface with nothing inside: a body put (new, or moved by the game) into it would fall through or be flung out.
+    if (mode === 'dynamic' && !col.isTrigger) {
+      const moved = !entry.shapeKey || position.distanceToSquared(new Vector3().copy(rigid.translation())) > 1e-4;
+      if (moved) position.y += this.buried(entity, matrix, col);
+    }
     if (mode === 'kinematic') {
       if (forStep) {
         rigid.setNextKinematicTranslation(position);
@@ -416,6 +423,28 @@ class RapierScene3D {
       }
       configureBody(rigid, body);
     }
+  }
+
+  /** How far an object must rise for its collider, and a vehicle's wheels, to stand on the ground instead of in it. */
+  private buried(entity: Entity, matrix: Matrix4, col: Collider3D): number {
+    const bounds = colliderBounds3D(matrix, col);
+    const center = bounds.getCenter(new Vector3());
+    const points = [new Vector3(center.x, bounds.min.y, center.z)];
+    for (const wheel of entity.get<Vehicle3D>(C3D.Vehicle3D)?.wheels ?? []) {
+      const at = new Vector3().copy(wheel.connection);
+      at.y -= wheel.restLength;
+      at.applyMatrix4(matrix);
+      at.y -= wheel.radius;
+      points.push(at);
+    }
+    let rise = 0;
+    for (const p of points) {
+      const terrain = sampleTerrainHeight3D(p.x, p.z, this.terrain);
+      const tile = sampleTileMapHeight3D(p.x, p.z, this.map);
+      const ground = Math.max(terrain ?? -Infinity, tile ?? -Infinity);
+      rise = Math.max(rise, ground - p.y);
+    }
+    return rise;
   }
 
   private removeEntry(entry: BodyEntry): void {
