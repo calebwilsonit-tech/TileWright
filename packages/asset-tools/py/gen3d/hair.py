@@ -63,6 +63,9 @@ def take(at, model, headfolder, triangles="10000"):
     may = (far < 0) & (y > -45) & ~((V[:, 2] > -8) & (y < 34)) | (y > y.max() - 20)
     d, i = tree.query(V)
     may &= ~(ear[outer][i] & (d < 9))
+    # behind the ears bare skin lies in its own red shadow, as dark as hair but far redder
+    red = soft[:, 0] - soft[:, 1]
+    may &= ~((red > ref[0][0] - ref[0][1] + 0.07) & (cKDTree(ours.verts[ear]).query(V)[0] < 60) & (V[:, 2] < -40))
     ok = may[e].all(1)
     _, lab = connected_components(sp.csr_matrix((np.ones(ok.sum()), (e[ok, 0], e[ok, 1])), (len(v),) * 2), directed=False)
     mine = lab == lab[np.argmax(y)]
