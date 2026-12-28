@@ -172,6 +172,9 @@ class Fit:
         middle, front, wide = float(line[:, 0].mean()), float(line[:, 2].max()), float(np.abs(line[:, 0] - line[:, 0].mean()).max())
         # from the back of the lower teeth to the front of the lower lip: what it must come over
         start = float(jaw[:, 2].min()) if len(jaw) else front - 4 * k
+        # where a shape makes the lower teeth stand back, the tongue has to lie behind that too
+        back = [-float(p.shapes[n][p.names() == "lower teeth", 2].min()) for p in self.parts if (p.names() == "lower teeth").any() for n in MOUTHS if n in p.shapes]
+        start -= min(max(back, default=0.0), 5 * k) if not lip.rooted else 0
         guard = max(float(line[np.abs(line[:, 0] - middle) < 0.4 * wide, 1].max()), float(jaw[:, 1].max()) if len(jaw) else -1e9)
         gape = lip.moved("jawOpen") - lip.at_low(lip.moved("jawOpen", True))
         opening = float(np.linalg.norm(gape, axis=1).max())
