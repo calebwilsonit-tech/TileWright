@@ -14,6 +14,7 @@ import {
   makeParticles3D,
   makeTransform3D,
   realisticEnvironment3D,
+  vehiclePreset3D,
   type EntityData,
   type Material3D,
   type Mesh3D,
@@ -69,9 +70,13 @@ export const desertRally: TemplateDef = {
     };
 
     // ---------- the buggy (its front is +Z; it starts turned toward the pool) ----------
-    const car = add('Buggy', { x: 32, y: 1, z: 52, ry: 180 }, { shape: 'empty' }, {
-      [C3D.Collider3D]: makeCollider3D({ shape: 'capsule', radius: 0.9, height: 1.8, offsetY: 0.9 }),
-      controller3d: { speed: 9, runSpeed: 16, jumpSpeed: 5, gravity: 16.5, turnSpeed: 6, floorY: -4, cameraRelative: true, stepHeight: 0.6, mocapJump: false },
+    const buggy = vehiclePreset3D('buggy', {
+      bindings: { throttle: 'move_up', brakeReverse: 'move_down', left: 'move_left', right: 'move_right', handbrake: 'jump', reset: 'interact' },
+    });
+    const car = add('Buggy', { x: 32, y: 1.3, z: 52, ry: 180 }, { shape: 'empty' }, {
+      [C3D.Body3D]: buggy.body,
+      [C3D.Collider3D]: buggy.collider,
+      [C3D.Vehicle3D]: buggy.vehicle,
     }, ['player']);
     const paint: Partial<Material3D> = { color: 0x1c8f8a, roughness: 0.35, metalness: 0.45, surface: 'rust', surfaceScale: 1.3, surfaceWear: 0.42, surfaceBump: 0.8, rimStrength: 0.35 };
     const chrome: Partial<Material3D> = { color: 0xd8dde2, roughness: 0.14, metalness: 1, surface: 'rust', surfaceScale: 2, surfaceWear: 0.3 };
@@ -81,12 +86,17 @@ export const desertRally: TemplateDef = {
     add('Rear louvres', { parent: car, y: 1.08, z: -1.02, rx: 12 }, { shape: 'box', w: 1.15, h: 0.38, d: 0.08, mat: dark });
     add('Air scoop', { parent: car, y: 1.55, z: 0.1 }, { shape: 'box', w: 0.5, h: 0.22, d: 0.5, mat: chrome });
     add('Rear bumper', { parent: car, y: 0.5, z: -1.75 }, { shape: 'box', w: 1.9, h: 0.2, d: 0.22, mat: chrome });
-    // a cylinder stands on its origin; laid on its side it reaches from there toward -X
-    for (const [side, wx] of [['left', 1.15], ['right', -0.75]] as const) {
-      for (const [end, wz] of [['front', 1.1], ['rear', -1.1]] as const) {
-        add(`Wheel ${end} ${side}`, { parent: car, x: wx, y: 0.48, z: wz, rz: 90 }, { shape: 'cylinder', radius: 0.48, h: 0.4, segments: 28, mat: { color: 0x1b1a19, roughness: 0.95, metalness: 0, surface: 'dirt', surfaceScale: 3 } });
-      }
-    }
+    // each wheel is a pivot the vehicle steers, spins and moves with the suspension, with the tyre and a spoke on it
+    // (a cylinder stands on its origin; laid on its side it reaches from there toward -X)
+    buggy.vehicle.wheels.forEach((wheel, i) => {
+      const { x, z } = wheel.connection;
+      // the nose is +Z, so +X is the driver's left
+      const name = `Wheel ${z > 0 ? 'front' : 'rear'} ${x > 0 ? 'left' : 'right'}`;
+      const pivot = add(name, { parent: car, x, y: 0.48, z }, { shape: 'empty' });
+      wheel.node = pivot;
+      add(`Tyre ${i + 1}`, { parent: pivot, x: 0.2, rz: 90 }, { shape: 'cylinder', radius: wheel.radius, h: 0.4, segments: 28, mat: { color: 0x1b1a19, roughness: 0.95, metalness: 0, surface: 'dirt', surfaceScale: 3 } });
+      add(`Spoke ${i + 1}`, { parent: pivot, y: -0.3 }, { shape: 'box', w: 0.44, h: 0.6, d: 0.1, mat: chrome });
+    });
     for (const wx of [0.62, -0.62]) {
       add('Tail light', { parent: car, x: wx, y: 0.75, z: -1.68 }, { shape: 'box', w: 0.26, h: 0.2, d: 0.08, mat: { color: 0x7a0a08, emissive: 0xff2a12, emissiveIntensity: 2.2, roughness: 0.3 } });
     }
@@ -108,11 +118,11 @@ export const desertRally: TemplateDef = {
     const boulders: [number, number, number][] = [[24, 37, 0.9], [41, 41, 1.2], [22, 27, 1.1], [40.5, 21, 1.3], [28.5, 23, 0.7], [35.5, 27, 0.6], [32.5, 20, 0.8], [46, 32, 0.8]];
     boulders.forEach(([x, z, radius], i) => {
       const wet = Math.hypot(x - POOL.x, z - POOL.z) < POOL.r * 0.8;
-      add('Boulder', { x, y: wet ? -1.1 : 0.1, z, ry: i * 50, sy: 0.75 }, { shape: 'sphere', radius, segments: 10, mat: { ...rock, surfaceScale: 1.6 } });
+      add('Boulder', { x, y: wet ? -1.1 : 0.1, z, ry: i * 50, sy: 0.75 }, { shape: 'sphere', radius, segments: 10, mat: { ...rock, surfaceScale: 1.6 } }, { [C3D.Collider3D]: makeCollider3D({ shape: 'sphere', radius: radius * 0.9, offsetY: radius }) });
     });
 
     add('Chase camera', { x: 32, y: 4, z: 59 }, { shape: 'empty' }, {
-      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 58, offsetX: 0, offsetY: 2.7, offsetZ: 6.2, lookAtHeight: 1.3, smoothing: 7, springArmCollision: false }),
+      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 58, offsetX: 0, offsetY: 2.7, offsetZ: 6.2, lookAtHeight: 1.3, smoothing: 7, followHeading: true, headingDamping: 4, speedFov: 14, lookAhead: 3 }),
     }, ['camera']);
 
     const env = defaultEnvironment3D({
@@ -137,6 +147,12 @@ export const desertRally: TemplateDef = {
     });
     const scene = sceneFrom(map, entities);
     scene.env3d = defaultEnvironment3D({ ...env, ...realisticEnvironment3D(env) });
+    scene.events.push({
+      id: 'driving-hint', enabled: true, comment: 'Tells the player the controls.', mode: 'all', once: false, forEach: '', breakpoint: false, repeat: 1,
+      conditions: [{ type: 'sceneStart', params: {}, negate: false }],
+      actions: [{ type: 'message', params: { text: 'W/S or Up/Down: drive, brake, reverse. A/D: steer. Space: handbrake. E: back on your wheels.' } }],
+      children: [],
+    });
     return { project: { ...baseProject(name, []), renderMode: '3d' }, scene };
   },
 };

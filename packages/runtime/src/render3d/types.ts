@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { Body3D, Collider3D } from './physics-api3d';
+export type { Body3D, Collider3D, Collider3DShape, Joint3D } from './physics-api3d';
 
 /**
  * First-class 3D ECS components for Tilewright 3D.
@@ -20,6 +22,8 @@ export const C3D = {
   Particles3D: 'particles3d',
   Body3D: 'body3d',
   Collider3D: 'collider3d',
+  Joint3D: 'joint3d',
+  Vehicle3D: 'vehicle3d',
   BoneSocket3D: 'boneSocket3d',
   AudioSource3D: 'audioSource3d',
   Scatter3D: 'scatter3d',
@@ -299,7 +303,7 @@ export interface Camera3D {
   offsetZ: number;
   lookAtHeight: number;
   smoothing: number;
-  /** Side-scroller / top-down horizontal look-ahead distance in meters. */
+  /** Side-scroller / top-down horizontal look-ahead distance in meters. Behind a vehicle: meters the view looks ahead at 30 m/s. */
   lookAhead?: number;
   /** Enable pointer-lock mouse-look orbiting around target (FPS / TPS). */
   mouseLook?: boolean;
@@ -319,6 +323,8 @@ export interface Camera3D {
   followHeading?: boolean;
   /** How quickly it swings round (higher is quicker, default 3). */
   headingDamping?: number;
+  /** Extra degrees of field of view when the vehicle it follows does 35 m/s. */
+  speedFov?: number;
 }
 
 /**
@@ -333,6 +339,15 @@ export function followHeadingYaw(yaw: number | null, targetRy: number, dt: numbe
   if (Math.abs(diff) > 135) return from;
   if (yaw === null) return diff;
   return from + diff * Math.min(1, dt * damping);
+}
+
+/**
+ * Like `followHeadingYaw`, behind a vehicle: it always comes round to the tail, the short way, even after a spin.
+ */
+export function chaseHeadingYaw(yaw: number | null, targetRy: number, dt: number, damping = 3): number {
+  const from = yaw ?? 0;
+  const diff = ((((targetRy - 180 - from) % 360) + 540) % 360) - 180;
+  return yaw === null ? diff : from + diff * Math.min(1, dt * damping);
 }
 
 /**
@@ -378,47 +393,6 @@ export interface Particles3D {
   speed: number;
   spread: number;
   gravity: number;
-}
-
-export interface Body3D {
-  mode: 'static' | 'dynamic' | 'kinematic';
-  mass: number;
-  gravityScale: number;
-  drag: number;
-  bounciness: number;
-  lockRotation: boolean;
-  /** Surface friction coefficient (0..1, default 0.5). */
-  friction?: number;
-  /** Current linear velocity X, Y, Z (runtime / initial velocity). */
-  vx?: number;
-  vy?: number;
-  vz?: number;
-  /** Whether the body is currently resting on a surface (updated by 3D physics). */
-  grounded?: boolean;
-}
-
-export type Collider3DShape = 'box' | 'sphere' | 'capsule' | 'cylinder';
-
-export interface Collider3D {
-  shape: Collider3DShape;
-  /** Box width / height / depth (for 'box'). */
-  w: number;
-  h: number;
-  d: number;
-  /** Radius for 'sphere' / 'capsule' / 'cylinder'. */
-  radius: number;
-  /** Total height for 'capsule' / 'cylinder'. */
-  height: number;
-  /** Center offset from entity Transform3D origin. */
-  offsetX: number;
-  offsetY: number;
-  offsetZ: number;
-  /** Trigger volume (detects overlaps & fires events without blocking physical motion). */
-  isTrigger: boolean;
-  /** Collision layer bitmask (default 1). */
-  layer?: number;
-  /** Collision filter bitmask (default 0xffff). */
-  mask?: number;
 }
 
 export interface BoneSocket3D {
@@ -609,6 +583,7 @@ export const Terrain3DSchema = z.object({
   roughness: z.number().min(0).max(1).default(0.88),
   /** Procedural ground surface, as on materials (default 'none'). */
   surface: z.enum(['none', 'sand', 'rock', 'rust', 'dirt']).optional(),
+  physicsSurface: z.string().optional(),
   surfaceScale: z.number().min(0.05).max(10).optional(),
   surfaceBump: z.number().min(0).max(2).optional(),
 });

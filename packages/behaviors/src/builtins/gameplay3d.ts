@@ -14,7 +14,7 @@ import {
   mocapHub,
   moveAndSlide3D,
   nav3dHub,
-  physics3dState,
+  entitiesInTrigger3D,
   raycast3D,
   sampleWorldGroundY,
   solveFootPlantIK,
@@ -130,7 +130,7 @@ export const triggerVolume3d = defineBehavior<TriggerVolume3DSettings>({
     const col = e.get<Collider3D>(C3D.Collider3D);
     if (col) col.isTrigger = true;
     const st = stateOf(e, 'triggerVolume3d', () => ({ prevOn: false, firedOnce: false }));
-    const ids = physics3dState.getEntitiesInTrigger(e.id);
+    const ids = entitiesInTrigger3D(ctx.world, e.id);
     const matching = ids.filter((id) => {
       const other = ctx.world.get(id);
       if (!other) return false;
@@ -214,10 +214,10 @@ export const shooter3d = defineBehavior<Shooter3DSettings>({
 
       if (s.mode === 'hitscan') {
         const hit = raycast3D(
-          { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain },
+          { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
           origin,
           dir,
-          { maxDistance: s.range, excludeEntityId: e.id, tag: s.targetTag || undefined },
+          { maxDistance: s.range, excludeEntityId: e.id, tag: s.targetTag || undefined, includeVisuals: true },
         );
         if (hit) {
           st.hitPulse = 0.15;
@@ -324,7 +324,7 @@ export const projectile3d = defineBehavior<Projectile3DSettings>({
     const stepLen = Math.hypot(dx, dy, dz);
     if (stepLen > 1e-4) {
       const hit = raycast3D(
-        { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain },
+        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
         { x: t3.x, y: t3.y, z: t3.z },
         { x: dx / stepLen, y: dy / stepLen, z: dz / stepLen },
         { maxDistance: stepLen + 0.15, excludeEntityId: s.ownerId >= 0 ? s.ownerId : e.id },
@@ -413,7 +413,7 @@ export const navAgent3d = defineBehavior<NavAgent3DSettings>({
     }
 
     if (!nav3dHub.mesh) {
-      nav3dHub.build(ctx.world, ctx.map, physics3dState.terrain);
+      nav3dHub.build(ctx.world, ctx.map, ctx.runtime.terrain3d);
     }
 
     st.timer -= ctx.dt;
@@ -435,7 +435,7 @@ export const navAgent3d = defineBehavior<NavAgent3DSettings>({
       const step = Math.min(d, s.speed * ctx.dt);
       const mx = (dx / d) * step;
       const mz = (dz / d) * step;
-      moveAndSlide3D({ world: ctx.world, map: ctx.map, terrain: physics3dState.terrain }, e, mx, -0.1, mz, { stepHeight: 0.75 });
+      moveAndSlide3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d }, e, mx, -0.1, mz, { stepHeight: 0.75 });
       const targetYaw = (Math.atan2(mx, mz) * 180) / Math.PI;
       const diff = ((targetYaw - t3.ry + 540) % 360) - 180;
       t3.ry += diff * Math.min(1, s.turnSpeed * ctx.dt);
@@ -609,8 +609,8 @@ export const ik3dBehavior = defineBehavior<IK3DBehaviorSettings>({
       const yaw = (t3.ry || 0) * DEG2RAD;
       const rightX = Math.cos(yaw);
       const rightZ = -Math.sin(yaw);
-      const leftG = sampleWorldGroundY(t3.x - rightX * 0.14, t3.z - rightZ * 0.14, ctx.map, physics3dState.terrain, t3.y);
-      const rightG = sampleWorldGroundY(t3.x + rightX * 0.14, t3.z + rightZ * 0.14, ctx.map, physics3dState.terrain, t3.y);
+      const leftG = sampleWorldGroundY(t3.x - rightX * 0.14, t3.z - rightZ * 0.14, ctx.map, ctx.runtime.terrain3d, t3.y);
+      const rightG = sampleWorldGroundY(t3.x + rightX * 0.14, t3.z + rightZ * 0.14, ctx.map, ctx.runtime.terrain3d, t3.y);
       if (Math.abs(leftG - t3.y) > 0.02 || Math.abs(rightG - t3.y) > 0.02) {
         const fp = solveFootPlantIK(t3.y, leftG, rightG, cfg.footRayHeight ?? 0.6);
         Object.assign(pose.bones, fp.bones);
@@ -679,7 +679,7 @@ registerCondition({
     const triggers = resolveRef(ctx, str(p, 'trigger'), row.picked);
     const whos = resolveRef(ctx, str(p, 'who'), row.picked);
     for (const tr of triggers) {
-      const inside = physics3dState.getEntitiesInTrigger(tr.id);
+      const inside = entitiesInTrigger3D(ctx.world, tr.id);
       for (const w of whos) {
         if (inside.includes(w.id)) return true;
       }
@@ -720,10 +720,10 @@ registerCondition({
       if (!t3) continue;
       const yaw = (t3.ry || 0) * DEG2RAD;
       const hit = raycast3D(
-        { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain },
+        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
         { x: t3.x, y: t3.y + 1.3, z: t3.z },
         { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
-        { maxDistance: range, excludeEntityId: e.id },
+        { maxDistance: range, excludeEntityId: e.id, includeVisuals: true },
       );
       if (hit?.entity && (!tag || hit.entity.tags.has(tag))) return true;
     }

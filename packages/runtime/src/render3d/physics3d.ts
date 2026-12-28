@@ -1,3 +1,7 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { TICK_DT } from '../core/timestep';
+import { colliderBounds3D, colliderDesc3D, colliderOffset3D, localMatrix3D, PhysicsTransforms3D, terrainCollider3D, tileCollider3D } from './collision-shapes3d';
 import { C, type TransformIso } from '../scene/components';
 import type { Entity, World } from '../scene/world';
 import type { EventBus } from '../core/events';
@@ -8,16 +12,18 @@ import {
   makeCollider3D,
   type Body3D,
   type Collider3D,
+  type Joint3D,
   type Mesh3D,
   type Terrain3D,
   type Transform3D,
 } from './types';
 
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
+import type { Vec3, Vehicle3D } from './physics-api3d';
+import { simulateVehicle3D } from './vehicle3d';
+export type { Vec3 } from './physics-api3d';
+
+// The compat build embeds the bytes. Every host starts with an initialized, synchronous solver.
+await RAPIER.init();
 
 export interface AABB3D {
   minX: number;
@@ -35,6 +41,8 @@ export interface Raycast3DOptions {
   layerMask?: number;
   ignoreTileMap?: boolean;
   ignoreTerrain?: boolean;
+  /** Also hit visible meshes that have no collider. Off unless a `tag` is asked for: decoration is not solid. */
+  includeVisuals?: boolean;
   /** Optional filter tag (only match entities having this tag, plus world geometry if not ignored). */
   tag?: string;
 }
@@ -47,6 +55,7 @@ export interface Raycast3DHit {
   entityId?: number;
   entity?: Entity;
   isTrigger?: boolean;
+  surface?: string;
 }
 
 export interface Physics3DContext {
@@ -68,7 +77,7 @@ export interface MoveAndSlideResult {
 const DEFAULT_GRAVITY = 18;
 const EPS = 1e-5;
 
-/** Sample smooth bilinear height from a Terrain3D heightmap at world (x, z), or null if outside terrain. */
+/** Height of the terrain at world (x, z), on the same triangles it is drawn and collided with, or null if outside it. */
 export function sampleTerrainHeight3D(x: number, z: number, terrain?: Terrain3D | null): number | null {
   if (!terrain || !terrain.enabled) return null;
   const seg = Math.max(2, terrain.segments | 0);
@@ -98,9 +107,11 @@ export function sampleTerrainHeight3D(x: number, z: number, terrain?: Terrain3D 
   const h01 = heights[(z0 + 1) * cols + x0] ?? 0;
   const h11 = heights[(z0 + 1) * cols + (x0 + 1)] ?? 0;
 
-  const h0 = h00 + (h10 - h00) * tx;
-  const h1 = h01 + (h11 - h01) * tx;
-  return terrain.baseY + h0 + (h1 - h0) * tz;
+  // each cell is split from its (0, 1) corner to its (1, 0) corner
+  const height = tx + tz <= 1
+    ? h00 + (h10 - h00) * tx + (h01 - h00) * tz
+    : h11 + (h01 - h11) * (1 - tx) + (h10 - h11) * (1 - tz);
+  return terrain.baseY + height;
 }
 
 /** Sample TileMap surface height in 3D meters at world (x, z), accounting for slopes. */
@@ -136,11 +147,10 @@ export function sampleWorldGroundY(x: number, z: number, map?: TileMap | null, t
 
 /** Resolve an effective Collider3D for an entity (falls back to inferring bounds from Mesh3D if needed). */
 export function resolveEntityCollider3D(e: Entity): Collider3D | null {
-  const explicit = e.get<Collider3D>(C3D.Collider3D);
-  if (explicit) return explicit;
-  const body = e.get<Body3D>(C3D.Body3D);
-  if (!body) return null;
-  const mesh = e.get<Mesh3D>(C3D.Mesh3D);
+  return e.get<Collider3D>(C3D.Collider3D) ?? (e.has(C3D.Body3D) ? meshCollider(e.get<Mesh3D>(C3D.Mesh3D)) : null);
+}
+
+function meshCollider(mesh?: Mesh3D): Collider3D {
   if (!mesh) return makeCollider3D();
   if (mesh.shape === 'humanoid' || mesh.shape === 'gltf') {
     return makeCollider3D({ shape: 'capsule', radius: 0.38, height: 1.75, offsetY: 0.875 });
@@ -157,301 +167,515 @@ export function resolveEntityCollider3D(e: Entity): Collider3D | null {
   return makeCollider3D({ shape: 'box', w: mesh.w || 1, h, d: mesh.d || 1, offsetY: h * 0.5 });
 }
 
-/** Compute world-space AABB for a Transform3D + Collider3D. */
-export function colliderWorldAABB(t3: Transform3D, col: Collider3D): AABB3D {
-  const sx = Math.abs(t3.sx || 1);
-  const sy = Math.abs(t3.sy || 1);
-  const sz = Math.abs(t3.sz || 1);
-  const cx = t3.x + (col.offsetX || 0) * sx;
-  const cy = t3.y + (col.offsetY || 0) * sy;
-  const cz = t3.z + (col.offsetZ || 0) * sz;
-
-  if (col.shape === 'sphere') {
-    const r = Math.max(0.05, (col.radius || 0.5) * Math.max(sx, sy, sz));
-    return { minX: cx - r, minY: cy - r, minZ: cz - r, maxX: cx + r, maxY: cy + r, maxZ: cz + r };
-  }
-  if (col.shape === 'capsule' || col.shape === 'cylinder') {
-    const r = Math.max(0.05, (col.radius || 0.4) * Math.max(sx, sz));
-    const hh = Math.max(r, ((col.height || 1.7) * sy) * 0.5);
-    return { minX: cx - r, minY: cy - hh, minZ: cz - r, maxX: cx + r, maxY: cy + hh, maxZ: cz + r };
-  }
-  // Box (account for Y rotation envelope cleanly)
-  const hw0 = Math.max(0.05, (col.w || 1) * sx * 0.5);
-  const hh = Math.max(0.05, (col.h || 1) * sy * 0.5);
-  const hd0 = Math.max(0.05, (col.d || 1) * sz * 0.5);
-  const rad = ((t3.ry || 0) * Math.PI) / 180;
-  const c = Math.abs(Math.cos(rad));
-  const s = Math.abs(Math.sin(rad));
-  const hw = hw0 * c + hd0 * s;
-  const hd = hw0 * s + hd0 * c;
-  return { minX: cx - hw, minY: cy - hh, minZ: cz - hd, maxX: cx + hw, maxY: cy + hh, maxZ: cz + hd };
+export function colliderWorldAABB(t3: Transform3D, col: Collider3D, worldMatrix = localMatrix3D(t3)): AABB3D {
+  const { min, max } = colliderBounds3D(worldMatrix, col);
+  return { minX: min.x, minY: min.y, minZ: min.z, maxX: max.x, maxY: max.y, maxZ: max.z };
 }
 
-function layersMatch(a: Collider3D, b: Collider3D): boolean {
-  const la = a.layer ?? 1;
-  const ma = a.mask ?? 0xffff;
-  const lb = b.layer ?? 1;
-  const mb = b.mask ?? 0xffff;
-  return (la & mb) !== 0 && (lb & ma) !== 0;
+/** Contact normal and penetration for two colliders outside a running simulation. */
+export function computeOverlapMTV(tA: Transform3D, colA: Collider3D, tB: Transform3D, colB: Collider3D): { nx: number; ny: number; nz: number; depth: number } | null {
+  const a = shapePose(localMatrix3D(tA), colA);
+  const b = shapePose(localMatrix3D(tB), colB);
+  if (!a.desc || !b.desc) return null;
+  const contact = a.desc.shape.contactShape(a.position, a.rotation, b.desc.shape, b.position, b.rotation, 0);
+  if (!contact || contact.distance >= 0) return null;
+  return { nx: contact.normal2.x, ny: contact.normal2.y, nz: contact.normal2.z, depth: -contact.distance };
 }
 
-/** Test overlap and return MTV pushing A out of B (or null if separated). */
-export function computeOverlapMTV(
-  tA: Transform3D,
-  colA: Collider3D,
-  tB: Transform3D,
-  colB: Collider3D,
-): { nx: number; ny: number; nz: number; depth: number } | null {
-  const a = colliderWorldAABB(tA, colA);
-  const b = colliderWorldAABB(tB, colB);
+const zero = { x: 0, y: 0, z: 0 };
+const unitRotation = { x: 0, y: 0, z: 0, w: 1 };
+const up = { x: 0, y: 1, z: 0 };
+const toDegrees = 180 / Math.PI;
 
-  // Broadphase AABB reject
-  if (a.maxX <= b.minX || a.minX >= b.maxX || a.maxY <= b.minY || a.minY >= b.maxY || a.maxZ <= b.minZ || a.minZ >= b.maxZ) {
-    return null;
+function shapePose(matrix: Matrix4, col: Collider3D) {
+  const position = new Vector3();
+  const rotation = new Quaternion();
+  const scale = new Vector3();
+  matrix.decompose(position, rotation, scale);
+  position.add(colliderOffset3D(col, scale).applyQuaternion(rotation));
+  return { position, rotation, desc: colliderDesc3D(col, scale) };
+}
+
+function syncIsoFrom3D(entity: Entity, position: Vec3): void {
+  const iso = entity.get<TransformIso>(C.Transform);
+  if (iso) {
+    iso.x = position.x;
+    iso.y = position.z;
+    iso.h = position.y / LEVEL_HEIGHT_3D;
+  }
+}
+
+function groups(col: Collider3D): number {
+  return (((col.layer ?? 1) & 0xffff) << 16) | ((col.mask ?? 0xffff) & 0xffff);
+}
+
+function sameVector(a: Vec3, b: Vec3): boolean {
+  return Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b.y) < EPS && Math.abs(a.z - b.z) < EPS;
+}
+
+function sameRotation(b: Quaternion, a: RAPIER.Rotation): boolean {
+  const sign = b.x * a.x + b.y * a.y + b.z * a.z + b.w * a.w < 0 ? -1 : 1;
+  return Math.abs(a.w - b.w * sign) < EPS && sameVector(a, { x: b.x * sign, y: b.y * sign, z: b.z * sign });
+}
+
+type ContactKind = Raycast3DHit['kind'] | 'floor';
+interface ContactSource {
+  kind: ContactKind;
+  entity?: Entity;
+  surface: string;
+}
+interface BodyEntry {
+  entity: Entity;
+  mode: Body3D['mode'];
+  rigid: RAPIER.RigidBody;
+  collider: RAPIER.Collider | null;
+  shapeKey: string;
+  motionKey: string;
+  vertices?: number[];
+  indices?: number[];
+  heights?: number[];
+}
+
+function configureBody(rigid: RAPIER.RigidBody, body: Body3D): void {
+  const velocity = { x: body.vx ?? 0, y: body.vy ?? 0, z: body.vz ?? 0 };
+  const angular = { x: body.wx ?? 0, y: body.wy ?? 0, z: body.wz ?? 0 };
+  if (!sameVector(rigid.linvel(), velocity)) rigid.setLinvel(velocity, true);
+  if (!body.lockRotation && !sameVector(rigid.angvel(), angular)) rigid.setAngvel(angular, true);
+}
+
+interface BodyImpulse {
+  linear?: Vec3;
+  point?: Vec3;
+  torque?: Vec3;
+}
+const pendingImpulses = new WeakMap<Entity, BodyImpulse[]>();
+
+function queueImpulse(entity: Entity, impulse: BodyImpulse): boolean {
+  if (entity.get<Body3D>(C3D.Body3D)?.mode !== 'dynamic') return false;
+  const pending = pendingImpulses.get(entity) ?? [];
+  pending.push(impulse);
+  pendingImpulses.set(entity, pending);
+  return true;
+}
+
+export function applyImpulseAtPoint3D(entity: Entity, impulse: Vec3, worldPoint: Vec3): boolean {
+  return queueImpulse(entity, { linear: { ...impulse }, point: { ...worldPoint } });
+}
+
+export function applyTorqueImpulse3D(entity: Entity, impulse: Vec3): boolean {
+  return queueImpulse(entity, { torque: { ...impulse } });
+}
+
+/** Apply an instantaneous center-of-mass impulse (N·s), visible immediately in Body3D. */
+export function applyImpulse3D(entity: Entity, ix: number, iy: number, iz: number): boolean {
+  const body = entity.get<Body3D>(C3D.Body3D);
+  if (body?.mode !== 'dynamic') return false;
+  const invMass = 1 / Math.max(0.05, body.mass || 1);
+  body.vx = (body.vx ?? 0) + ix * invMass;
+  body.vy = (body.vy ?? 0) + iy * invMass;
+  body.vz = (body.vz ?? 0) + iz * invMass;
+  if (iy > 0.1) body.grounded = false;
+  return true;
+}
+
+class RapierScene3D {
+  readonly rapier = new RAPIER.World({ x: 0, y: -DEFAULT_GRAVITY, z: 0 });
+  readonly character = this.rapier.createCharacterController(0.001);
+  readonly entries = new Map<number, BodyEntry>();
+  readonly sources = new Map<number, ContactSource>();
+  readonly inside = new Map<number, Set<number>>();
+  readonly joints = new Map<number, { key: string; joint: RAPIER.ImpulseJoint }>();
+  private mapCollider: RAPIER.Collider | null = null;
+  private terrainCollider: RAPIER.Collider | null = null;
+  private floor: RAPIER.Collider | null = null;
+  private mapCache: Uint8Array[] = [];
+  private terrainSignature: unknown[] = [];
+  private dirty = true;
+  map: TileMap | null = null;
+  terrain: Terrain3D | null = null;
+  elapsed = 0;
+
+  constructor() {
+    this.rapier.timestep = TICK_DT;
+    this.rapier.integrationParameters.maxCcdSubsteps = 4;
   }
 
-  // Sphere vs Sphere exact check
-  if (colA.shape === 'sphere' && colB.shape === 'sphere') {
-    const ax = (a.minX + a.maxX) * 0.5;
-    const ay = (a.minY + a.maxY) * 0.5;
-    const az = (a.minZ + a.maxZ) * 0.5;
-    const bx = (b.minX + b.maxX) * 0.5;
-    const by = (b.minY + b.maxY) * 0.5;
-    const bz = (b.minZ + b.maxZ) * 0.5;
-    const rA = (a.maxX - a.minX) * 0.5;
-    const rB = (b.maxX - b.minX) * 0.5;
-    const dx = ax - bx;
-    const dy = ay - by;
-    const dz = az - bz;
-    const dist = Math.hypot(dx, dy, dz);
-    const sum = rA + rB;
-    if (dist >= sum) return null;
-    if (dist < EPS) return { nx: 0, ny: 1, nz: 0, depth: sum };
-    return { nx: dx / dist, ny: dy / dist, nz: dz / dist, depth: sum - dist };
+  removeCollider(collider: RAPIER.Collider | null): void {
+    if (!collider) return;
+    this.sources.delete(collider.handle);
+    this.rapier.removeCollider(collider, true);
+    this.dirty = true;
   }
 
-  // Sphere vs Box exact closest-point check (smooth corner sliding!)
-  if (colA.shape === 'sphere' && colB.shape === 'box') {
-    const ax = (a.minX + a.maxX) * 0.5;
-    const ay = (a.minY + a.maxY) * 0.5;
-    const az = (a.minZ + a.maxZ) * 0.5;
-    const r = (a.maxX - a.minX) * 0.5;
-    const cx = Math.max(b.minX, Math.min(ax, b.maxX));
-    const cy = Math.max(b.minY, Math.min(ay, b.maxY));
-    const cz = Math.max(b.minZ, Math.min(az, b.maxZ));
-    const dx = ax - cx;
-    const dy = ay - cy;
-    const dz = az - cz;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= r * r) return null;
-    const dist = Math.sqrt(d2);
-    if (dist > EPS) {
-      return { nx: dx / dist, ny: dy / dist, nz: dz / dist, depth: r - dist };
+  private environmentCollider(desc: RAPIER.ColliderDesc | null, kind: ContactKind, surface = 'default'): RAPIER.Collider | null {
+    if (!desc) return null;
+    const collider = this.rapier.createCollider(desc.setCollisionGroups(0x1ffff));
+    this.sources.set(collider.handle, { kind, surface });
+    this.dirty = true;
+    return collider;
+  }
+
+  private syncEnvironment(ctx: Physics3DContext, checkMapEdits: boolean): void {
+    const map = ctx.map !== undefined ? ctx.map : this.map;
+    const terrain = ctx.terrain !== undefined ? ctx.terrain : this.terrain;
+    const layers = map ? [map.heights, map.slopes, map.flags] : [];
+    if (map !== this.map || (checkMapEdits && layers.some((layer, i) => layer.some((v, j) => v !== this.mapCache[i]?.[j])))) {
+      this.removeCollider(this.mapCollider);
+      this.mapCollider = this.environmentCollider(map ? tileCollider3D(map) : null, 'tilemap');
+      this.mapCache = layers.map((layer) => layer.slice());
+      this.map = map;
+    }
+    const signature = terrain?.enabled ? [terrain.width, terrain.depth, terrain.segments, terrain.offsetX, terrain.offsetZ, terrain.baseY, terrain.heights, terrain.surface, terrain.physicsSurface] : [];
+    if (signature.length !== this.terrainSignature.length || signature.some((value, i) => value !== this.terrainSignature[i])) {
+      this.removeCollider(this.terrainCollider);
+      this.terrainCollider = this.environmentCollider(terrain?.enabled ? terrainCollider3D(terrain) : null, 'terrain', terrain?.physicsSurface ?? terrain?.surface);
+      this.terrainSignature = signature;
+    }
+    this.terrain = terrain;
+    // Unmapped scenes historically have an invisible ground at Y=0.
+    if (!map && !terrain?.enabled) {
+      this.floor ??= this.environmentCollider(new RAPIER.ColliderDesc(new RAPIER.HalfSpace(up)).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max), 'floor');
+    } else if (this.floor) {
+      this.removeCollider(this.floor);
+      this.floor = null;
     }
   }
 
-  // Capsule/Cylinder vs Capsule/Cylinder (XZ circle + Y interval)
-  if (
-    (colA.shape === 'capsule' || colA.shape === 'cylinder') &&
-    (colB.shape === 'capsule' || colB.shape === 'cylinder')
-  ) {
-    const ax = (a.minX + a.maxX) * 0.5;
-    const az = (a.minZ + a.maxZ) * 0.5;
-    const bx = (b.minX + b.maxX) * 0.5;
-    const bz = (b.minZ + b.maxZ) * 0.5;
-    const rA = (a.maxX - a.minX) * 0.5;
-    const rB = (b.maxX - b.minX) * 0.5;
-    const dx = ax - bx;
-    const dz = az - bz;
-    const dist = Math.hypot(dx, dz);
-    const rSum = rA + rB;
-    if (dist >= rSum) return null;
-    const penXZ = rSum - dist;
-    const penYUp = b.maxY - a.minY;
-    const penYDown = a.maxY - b.minY;
-    const minY = Math.min(penYUp, penYDown);
-    if (minY < penXZ) {
-      return { nx: 0, ny: penYUp < penYDown ? 1 : -1, nz: 0, depth: minY };
+  private syncEntry(entity: Entity, matrix: Matrix4, col: Collider3D, body: Body3D | undefined, forStep: boolean): void {
+    const mode = body?.mode ?? 'static';
+    let entry = this.entries.get(entity.id);
+    if (entry && (entry.entity !== entity || entry.mode !== mode)) {
+      this.removeEntry(entry);
+      entry = undefined;
     }
-    if (dist < EPS) return { nx: 1, ny: 0, nz: 0, depth: penXZ };
-    return { nx: dx / dist, ny: 0, nz: dz / dist, depth: penXZ };
+    const position = new Vector3();
+    const rotation = new Quaternion();
+    const scale = new Vector3();
+    matrix.decompose(position, rotation, scale);
+    if (!entry) {
+      const desc = mode === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic()
+        : mode === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
+      const rigid = this.rapier.createRigidBody(desc.setTranslation(position.x, position.y, position.z).setRotation(rotation));
+      entry = { entity, mode, rigid, collider: null, shapeKey: '', motionKey: '' };
+      this.entries.set(entity.id, entry);
+    }
+    const { rigid } = entry;
+    // Ground is a surface with nothing inside: a body put (new, or moved by the game) into it would fall through or be flung out.
+    if (mode === 'dynamic' && !col.isTrigger) {
+      const moved = !entry.shapeKey || position.distanceToSquared(new Vector3().copy(rigid.translation())) > 1e-4;
+      if (moved) position.y += this.buried(entity, matrix, col);
+    }
+    if (mode === 'kinematic') {
+      if (forStep) {
+        rigid.setNextKinematicTranslation(position);
+        rigid.setNextKinematicRotation(rotation);
+      }
+    } else {
+      if (!sameVector(rigid.translation(), position)) {
+        rigid.setTranslation(position, true);
+        this.dirty = true;
+      }
+      if (!sameRotation(rotation, rigid.rotation())) {
+        rigid.setRotation(rotation, true);
+        this.dirty = true;
+      }
+    }
+    const mass = Math.max(0.05, body?.mass || 1);
+    const key = [
+      col.shape, col.w, col.h, col.d, col.radius, col.height, col.offsetX, col.offsetY, col.offsetZ,
+      col.isTrigger, groups(col), col.heightfield?.rows, col.heightfield?.columns,
+      ...scale.toArray().map((v) => Math.round(v * 1e5)), mass, body?.friction, body?.bounciness,
+    ].join('|');
+    if (key !== entry.shapeKey || col.vertices !== entry.vertices || col.indices !== entry.indices || col.heightfield?.heights !== entry.heights) {
+      this.removeCollider(entry.collider);
+      const desc = colliderDesc3D(col, scale);
+      if (desc) {
+        const offset = colliderOffset3D(col, scale);
+        desc.setTranslation(offset.x, offset.y, offset.z)
+          .setSensor(!!col.isTrigger)
+          .setCollisionGroups(groups(col))
+          .setFriction(Math.max(0, body?.friction ?? 0.5))
+          .setRestitution(Math.min(1, Math.max(0, body?.bounciness ?? 0)))
+          .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max);
+        if (mode === 'dynamic') desc.setMass(mass);
+        entry.collider = this.rapier.createCollider(desc, rigid);
+        this.dirty = true;
+      } else entry.collider = null;
+      rigid.setAdditionalMass(mode === 'dynamic' && !entry.collider ? mass : 0, true);
+      rigid.recomputeMassPropertiesFromColliders();
+      Object.assign(entry, { shapeKey: key, vertices: col.vertices, indices: col.indices, heights: col.heightfield?.heights });
+    }
+    if (entry.collider) {
+      this.sources.set(entry.collider.handle, { kind: 'entity', entity, surface: col.surface ?? entity.get<Mesh3D>(C3D.Mesh3D)?.material?.surface ?? 'default' });
+    }
+    if (body && mode === 'dynamic') {
+      const drag = Math.max(0, body.drag ?? 0.1);
+      const angularDrag = Math.max(0, body.angularDrag ?? 0.1);
+      const gravityScale = body.gravityScale ?? 1;
+      const motion = [drag, angularDrag, gravityScale, body.ccd, body.lockRotation].join('|');
+      if (entry.motionKey !== motion) {
+        rigid.setLinearDamping(drag);
+        rigid.setAngularDamping(angularDrag);
+        rigid.setGravityScale(gravityScale, true);
+        rigid.enableCcd(body.ccd !== false);
+        rigid.lockRotations(body.lockRotation ?? true, true);
+        entry.motionKey = motion;
+      }
+      configureBody(rigid, body);
+    }
   }
 
-  // Default AABB separating axis MTV
-  const ox1 = b.maxX - a.minX;
-  const ox2 = a.maxX - b.minX;
-  const oy1 = b.maxY - a.minY;
-  const oy2 = a.maxY - b.minY;
-  const oz1 = b.maxZ - a.minZ;
-  const oz2 = a.maxZ - b.minZ;
-
-  const px = ox1 < ox2 ? ox1 : -ox2;
-  const py = oy1 < oy2 ? oy1 : -oy2;
-  const pz = oz1 < oz2 ? oz1 : -oz2;
-  const axAbs = Math.abs(px);
-  const ayAbs = Math.abs(py);
-  const azAbs = Math.abs(pz);
-
-  if (ayAbs <= axAbs && ayAbs <= azAbs) {
-    return { nx: 0, ny: py >= 0 ? 1 : -1, nz: 0, depth: ayAbs };
+  /** How far an object must rise for its collider, and a vehicle's wheels, to stand on the ground instead of in it. */
+  private buried(entity: Entity, matrix: Matrix4, col: Collider3D): number {
+    const bounds = colliderBounds3D(matrix, col);
+    const center = bounds.getCenter(new Vector3());
+    const points = [new Vector3(center.x, bounds.min.y, center.z)];
+    for (const wheel of entity.get<Vehicle3D>(C3D.Vehicle3D)?.wheels ?? []) {
+      const at = new Vector3().copy(wheel.connection);
+      at.y -= wheel.restLength;
+      at.applyMatrix4(matrix);
+      at.y -= wheel.radius;
+      points.push(at);
+    }
+    let rise = 0;
+    for (const p of points) {
+      const terrain = sampleTerrainHeight3D(p.x, p.z, this.terrain);
+      const tile = sampleTileMapHeight3D(p.x, p.z, this.map);
+      const ground = Math.max(terrain ?? -Infinity, tile ?? -Infinity);
+      rise = Math.max(rise, ground - p.y);
+    }
+    return rise;
   }
-  if (axAbs <= azAbs) {
-    return { nx: px >= 0 ? 1 : -1, ny: 0, nz: 0, depth: axAbs };
+
+  private removeEntry(entry: BodyEntry): void {
+    if (entry.collider) this.sources.delete(entry.collider.handle);
+    this.rapier.removeRigidBody(entry.rigid);
+    this.entries.delete(entry.entity.id);
+    this.dirty = true;
   }
-  return { nx: 0, ny: 0, nz: pz >= 0 ? 1 : -1, depth: azAbs };
+
+  private syncJoints(entities: readonly Entity[], transforms: PhysicsTransforms3D): void {
+    const seen = new Set<number>();
+    for (const entity of entities) {
+      const cfg = entity.get<Joint3D>(C3D.Joint3D);
+      const body = this.entries.get(entity.id)?.rigid;
+      if (!cfg || !body) continue;
+      const targetId = typeof cfg.target === 'number' ? cfg.target : transforms.entity(cfg.target)?.id;
+      const target = targetId === undefined ? undefined : this.entries.get(targetId)?.rigid;
+      if (!target || target.handle === body.handle) continue;
+      seen.add(entity.id);
+      const key = JSON.stringify([cfg, targetId]);
+      const previous = this.joints.get(entity.id);
+      if (previous?.key === key && previous.joint.isValid()) continue;
+      if (previous?.joint.isValid()) this.rapier.removeImpulseJoint(previous.joint, true);
+      const data = jointData(cfg);
+      const joint = this.rapier.createImpulseJoint(data, body, target, true);
+      joint.setContactsEnabled(cfg.contacts ?? false);
+      if (cfg.limits && (joint instanceof RAPIER.RevoluteImpulseJoint || joint instanceof RAPIER.PrismaticImpulseJoint)) {
+        joint.setLimits(cfg.limits[0], cfg.limits[1]);
+      }
+      this.joints.set(entity.id, { key, joint });
+    }
+    for (const [id, { joint }] of this.joints) {
+      if (seen.has(id)) continue;
+      if (joint.isValid()) this.rapier.removeImpulseJoint(joint, true);
+      this.joints.delete(id);
+    }
+  }
+
+  sync(ctx: Physics3DContext, entities: readonly Entity[], forStep = false): PhysicsTransforms3D {
+    this.syncEnvironment(ctx, forStep);
+    const transforms = new PhysicsTransforms3D(entities);
+    const seen = new Set<number>();
+    for (const entity of entities) {
+      if (!entity.has(C3D.Transform3D)) continue;
+      const col = resolveEntityCollider3D(entity);
+      if (!col) continue;
+      this.syncEntry(entity, transforms.matrix(entity), col, entity.get(C3D.Body3D), forStep);
+      seen.add(entity.id);
+    }
+    for (const entry of this.entries.values()) if (!seen.has(entry.entity.id)) this.removeEntry(entry);
+    if (forStep) this.syncJoints(entities, transforms);
+    this.updateQueries();
+    return transforms;
+  }
+
+  updateQueries(): void {
+    if (!this.dirty) return;
+    this.rapier.propagateModifiedBodyPositionsToColliders();
+    this.rapier.updateSceneQueries();
+    this.dirty = false;
+  }
+
+  step(ctx: Physics3DContext, entities: readonly Entity[], transforms: PhysicsTransforms3D): void {
+    this.rapier.gravity = { x: 0, y: -(ctx.gravity ?? DEFAULT_GRAVITY), z: 0 };
+    for (const entry of this.entries.values()) {
+      const impulses = pendingImpulses.get(entry.entity);
+      if (!impulses) continue;
+      entry.rigid.recomputeMassPropertiesFromColliders();
+      for (const impulse of impulses) {
+        if (impulse.linear && impulse.point) entry.rigid.applyImpulseAtPoint(impulse.linear, impulse.point, true);
+        if (impulse.torque) entry.rigid.applyTorqueImpulse(impulse.torque, true);
+      }
+      pendingImpulses.delete(entry.entity);
+    }
+    let byId: Map<number, Entity> | undefined;
+    for (const { rigid, collider, entity, mode } of this.entries.values()) {
+      const vehicle = entity.get<Vehicle3D>(C3D.Vehicle3D);
+      if (!vehicle || !collider || mode !== 'dynamic') continue;
+      byId ??= new Map(entities.map((e) => [e.id, e]));
+      simulateVehicle3D(entity, vehicle, rigid, collider, this.rapier, transforms, byId,
+        (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT);
+    }
+    this.rapier.step();
+
+    // Resolve every final pose before converting any dynamic child back to its parent's local space.
+    const poses = new Map<number, Matrix4>();
+    for (const { entity, mode, rigid } of this.entries.values()) {
+      if (mode !== 'dynamic') continue;
+      const scale = new Vector3().setFromMatrixScale(transforms.matrix(entity));
+      const p = new Vector3().copy(rigid.translation());
+      const q = new Quaternion().copy(rigid.rotation());
+      poses.set(entity.id, new Matrix4().compose(p, q, scale));
+    }
+    const final = new PhysicsTransforms3D(entities, poses);
+    for (const { entity, mode, rigid, collider } of this.entries.values()) {
+      if (mode !== 'dynamic') continue;
+      const body = entity.require<Body3D>(C3D.Body3D);
+      const transform = entity.require<Transform3D>(C3D.Transform3D);
+      const local = final.parent(transform).clone().invert().multiply(poses.get(entity.id)!);
+      writeLocalPose(transform, local);
+      syncIsoFrom3D(entity, rigid.translation());
+      const v = rigid.linvel();
+      const w = rigid.angvel();
+      Object.assign(body, { vx: v.x, vy: v.y, vz: v.z, wx: w.x, wy: w.y, wz: w.z, grounded: collider ? this.grounded(collider) : false });
+    }
+    this.updateTriggers(ctx.events);
+  }
+
+  private grounded(col: RAPIER.Collider): boolean {
+    let supported = false;
+    this.rapier.contactPairsWith(col, (other) => {
+      this.rapier.contactPair(col, other, (manifold, flipped) => {
+        if (manifold.numSolverContacts() > 0 && manifold.normal().y * (flipped ? 1 : -1) > 0.5) supported = true;
+      });
+    });
+    return supported;
+  }
+
+  private updateTriggers(events?: EventBus): void {
+    const next = new Map<number, Set<number>>();
+    for (const { entity, collider } of this.entries.values()) {
+      if (!collider?.isSensor()) continue;
+      const ids: number[] = [];
+      this.rapier.intersectionsWithShape(collider.translation(), collider.rotation(), collider.shape, (other) => {
+        const target = this.sources.get(other.handle)?.entity;
+        if (target) ids.push(target.id);
+        return true;
+      }, undefined, collider.collisionGroups(), collider);
+      if (ids.length) next.set(entity.id, new Set(ids.sort((a, b) => a - b)));
+    }
+    const previous = new Map(this.inside);
+    this.inside.clear();
+    for (const [trigger, ids] of next) this.inside.set(trigger, ids);
+    for (const [trigger, ids] of next) {
+      for (const entity of ids) events?.emit(previous.get(trigger)?.has(entity) ? 'trigger3d-stay' : 'trigger3d-enter', { trigger, entity });
+    }
+    for (const [trigger, ids] of previous) {
+      for (const entity of ids) if (!next.get(trigger)?.has(entity)) events?.emit('trigger3d-exit', { trigger, entity });
+    }
+  }
 }
 
-/** Sync TransformIso from Transform3D so 2D triggers/regions stay aligned. */
-function syncIsoFrom3D(e: Entity, t3: Transform3D): void {
-  const tIso = e.get<TransformIso>(C.Transform);
-  if (tIso) {
-    tIso.x = t3.x;
-    tIso.y = t3.z;
-    tIso.h = t3.y / LEVEL_HEIGHT_3D;
+function jointData(cfg: Joint3D): RAPIER.JointData {
+  const a = cfg.anchor ?? zero;
+  const b = cfg.targetAnchor ?? zero;
+  const axis = new Vector3().copy(cfg.axis ?? { x: 1, y: 0, z: 0 });
+  if (axis.lengthSq() < EPS) axis.set(1, 0, 0);
+  axis.normalize();
+  switch (cfg.kind) {
+    case 'ball': return RAPIER.JointData.spherical(a, b);
+    case 'hinge': return RAPIER.JointData.revolute(a, b, axis);
+    case 'slider': return RAPIER.JointData.prismatic(a, b, axis);
+    case 'rope': return RAPIER.JointData.rope(Math.max(0, cfg.length ?? 1), a, b);
+    case 'spring': return RAPIER.JointData.spring(Math.max(0, cfg.length ?? 1), Math.max(0, cfg.stiffness ?? 100), Math.max(0, cfg.damping ?? 10), a, b);
+    default: return RAPIER.JointData.fixed(a, unitRotation, b, unitRotation);
   }
 }
 
-/** Runtime state for 3D trigger volume tracking and active physics context. */
+function writeLocalPose(transform: Transform3D, local: Matrix4): void {
+  const position = new Vector3();
+  const rotation = new Quaternion();
+  local.decompose(position, rotation, new Vector3());
+  const euler = new Euler().setFromQuaternion(rotation);
+  Object.assign(transform, { x: position.x, y: position.y, z: position.z, rx: euler.x * toDegrees, ry: euler.y * toDegrees, rz: euler.z * toDegrees });
+}
+
+const scenes = new WeakMap<World, RapierScene3D>();
+const disposeOrphan = new FinalizationRegistry<RAPIER.World>((world) => world.free());
+function sceneFor(world: World): RapierScene3D {
+  let scene = scenes.get(world);
+  if (!scene) {
+    scene = new RapierScene3D();
+    scenes.set(world, scene);
+    disposeOrphan.register(world, scene.rapier, scene);
+  }
+  return scene;
+}
+
+export function disposePhysics3D(world: World): void {
+  const scene = scenes.get(world);
+  if (!scene) return;
+  scenes.delete(world);
+  disposeOrphan.unregister(scene);
+  scene.rapier.free();
+  if (physics3dState.world === world) physics3dState.reset();
+}
+
+export function entitiesInTrigger3D(world: World, trigger: number): number[] {
+  return [...(scenes.get(world)?.inside.get(trigger) ?? [])];
+}
+
+/** Compatibility view of the last stepped world. Simulation code should use its own context. */
 export class Physics3DState {
-  /** Active trigger overlap keys ("triggerId:otherId") from previous frame. */
-  private prevTriggers = new Set<string>();
-  /** Current entities inside each trigger entity ID. */
-  readonly insideTrigger = new Map<number, Set<number>>();
-  /** Last stepped world/map/terrain so behaviors & scripts can run raycast3d / moveAndSlide3D anytime. */
   world: World | null = null;
   map: TileMap | null = null;
   terrain: Terrain3D | null = null;
 
+  get insideTrigger(): ReadonlyMap<number, Set<number>> {
+    return (this.world && scenes.get(this.world)?.inside) || new Map();
+  }
+
+  getEntitiesInTrigger(id: number): number[] {
+    return this.world ? entitiesInTrigger3D(this.world, id) : [];
+  }
+
   reset(): void {
-    this.prevTriggers.clear();
-    this.insideTrigger.clear();
-    this.world = null;
-    this.map = null;
-    this.terrain = null;
-  }
-
-  getEntitiesInTrigger(triggerEntityId: number): number[] {
-    const s = this.insideTrigger.get(triggerEntityId);
-    return s ? [...s] : [];
-  }
-
-  updateTriggers(world: World, events?: EventBus): void {
-    const curKeys = new Set<string>();
-    const nextInside = new Map<number, Set<number>>();
-
-    const colliders: Array<{ e: Entity; t3: Transform3D; col: Collider3D }> = [];
-    for (const e of world.all()) {
-      const t3 = e.get<Transform3D>(C3D.Transform3D);
-      if (!t3) continue;
-      const col = resolveEntityCollider3D(e);
-      if (!col) continue;
-      colliders.push({ e, t3, col });
-    }
-
-    for (let i = 0; i < colliders.length; i++) {
-      const A = colliders[i]!;
-      if (!A.col.isTrigger) continue;
-      for (let j = 0; j < colliders.length; j++) {
-        if (i === j) continue;
-        const B = colliders[j]!;
-        if (!layersMatch(A.col, B.col)) continue;
-        if (!computeOverlapMTV(A.t3, A.col, B.t3, B.col)) continue;
-
-        const key = `${A.e.id}:${B.e.id}`;
-        curKeys.add(key);
-        let set = nextInside.get(A.e.id);
-        if (!set) {
-          set = new Set<number>();
-          nextInside.set(A.e.id, set);
-        }
-        set.add(B.e.id);
-
-        if (!this.prevTriggers.has(key)) {
-          events?.emit('trigger3d-enter', { trigger: A.e.id, entity: B.e.id });
-        } else {
-          events?.emit('trigger3d-stay', { trigger: A.e.id, entity: B.e.id });
-        }
-      }
-    }
-
-    for (const key of this.prevTriggers) {
-      if (!curKeys.has(key)) {
-        const [tid, oid] = key.split(':').map(Number);
-        events?.emit('trigger3d-exit', { trigger: tid, entity: oid });
-      }
-    }
-
-    this.prevTriggers = curKeys;
-    this.insideTrigger.clear();
-    for (const [k, v] of nextInside) this.insideTrigger.set(k, v);
+    this.world = this.map = this.terrain = null;
   }
 }
 
-/** Shared runtime Physics3DState singleton (reset when a PlaySession starts/stops). */
 export const physics3dState = new Physics3DState();
 
-/** Resolve TileMap horizontal wall collisions for a moving collider with step-up support. */
-function resolveTileMapWalls3D(
-  t3: Transform3D,
-  col: Collider3D,
-  map: TileMap | null | undefined,
-  stepHeight = 0.45,
-): { hitWall: boolean; groundY: number | null } {
-  if (!map) return { hitWall: false, groundY: null };
-  let hitWall = false;
-  const box = colliderWorldAABB(t3, col);
-  const footY = box.minY;
-  const minGX = Math.max(0, Math.floor(box.minX));
-  const maxGX = Math.min(map.width - 1, Math.floor(box.maxX));
-  const minGZ = Math.max(0, Math.floor(box.minZ));
-  const maxGZ = Math.min(map.height - 1, Math.floor(box.maxZ));
-
-  let bestGround: number | null = sampleTileMapHeight3D(t3.x, t3.z, map);
-
-  for (let gz = minGZ; gz <= maxGZ; gz++) {
-    for (let gx = minGX; gx <= maxGX; gx++) {
-      const flags = map.getFlags(gx, gz);
-      const isSolidWall = Boolean(flags & FLAG.BLOCK);
-      const slopeInfo = map.getSlope(gx, gz);
-      const cellTop = (map.getHeight(gx, gz) + (slopeInfo && slopeInfo.dir !== SLOPE.NONE ? 0.5 : 0)) * LEVEL_HEIGHT_3D;
-      const wallTop = isSolidWall ? Math.max(cellTop + 2.5, box.maxY + 1) : cellTop;
-
-      if (!isSolidWall && cellTop <= footY + stepHeight) {
-        // Walkable surface / step-up
-        if (t3.x >= gx && t3.x <= gx + 1 && t3.z >= gz && t3.z <= gz + 1) {
-          const exact = sampleTileMapHeight3D(t3.x, t3.z, map);
-          if (exact !== null && (bestGround === null || exact > bestGround)) bestGround = exact;
-        }
-        continue;
-      }
-
-      // Blocking wall cell AABB [gx..gx+1, -10..wallTop, gz..gz+1]
-      const curBox = colliderWorldAABB(t3, col);
-      if (curBox.maxX <= gx || curBox.minX >= gx + 1 || curBox.maxZ <= gz || curBox.minZ >= gz + 1 || curBox.minY >= wallTop) {
-        continue;
-      }
-      const ox1 = gx + 1 - curBox.minX;
-      const ox2 = curBox.maxX - gx;
-      const oz1 = gz + 1 - curBox.minZ;
-      const oz2 = curBox.maxZ - gz;
-      const px = ox1 < ox2 ? ox1 : -ox2;
-      const pz = oz1 < oz2 ? oz1 : -oz2;
-      if (Math.abs(px) < Math.abs(pz)) {
-        t3.x += px;
-      } else {
-        t3.z += pz;
-      }
-      hitWall = true;
-    }
+/** Accumulate elapsed time and advance in deterministic 60 Hz ticks. */
+export function stepPhysics3D(ctx: Physics3DContext, dt: number): void {
+  if (!Number.isFinite(dt) || dt <= 0) return;
+  const entities = ctx.world.all();
+  if (!scenes.has(ctx.world) && !entities.some((e) => e.has(C3D.Transform3D))) return;
+  const scene = sceneFor(ctx.world);
+  scene.elapsed += dt;
+  const count = Math.floor((scene.elapsed + 1e-9) / TICK_DT);
+  scene.elapsed -= count * TICK_DT;
+  for (let i = 0; i < count; i++) {
+    const transforms = scene.sync(ctx, entities, true);
+    scene.step(ctx, entities, transforms);
   }
-
-  return { hitWall, groundY: bestGround };
+  physics3dState.world = ctx.world;
+  physics3dState.map = scene.map;
+  physics3dState.terrain = scene.terrain;
 }
 
-/**
- * Character controller move-and-slide in 3D space:
- * Resolves static Collider3Ds (box/sphere/capsule/cylinder), TileMap ledges/walls, and Terrain3D smoothly!
- */
+/** Swept, sliding character movement with optional step-up. Deltas are world-space meters. */
 export function moveAndSlide3D(
   ctx: Physics3DContext,
   entity: Entity,
@@ -461,509 +685,121 @@ export function moveAndSlide3D(
   opts: { floorY?: number; stepHeight?: number; collider?: Collider3D } = {},
 ): MoveAndSlideResult {
   const t3 = entity.get<Transform3D>(C3D.Transform3D);
-  if (!t3) return { grounded: true, hitWall: false, hitCeiling: false, collidedEntities: [], groundY: opts.floorY ?? 0 };
-  const col = opts.collider ?? resolveEntityCollider3D(entity) ?? makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 });
-  const stepHeight = opts.stepHeight ?? 0.45;
   const floorY = opts.floorY ?? 0;
-
-  let hitWall = false;
-  let hitCeiling = false;
-  let grounded = false;
-  const collidedEntities: number[] = [];
-
-  // Sub-step large displacements so fast characters/projectiles never tunnel through thin walls!
-  const totalMove = Math.hypot(dx, dy, dz);
-  const substeps = Math.max(1, Math.min(16, Math.ceil(totalMove / 0.2)));
-  const sdx = dx / substeps;
-  const sdy = dy / substeps;
-  const sdz = dz / substeps;
-
-  for (let step = 0; step < substeps; step++) {
-    // Move horizontally first, then vertically so wall sliding stays crisp
-    t3.x += sdx;
-    t3.z += sdz;
-
-    // 1. TileMap wall collisions
-    const tmRes = resolveTileMapWalls3D(t3, col, ctx.map, stepHeight);
-    if (tmRes.hitWall) hitWall = true;
-
-    // 2. Entity static / solid Collider3D collisions (XZ pass)
-    for (const other of ctx.world.all()) {
-      if (other.id === entity.id) continue;
-      const ot3 = other.get<Transform3D>(C3D.Transform3D);
-      if (!ot3) continue;
-      const ocol = resolveEntityCollider3D(other);
-      if (!ocol || ocol.isTrigger || !layersMatch(col, ocol)) continue;
-
-      const mtv = computeOverlapMTV(t3, col, ot3, ocol);
-      if (!mtv) continue;
-
-      // Allow stepping up onto low obstacles
-      const myBox = colliderWorldAABB(t3, col);
-      const otherBox = colliderWorldAABB(ot3, ocol);
-      if (otherBox.maxY - myBox.minY <= stepHeight && otherBox.maxY > myBox.minY) {
-        t3.y += otherBox.maxY - myBox.minY;
-        grounded = true;
-      } else if (Math.abs(mtv.ny) < 0.65) {
-        t3.x += mtv.nx * mtv.depth;
-        t3.z += mtv.nz * mtv.depth;
-        hitWall = true;
-      }
-      if (!collidedEntities.includes(other.id)) collidedEntities.push(other.id);
-    }
-
-    // 3. Vertical movement
-    t3.y += sdy;
-
-    for (const other of ctx.world.all()) {
-      if (other.id === entity.id) continue;
-      const ot3 = other.get<Transform3D>(C3D.Transform3D);
-      if (!ot3) continue;
-      const ocol = resolveEntityCollider3D(other);
-      if (!ocol || ocol.isTrigger || !layersMatch(col, ocol)) continue;
-
-      const mtv = computeOverlapMTV(t3, col, ot3, ocol);
-      if (!mtv) continue;
-      if (mtv.ny > 0.5) {
-        t3.y += mtv.depth;
-        grounded = true;
-      } else if (mtv.ny < -0.5) {
-        t3.y -= mtv.depth;
-        hitCeiling = true;
-      } else {
-        t3.x += mtv.nx * mtv.depth;
-        t3.z += mtv.nz * mtv.depth;
-        hitWall = true;
-      }
-      if (!collidedEntities.includes(other.id)) collidedEntities.push(other.id);
-    }
+  const result: MoveAndSlideResult = { grounded: !t3, hitWall: false, hitCeiling: false, collidedEntities: [], groundY: floorY };
+  if (!t3) return result;
+  const scene = sceneFor(ctx.world);
+  const transforms = scene.sync(ctx, ctx.world.all());
+  const matrix = transforms.matrix(entity);
+  const col = opts.collider ?? resolveEntityCollider3D(entity) ?? makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 });
+  const pose = shapePose(matrix, col);
+  const existing = scene.entries.get(entity.id)?.collider;
+  const temporary = !existing || !!opts.collider;
+  const collider = temporary && pose.desc ? scene.rapier.createCollider(pose.desc.setTranslation(pose.position.x, pose.position.y, pose.position.z).setRotation(pose.rotation)) : existing;
+  if (!collider) return result;
+  const step = opts.stepHeight ?? 0.45;
+  if (step > 0) scene.character.enableAutostep(step, 0.1, false);
+  else scene.character.disableAutostep();
+  scene.character.computeColliderMovement(collider, { x: dx, y: dy, z: dz }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(col), (other) => {
+    if (other.handle === existing?.handle) return false;
+    return scene.sources.get(other.handle)?.kind !== 'floor' || floorY === 0;
+  });
+  const move = scene.character.computedMovement();
+  const hits = new Set<number>();
+  for (let i = 0; i < scene.character.numComputedCollisions(); i++) {
+    const hit = scene.character.computedCollision(i);
+    if (!hit) continue;
+    if (Math.abs(hit.normal1.y) < 0.5) result.hitWall = true;
+    if (hit.normal1.y < -0.5) result.hitCeiling = true;
+    if (hit.normal1.y > 0.5) result.groundY = Math.max(result.groundY, hit.witness1.y);
+    const target = hit.collider && scene.sources.get(hit.collider.handle)?.entity;
+    if (target) hits.add(target.id);
   }
-
-  // 4. World ground (TileMap + Terrain3D + floorY)
-  const groundY = sampleWorldGroundY(t3.x, t3.z, ctx.map, ctx.terrain, floorY);
-  const footOffset = colliderWorldAABB(t3, col).minY - t3.y;
-  if (t3.y + footOffset <= groundY + 0.005) {
-    t3.y = groundY - footOffset;
-    grounded = true;
-  }
-
-  syncIsoFrom3D(entity, t3);
-  return { grounded, hitWall, hitCeiling, collidedEntities, groundY };
+  result.collidedEntities = [...hits];
+  const foot = colliderBounds3D(matrix, col).min.y;
+  // the invisible floor does not cover a pit
+  const at = new Vector3().setFromMatrixPosition(matrix);
+  const gx = Math.floor(at.x + move.x);
+  const gz = Math.floor(at.z + move.z);
+  const pit = !!ctx.map?.inBounds(gx, gz) && (ctx.map.getFlags(gx, gz) & FLAG.PIT) !== 0 && !ctx.terrain?.enabled;
+  if (!pit && foot + move.y <= floorY + 0.002 && dy <= 0) {
+    move.y = Math.max(move.y, floorY - foot);
+    result.grounded = true;
+  } else result.grounded = scene.character.computedGrounded();
+  const updated = new Matrix4().makeTranslation(move.x, move.y, move.z).multiply(matrix);
+  const local = transforms.parent(t3).clone().invert().multiply(updated);
+  const position = new Vector3().setFromMatrixPosition(local);
+  Object.assign(t3, { x: position.x, y: position.y, z: position.z });
+  syncIsoFrom3D(entity, new Vector3().setFromMatrixPosition(updated));
+  if (temporary && collider !== existing) scene.removeCollider(collider);
+  return result;
 }
 
-/** Step all dynamic Body3D rigidbodies and 3D Trigger Volumes for `dt` seconds. */
-export function stepPhysics3D(ctx: Physics3DContext, dt: number): void {
-  const stepDt = Math.min(0.05, Math.max(0.0001, dt));
-  const grav = ctx.gravity ?? DEFAULT_GRAVITY;
-  physics3dState.world = ctx.world;
-  physics3dState.map = ctx.map ?? null;
-  physics3dState.terrain = ctx.terrain ?? null;
-
-  interface BodyItem {
-    e: Entity;
-    t3: Transform3D;
-    body: Body3D;
-    col: Collider3D;
-  }
-
-  const items: BodyItem[] = [];
-  const staticColliders: Array<{ e: Entity; t3: Transform3D; col: Collider3D }> = [];
-
-  for (const e of ctx.world.all()) {
-    const t3 = e.get<Transform3D>(C3D.Transform3D);
-    if (!t3) continue;
-    const body = e.get<Body3D>(C3D.Body3D);
-    const col = resolveEntityCollider3D(e);
-    if (!col) continue;
-    if (body && body.mode === 'dynamic') {
-      items.push({ e, t3, body, col });
-    } else if (!col.isTrigger) {
-      staticColliders.push({ e, t3, col });
-    }
-  }
-
-  // 1. Integrate forces & velocities for dynamic Body3Ds
-  for (const item of items) {
-    const { t3, body, col } = item;
-    let vx = body.vx ?? 0;
-    let vy = body.vy ?? 0;
-    let vz = body.vz ?? 0;
-
-    vy -= grav * (body.gravityScale ?? 1) * stepDt;
-
-    const dragFactor = Math.max(0, 1 - (body.drag ?? 0.1) * stepDt);
-    vx *= dragFactor;
-    vz *= dragFactor;
-
-    t3.x += vx * stepDt;
-    t3.y += vy * stepDt;
-    t3.z += vz * stepDt;
-    body.grounded = false;
-
-    // World ground (TileMap + Terrain3D)
-    const groundY = sampleWorldGroundY(t3.x, t3.z, ctx.map, ctx.terrain, 0);
-    const box = colliderWorldAABB(t3, col);
-    const footOffset = box.minY - t3.y;
-    if (t3.y + footOffset <= groundY) {
-      t3.y = groundY - footOffset;
-      if (vy < -0.5 && (body.bounciness ?? 0) > 0.02) {
-        vy = -vy * Math.min(0.95, body.bounciness);
-      } else {
-        vy = 0;
-        body.grounded = true;
-      }
-      // Surface friction
-      const fric = Math.max(0, 1 - (body.friction ?? 0.5) * 8 * stepDt);
-      vx *= fric;
-      vz *= fric;
-    }
-
-    // TileMap walls
-    const wall = resolveTileMapWalls3D(t3, col, ctx.map, 0.25);
-    if (wall.hitWall) {
-      const b = Math.min(0.9, body.bounciness ?? 0.1);
-      vx *= -b;
-      vz *= -b;
-    }
-
-    // Collide against static Collider3Ds
-    for (const sc of staticColliders) {
-      if (sc.e.id === item.e.id || !layersMatch(col, sc.col)) continue;
-      const mtv = computeOverlapMTV(t3, col, sc.t3, sc.col);
-      if (!mtv) continue;
-      t3.x += mtv.nx * mtv.depth;
-      t3.y += mtv.ny * mtv.depth;
-      t3.z += mtv.nz * mtv.depth;
-      const vn = vx * mtv.nx + vy * mtv.ny + vz * mtv.nz;
-      if (vn < 0) {
-        const restitution = Math.min(0.95, body.bounciness ?? 0.1);
-        const j = -(1 + restitution) * vn;
-        vx += j * mtv.nx;
-        vy += j * mtv.ny;
-        vz += j * mtv.nz;
-      }
-      if (mtv.ny > 0.5) {
-        body.grounded = true;
-        if (Math.abs(vy) < 0.35) vy = 0;
-        const fric = Math.max(0, 1 - (body.friction ?? 0.5) * 8 * stepDt);
-        vx *= fric;
-        vz *= fric;
-      }
-      ctx.events?.emit('collision3d', { a: item.e.id, b: sc.e.id, normal: { x: mtv.nx, y: mtv.ny, z: mtv.nz } });
-    }
-
-    body.vx = vx;
-    body.vy = vy;
-    body.vz = vz;
-  }
-
-  // 2. Dynamic vs Dynamic collisions
-  for (let i = 0; i < items.length; i++) {
-    const A = items[i]!;
-    for (let j = i + 1; j < items.length; j++) {
-      const B = items[j]!;
-      if (!layersMatch(A.col, B.col)) continue;
-      const mtv = computeOverlapMTV(A.t3, A.col, B.t3, B.col);
-      if (!mtv) continue;
-
-      const invA = 1 / Math.max(0.05, A.body.mass || 1);
-      const invB = 1 / Math.max(0.05, B.body.mass || 1);
-      const invSum = invA + invB;
-
-      A.t3.x += mtv.nx * mtv.depth * (invA / invSum);
-      A.t3.y += mtv.ny * mtv.depth * (invA / invSum);
-      A.t3.z += mtv.nz * mtv.depth * (invA / invSum);
-      B.t3.x -= mtv.nx * mtv.depth * (invB / invSum);
-      B.t3.y -= mtv.ny * mtv.depth * (invB / invSum);
-      B.t3.z -= mtv.nz * mtv.depth * (invB / invSum);
-
-      const rvx = (A.body.vx ?? 0) - (B.body.vx ?? 0);
-      const rvy = (A.body.vy ?? 0) - (B.body.vy ?? 0);
-      const rvz = (A.body.vz ?? 0) - (B.body.vz ?? 0);
-      const velAlongNormal = rvx * mtv.nx + rvy * mtv.ny + rvz * mtv.nz;
-      if (velAlongNormal < 0) {
-        const e = Math.min(0.95, Math.max(A.body.bounciness ?? 0.1, B.body.bounciness ?? 0.1));
-        const impulse = (-(1 + e) * velAlongNormal) / invSum;
-        A.body.vx = (A.body.vx ?? 0) + impulse * invA * mtv.nx;
-        A.body.vy = (A.body.vy ?? 0) + impulse * invA * mtv.ny;
-        A.body.vz = (A.body.vz ?? 0) + impulse * invA * mtv.nz;
-        B.body.vx = (B.body.vx ?? 0) - impulse * invB * mtv.nx;
-        B.body.vy = (B.body.vy ?? 0) - impulse * invB * mtv.ny;
-        B.body.vz = (B.body.vz ?? 0) - impulse * invB * mtv.nz;
-      }
-
-      if (mtv.ny > 0.5) A.body.grounded = true;
-      if (mtv.ny < -0.5) B.body.grounded = true;
-      ctx.events?.emit('collision3d', { a: A.e.id, b: B.e.id, normal: { x: mtv.nx, y: mtv.ny, z: mtv.nz } });
-    }
-  }
-
-  for (const item of items) {
-    syncIsoFrom3D(item.e, item.t3);
-  }
-
-  // 3. Trigger volumes
-  physics3dState.updateTriggers(ctx.world, ctx.events);
+function rayPoint(origin: Vec3, direction: Vec3, distance: number): Vec3 {
+  return { x: origin.x + direction.x * distance, y: origin.y + direction.y * distance, z: origin.z + direction.z * distance };
 }
 
-/** Apply an instantaneous impulse (N*s) to an entity with Body3D. */
-export function applyImpulse3D(entity: Entity, ix: number, iy: number, iz: number): boolean {
-  const body = entity.get<Body3D>(C3D.Body3D);
-  if (!body || body.mode !== 'dynamic') return false;
-  const invMass = 1 / Math.max(0.05, body.mass || 1);
-  body.vx = (body.vx ?? 0) + ix * invMass;
-  body.vy = (body.vy ?? 0) + iy * invMass;
-  body.vz = (body.vz ?? 0) + iz * invMass;
-  if (iy > 0.1) body.grounded = false;
-  return true;
+function matchesRay(source: ContactSource, collider: RAPIER.Collider, options: Raycast3DOptions): boolean {
+  if (source.kind === 'floor') return false;
+  if (source.kind === 'tilemap') return !options.ignoreTileMap;
+  if (source.kind === 'terrain') return !options.ignoreTerrain;
+  const entity = source.entity!;
+  return entity.id !== options.excludeEntityId && (!options.tag || entity.tags.has(options.tag))
+    && (!collider.isSensor() || !!options.includeTriggers) && ((collider.collisionGroups() >>> 16) & (options.layerMask ?? 0xffff)) !== 0;
 }
 
-/** Ray-AABB slab intersection returning distance and surface normal (or null). */
-function intersectRayAABB(
-  ox: number,
-  oy: number,
-  oz: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  box: AABB3D,
-  maxDist: number,
-): { t: number; normal: Vec3 } | null {
-  let tmin = 0;
-  let tmax = maxDist;
-  let nx = 0;
-  let ny = 0;
-  let nz = 0;
-
-  const axes: Array<[number, number, number, number, number, number, number]> = [
-    [ox, dx, box.minX, box.maxX, 1, 0, 0],
-    [oy, dy, box.minY, box.maxY, 0, 1, 0],
-    [oz, dz, box.minZ, box.maxZ, 0, 0, 1],
-  ];
-
-  for (const [o, d, bmin, bmax, ax, ay, az] of axes) {
-    if (Math.abs(d) < 1e-8) {
-      if (o < bmin || o > bmax) return null;
-      continue;
-    }
-    let t1 = (bmin - o) / d;
-    let t2 = (bmax - o) / d;
-    let sign = -1;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-      sign = 1;
-    }
-    if (t1 > tmin) {
-      tmin = t1;
-      nx = ax * sign;
-      ny = ay * sign;
-      nz = az * sign;
-    }
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return null;
-  }
-
-  if (tmin < 0 || tmin > maxDist) return null;
-  return { t: tmin, normal: { x: nx, y: ny, z: nz } };
-}
-
-/** Ray-Sphere intersection returning distance and surface normal (or null). */
-function intersectRaySphere(
-  ox: number,
-  oy: number,
-  oz: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  cx: number,
-  cy: number,
-  cz: number,
-  r: number,
-  maxDist: number,
-): { t: number; normal: Vec3 } | null {
-  const mx = ox - cx;
-  const my = oy - cy;
-  const mz = oz - cz;
-  const b = mx * dx + my * dy + mz * dz;
-  const c = mx * mx + my * my + mz * mz - r * r;
-  if (c > 0 && b > 0) return null;
-  const discr = b * b - c;
-  if (discr < 0) return null;
-  let t = -b - Math.sqrt(discr);
-  if (t < 0) t = 0;
-  if (t > maxDist) return null;
-  const hx = ox + dx * t - cx;
-  const hy = oy + dy * t - cy;
-  const hz = oz + dz * t - cz;
-  const len = Math.hypot(hx, hy, hz) || 1;
-  return { t, normal: { x: hx / len, y: hy / len, z: hz / len } };
-}
-
-/**
- * Cast a 3D gameplay ray against entity Collider3Ds, TileMap solid blocks/floors, and Terrain3D!
- */
-export function raycast3D(
-  ctx: Physics3DContext,
-  origin: Vec3,
-  direction: Vec3,
-  opts: Raycast3DOptions = {},
-): Raycast3DHit | null {
+export function raycast3D(ctx: Physics3DContext, origin: Vec3, direction: Vec3, opts: Raycast3DOptions = {}): Raycast3DHit | null {
   const len = Math.hypot(direction.x, direction.y, direction.z);
-  if (len < EPS) return null;
-  const dx = direction.x / len;
-  const dy = direction.y / len;
-  const dz = direction.z / len;
-  const maxDist = Math.max(0.01, opts.maxDistance ?? 100);
-  const layerMask = opts.layerMask ?? 0xffff;
-
-  let best: Raycast3DHit | null = null;
-  let bestDist = maxDist;
-
-  // 1. Test entities with Collider3D (or Mesh3D fallback if tag matched / solid)
-  for (const e of ctx.world.all()) {
-    if (e.id === opts.excludeEntityId) continue;
-    if (opts.tag && !e.tags.has(opts.tag)) continue;
-    const t3 = e.get<Transform3D>(C3D.Transform3D);
-    if (!t3) continue;
-    let col = resolveEntityCollider3D(e);
-    if (!col) {
-      // Allow raycasting meshes even without Body3D so shooting/clicking 3D objects works out of the box!
-      const mesh = e.get<Mesh3D>(C3D.Mesh3D);
-      if (!mesh || !mesh.visible || mesh.shape === 'empty') continue;
-      if (mesh.shape === 'humanoid' || mesh.shape === 'gltf') {
-        col = makeCollider3D({ shape: 'capsule', radius: 0.38, height: 1.75, offsetY: 0.875 });
-      } else if (mesh.shape === 'sphere') {
-        col = makeCollider3D({ shape: 'sphere', radius: mesh.radius || 0.5, offsetY: mesh.radius || 0.5 });
-      } else {
-        const h = mesh.h || 1;
-        col = makeCollider3D({ shape: 'box', w: mesh.w || 1, h, d: mesh.d || 1, offsetY: h * 0.5 });
-      }
-    }
-    if (col.isTrigger && !opts.includeTriggers) continue;
-    if (((col.layer ?? 1) & layerMask) === 0) continue;
-
-    const box = colliderWorldAABB(t3, col);
-    let hit: { t: number; normal: Vec3 } | null;
-    if (col.shape === 'sphere') {
-      const cx = (box.minX + box.maxX) * 0.5;
-      const cy = (box.minY + box.maxY) * 0.5;
-      const cz = (box.minZ + box.maxZ) * 0.5;
-      const r = (box.maxX - box.minX) * 0.5;
-      hit = intersectRaySphere(origin.x, origin.y, origin.z, dx, dy, dz, cx, cy, cz, r, bestDist);
-    } else {
-      hit = intersectRayAABB(origin.x, origin.y, origin.z, dx, dy, dz, box, bestDist);
-    }
-
-    if (hit && hit.t < bestDist) {
-      bestDist = hit.t;
-      best = {
-        kind: 'entity',
-        distance: hit.t,
-        point: { x: origin.x + dx * hit.t, y: origin.y + dy * hit.t, z: origin.z + dz * hit.t },
-        normal: hit.normal,
-        entityId: e.id,
-        entity: e,
-        isTrigger: col.isTrigger,
-      };
-    }
+  if (!Number.isFinite(len) || len < EPS) return null;
+  const dir = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+  const maxDistance = Math.max(0.01, opts.maxDistance ?? 100);
+  const scene = sceneFor(ctx.world);
+  const entities = ctx.world.all();
+  const transforms = scene.sync(ctx, entities);
+  const ray = new RAPIER.Ray(origin, dir);
+  const collision = scene.rapier.castRayAndGetNormal(ray, maxDistance, true, undefined, undefined, undefined, undefined,
+    (collider) => {
+      const source = scene.sources.get(collider.handle);
+      return !!source && matchesRay(source, collider, opts);
+    });
+  let hit: Raycast3DHit | null = null;
+  if (collision) {
+    const source = scene.sources.get(collision.collider.handle)!;
+    if (source.kind !== 'floor') hit = {
+      kind: source.kind, distance: collision.toi, point: rayPoint(origin, dir, collision.toi), normal: collision.normal,
+      entityId: source.entity?.id, entity: source.entity, isTrigger: collision.collider.isSensor(), surface: source.surface,
+    };
   }
-
-  // 2. Test TileMap cells & Terrain3D via coarse ray-march + binary refine
-  if ((!opts.ignoreTileMap && ctx.map) || (!opts.ignoreTerrain && ctx.terrain?.enabled)) {
-    const step = 0.25;
-    let prevT = 0;
-    for (let t = step; t <= bestDist; t += step) {
-      const px = origin.x + dx * t;
-      const py = origin.y + dy * t;
-      const pz = origin.z + dz * t;
-
-      let hitKind: 'tilemap' | 'terrain' | null = null;
-      if (!opts.ignoreTileMap && ctx.map) {
-        const tmH = sampleTileMapHeight3D(px, pz, ctx.map);
-        if (tmH !== null) {
-          const gx = Math.floor(px);
-          const gz = Math.floor(pz);
-          const solid = Boolean(ctx.map.getFlags(gx, gz) & FLAG.BLOCK);
-          if (py <= tmH || (solid && py <= tmH + 2.5)) {
-            hitKind = 'tilemap';
-          }
-        }
-      }
-      if (!hitKind && !opts.ignoreTerrain && ctx.terrain?.enabled) {
-        const th = sampleTerrainHeight3D(px, pz, ctx.terrain);
-        if (th !== null && py <= th) {
-          hitKind = 'terrain';
-        }
-      }
-
-      if (hitKind) {
-        // Binary refine between prevT and t
-        let lo = prevT;
-        let hi = t;
-        for (let k = 0; k < 6; k++) {
-          const mid = (lo + hi) * 0.5;
-          const mx = origin.x + dx * mid;
-          const my = origin.y + dy * mid;
-          const mz = origin.z + dz * mid;
-          const h =
-            hitKind === 'terrain'
-              ? sampleTerrainHeight3D(mx, mz, ctx.terrain)
-              : sampleTileMapHeight3D(mx, mz, ctx.map);
-          const solid =
-            hitKind === 'tilemap' && ctx.map
-              ? Boolean(ctx.map.getFlags(Math.floor(mx), Math.floor(mz)) & FLAG.BLOCK)
-              : false;
-          if (h !== null && (my <= h || (solid && my <= h + 2.5))) hi = mid;
-          else lo = mid;
-        }
-        if (hi < bestDist) {
-          best = {
-            kind: hitKind,
-            distance: hi,
-            point: { x: origin.x + dx * hi, y: origin.y + dy * hi, z: origin.z + dz * hi },
-            normal: { x: 0, y: 1, z: 0 },
-          };
-        }
-        break;
-      }
-      prevT = t;
-    }
+  if (!(opts.includeVisuals ?? !!opts.tag) || ((opts.layerMask ?? 0xffff) & 1) === 0) return hit;
+  for (const entity of entities) {
+    if (entity.id === opts.excludeEntityId || scene.entries.has(entity.id) || !entity.has(C3D.Transform3D)) continue;
+    if (opts.tag && !entity.tags.has(opts.tag)) continue;
+    const mesh = entity.get<Mesh3D>(C3D.Mesh3D);
+    if (!mesh?.visible || mesh.shape === 'empty') continue;
+    const { desc, position, rotation } = shapePose(transforms.matrix(entity), meshCollider(mesh));
+    const result = desc?.shape.castRayAndGetNormal(ray, position, rotation, hit?.distance ?? maxDistance, true) as RAPIER.RayIntersection | null;
+    if (!result || (hit && result.toi >= hit.distance)) continue;
+    hit = { kind: 'entity', entityId: entity.id, entity, distance: result.toi, point: rayPoint(origin, dir, result.toi), normal: result.normal };
   }
-
-  return best;
+  return hit;
 }
 
-/**
- * Spring-arm camera collision resolver: casts from pivot (player head/shoulder) to desired camera position
- * and pulls the camera inward if blocked by walls, terrain, or solid colliders.
- */
+/** Sweep a sphere from the pivot to the desired camera position. */
 export function resolveSpringArm3D(
   ctx: Physics3DContext,
   pivot: Vec3,
   desiredPos: Vec3,
   opts: { radius?: number; excludeEntityId?: number } = {},
 ): Vec3 {
-  const dx = desiredPos.x - pivot.x;
-  const dy = desiredPos.y - pivot.y;
-  const dz = desiredPos.z - pivot.z;
-  const dist = Math.hypot(dx, dy, dz);
-  if (dist < 0.05) return { ...desiredPos };
-
+  const direction = new Vector3().copy(desiredPos).sub(pivot);
+  const distance = direction.length();
+  if (distance < 0.05) return { ...desiredPos };
+  direction.divideScalar(distance);
+  const scene = sceneFor(ctx.world);
+  scene.sync(ctx, ctx.world.all());
   const radius = Math.max(0.05, opts.radius ?? 0.3);
-  const hit = raycast3D(ctx, pivot, { x: dx / dist, y: dy / dist, z: dz / dist }, {
-    maxDistance: dist,
-    excludeEntityId: opts.excludeEntityId,
-    includeTriggers: false,
-  });
-  if (!hit) return { ...desiredPos };
-
-  const safeDist = Math.max(0.4, hit.distance - radius);
-  const ratio = safeDist / dist;
-  return {
-    x: pivot.x + dx * ratio,
-    y: pivot.y + dy * ratio,
-    z: pivot.z + dz * ratio,
-  };
+  const hit = scene.rapier.castShape(pivot, unitRotation, direction, new RAPIER.Ball(radius), distance, false,
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, scene.entries.get(opts.excludeEntityId ?? -1)?.rigid,
+    (col) => scene.sources.get(col.handle)?.kind !== 'floor');
+  return hit ? rayPoint(pivot, direction, Math.min(distance, Math.max(0.05, hit.toi))) : { ...desiredPos };
 }

@@ -17,6 +17,7 @@ import {
   type Names,
 } from '@tilewright/behaviors';
 import apiSource from '@tilewright/behaviors/src/scripting/api.ts?raw';
+import physicsTypes from '@tilewright/runtime/src/render3d/physics-api3d.ts?raw';
 import { dataKinds } from '@tilewright/behaviors';
 import { Bot, extractPushPuzzle, solvePush, type PlayReport } from '@tilewright/playbot';
 import { DEFAULT_TILESET, FLAG, SLOPE, resolveInstance, type EntityData, type EventRow, type WireData } from '@tilewright/runtime';
@@ -276,7 +277,7 @@ export async function runReadTool(name: string, input: Record<string, unknown>):
         return text(`${src}${problems.length ? `\n\n// Compile problems:\n${problems.map((p) => `// ${p}`).join('\n')}` : ''}`);
       }
       case 'scripting_reference':
-        return text(`// Scripts are TypeScript files. defineScript is available without importing anything.\n${apiSource.replace(/^export /gm, '')}\ndeclare function defineScript(def: ScriptDef): ScriptDef;\n`);
+        return text(`// Scripts are TypeScript files. defineScript is available without importing anything.\n${[physicsTypes, apiSource].join('\n').replace(/^import type .*\n/gm, '').replace(/^export /gm, '')}\ndeclare function defineScript(def: ScriptDef): ScriptDef;\n`);
       case 'get_problems': {
         const doc = requireDoc();
         const pc = store.state.projectCheck;

@@ -22,7 +22,7 @@ const SHAPES = [
   { value: 'box', label: 'Box' },
   { value: 'diamond', label: 'Flat diamond' },
 ];
-const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals', 'transform3d', 'mesh3d', 'light3d', 'camera3d', 'particles3d', 'body3d']);
+const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals', 'transform3d', 'mesh3d', 'light3d', 'camera3d', 'particles3d', 'body3d', 'vehicle3d']);
 const isHidden = (k: string): boolean => KNOWN.has(k) || k.startsWith('state:') || behaviorList().some((b) => b.id === k);
 
 function comp<T extends Rec>(e: EntityData, name: string): T | undefined {

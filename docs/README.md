@@ -41,5 +41,6 @@ Start with the tutorial in the app (the project screen's **Take the tutorial** b
 | Compile the editor itself on Windows | [BUILDING.md](BUILDING.md) |
 | See how a whole game is built (and tested): the reference game is a plugin | [its guides](plugins/README.md#the-plugins-that-ship-with-tilewright) |
 | How the engine works inside | [runtime.md](runtime.md), [physics.md](physics.md) |
+| 3D physics, vehicles and the chase camera | [physics-3d.md](physics-3d.md) |
 | Make a 3D scene look realistic (sand, rust, reflections, fog...), and the AI prompt for it | [realism.md](realism.md) |
 | Make the editor easier to see and use | [accessibility.md](accessibility.md) |
