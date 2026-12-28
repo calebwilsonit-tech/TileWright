@@ -184,8 +184,10 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
     # --- the head
     hair_asked, skin_asked = spec["hair"], dict(spec["skin"])
     hair_asked.setdefault("style", "crop")
-    if hair_asked["style"] != "crop":
-        skin_asked["hairCount"] = 0
+    if hair_asked["style"] == "bald":
+        skin_asked.update(hairCount=0, scalp=0)
+    elif hair_asked["style"] != "crop":  # the head's own close crop lies under it, so a parting shows roots and not a bald line
+        skin_asked = {"hairCount": 6000, "hairLength": 9, **skin_asked}
     if "color" in hair_asked:
         skin_asked["hairColor"] = hair_asked["color"]
     head = spec.get("faceStyle") or spec["style"]

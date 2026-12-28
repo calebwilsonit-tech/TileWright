@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CHARACTER_FIELDS, CHARACTER_STYLES, changeRecipe, nextVersion, readRecipe, recipeFile, setValue, type Recipe } from './recipe';
 import { assetToolSpec } from './specs';
@@ -34,22 +36,18 @@ describe('model recipes', () => {
     expect(looks).toEqual([...CHARACTER_STYLES]);
   });
 
-  // the styles are only built in Blender, so a head that has gone from the face recipe would otherwise show up there first
-  it('give every style a head that exists, with settings the face recipe accepts', () => {
-    type Range = { min?: number; max?: number; colour?: boolean };
-    const table = JSON.parse(py('face/measured/settings.json')) as { face: Record<string, Range>; skin: Record<string, Range>; styles: object };
-    const heads = JSON.parse(py('character/heads.json')) as Record<string, Record<'face' | 'skin', Record<string, number | string>>>;
-    const worn = [...py('character/looks.py').matchAll(/^ {8}"face": "(\w+)",$/gm)].map((m) => m[1]!);
-    expect(worn).toHaveLength(CHARACTER_STYLES.length);
-    for (const name of worn) expect([...Object.keys(table.styles), ...Object.keys(heads)]).toContain(name);
-    for (const head of Object.values(heads))
-      for (const part of ['face', 'skin'] as const)
-        for (const [key, value] of Object.entries(head[part])) {
-          const range = table[part][key];
-          expect(range, `${part}.${key}`).toBeDefined();
-          if (range!.colour) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
-          else expect((value as number) >= range!.min! && (value as number) <= range!.max!, `${part}.${key} ${value}`).toBe(true);
-        }
+  it('give every style only settings the tool itself would accept', () => {
+    const ask = ['import json, sys', "sys.path.insert(0, 'character')", 'import looks', 'print(json.dumps(looks.LOOKS))'].join('; ');
+    const python = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', ask], { cwd: fileURLToPath(new URL('../py', import.meta.url)), encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+    if (python.error) return; // no Python on this machine: the test with a real Blender builds them all
+    const looks = JSON.parse(python.stdout) as Record<string, Record<string, unknown>>;
+    const table = JSON.parse(py('face/measured/settings.json')) as { styles: object };
+    for (const [style, { what, ...settings }] of Object.entries(looks)) {
+      expect(what, style).toBeTruthy();
+      expect(Object.keys(table.styles), style).toContain(style);
+      const checked = assetToolSpec('make_humanoid')!.schema.safeParse({ name: 'x', style, ...settings });
+      expect(checked.error?.issues, style).toBeUndefined();
+    }
   });
 
   it('give the tool a typed input made from the same list, with the head recipe\'s own settings', () => {

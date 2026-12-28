@@ -146,7 +146,7 @@ function characterCard(name: 'make_humanoid' | 'edit_model', input: Record<strin
     title: making ? `Make the character "${String(input.name)}"` : `Rebuild ${String(input.model)} with changes`,
     lines: [
       making ? `Builds a rigged character in Blender and writes assets/models/${String(input.name)}.glb.` : 'Makes a new version beside the old file, which is kept.',
-      settings.length ? `Settings: ${settings.join(', ')}.` : 'The default realistic adult.',
+      settings.length ? `Settings: ${settings.join(', ')}.` : 'An average adult.',
     ],
     async apply() {
       const stop = api().assets.onProgress((line) => store.notify('info', line));

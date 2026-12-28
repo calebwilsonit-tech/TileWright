@@ -124,6 +124,7 @@ class Wardrobe(Body):
         return sdf.smooth(verts, sdf.neighbours(faces, len(verts)), rounds, 0.5), faces
 
     def piece(self, name, verts, faces, cuts, triangles, weights, rim=5.0, nails=()):
+        verts = sdf.smooth(verts, sdf.neighbours(faces, len(verts)), 2, 0.4)  # folds that ran into each other leave dents
         if cuts:
             verts, faces = largest(*cut(verts, faces, cuts))
         verts, faces = reduce(verts, faces, triangles)
@@ -185,7 +186,7 @@ class Wardrobe(Body):
             hang *= 1 - np.max([self.armness(verts, s) for s, _ in SIDES], axis=0)
             verts = verts + g.vertex_normals(verts, faces) * (np.sin(turn) * hang * folds)[:, None]
             verts = verts + g.vertex_normals(verts, faces) * ((g.value_noise(verts / 60.0, n + 8) - 0.5) * 3.4 * folds)[:, None]
-        cuts = [Cut((0, low, 0), (0, -1.0, 0), lambda p: np.abs(p[:, 0]) < 330, ragged, n + 9), NeckCut(70 + drop * 0.5, drop=drop)]
+        cuts = [Cut((0, low, 0), (0, -1.0, 0), lambda p: np.abs(p[:, 0]) < 330, ragged, n + 9), NeckCut(self.neck + 4 + drop * 0.5, drop=drop), Cut((0, 1476.0, 0), (0, 1.0, 0))]
         for i, (s, x) in enumerate(SIDES):
             at, way = self.along_arm(s, reach)
             cuts.append(Cut(at, way, lambda p, s=s, x=x: (p[:, 0] * x > 118) & (self.arm_coords(p, s)[1] < 66 + 12 * fl.how["muscle"]), ragged * 0.8, n + 11 + i))
@@ -295,7 +296,7 @@ class Wardrobe(Body):
         """A scarf in two loose rolls round the neck. It also covers where the head was put on."""
         turns = np.linspace(0, 2 * np.pi, 25)
         rows = []
-        for r, y, dip, thick_ in ((self.neck + 17, 1478, 14, 25),) if smooth else ((self.neck + 33, 1462, 40, 27), (self.neck + 20, 1494, 24, 23)):
+        for r, y, dip, thick_ in ((self.neck + 17, 1478, 14, 25),) if smooth else ((max(self.neck, 58) + 34, 1462, 40, 27), (max(self.neck, 54) + 20, 1494, 24, 23)):
             front = np.maximum(np.cos(turns), 0) ** 1.5
             wob = np.sin(turns * 3 + r) * (0 if smooth else 3)
             rows.append((np.stack([np.sin(turns) * (r + wob), y - dip * front - 5 * np.cos(turns) + wob, -14 + np.cos(turns) * (r + 4 + wob)], axis=1), thick_ * thick))

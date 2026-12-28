@@ -46,8 +46,8 @@ describe('the asset tool layer', () => {
 
   it('makes a face from settings alone and keeps them beside it', async () => {
     const res = await runAssetTool('make_face', { name: 'ada', face: { jawWidth: 0.9 }, skin: { tone: '#a06a4c' }, seed: 3 }, opts());
-    expect(res.files).toEqual(['assets/models/ada.glb', 'assets/models/ada.face.json']);
-    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/ada.face.json'), 'utf8'))).toEqual({ face: { jawWidth: 0.9 }, skin: { tone: '#a06a4c' }, seed: 3 });
+    expect(res.files).toEqual(['assets/models/ada.glb', 'assets/models/ada.recipe.json']);
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/ada.recipe.json'), 'utf8'))).toMatchObject({ tool: 'make_face', input: { face: { jawWidth: 0.9 }, skin: { tone: '#a06a4c' }, seed: 3 } });
     expect(jobs[0]).toMatchObject({ kind: 'tw_face', job: { args: { face: { jawWidth: 0.9 } } } });
     expect(jobs[0]!.source).toBeUndefined();
     await expect(runAssetTool('make_face', { name: 'ada' }, opts())).rejects.toThrow(/already a model/);
@@ -59,7 +59,7 @@ describe('the asset tool layer', () => {
   it('starts a face from a kind of head', async () => {
     await runAssetTool('make_face', { name: 'grub', kind: 'goblin' }, opts());
     expect(jobs[0]!.job.args).toEqual({ style: 'goblin' });
-    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/grub.face.json'), 'utf8'))).toEqual({ kind: 'goblin' });
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/grub.recipe.json'), 'utf8'))).toMatchObject({ tool: 'make_face', input: { name: 'grub', kind: 'goblin' } });
     await expect(runAssetTool('make_face', { name: 'b', kind: 'toaster' }, opts())).rejects.toThrow(/not valid/);
   });
 
@@ -80,17 +80,37 @@ describe('the asset tool layer', () => {
   it('makes a character from a sheet, then changes only what is asked', async () => {
     const sheet = { what: 'an owl', style: 'facet' };
     const res = await runAssetTool('make_character', { name: 'owl', sheet, adjust: { eyeSize: 1.2 } }, opts());
-    expect(res.files).toEqual(['assets/models/owl.glb', 'assets/models/owl.character.json']);
+    expect(res.files).toEqual(['assets/models/owl.glb', 'assets/models/owl.recipe.json']);
     expect(jobs[0]).toMatchObject({ kind: 'tw_face', job: { args: { sheet, adjust: { eyeSize: 1.2 }, styles: {} } } });
     await expect(runAssetTool('make_character', { name: 'owl', adjust: { headWidth: 1.1 } }, opts())).rejects.toThrow(/already a model/);
     await runAssetTool('make_character', { name: 'owl', adjust: { headWidth: 1.1 }, replace: true }, opts());
     expect(jobs[1]!.job.args).toMatchObject({ sheet, adjust: { eyeSize: 1.2, headWidth: 1.1 } });
     // a slider put back where it was is no longer a setting
     await runAssetTool('make_character', { name: 'owl', adjust: { eyeSize: 1, headWidth: 1 }, replace: true }, opts());
-    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/owl.character.json'), 'utf8'))).toEqual({ sheet });
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/owl.recipe.json'), 'utf8')).input).toEqual({ name: 'owl', sheet });
     await expect(runAssetTool('make_character', { name: 'nobody' }, opts())).rejects.toThrow(/character_guide/);
     await expect(runAssetTool('make_character', { name: 'b', sheet, adjust: { eyeSize: 40 } }, opts())).rejects.toThrow(/not valid/);
     await expect(runAssetTool('make_character', { name: 'b', sheet, drawing: '../secret.png' }, opts())).rejects.toThrow(/outside/);
+  });
+
+  it('changes any generated character by its settings, as a new version beside the old one', async () => {
+    const sheet = { what: 'an owl', style: 'facet', palette: { skin: '#aa7744' }, body: { arms: [] } };
+    await runAssetTool('make_character', { name: 'owl', sheet, adjust: { eyeSize: 1.2 } }, opts());
+    const { text } = await runAssetTool('read_model_recipe', { model: 'assets/models/owl.glb' }, opts());
+    for (const line of ['style = "facet"', 'sheet.palette.skin = "#aa7744"', 'adjust.eyeSize = 1.2', 'adjust.headWidth = 1 ', 'sheet.body.motion.bounce = 1 ']) expect(text).toContain(line);
+    const res = await runAssetTool('edit_model', { model: 'assets/models/owl.glb', changes: { 'adjust.headWidth': 0.8, 'sheet.palette.skin': '#336699', style: 'rubber-toy', 'sheet.body.motion.sway': 2 } }, opts());
+    expect(res.files).toEqual(['assets/models/owl-v2.glb', 'assets/models/owl-v2.recipe.json']);
+    expect(jobs[1]!.job.args).toMatchObject({ style: 'rubber-toy', adjust: { eyeSize: 1.2, headWidth: 0.8 }, sheet: { what: 'an owl', palette: { skin: '#336699' }, body: { motion: { sway: 2 } } } });
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/owl.recipe.json'), 'utf8')).input).toEqual({ name: 'owl', sheet, adjust: { eyeSize: 1.2 } });
+    await expect(runAssetTool('edit_model', { model: 'assets/models/owl.glb', changes: { 'adjust.headWidth': 40 } }, opts())).rejects.toThrow(/must be from/);
+
+    await runAssetTool('make_face', { name: 'grub', kind: 'goblin' }, opts());
+    expect((await runAssetTool('read_model_recipe', { model: 'assets/models/grub.glb' }, opts())).text).toContain('skin.tone = "#8a9a5c"');
+    await runAssetTool('edit_model', { model: 'assets/models/grub.glb', changes: { 'face.noseScale': 1.1 } }, opts());
+    expect(jobs.at(-1)!.job.args).toMatchObject({ style: 'goblin', face: { noseScale: 1.1 } });
+    // a recipe file is data somebody else may have written: it can only name the recipes that take data
+    await fs.writeFile(path.join(root, 'assets/models/owl.recipe.json'), JSON.stringify({ tool: 'run_model_script', input: { name: 'x', script: 'boom' }, fields: [] }));
+    await expect(runAssetTool('edit_model', { model: 'assets/models/owl.glb', changes: {} }, opts())).rejects.toThrow(/run that tool/);
   });
 
   it('keeps a style in the project and gives it to the next character', async () => {

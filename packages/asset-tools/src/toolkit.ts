@@ -7,6 +7,7 @@ import { blenderStatus, installBlender, type Env, type InstallOptions } from './
 import { resolveIn } from './paths';
 import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
 import { CHARACTER_SLIDERS, assetToolSpec } from './specs';
+import { faceFields, readRecipe, recipeFile, sheetFields, type RecipeField } from './recipe';
 import { formatReport, type ModelReport } from './report';
 
 /**
@@ -98,24 +99,32 @@ interface RecipeModel {
   replace?: boolean;
 }
 
+/** What a model was made from by this tool, by the recipe beside it; null when there is none. */
+async function madeFrom(file: string, tool: string): Promise<Json | null> {
+  const recipe = (await isFile(file)) ? readRecipe(await fs.readFile(file, 'utf8')) : null;
+  if (recipe?.tool !== tool) return null;
+  const { name: _, ...input } = recipe.input;
+  return input;
+}
+
 /** Build with the engine's own recipe and keep what it was made from beside the model. Only data goes in, so unlike a script there is nothing to ask about. */
-async function fromRecipe(input: RecipeModel, kind: 'face' | 'character', prepare: (before: Json | null) => Promise<{ job: Json; keep: Json }>, opts: ToolkitOptions): Promise<AssetResult> {
+async function fromRecipe(input: RecipeModel, tool: 'make_face' | 'make_character', prepare: (before: Json | null) => Promise<{ job: Json; keep: Json; fields: RecipeField[] }>, opts: ToolkitOptions): Promise<AssetResult> {
   const { name, maxTriangles, replace } = input;
   const dir = opts.modelsDir ?? 'assets/models';
   const glb = await resolveIn(opts.root, path.join(dir, `${name}.glb`));
-  const beside = await resolveIn(opts.root, path.join(dir, `${name}.${kind}.json`));
+  const beside = await resolveIn(opts.root, path.join(dir, `${name}.recipe.json`));
   if (!replace && (await isFile(glb))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
-  const { job, keep } = await prepare((await isFile(beside)) ? await readJson(beside) : null);
+  const { job, keep, fields } = await prepare(await madeFrom(beside, tool));
   await fs.mkdir(path.dirname(glb), { recursive: true });
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-face-'));
   try {
     const made = path.join(out, `${name}.glb`);
     const run = await blender({ kind: 'tw_face', job: { glb: made, outDir: out, maxTriangles, ...job } }, opts);
     await fs.copyFile(made, glb);
-    await fs.writeFile(beside, `${JSON.stringify(keep, null, 2)}\n`);
+    await fs.writeFile(beside, `${JSON.stringify({ tool, input: { name, ...keep }, fields }, null, 2)}\n`);
     const report = run.report as ModelReport;
     const files = [relative(opts.root, glb), relative(opts.root, beside)];
-    return result([`Made ${files[0]} (${kind === 'face' ? 'its settings are' : 'what it was made from is'} ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
+    return result([`Made ${files[0]} (what it was made from is ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
   } finally {
     await fs.rm(out, { recursive: true, force: true });
   }
@@ -123,7 +132,7 @@ async function fromRecipe(input: RecipeModel, kind: 'face' | 'character', prepar
 
 async function makeFace({ name, maxTriangles, replace, ...recipe }: RecipeModel & { kind?: string }, opts: ToolkitOptions): Promise<AssetResult> {
   const { kind, ...rest } = recipe;
-  return fromRecipe({ name, maxTriangles, replace }, 'face', async () => ({ job: { args: { ...rest, ...(kind ? { style: kind } : {}) } }, keep: recipe }), opts);
+  return fromRecipe({ name, maxTriangles, replace }, 'make_face', async () => ({ fields: faceFields(kind), job: { args: { ...rest, ...(kind ? { style: kind } : {}) } }, keep: recipe }), opts);
 }
 
 const STYLES_DIR = 'assets/styles';
@@ -161,14 +170,16 @@ interface CharacterInput extends RecipeModel {
 
 /** A character from a sheet. Made again, it keeps whatever was left out, so that one slider or one corrected outline is all a call needs. */
 async function makeCharacter({ name, maxTriangles, replace, ...given }: CharacterInput, opts: ToolkitOptions): Promise<AssetResult> {
-  return fromRecipe({ name, maxTriangles, replace }, 'character', async (before) => {
+  return fromRecipe({ name, maxTriangles, replace }, 'make_character', async (before) => {
     const keep = { ...before, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) } as Omit<CharacterInput, 'name'>;
     if (!keep.sheet) throw new Error('Give a sheet: character_guide says how to write one.');
     const adjust = Object.fromEntries(Object.entries({ ...(before?.adjust as Record<string, number> | undefined), ...given.adjust }).filter(([k, v]) => v !== CHARACTER_SLIDERS[k]?.default));
     if (Object.keys(adjust).length) keep.adjust = adjust;
     else delete keep.adjust;
     const { sheet, style, textureSize, drawing, colours } = keep;
-    return { keep: keep as Json, job: { args: { sheet, style, adjust, textureSize: textureSize ?? 1024, styles: await projectStyles(opts) }, drawing: drawing ? await existingDrawing(opts, drawing) : undefined, colours } };
+    const saved = await projectStyles(opts);
+    const styles = [...Object.keys(await jsonFolder(path.join(await scriptsDir(opts.env ?? process.env), 'face', 'drawn', 'styles'))), ...Object.keys(saved)];
+    return { keep: keep as Json, fields: sheetFields(keep as Json, [...new Set(styles)]), job: { args: { sheet, style, adjust, textureSize: textureSize ?? 1024, styles: saved }, drawing: drawing ? await existingDrawing(opts, drawing) : undefined, colours } };
   }, opts);
 }
 
@@ -256,8 +267,7 @@ async function readDrawing({ drawing, colours }: { drawing: string; colours?: nu
 
 async function compareDrawing(input: { model: string; drawing?: string; colours?: number; frame?: unknown; view?: unknown; expression?: unknown }, opts: ToolkitOptions): Promise<AssetResult> {
   const model = await existingModel(opts, input.model);
-  const beside = model.replace(/\.(glb|gltf)$/i, '.character.json');
-  const from = ((await isFile(beside)) ? await readJson(beside) : {}) as { sheet?: { frame?: unknown }; drawing?: string; colours?: number };
+  const from = ((await madeFrom(recipeFile(model), 'make_character')) ?? {}) as { sheet?: { frame?: unknown }; drawing?: string; colours?: number };
   const drawing = input.drawing ?? from.drawing;
   const frame = input.frame ?? from.sheet?.frame;
   if (!drawing) throw new Error('Say which drawing: this model was not made from one.');
@@ -324,7 +334,7 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     case 'make_humanoid':
     case 'read_model_recipe':
     case 'edit_model':
-      return characterTool(name, value, opts, blender);
+      return characterTool(name, value, opts, blender, runAssetTool);
     default:
       throw new Error(`The tool "${name}" has no implementation.`);
   }
