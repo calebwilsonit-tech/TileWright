@@ -25,7 +25,7 @@ GREEN = "Edit the picture: paint all of the scalp hair as one flat, solid, pure 
 VIEWS = {"half-left": (50, 5, "three-quarter view from the front left"), "half-right": (-50, 5, "three-quarter view from the front right"), "side-left": (92, 5, "side view, facing the left edge of the picture"),
          "side-right": (-92, 5, "side view, facing the right edge of the picture"), "back-left": (140, 5, "three-quarter view from behind"), "back-right": (-140, 5, "three-quarter view from behind"), "back": (180, 5, "seen exactly from behind"),
          "over-back": (180, 58, "seen from behind and high above, looking down on the crown"), "over-front": (0, 52, "seen from the front and high above, looking down on the top of the hair")}
-LIFT = 1.9  # a picture of hair is dark with its own shade; in the engine the strands cast that themselves
+LIFT = (1.3, 10.0)  # of L, times and plus: a picture of hair is dark with its own shade; in the engine the strands cast that themselves
 ACROSS, ALONG = 9.0, 3.0  # dots of the picture for each millimetre of a card
 
 
@@ -320,7 +320,7 @@ def lay(f, rng):
         for i, (line, there) in enumerate(zip(lines, ok)):
             line = line[there]
             size = np.linalg.norm(np.diff(line, axis=0), axis=1).sum()
-            if size < 5:
+            if size < (5 if f.high[picked[i]] < 6 else 9):
                 continue
             out.append((number, line, size, picked[i]))
         print(f"strands: {name}: {count} cards of {wide} mm, {mean_long * part:.0f} mm long on average")
@@ -442,6 +442,12 @@ def grow(at, headfolder, front, front_green):
     j = bald.query(q, k=6, workers=-1)[1]
     fm = unit(fn[~ear][j].mean(1))
     high = dot(q[:, None] - face[~ear][j], fm[:, None]).mean(1)
+    # a gap no wider than a thumb on top of the head is a lock's shade or a parting: hair, not a bald spot
+    full = hair > 0.5
+    if full.any():
+        wide = cKDTree(q[full]).query(q)[0] > 8
+        inner = cKDTree(q[wide]).query(q)[0] > 8 if wide.any() else np.ones(len(q), bool)
+        hair = np.where(inner & (fm[:, 1] > 0.55), np.maximum(hair, 0.75), hair)
     # beside and behind an ear the form knows no gap: what lies nearer to the ear than to the scalp is no hair
     if ear.any():
         by = cKDTree(face[ear]).query(q)[0]
@@ -478,7 +484,7 @@ def grow(at, headfolder, front, front_green):
     dense = step(0, 1, (inside + off - 5 * nape) / (9 + 15 * nape)) * step(0.3, 0.6, hair)
     hair = np.where(dense < 0.02, np.minimum(hair, 0.3), hair)
     # what stands off has its roots further back than the skin it hangs over
-    skinny = (hair < 0.35) & (high < 4) & ~under
+    skinny = (hair < 0.35) & (high < 4) & ~under & (fm[:, 1] < 0.75)
     back = cKDTree((q - fm * high[:, None])[skinny]).query(q - fm * high[:, None])[0] if skinny.any() else np.full(len(q), 99.0)
     root = dense * (1 - step(3, 8, high) * (1 - step(5, 15, back)))
     use = (hair > 0.12) & ~under
@@ -516,6 +522,9 @@ def build(at, f, cards, views, bald, k, rng, say):
         middle.append(np.median(x.lab[sure], 0) if sure.sum() > 500 else None)
     own = next(m for m in middle if m is not None)
     say(f"its colour is L {own[0]:.0f} a {own[1]:.0f} b {own[2]:.0f}")
+    lift = min(own[0] * LIFT[0] + LIFT[1], 88) / max(own[0], 1)
+    own = own * (1, 1, 1 if own[2] > 0 else 0.4)  # no hair is blue by itself: that was the studio's light
+    fair = float(np.clip((own[0] - 20) / 35, 0, 1)) * 0.5  # light hair glows through: less dark between its locks
     verts, faces, boxes, made = [], [], [], []
     total = 0
     for number, line, size, seed in cards:
@@ -600,12 +609,12 @@ def build(at, f, cards, views, bald, k, rng, say):
         spot = (ends[:, :1] * (1 - u) + ends[:, 1:] * u).astype(np.float32) - 0.5
         c = cv2.remap(x.lab, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         there = cv2.remap(x.mask, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[..., None]
-        c = own * (LIFT, 1, 1) + np.clip((c - middle[best[i]]) * (0.9, 0.6, 0.6), (-12, -3, -4), (13, 3, 4))  # skin that shone through is no hair either
-        c = c * there + own * (0.92 * LIFT, 1, 1) * (1 - there)  # beside the hair the picture shows skin or paper
+        c = own * (lift, 1, 1) + np.clip((c - middle[best[i]]) * (0.9, 0.6, 0.6), (-12 + 8 * fair, -3, -4), (13, 3, 4))  # skin that shone through is no hair either
+        c = c * there + own * (0.92 * lift, 1, 1) * (1 - there)  # beside the hair the picture shows skin or paper
         c = cv2.GaussianBlur(c, (0, 0), sigmaX=0.6, sigmaY=ALONG * 1.6)
         # deep in the hair it is dark, and so are the roots
         t = np.linspace(0, 1, rows)[:, None]
-        shade = 1 - (1 - bright) * step(1, 6, float(high.mean())) * float(step(0.3, 0.9, dense).mean())
+        shade = 1 - (1 - bright) * (1 - fair) * step(1, 6, float(high.mean())) * float(step(0.3, 0.9, dense).mean())
         shade = shade * (1 - 0.22 * (1 - step(0, 0.35, t)) * step(1, 5, float(high.mean())))
         c = np.dstack([c[..., 0] * tone * shade, c[..., 1:] * (0.6 + 0.4 * shade)[..., None]])
         y0, x0, turned = place[i]
@@ -625,7 +634,7 @@ def build(at, f, cards, views, bald, k, rng, say):
     ends = np.array([len(q) for q in faces])
     np.savez(at / "cards.npz", verts=v.astype("f4"), faces=np.concatenate([np.array(q) for q in faces]), count=ends, tex=np.concatenate(tex).astype("f4"))
     np.savez(at / "pictures.npz", colour=rgb.astype(np.float16), alpha=np.repeat(alpha[..., None], 3, 2).astype(np.float16), normal=normal.astype(np.float16))
-    (at / "root.json").write_text(json.dumps(cv2.cvtColor(np.float32([[own * (0.42 * LIFT, 0.8, 0.8)]]), cv2.COLOR_LAB2RGB)[0, 0].tolist()))
+    (at / "root.json").write_text(json.dumps(cv2.cvtColor(np.float32([[own * ((0.42 + 0.4 * fair) * lift, 0.8, 0.8)]]), cv2.COLOR_LAB2RGB)[0, 0].tolist()))
     Image.fromarray((np.dstack([rgb, alpha])[::-1] * 255).astype(np.uint8)).save(at / "atlas.png")
     say("done")
 
@@ -652,9 +661,14 @@ def roots(at, colour, part):
     d = np.load(at / "field.npz")
     A = pt.Atlas(part.verts, part.faces, part.tex, 1024)
     ys, xs = np.nonzero(A.mask)
-    far, j = cKDTree(d["foot"]).query(A.pos[ys, xs], k=16, distance_upper_bound=6.0, workers=-1)
+    tree = cKDTree(d["foot"])
+    far, j = tree.query(A.pos[ys, xs], k=16, distance_upper_bound=6.0, workers=-1)
     there = np.isfinite(far)
     grown = np.where(there, d["root"][np.minimum(j, len(d["root"]) - 1)], 0).sum(1) / 16
+    top = np.nonzero(A.nrm[ys, xs][:, 1] > 0.6)[0]  # up there a place the form has nothing over is a hollow between locks
+    far, j = tree.query(A.pos[ys[top], xs[top]], k=12, distance_upper_bound=14.0, workers=-1)
+    there = np.isfinite(far)
+    grown[top] = np.maximum(grown[top], np.where(there, d["root"][np.minimum(j, len(d["root"]) - 1)], 0).sum(1) / np.maximum(there.sum(1), 1))
     w = np.zeros((1024, 1024), np.float32)
     w[ys, xs] = grown
     size = len(colour)
