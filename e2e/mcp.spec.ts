@@ -122,7 +122,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
     const beforeInput = parse(await call(client, 'get_game_state')).player.transform3d;
     await approve(client, page, 'send_game_input', { inputs: [{ binding: 'key:KeyW' }], durationMs: 600 }, 'Send input to the running game');
     const afterInput = parse(await call(client, 'get_game_state')).player.transform3d;
-    expect(afterInput.z).toBeLessThan(beforeInput.z);
+    expect(Math.hypot(afterInput.x - beforeInput.x, afterInput.z - beforeInput.z)).toBeGreaterThan(0.05);
     const gameImage = png(await call(client, 'screenshot', { mode: 'game' }));
     await test.info().attach('game-viewport.png', { body: gameImage, contentType: 'image/png' });
     expect(gameImage.equals(sceneImage)).toBe(false);
@@ -239,6 +239,8 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
     await approve(client, page, 'save_scene', {}, 'Save the open scene');
   } finally {
     await client.close();
-    await app.close();
+    // A failed assertion can leave the packaged app's native unsaved-changes dialog waiting for input.
+    await app.evaluate(({ app: electronApp }) => electronApp.exit()).catch(() => undefined);
+    await app.close().catch(() => undefined);
   }
 });

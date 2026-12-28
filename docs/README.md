@@ -37,6 +37,7 @@ Start with the tutorial in the app (the project screen's **Take the tutorial** b
 | Write scripts (TypeScript), breakpoints, watch | [code-window.md](code-window.md) |
 | Check a level, use the playbot, read crash reports | [checks-and-playbot.md](checks-and-playbot.md) |
 | Use Claude inside the editor | [assistant.md](assistant.md) |
+| Use Claude Code or Codex with the open editor | [MCP.md](MCP.md) |
 | Make real 3D models with Blender, from the assistant or a terminal | [asset-tools.md](asset-tools.md) |
 | Turn a game into a program | [export.md](export.md) |
 | Compile the editor itself on Windows | [BUILDING.md](BUILDING.md) |
