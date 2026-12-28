@@ -52,6 +52,13 @@ test('characters of every style go from the asset tools into the 3D view with th
   const said = await Promise.all(JOBS.map((j) => run(j.tool, { name: j.name, ...j.input })));
   for (const text of said) expect(text).toContain('52 face shapes, all checks passed');
 
+  // words in the style of a drawing: the drawing is read, how it is drawn is saved, and someone new is made in it
+  expect(await run('read_drawing', { drawing: 'art/lamp-keeper.webp' })).toMatch(/Palette: #/);
+  const { line, shading, hand } = JSON.parse(await run('character_guide', { style: String(example('lamp-keeper').style) })) as Record<string, unknown>;
+  await run('save_style', { name: 'keeper-ink', style: { what: 'As the lamp keeper is drawn.', ...Object.fromEntries(Object.entries({ line, shading, hand }).filter(([, v]) => v !== undefined)) } });
+  expect(await run('make_character', { name: 'postman', sheet: { what: 'A round postman.', palette: { skin: '#d9a27c', cap: '#2f5f8a' } }, style: 'keeper-ink' })).toContain('52 face shapes, all checks passed');
+  expect(fs.existsSync(path.join(dir, 'assets/styles/keeper-ink.style.json'))).toBe(true);
+
   await page.evaluate((names) => {
     const doc = window.__store!.doc!;
     doc.removeEntities(doc.entities.filter((e) => 'mesh3d' in e.components).map((e) => e.id));

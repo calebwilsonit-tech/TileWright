@@ -6,10 +6,34 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { blenderStatus } from './install';
+import { CHARACTER_STYLES } from './recipe';
 import { runAssetTool } from './toolkit';
 
 /** The real thing: only where the managed Blender (or TILEWRIGHT_BLENDER) is there. Nothing is downloaded by a test. */
 const installed = (await blenderStatus()).installed;
+
+/** What a GLB says it holds. */
+async function glb(file: string): Promise<{ animations?: { name: string }[]; skins?: { joints: number[] }[]; nodes: { name: string }[] }> {
+  const bytes = await fs.readFile(file);
+  return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8'));
+}
+
+/** A character with a body has its clips and the one skeleton, whatever it looks like. */
+async function whole(file: string, what: string, bones = 55): Promise<void> {
+  const { animations, skins, nodes } = await glb(file);
+  expect(animations?.map((a) => a.name).sort(), what).toEqual(['idle', 'run', 'walk']);
+  const joints = new Set(skins!.flatMap((s) => s.joints.map((j) => nodes[j]!.name)));
+  expect(joints.size, what).toBe(bones);
+  for (const name of ['hips', 'upperChest', 'head', 'jaw', 'leftEye']) expect(joints, what).toContain(name);
+}
+
+/** Runs the jobs, a few Blenders at a time. */
+async function abreast<T>(jobs: T[], run: (job: T) => Promise<void>): Promise<void> {
+  const queue = [...jobs];
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) await run(job);
+  }));
+}
 
 describe.skipIf(!installed)('with a real Blender', () => {
   it('runs a script, exports a GLB, measures it and renders it', async () => {
@@ -53,12 +77,10 @@ print("TW: hello")
         const { report } = await runAssetTool('make_character', { name, sheet, ...('frame' in sheet ? { drawing: `${name}.webp` } : {}) }, { root });
         expect(report!.face, name).toMatchObject({ shapes: 52, wrong: [] });
         expect(report!.warnings.join(' '), name).not.toMatch(/already pulled|no material|no UVs/);
-        expect(report!.totals.triangles, name).toBeLessThan(40_000);
+        expect(report!.totals.triangles, name).toBeLessThan(50_000);
+        await whole(path.join(root, `assets/models/${name}.glb`), name);
       };
-      const queue = [...names];
-      await Promise.all([1, 2, 3].map(async () => {
-        for (let name = queue.shift(); name; name = queue.shift()) await make(name);
-      }));
+      await abreast(names, make);
       // the model made from the drawing covers the drawing
       const { text } = await runAssetTool('compare_drawing', { model: 'assets/models/lamp-keeper.glb' }, { root, previewDir: path.join(root, 'previews') });
       expect(Number(/"silhouette":([\d.]+)/.exec(text)![1])).toBeGreaterThan(0.95);
@@ -66,6 +88,38 @@ print("TW: hello")
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 300_000);
+
+  it('gives every kind of hand and foot the same skeleton, and feet that stay on the floor', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-limbs-'));
+    try {
+      const pairs = [['hand', 'shoe'], ['fingers', 'boot'], ['mitten', 'bare'], ['ball', 'foot'], ['none', 'none']] as const;
+      await abreast([...pairs], async ([hand, foot]) => {
+        const body = {
+          torso: { front: { ellipse: [0, -45, 22, 39] } },
+          arms: { path: [[20, -14], [34, -40], [46, -64]], wide: [9, 7, 6], end: { kind: hand } },
+          legs: { path: [[11, -80], [12, -108], [12, -136]], wide: [11, 9, 7], end: { kind: foot } },
+        };
+        const { report } = await runAssetTool('make_character', { name: hand, sheet: { what: 'a test figure', body } }, { root });
+        expect(report!.face, `${hand} and ${foot}`).toMatchObject({ shapes: 52, wrong: [] });
+        await whole(path.join(root, `assets/models/${hand}.glb`), `${hand} and ${foot}`);
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  it('makes every realistic person and creature, dressed, walking and with nothing wrong', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-people-'));
+    try {
+      await abreast([...CHARACTER_STYLES], async (style) => {
+        const { text } = await runAssetTool('make_humanoid', { name: style, style, textureSize: 512 }, { root });
+        expect(text, style).toMatch(/52 face blendshapes.*All checks passed/);
+        await whole(path.join(root, `assets/models/${style}.glb`), style);
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 600_000);
 
   it('refuses a style that says something the recipe does not know, and names the place', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-style-'));

@@ -87,7 +87,17 @@ teeth shorter or the lips thinner, or leave the tongue out.
 
 **marks** paint the skin of the head: blush, freckles, stripes, a mask, war paint.
 
-**body**: a `torso` form, `arms` and `legs` as lines with widths, and pieces that follow its bones. Leave it out for a head.
+**body**: a `torso` form, `arms` and `legs` as lines with widths, and pieces that follow its bones. Leave it out for a head. Every body gets the
+whole humanoid skeleton (fingers too, however few it shows) and `idle`, `walk` and `run` clips made for its own legs.
+
+- Each limb has an `end`. Hands: `hand` (four fingers and a thumb), `fingers` (as many as `fingers` says), `mitten`, `ball`. Feet: `shoe`, `boot`
+  (`shaft` is how far up the shin), `bare` (with `toes`), `foot`. `none` if you make it from pieces that follow the hand or foot.
+- `over` is a sleeve or a trouser leg over the limb, down to `until`. Give it another colour than the limb and there is a wrist or an ankle.
+- A belt, a hem or a collar is a piece of `kind: "band"`: it goes round whatever is there and takes its size from it.
+- Clothes that hang (a skirt, a coat, a robe) follow `cloth`: they bend with the back and go partly with the nearer leg. Something stiff follows
+  one bone. A hem lower than the knee hides the legs, and only what shows below it is built.
+- `motion` is how it moves: `bounce`, `swing`, `sway`, `stoop`, `tempo`. A heavy one sways and is slow, a nervous one is quick with little swing.
+  It is as much a part of the character as its nose.
 
 ## The look
 
@@ -115,12 +125,17 @@ how that style would draw an eye, a nose and a silhouette.
    each region says how to `move` it (add this to its place) and `resize` it (multiply its width and height by this). Correct the sheet and
    compare again until nothing you can see is off. If the drawing pulls a face, put it in `expression`; if it is not from straight ahead, put its
    angle in `view` and draw your outlines as they would be from the front.
-4. Ask of every part: would the person who drew this have drawn it like that?
+4. Look at it walking: `render_model` with `"clip": "walk"` from the front-left and the left. The report gives how far anything goes through the
+   floor (`throughFloor`, mm), how much a standing foot slides a frame (`footSlide`, mm) and which share of the limbs comes out through the clothes
+   (`throughClothes`), and lists what is too much under `wrong`. What it cannot tell you is whether it walks like *this* character.
+5. Ask of every part: would the person who drew this have drawn it like that?
 
 ## Changing it afterwards
 
 `adjust` holds sliders that work on every character, whatever its outlines: head width and depth, jaw, eye size and spacing, nose, mouth, hair
-volume, line width, texture, limbs. `character_guide` lists them with their ranges.
+volume, line width, texture, limbs. `character_guide` lists them with their ranges. With `edit_model` (or the sliders the editor shows for a
+selected model) those, every colour of the `palette`, the style and `motion` can be changed without touching the sheet; the changed model is saved
+beside the old one. So give the palette good names: they are what a person will see.
 
 ## When no part does what you need
 

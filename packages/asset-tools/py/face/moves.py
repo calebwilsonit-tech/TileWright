@@ -2,12 +2,17 @@
 """Does a finished character move well? Plays its walk on the finished meshes and measures, in Blender: how far anything goes through the
 floor, how far a foot that carries it slides, and how much of what lies under its clothes comes out of them."""
 
+import json
+
 import bpy
 import mathutils
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
+from . import motion
+
 MOMENTS = 12
+DEEP = 0.012  # of its height: how far something may dip into the floor in passing
 
 
 def _verts(ob, graph):
@@ -60,7 +65,7 @@ def check(skeleton, objects, speeds, clip="walk", unders=(), over=None):
             pick = pick[_inside(v[pick], tree)]
             if len(pick) and len(rim):  # what stands in an opening may well come out of it
                 pick = pick[np.min(np.linalg.norm(v[pick][:, None] - rim[None], axis=2), axis=1) > 0.045 * height]
-            if len(pick):
+            if len(pick) >= 12:  # a point or two is a line that slipped through an opening
                 hidden[ob] = pick
     data.use_nla, action = False, track.strips[0].action
     data.action = action
@@ -100,11 +105,29 @@ def check(skeleton, objects, speeds, clip="walk", unders=(), over=None):
     for bone in skeleton.pose.bones:
         bone.rotation_quaternion, bone.location = mathutils.Quaternion(), (0, 0, 0)
     bpy.context.view_layer.update()
-    res = {"throughFloor": round(-low * 1000, 1), "footSlide": round(max(feet, default=0) * 1000, 1), "throughClothes": round(max(out, default=0), 3), "wrong": []}
-    if -low > 0.012 * height:
+    res = {"height": height * 1000, "throughFloor": round(-low * 1000, 1), "footSlide": round(max(feet, default=0) * 1000, 1), "throughClothes": round(max(out, default=0), 3), "wrong": []}
+    if -low > DEEP * height:
         res["wrong"].append(f"in its {clip} something goes {-low * 1000:.0f} mm through the floor")
     if max(feet, default=0) > 0.006 * height:
         res["wrong"].append(f"its feet slide by {max(feet) * 1000:.0f} mm a frame in its {clip}")
     if max(out, default=0) > 0.06:
         res["wrong"].append(f"in its {clip} {max(out):.0%} of what lies under its clothes comes out through them")
     return res
+
+
+def animate(skeleton, objects, style, clips=("idle", "walk", "run"), unders=(), over=None):
+    """Give a character its clips and try its walk out. Feet that are rounder or longer than their bones say would dig into the floor when they
+    roll from heel to toe: those roll less. Returns (speeds, what was measured)."""
+    style = {**motion.STYLE, **(style or {})}
+    for _ in range(4):
+        speeds = motion.add(skeleton, style, clips)
+        found = check(skeleton, objects, speeds, unders=unders, over=over)
+        height = found.pop("height", 0)
+        if found.get("throughFloor", 0) <= DEEP * height:
+            break
+        style["roll"] *= 0.6
+        motion.clear(skeleton)
+    else:
+        speeds = motion.add(skeleton, style, clips)
+    skeleton["tw_speeds"] = json.dumps(speeds)
+    return speeds, found

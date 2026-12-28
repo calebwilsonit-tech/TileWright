@@ -235,13 +235,10 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
     over = (215 + stout) * girth * shape.settings["hipWidth"] * skeleton.height / 1800 - abs(skeleton.head["leftUpperArm"][0])
     flare = max(0.0, float(np.degrees(np.arcsin(np.clip(over / reach, -1, 1)))) - 5)
     style = {"flare": flare, "narrow": min(0.95, 0.72 + max(0.0, girth - 1) * 1.6), **spec["motion"]}
-    speeds = motion.add(rig, style, clips)
-    rig["tw_speeds"] = json.dumps(speeds)
     made = list(objects.values())
     legs = objects.get("trousers") or objects.get("jeans")
-    checks = list(facts["checks"])
-    moved = moves.check(rig, made, speeds, unders=[objects["body_skin"]] if "body_skin" in objects else [], over=legs) if "walk" in clips else {"wrong": []}
-    checks += moved.pop("wrong")
+    speeds, moved = moves.animate(rig, made, style, clips, [objects["body_skin"]] if "body_skin" in objects else [], legs)
+    checks = facts["checks"] + moved.pop("wrong")
     facts_out = {
         "style": spec["style"],
         "faceStyle": head,

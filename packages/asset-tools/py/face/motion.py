@@ -16,7 +16,7 @@ DOWN = Vector((0, 0, -1))
 FORWARD = Vector((0, -1, 0))
 SOFT_KNEE = 5.0  # degrees a standing knee stays bent
 LEG = 0.857  # metres from hip to ankle in the body the numbers below are for
-STYLE = {"bounce": 1.0, "swing": 1.0, "sway": 1.0, "stoop": 0.0, "tempo": 1.0, "flare": 0.0, "narrow": 0.72}
+STYLE = {"bounce": 1.0, "swing": 1.0, "sway": 1.0, "stoop": 0.0, "tempo": 1.0, "flare": 0.0, "narrow": 0.72, "roll": 1.0}
 QUICKEST = {"walk": 0.62, "run": 0.44}  # seconds a stride takes at least: a tiny character's legs would only blur
 
 
@@ -196,7 +196,7 @@ def _stride(rig, phase, period, run):
     feet = []
     for side, offset in (("left", 0.0), ("right", 0.5)):
         t = (phase + offset) % 1
-        foot = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace * bounce, 12 if run else 20, 48 if run else 40, rig.narrow - (0.1 if run else 0.0))
+        foot = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace * bounce, (12 if run else 20) * rig.style["roll"], (48 if run else 40) * rig.style["roll"], rig.narrow - (0.1 if run else 0.0))
         feet.append((side, t, t < stance, foot))
     return hips_turn, move, feet, (twist, roll, lean)
 
@@ -286,6 +286,16 @@ CLIPS = {
 
 # how much of a stooped back each bone takes; the neck lifts the face again and the arms still hang straight down
 STOOP = {"spine": 0.45, "chest": 0.35, "upperChest": 0.2, "neck": -0.45, "head": -0.4, "leftUpperArm": -0.85, "rightUpperArm": -0.85}
+
+
+def clear(arm):
+    """Take its clips away again."""
+    data = arm.animation_data
+    for track in list(data.nla_tracks) if data else []:
+        actions = [strip.action for strip in track.strips]
+        data.nla_tracks.remove(track)
+        for action in actions:
+            bpy.data.actions.remove(action)
 
 
 def add(arm, style=None, names=tuple(CLIPS)):

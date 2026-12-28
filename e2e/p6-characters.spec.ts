@@ -1,14 +1,44 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor, shot } from './helpers';
+import { blenderStatus } from '../packages/asset-tools/src/install';
+import { launchEditor, root, shot } from './helpers';
 
 /**
- * A generated character in the real editor: made by the engine's own recipe, its clips played, its face driven by a script
- * and by a face capture clip, and rebuilt from the Inspector. It needs a Blender: set TILEWRIGHT_BLENDER to one.
+ * Generated characters in the real editor, one from each way of making them: a drawn one from a sheet and a measured creature. Their clips
+ * play, their faces are driven by a script and by a face capture clip, and they are changed with the Inspector's sliders, with undo. Skipped
+ * where Blender is not installed; nothing is downloaded by a test.
  */
-test.skip(!process.env.TILEWRIGHT_BLENDER, 'set TILEWRIGHT_BLENDER to run the character tests');
-test.describe.configure({ mode: 'serial' });
+const sheet = (name: string): unknown => JSON.parse(fs.readFileSync(path.join(root, `packages/asset-tools/py/face/drawn/examples/${name}.json`), 'utf8'));
+
+interface Cast {
+  what: string;
+  tool: string;
+  input: Record<string, unknown>;
+  says: string;
+  /** What is changed in the Inspector: the group a control is in, its key, the value typed, and where the recipe must then have it. */
+  changes: [group: string, key: string, value: string][];
+  recipe: Record<string, unknown>;
+}
+
+const CASTS: Cast[] = [
+  {
+    what: 'a drawn character',
+    tool: 'make_character',
+    input: { sheet: sheet('ranger') },
+    says: '52 face shapes, all checks passed',
+    changes: [['Head', 'adjust.headWidth', '1.3'], ['Colours', 'sheet.palette.tunic', '#b02020'], ['Movement', 'sheet.body.motion.sway', '2']],
+    recipe: { adjust: { headWidth: 1.3 }, sheet: { palette: { tunic: '#b02020', boots: '#4a2f1e' }, body: { motion: { sway: 2, swing: 0.9 } } } },
+  },
+  {
+    what: 'a measured creature',
+    tool: 'make_humanoid',
+    input: { style: 'goblin', textureSize: 512 },
+    says: '52 face blendshapes',
+    changes: [['Proportions', 'proportions.headSize', '1.6'], ['Outfit', 'outfit.top', '#b02020'], ['Movement', 'motion.stoop', '5']],
+    recipe: { style: 'goblin', proportions: { headSize: 1.6 }, outfit: { top: '#b02020' }, motion: { stoop: 5 } },
+  },
+];
 
 /** The 3D view needs WebGL2, which a machine without a graphics card only has in software. */
 const launch3D = () => launchEditor(undefined, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
@@ -43,8 +73,9 @@ const seen = (page: Page) =>
 const moved = (a: number[], b: number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)));
 /** After an edit the editor builds its objects again, so wait for the model to be back with what is asked. */
 const loaded = async (page: Page, clip: string) => {
-  await expect.poll(async () => (await seen(page))?.clip, { timeout: 60_000 }).toBe(clip);
-  return (await seen(page))!;
+  let last: Awaited<ReturnType<typeof seen>> = null;
+  await expect.poll(async () => (last = await seen(page))?.clip, { timeout: 60_000 }).toBe(clip);
+  return last! as NonNullable<Awaited<ReturnType<typeof seen>>>;
 };
 const modelOf = (page: Page) => page.evaluate((id) => (window.__store!.doc!.getEntity(id)!.components.mesh3d as { modelAsset?: string }).modelAsset, HERO);
 const pick = async (page: Page): Promise<void> => {
@@ -52,8 +83,10 @@ const pick = async (page: Page): Promise<void> => {
   await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
 };
 
-test('a generated character walks, takes a face from a script and from capture, and rebuilds from the Inspector with undo', async () => {
-  test.setTimeout(1_200_000);
+for (const cast of CASTS) test(`${cast.what} walks, takes a face from a script and from capture, and is changed with sliders and undo`, async () => {
+  test.skip(!(await blenderStatus()).installed, 'Blender is not installed here.');
+  test.setTimeout(900_000);
+  const pictures = `p6-${cast.tool}`;
   const { app, page, workDir, errors } = await launch3D();
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('Cast');
@@ -63,12 +96,12 @@ test('a generated character walks, takes a face from a script and from capture, 
   await page.waitForFunction(() => '__viewport3d' in window && Boolean(window.__store?.doc));
   const dir = path.join(workDir, 'Cast');
 
-  // ---- made by the engine's recipe, in the style that builds quickest ----
+  // ---- made by the engine's recipe ----
   const made = await page.evaluate(
-    (project) => (window as unknown as { tilewright: { assets: { run(d: string, n: string, i: unknown): Promise<{ text: string }> } } }).tilewright.assets.run(project, 'make_humanoid', { name: 'hero', style: 'lowpoly' }),
-    dir,
+    ([project, tool, input]) => (window as unknown as { tilewright: { assets: { run(d: string, n: string, i: unknown): Promise<{ text: string }> } } }).tilewright.assets.run(project, tool, input),
+    [dir, cast.tool, { name: 'hero', ...cast.input }] as const,
   );
-  expect(made.text).toContain('52 face blendshapes');
+  expect(made.text).toContain(cast.says);
   expect(fs.existsSync(path.join(dir, 'assets', 'models', 'hero.recipe.json'))).toBe(true);
   await page.evaluate(() => window.__store!.loadMocapAssets());
 
@@ -77,15 +110,13 @@ test('a generated character walks, takes a face from a script and from capture, 
   const mesh = page.getByTestId('insp-mesh3d');
   await mesh.getByLabel('Mesh type').selectOption('gltf');
   await mesh.getByLabel('3D Model (.glb/.vrm)').selectOption(MODEL);
-  await expect.poll(() => seen(page), { timeout: 60_000 }).not.toBeNull();
-  expect((await seen(page))!.clips).toEqual(['idle', 'walk', 'run']);
-  expect((await seen(page))!.clip).toBe('');
+  expect((await loaded(page, '')).clips).toEqual(['idle', 'walk', 'run']);
 
   // ---- its own clips play, and undo stops them ----
   await page.getByTestId('model-clip').selectOption('walk');
   const first = (await loaded(page, 'walk')).leg;
-  await expect.poll(async () => moved(first, (await seen(page))!.leg), { timeout: 20_000 }).toBeGreaterThan(0.05);
-  await page.screenshot({ path: shot('p6-character-walk.png') });
+  await expect.poll(async () => moved(first, (await seen(page))?.leg ?? first), { timeout: 20_000 }).toBeGreaterThan(0.05);
+  await page.screenshot({ path: shot(`${pictures}-walk.png`) });
   await page.evaluate(() => window.__store!.doc!.undo());
   await loaded(page, '');
 
@@ -113,7 +144,7 @@ test('a generated character walks, takes a face from a script and from capture, 
   await expect.poll(async () => (await seen(page))?.shapes.jawOpen ?? 0, { timeout: 30_000 }).toBeCloseTo(0.75, 2);
   expect((await seen(page))!.shapes.mouthSmileLeft).toBeCloseTo(1, 2);
   expect(moved(atRest, (await seen(page))!.arm)).toBeGreaterThan(0.2);
-  await page.screenshot({ path: shot('p6-character-capture.png') });
+  await page.screenshot({ path: shot(`${pictures}-capture.png`) });
   await page.getByTestId('btn-stop').click();
   await page.getByTestId('btn-play').waitFor();
   await page.evaluate((id) => window.__store!.doc!.updateEntities([id], 'No capture', (e) => delete e.components.mocapAvatar), HERO);
@@ -137,10 +168,10 @@ test('a generated character walks, takes a face from a script and from capture, 
   await page.getByTestId('btn-play').click();
   await page.getByTestId('btn-stop').waitFor();
   await expect.poll(async () => (await seen(page))?.clip, { timeout: 30_000 }).toBe('run');
-  await expect.poll(async () => (await seen(page))!.shapes.browInnerUp!).toBeCloseTo(1, 2);
+  await expect.poll(async () => (await seen(page))?.shapes.browInnerUp ?? 0).toBeCloseTo(1, 2);
   expect((await seen(page))!.shapes.jawOpen).toBeCloseTo(0.4, 2);
   const running = (await seen(page))!.leg;
-  await expect.poll(async () => moved(running, (await seen(page))!.leg), { timeout: 20_000 }).toBeGreaterThan(0.05);
+  await expect.poll(async () => moved(running, (await seen(page))?.leg ?? running), { timeout: 20_000 }).toBeGreaterThan(0.05);
   await page.getByTestId('btn-stop').click();
   await page.getByTestId('btn-play').waitFor();
 
@@ -148,22 +179,22 @@ test('a generated character walks, takes a face from a script and from capture, 
   await pick(page);
   const recipe = page.getByTestId('recipe-settings');
   await recipe.locator('summary').first().click();
-  await page.getByTestId('recipe-group-Proportions').locator('summary').click();
-  await page.getByTestId('recipe-proportions.headSize').fill('1.5');
-  await page.getByTestId('recipe-group-Outfit').locator('summary').click();
-  await page.getByTestId('recipe-outfit.top').fill('#b02020');
-  await expect(page.getByTestId('recipe-rebuild')).toHaveText('Rebuild with 2 changes');
+  for (const [group, key, value] of cast.changes) {
+    await page.getByTestId(`recipe-group-${group}`).locator('summary').click();
+    await page.getByTestId(`recipe-${key}`).fill(value);
+  }
+  await expect(page.getByTestId('recipe-rebuild')).toHaveText(`Rebuild with ${cast.changes.length} changes`);
   await page.getByTestId('recipe-rebuild').click();
   await expect.poll(() => modelOf(page), { timeout: 600_000 }).toBe('assets/models/hero-v2.glb');
   const sidecar = JSON.parse(fs.readFileSync(path.join(dir, 'assets', 'models', 'hero-v2.recipe.json'), 'utf8')) as { input: Record<string, unknown> };
-  expect(sidecar.input).toMatchObject({ style: 'lowpoly', proportions: { headSize: 1.5 }, outfit: { top: '#b02020' } });
+  expect(sidecar.input).toMatchObject(cast.recipe);
   expect(fs.existsSync(path.join(dir, MODEL))).toBe(true);
   // the new version has the same skeleton, clips and face
   await page.getByTestId('model-clip').selectOption('walk');
   const rebuilt = await loaded(page, 'walk');
   expect(rebuilt.clips).toEqual(['idle', 'walk', 'run']);
   expect(Object.keys(rebuilt.shapes)).toHaveLength(52);
-  await page.screenshot({ path: shot('p6-character-rebuilt.png') });
+  await page.screenshot({ path: shot(`${pictures}-rebuilt.png`) });
 
   await page.evaluate(() => {
     window.__store!.doc!.undo(); // the clip

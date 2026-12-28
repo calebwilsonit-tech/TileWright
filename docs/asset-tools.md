@@ -32,9 +32,7 @@ GPL-licensed and say so. A model you make is yours.
 | `compare_drawing` | `compare owl.glb` | no |
 | `save_style` | `style lino-print --settings lino.json` | no: it only takes data |
 | `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
-| `make_humanoid` | `call make_humanoid '{"name":"ada","style":"cartoon"}'` | no: settings only |
-| `character_guide`, `read_drawing`, `compare_drawing` | `call read_drawing '{"drawing":"art/hero.png"}'` | no |
-| `make_character`, `save_style` | `call make_character '{"name":"owl","sheet":{…},"style":"facet"}'` | no: a sheet is only data |
+| `make_humanoid` | `call make_humanoid '{"name":"grub","style":"goblin"}'` | no: settings only |
 | `read_model_recipe` | `call read_model_recipe '{"model":"assets/models/ada.glb"}'` | no |
 | `edit_model` | `call edit_model '{"model":"assets/models/ada.glb","changes":{"outfit.top":"#aa2222"}}'` | no: settings only |
 | `check_model` | `check car.glb --max-triangles 50000` | no |
@@ -81,8 +79,11 @@ tilewright-assets character postman --sheet postman.json --style my-ink
 The engine reads outlines, colours and line widths out of a drawing by itself. Deciding that a patch is an ear and not a leaf, and what the
 back looks like, is up to whoever writes the sheet: the assistant, another AI or you.
 
-**Afterwards**, everything stays adjustable. `<name>.character.json` beside the model keeps the sheet, and making it again keeps whatever you
-leave out:
+A sheet with a `body` becomes a whole character: the 55-bone skeleton with fingers, and `idle`, `walk` and `run` clips worked out for its own legs.
+`render --clip walk` shows moments of a clip.
+
+**Afterwards**, everything stays adjustable, in the editor too (see [Recipes and editing](#recipes-and-editing)). `<name>.recipe.json` beside the
+model keeps the sheet, and making it again keeps whatever you leave out:
 
 ```sh
 tilewright-assets character owl --adjust eyeSize=1.2 --adjust headWidth=0.9 --replace
@@ -105,15 +106,15 @@ smooth surface through measured cross-sections, with loops of edges round the ey
 tongue, brows and lashes, painted skin, the 52 face shapes and the bones `neck`, `head`, `jaw`, `leftEye` and `rightEye`. It has no body.
 
 ```sh
-tilewright-assets face ada                                # an average adult: assets/models/ada.glb and ada.face.json
+tilewright-assets face ada                                # an average adult: assets/models/ada.glb and ada.recipe.json
 echo '{"face":{"jawWidth":0.9,"folds":1.8},"skin":{"tone":"#8a5a40","hairColor":"#1c1512"}}' > elder.json
 tilewright-assets face elder --settings elder.json
 tilewright-assets call make_face '{"name":"grub","kind":"goblin"}'
 ```
 
 `tilewright-assets tools` lists every setting with its range. They come from one table, `py/face/measured/settings.json`, with a name, a group,
-a range and a step for each, ready to be shown as sliders; `py/face/drawn/adjust.json` is the same for characters. The editor has no
-slider panel for them yet. Heads are real size: turn on **the model's own size** in the game.
+a range and a step for each, ready to be shown as sliders; `py/face/drawn/adjust.json` is the same for characters. The
+editor shows them as sliders. Heads are real size: turn on **the model's own size** in the game.
 
 ### What is checked before a head is saved
 
@@ -125,43 +126,48 @@ straight lines, `tongueOut` also opens the jaw by itself, by a quarter to two th
 
 To run the same test on every head that ships: `python -m face.mouths` in `packages/asset-tools/py`.
 
-## Characters
+### And that it can walk
 
-`make_humanoid` builds a clothed, rigged character from settings, entirely from the engine's own code (no script, no downloaded
-meshes, textures, rigs or clips). It wears a head from the face recipe and adds the body, hands, clothes, hair and clips.
+A body is tried out too: its walk is played on the finished meshes, and a character that goes through the floor, whose standing foot slides, or
+whose legs come out of its clothes says so in its report (`py/face/moves.py`).
 
-| Style | What it is | Triangles | File |
-| --- | --- | --- | --- |
-| `realistic` | A measured adult in sculpted, painted clothes and strand-card hair | about 126,000 | 32 MB |
-| `stylised` | Animated-film proportions, smooth fitted forms, soft gradients | about 61,000 | 13 MB |
-| `cartoon` | Big head, short body, huge shoes, toon light and an ink line | about 54,000 | 11 MB |
-| `goblin` | A stooped, wiry creature with knotted joints and bare feet | about 50,000 | 13 MB |
-| `lowpoly` | Few, faceted polygons with one flat tone to a face | about 8,000 | 3 MB |
+## Realistic people and creatures
 
-Every style has the same things, which is what makes them interchangeable:
+`make_humanoid` puts a head from `make_face` on a body made to its measure, dressed, from settings alone.
+
+| Style | Who | Triangles |
+| --- | --- | --- |
+| `realistic` | An adult in a jacket, a shirt, jeans and laced boots | about 130,000 |
+| `elf` | Tall and slight, in a long tunic, bracers and high boots | about 135,000 |
+| `orc` | Broad and bare-armed, in hide | about 84,000 |
+| `goblin` | Small, stooped and barefoot, in rags | about 89,000 |
+| `alien` | Long-limbed, in a sleek suit | about 70,000 |
+
+About half of that is the head; a game with many characters on screen should use drawn ones (7,000 to 46,000) or let the engine's own
+level of detail take over. A style is one entry of numbers in `packages/asset-tools/py/character/looks.py`, and every number in it is a setting:
+proportions, build (muscles, belly, chest, waist, knotted joints), clothes (jacket, tunic or suit; sleeves, hems, boots, cuffs, how worn and torn),
+hair, face, skin, and how it walks. So an orc in a jacket or a heavy elf is a few changed settings, not another model.
+
+How the body is made (`flesh.py`, `garments.py`): the trunk, arms, legs and bare feet are described as solid forms with muscles laid on them.
+Clothes are that same body made a little thicker, hung with folds, cut off where they end and given a hem, so they fit any build. Skin is only
+built where it shows. The head's neck always goes down into a collar or a scarf, and a cuff covers each wrist.
+
+Every character of `make_character` and `make_humanoid` has the same things, which is what makes them interchangeable:
 
 - **Skeleton**: 55 bones: `hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `jaw`, `leftEye`, `rightEye`, and for `left`
   and `right`: `Shoulder`, `UpperArm`, `LowerArm`, `Hand`, `ThumbMetacarpal`/`Proximal`/`Distal`,
-  `Index`/`Middle`/`Ring`/`Little` + `Proximal`/`Intermediate`/`Distal`, `UpperLeg`, `LowerLeg`, `Foot`, `Toes`.
-- **Clips**: `idle`, `walk`, `run`, in place. The result text gives the walking speed to move the character at.
+  `Index`/`Middle`/`Ring`/`Little` + `Proximal`/`Intermediate`/`Distal`, `UpperLeg`, `LowerLeg`, `Foot`, `Toes`. (A drawn character without arms or
+  legs has no bones for them.)
+- **Clips**: `idle`, `walk`, `run`, in place. The report gives the speeds to move the character at, in metres a second; they are also in the
+  skeleton's extra `tw_speeds`.
 - **Face**: the 52 ARKit blendshapes under their usual names.
-
-Settings are style, seed, body proportions (height, head size, neck, torso, leg and arm length, shoulder and hip width, hand and
-foot size, girth), every face and skin setting of the face recipe, hair and outfit colours. A style is one entry of data in
-`packages/asset-tools/py/character/looks.py`; add one there and to `CHARACTER_STYLES` in `recipe.ts`.
-
-### Head and body
-
-A head is used through one call, `face.make(args)`, which returns meshes, the bones `neck`, `head`, `jaw`, `leftEye`,
-`rightEye`, and landmarks including `neckRing` (the loop at the bottom of the neck). `py/character/head_join.py` seats that
-ring on the body, moves the skeleton's head bones to the head's joints, and takes over the weights and face shapes. Any head
-made to that contract fits.
 
 ### Recipes and editing
 
 A generated `ada.glb` has `ada.recipe.json` beside it: the tool, its input and the fields that may be changed (key, label,
 group, type, range and present value). Select the model in the editor and the Inspector shows those fields under **Change this
-generated model**; rebuilding writes `ada-v2.glb` beside the old file and points every object in the open scene at it, as one
+generated model**. That works for models of `make_character` (sliders, the colours of its palette, its style, how it moves), `make_humanoid` and
+`make_face`. Rebuilding writes `ada-v2.glb` beside the old file and points every object in the open scene at it, as one
 step that Undo takes back. Prefabs and other scenes are not repointed.
 
 ## Permission
