@@ -4,12 +4,8 @@ import math
 from pathlib import Path
 import re
 import sys
-from types import SimpleNamespace
 
-import bmesh
 import bpy
-from mathutils import Matrix
-from mathutils.kdtree import KDTree
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -39,75 +35,6 @@ def reference(job):
     return words, colour, profile
 
 
-def import_body(source):
-    # Import first so Blender builds its complete glTF material node group before the face uses its occlusion input.
-    meshes = tw_common.load_glb(source)
-    if not meshes:
-        raise ValueError("The generated body is empty.")
-    for obj in meshes:
-        obj.data = obj.data.copy() if obj.data.users > 1 else obj.data
-        obj.data.transform(obj.matrix_world.copy())
-        obj.parent = None
-        obj.matrix_world = Matrix.Identity(4)
-        for collection in list(obj.users_collection):
-            collection.objects.unlink(obj)
-    for empty in list(bpy.context.scene.objects):
-        bpy.data.objects.remove(empty, do_unlink=True)
-    return meshes
-
-
-def bind_scan(meshes, rig, made):
-    """Keep the engine face and animated rig. Transfer the clothing and limb weights onto the generated A-pose."""
-    body = [obj for obj in made if min(v.co.z for v in obj.data.vertices) < 1.38 and not obj.data.shape_keys]
-    if not body:
-        raise ValueError("Cannot find the template body")
-    names = list(rig.data.bones.keys())
-    tree = KDTree(sum(len(o.data.vertices) for o in body))
-    samples = []
-    for obj in body:
-        for v in obj.data.vertices:
-            tree.insert(v.co, len(samples))
-            samples.append([(names.index(obj.vertex_groups[g.group].name), g.weight) for g in v.groups])
-        bpy.data.objects.remove(obj, do_unlink=True)
-    tree.balance()
-    low = min(v.co.z for obj in meshes for v in obj.data.vertices)
-    height = max(v.co.z for obj in meshes for v in obj.data.vertices) - low
-    if height <= 0:
-        raise ValueError("The generated body has no height.")
-    for obj in meshes:
-        bpy.context.scene.collection.objects.link(obj)
-        mesh = obj.data
-        mesh.transform(Matrix.Scale(1.8 / height, 4) @ Matrix.Translation((0, 0, -low)))
-        bm = bmesh.new()
-        bm.from_mesh(mesh)
-        bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces),
-                               plane_co=(0, 0, 1.49), plane_no=(0, 0, 1), clear_outer=True)
-        # Turn the cut edge in under the engine neck. Its base is at 1.452 m, centred on y = 8 mm.
-        for v in bm.verts:
-            if v.co.z > 1.45:
-                x, y = v.co.x, v.co.y - 0.008
-                blend = min(1.0, (v.co.z - 1.45) / 0.04)
-                factor = 1 - blend * (1 - min(1.0, 0.032 / max(math.hypot(x, y), 1e-6)))
-                v.co.x, v.co.y = x * factor, 0.008 + y * factor
-        bm.to_mesh(mesh)
-        bm.free()
-        if not len(mesh.vertices):
-            bpy.data.objects.remove(obj, do_unlink=True)
-            continue
-        weights = np.zeros((len(mesh.vertices), len(names)))
-        for v in mesh.vertices:
-            for _, index, distance in tree.find_n(v.co, 6):
-                for bone, weight in samples[index]:
-                    weights[v.index, bone] += weight / (0.002 + distance) ** 2
-            if v.co.z > 1.45:
-                blend = min(1.0, (v.co.z - 1.45) / 0.04)
-                total = weights[v.index].sum()
-                weights[v.index] *= 1 - blend
-                weights[v.index, names.index("neck")] += blend * total
-        build.bind(obj, rig, SimpleNamespace(names=names), weights)
-        obj.name = "Generated body"
-
-
 def character(job, words, colour, profile):
     style = next((w for w in words if w in looks.LOOKS), "realistic")
     spec = {"style": style, "seed": job.get("seed", 1), "textureSize": 1024}
@@ -115,15 +42,9 @@ def character(job, words, colour, profile):
         spec["outfit"] = {"top": colour}
     if "bald" in words:
         spec["hair"] = {"style": "bald"}
-    if job.get("scan"):
-        # The generated body and the template must share their reference height and shoulder positions.
-        spec.update(style="realistic", faceStyle=style)
-    elif profile:
+    if profile:
         spec["proportions"] = {"girth": float(np.clip(np.median(profile) * 6, 0.85, 1.18))}
-    meshes = import_body(job["scan"]) if job.get("scan") else None
-    rig, made, facts, _ = build.build(spec, job["outDir"])
-    if meshes:
-        bind_scan(meshes, rig, made)
+    _, _, facts, _ = build.build(spec, job["outDir"])
     if len(facts["blendshapes"]) != 52 or facts["bones"] != 55:
         raise ValueError("Incomplete character rig")
     build.export(job["glb"])

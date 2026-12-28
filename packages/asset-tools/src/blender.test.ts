@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { blenderStatus } from './install';
 import { CHARACTER_STYLES } from './recipe';
+import { runBlender } from './run';
 import { runAssetTool } from './toolkit';
 
 /** The real thing: only where the managed Blender (or TILEWRIGHT_BLENDER) is there. Nothing is downloaded by a test. */
@@ -199,16 +200,65 @@ print("TW: masked", len(masks))
   }, 60_000);
 
   /** Runs a module of the recipe with Blender's own Python, which has the NumPy it needs. */
-  const recipe = async (...args: string[]): Promise<string> => {
+  const python = async (...args: string[]): Promise<string> => {
     const { executable } = await blenderStatus();
     const home = path.dirname(executable!);
     const windows = process.platform === 'win32';
     const versions = (await fs.readdir(home)).filter((d) => /^\d+\.\d+$/.test(d));
     const bin = path.join(home, versions[0] ?? '', 'python', 'bin');
-    const python = (await fs.readdir(bin)).find((f) => (windows ? f === 'python.exe' : /^python3\.\d+$/.test(f)));
+    const program = (await fs.readdir(bin)).find((f) => (windows ? f === 'python.exe' : /^python3\.\d+$/.test(f)));
     const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' };
-    return (await promisify(execFile)(path.join(bin, python!), ['-m', ...args], { cwd: fileURLToPath(new URL('../py', import.meta.url)), env })).stdout;
+    return (await promisify(execFile)(path.join(bin, program!), args, { cwd: fileURLToPath(new URL('../py', import.meta.url)), env })).stdout;
   };
+  const recipe = (module: string): Promise<string> => python('-m', module);
+
+  it('finishes a generated head from its stored parts, and turns its face sliders afterwards', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generated-'));
+    try {
+      const stored = path.join(root, 'stored');
+      // the engine's own head stands in for a generated one: the map onto the "generated" surface leaves everything where it is
+      await python('-c', `
+import base64, sys
+import numpy as np
+from face import store
+from face.measured.build import build
+c = build({"textureSize": 256, "skin": {"hairCount": 0}}, lambda verts, faces, normals: np.ones(len(normals)))
+pack = lambda a: base64.b64encode(np.asarray(a, "<f4").tobytes()).decode()
+eyes = [[[x * s if i == 0 else x for i, x in enumerate(c.marks["leftEye"])]] * 3 for s in (1, -1)]
+eyes = [[a, 12, b, 1, [0, 0, 0]] for a, b, _ in eyes]
+carried = {"at": pack([[0, 0, 0], [50, 0, 0], [0, 50, 0], [0, 0, 50]]), "by": pack(np.zeros((8, 3))), "eyes": eyes}
+store.save(sys.argv[1], c.parts, c.looks, c.bones, c.marks, c.checks, {**{k: c.made_from[k] for k in ("face", "skin")}, "carried": carried, "size": 1.0, "floor": 0.0}, bottom=c.bottom, stand=c.stand)
+`, stored);
+      const models = path.join(root, 'assets/models');
+      await fs.mkdir(models, { recursive: true });
+      await runBlender({ kind: 'tw_person', job: { step: 'finish', stored, glb: path.join(models, 'ann.glb') } }, { executable: (await blenderStatus()).executable! });
+      const about = JSON.parse(await fs.readFile(path.join(stored, 'about.json'), 'utf8')) as { made_from: { face: Record<string, number> } };
+      const { jawWidth, eyeSpacing, noseScale } = about.made_from.face as { jawWidth: number; eyeSpacing: number; noseScale: number };
+      await fs.writeFile(path.join(models, 'ann.recipe.json'), JSON.stringify({ tool: 'generate_asset', input: { name: 'ann', kind: 'character', method: 'local', model: 'ann.glb', face: {} }, fields: [] }));
+      const { text } = await runAssetTool('edit_model', { name: 'ann', set: { 'face.jawWidth': jawWidth + 0.08, 'face.eyeSpacing': eyeSpacing + 1.5, 'face.noseScale': noseScale + 0.1 } }, { root });
+      expect(text).toMatch(/0 of 710 mouth poses/);
+      const [was, now] = [await glb(path.join(models, 'ann.glb')), await glb(path.join(models, 'ann-v2.glb'))];
+      const shape = (g: typeof was) => ({ skin: g.skins![0]!.joints.length, nodes: g.nodes.map((n) => n.name), meshes: g.meshes.map((m) => m.extras?.targetNames) });
+      expect(shape(now)).toEqual(shape(was));
+      expect(new Set(now.meshes.flatMap((m) => m.extras?.targetNames ?? [])).size).toBe(52);
+      // a slider at its old place changes nothing; at the new one the face did move, by millimetres
+      const moved = JSON.parse(await python('-c', `
+import json, sys
+import numpy as np
+from face.reshape import File
+a, b = File(sys.argv[1]), File(sys.argv[2])
+far = lambda x, y: float(np.linalg.norm(x.astype(float) - y, axis=1).max() * 1000)
+print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITION"]), b.get(n["primitives"][0]["attributes"]["POSITION"])) for m, n in zip(a.about["meshes"], b.about["meshes"])}))
+`, path.join(models, 'ann.glb'), path.join(models, 'ann-v2.glb'))) as Record<string, number>;
+      expect(moved.eyes).toBeCloseTo(1.5, 1);
+      expect(moved.face).toBeGreaterThan(2);
+      expect(moved.face).toBeLessThan(15);
+      expect(moved.lashes).toBeGreaterThan(0.5);
+      await expect(runAssetTool('edit_model', { name: 'ann', set: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/collar/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 600_000);
 
   it('keeps the tongue and the teeth behind the lips, in every pose of every head it ships', async () => {
     const out = await recipe('face.mouths');
