@@ -169,7 +169,7 @@ def build(f, lift=None):
             ring = [m.add(m.uv[v], region="lid", side=side, ring=10 + k, t=1.0, s=float(s[i]), top=bool(is_top[i]), wet=min(1.0, k / 2)) for i, v in enumerate(loop[: len(s)])]
             for i, v in enumerate(ring):
                 inside[v] = (q[i] + eye) * (side, 1, 1)
-            stitch(loop, ring)
+            stitch(loop, ring, ("rim", k))
             loop = ring
         lid_loops[side] = {"edge": ids0}
 
@@ -348,8 +348,10 @@ def build(f, lift=None):
             else:
                 k = how[2] if len(how) > 2 else 8
                 loops = 9
-                n_ = count if kind.startswith("mouth") else 16
-                y0, tall = (0.68, 0.2) if kind.startswith("mouth") else ((0.9, 0.045) if tag.get("side", 1) > 0 else (0.95, 0.045))
+                first = tag.get("side", 1) > 0
+                n_ = count if kind.startswith("mouth") else len(lid_loops[1]["edge"]) if kind == "rim" else 16
+                loops = 6 if kind == "rim" else 9
+                y0, tall = (0.68, 0.075) if kind.startswith("mouth") else (0.765 if first else 0.832, 0.06) if kind == "rim" else (0.9 if first else 0.95, 0.045)
                 a0, a1 = i / n_, (i + 1) / n_
                 lo, hi = k / loops, (k + 1) / loops
                 corners = [(a0, lo), (a1, lo), (a1, hi), (a0, hi)] if len(f_) == 4 else [(a0, 8 / 9), (a1, 8 / 9), ((a0 + a1) / 2, 1)]

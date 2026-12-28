@@ -126,9 +126,9 @@ def eye_corners(side, eye, lids):
     x0, y0 = lids.xs[0], lids.up[0]
     x1, y1 = lids.xs[-1], lids.up[-1]
     parts = [
-        _blob((x0 + 2.0, y0 - 0.2, 2.6), (2.5, 2.3, 2.7), "corner"),
+        _blob((x0 + 2.0, y0 - 0.1, 3.2), (2.5, 2.3, 2.6), "corner"),
         _blob((x0 + 4.6, y0 - 0.2, 2.2), (2.7, 4.2, 3.9), "corner"),
-        _blob((x1 - 1.6, y1 - 0.6, 0.6), (2.6, 3.6, 2.6), "corner"),
+        _blob((x1 - 2.0, y1 - 0.4, 0.5), (2.9, 3.6, 3.4), "corner"),
     ]
     for p in parts:
         p.verts = (p.verts + eye) * (side, 1, 1)

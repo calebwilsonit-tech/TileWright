@@ -207,6 +207,13 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
     lashes = hairs.lashes(pos, faces, tags, moves, info, look)
     brows = hairs.brows(hairs.Roots(pos, faces, moves, region == "skin"), info["eye"], look)
     lashes.weights, brows.weights = solid(lashes, "head"), solid(brows, "head")
+    crop = None
+    if look["hairCount"] > 0:
+        from .maths import triangles, vertex_normals
+
+        cover = skin.hair_cover(pos) * (region == "skin")
+        crop = hairs.crop(pos, faces, moves, vertex_normals(pos, triangles(faces)), cover, look)
+        crop.weights = solid(crop, "head")
     eye = parts.join("eyes", [eyes[1], eyes[-1]])
     corner = parts.join("eye corners", [corners[1], corners[-1]])
     mouth = parts.join("mouth", [upper, lower, tongue])
@@ -239,16 +246,17 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
         "skin": _material("skin", pictures["skin"], ior=1.40, subsurface=1.0),
         "eye": _material("eye", pictures["eye"], ior=1.376, coat=1.0),
         "mouth": _material("mouth", pictures["mouth"], ior=1.45, coat=0.35, subsurface=0.4),
-        "corner": _material("eye corner", colour=(0.50, 0.205, 0.17), rough=0.18, ior=1.4, subsurface=0.6),
-        "hair": _material("face hair", colour=tuple(hair * 0.7), rough=0.55, ior=1.5, two_sided=True),
+        "corner": _material("eye corner", colour=(0.62, 0.30, 0.26), rough=0.2, ior=1.4, subsurface=0.6),
+        "hair": _material("face hair", colour=tuple(hair * 1.1), rough=0.6, ior=1.5, two_sided=True),
     }
 
     lap("paint")
     if eyes_at is None:
         eyes_at = (0.0, 0.0, 0.0) if armature else (0.0, -0.08, 0.001 * -pos[:, 1].min())
     place = Place(eyes_at)
+    everything_made = [p for p in (head, eye, corner, mouth, brows, lashes, crop) if p]
     skeleton = _bones(place, info["eye"], armature, collection)
-    objects = [_object(p, place, materials, collection) for p in (head, eye, corner, mouth, brows, lashes)]
+    objects = [_object(p, place, materials, collection) for p in everything_made]
     for ob in objects:
         ob.parent = skeleton
         ob.matrix_parent_inverse = skeleton.matrix_world.inverted()
@@ -257,4 +265,4 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
     marks_at = {"leftEye": info["eye"], "noseTip": (0, -37, 43.6), "mouth": (0, -71, 27), "chin": (0, -119, 10), "crown": tuple(info["head"].crown), "neckRing": None}
     landmarks = {k: [float(c) for c in place(np.array(v, float))] for k, v in marks_at.items() if v is not None}
     landmarks["neckRing"] = [[float(c) for c in q] for q in place(pos[info["bottom"]])]
-    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in (head, eye, corner, mouth, brows, lashes)}}
+    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in everything_made}}

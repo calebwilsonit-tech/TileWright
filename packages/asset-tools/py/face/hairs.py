@@ -98,10 +98,10 @@ def brows(roots, eye, spec, seed=11):
     rng = np.random.default_rng(seed)
     out_paths, widths, looks, spots, bary = [], [], [], [], []
     for side in (1, -1):
-        count = int(430 * spec["browDensity"])
+        count = int(620 * spec["browDensity"])
         line = curve(np.array(BROW) * (eye[0] / 31.6, 1), 200)
         t = rng.beta(1.05, 1.15, count)
-        half = np.interp(t, [0, 0.12, 0.35, 0.65, 1], [3.3, 4.2, 4.0, 2.9, 0.7])
+        half = np.interp(t, [0, 0.12, 0.35, 0.65, 1], [3.7, 4.7, 4.7, 3.7, 1.3])
         off = np.clip(rng.normal(0, 0.45, count), -1, 1)
         k = np.clip((t * 199).astype(int), 0, 198)
         run = line[k + 1] - line[k]
@@ -117,16 +117,16 @@ def brows(roots, eye, spec, seed=11):
         n = (roots.normals[tri] * b[:, :, None]).sum(1)
         for i in range(len(ids)):
             # inner hairs stand up, the rest lie along the brow; those above point down, those below point up, so they meet in a ridge
-            up = np.interp(t[i], [0, 0.10, 0.3, 1], [1.5, 0.95, 0.35, 0.02]) - 0.45 * off[i]
+            up = np.interp(t[i], [0, 0.10, 0.3, 1], [1.3, 0.75, 0.22, -0.05]) - 0.42 * off[i]
             d = np.array([(run[i, 0]) * side, run[i, 1] + up, 0.0]) + rng.normal(0, 0.11, 3)
             d -= n[i] * (d @ n[i])
             d /= np.linalg.norm(d)
-            length = np.interp(t[i], [0, 0.2, 0.6, 1], [5.4, 7.4, 7.6, 4.6]) * rng.uniform(0.7, 1.12)
+            length = np.interp(t[i], [0, 0.2, 0.6, 1], [5.4, 7.4, 7.6, 4.6]) * rng.uniform(0.55, 1.1)
             s = np.linspace(0, 1, 5)[:, None]
             bend = np.array([side * run[i, 0], run[i, 1] - 0.25, 0.0]) * 0.35
             path = p[i] + (d * s + bend * s**2) * length * 0.88 + n[i] * (0.05 + 1.15 * np.sin(s * math.pi * 0.62) * 0.8 - 0.32 * s**2)
             out_paths.append(path)
-            widths.append(rng.uniform(0.13, 0.21))
+            widths.append(rng.uniform(0.07, 0.13))
             looks.append(n[i])
             spots.append(ids[i])
             bary.append(b[i])
@@ -142,10 +142,10 @@ def lashes(pos, faces, tags, shapes, info, spec, seed=12):
         if t["region"] == "lid" and t["ring"] in (9, 10):
             index[(t["side"], round(t["s"], 6), t["top"], t["ring"])] = v
     paths, widths, looks, rows = [], [], [], []
-    size = spec["lashLength"]
+    size = 0.86 * spec["lashLength"]
     for side in (1, -1):
         eye = info["eye"] * (side, 1, 1)
-        for top, count in ((True, 92), (False, 54)):
+        for top, count in ((True, 84), (False, 44)):
             edge = sorted((k[1], v, index.get((side, k[1], k[2], 10))) for k, v in index.items() if k[0] == side and k[2] == top and k[3] == 9)
             s = np.array([e[0] for e in edge])
             outer, inner = np.array([e[1] for e in edge]), np.array([e[2] if e[2] is not None else e[1] for e in edge])
@@ -160,8 +160,8 @@ def lashes(pos, faces, tags, shapes, info, spec, seed=12):
                 out = (p - eye) * (1, 1, 1)
                 out /= np.linalg.norm(out)
                 fan = (q - 0.42) * 1.25 * side
-                clump = 0.12 * math.sin(q * 95) * side
-                length = (np.interp(q, [0, 0.3, 0.75, 1], [5.2, 8.0, 9.6, 6.6]) if top else np.interp(q, [0, 0.5, 0.85, 1], [2.8, 4.4, 5.2, 3.6])) * rng.uniform(0.75, 1.08) * size
+                clump = 0.2 * math.sin(q * 95) * side
+                length = (np.interp(q, [0, 0.3, 0.75, 1], [4.0, 6.4, 7.8, 5.6]) if top else np.interp(q, [0, 0.5, 0.85, 1], [2.0, 3.2, 3.9, 2.8])) * rng.uniform(0.6, 1.08) * size
                 d = np.array([fan + clump, -0.22 if top else -0.42, 0.0]) + out * (1, 0.25, 1) + rng.normal(0, 0.05, 3)
                 d /= np.linalg.norm(d)
                 t = np.linspace(0, 1, 6)[:, None]
@@ -193,4 +193,39 @@ def lashes(pos, faces, tags, shapes, info, spec, seed=12):
         y = local[:, 1] * c - local[:, 2] * q
         z = local[:, 1] * q + local[:, 2] * c
         part.shapes[name] = moved[owner] + np.column_stack([local[:, 0], y, z]) - part.verts
+    return part
+
+
+def crop(pos, faces, shapes, normals, cover, spec, seed=13):
+    """A close crop: short hairs that lie on the scalp, combed forward from the crown, over the painted roots."""
+    rng = np.random.default_rng(seed)
+    count, length = int(spec["hairCount"]), float(spec["hairLength"])
+    tris = triangles(faces)
+    share = cover[tris].mean(1)
+    a, b, c = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2 * share
+    pick = rng.choice(len(tris), count, p=area / area.sum())
+    r1, r2 = np.sqrt(rng.random(count)), rng.random(count)
+    bary = np.stack([1 - r1, r1 * (1 - r2), r1 * r2], axis=1)
+    here = (cover[tris[pick]] * bary).sum(1)
+    keep = rng.random(count) < here**0.7
+    pick, bary, here = pick[keep], bary[keep], here[keep]
+    p = (pos[tris[pick]] * bary[:, :, None]).sum(1)
+    n = (normals[tris[pick]] * bary[:, :, None]).sum(1)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    # away from the whorl at the back of the crown, falling at the sides
+    whorl = np.array([6.0, 108, -108])
+    d = p - whorl
+    d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6)
+    d[:, 1] -= 0.5 * smoothstep(80, 20, p[:, 1])
+    swirl = np.stack([noise(p / 17.0, 81), noise(p / 17.0, 82), noise(p / 17.0, 83)], axis=1)
+    d = d + 0.35 * swirl + rng.normal(0, 0.16, d.shape)
+    d -= n * (d * n).sum(1, keepdims=True)
+    d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6)
+    # longer on top than at the sides and the nape
+    long = length * (0.38 + 0.62 * smoothstep(25, 78, p[:, 1])) * rng.uniform(0.65, 1.1, len(p)) * (0.45 + 0.55 * here)
+    t = np.array([0, 0.36, 0.7, 1.0])[None, :, None]
+    lift = 0.52 + 0.25 * smoothstep(60, 100, p[:, 1])
+    paths = p[:, None] + (d[:, None] * t + n[:, None] * (lift[:, None, None] * t * (1 - 0.42 * t))) * long[:, None, None]
+    part, owner = _slivers(paths, rng.uniform(0.34, 0.6, len(p)), n, "hair", "hair")
     return part

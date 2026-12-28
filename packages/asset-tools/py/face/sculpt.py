@@ -96,8 +96,10 @@ class Clay:
 
         e = self.eye
         # the wing of the nose stands out from the cheek and the tip behind a curved groove
-        out += groove([(9.8, -33.4, 33.4), (13.6, -32.6, 27), (17, -34.4, 21.6), (19.3, -38.6, 19.2), (19.6, -43, 19.2), (18.2, -47, 20.6)], 1.7, 1.9, 0.42)
-        out += pad((15.4, -40, 27), (4.4, 4.6, 5.6), 1.7)
+        out += groove([(9.8, -33.4, 33.4), (13.6, -32.6, 27), (17, -34.4, 21.6), (19.3, -38.6, 19.2), (19.6, -43, 19.2), (18.2, -47, 20.6)], 2.3, 1.9, 0.36)
+        # the side of the nose meets the cheek in a shallow valley, from the inner corner of the eye down to the wing
+        out += groove([(16.5, -6, 10.6), (21, -14, 13), (24, -23, 14.4), (25.4, -32, 15.2), (26, -40, 16)], 2.2, 6.5, 0.35)
+        out += pad((15.2, -40.4, 27), (4.4, 4.8, 5.6), 2.3)
         out += pad((9.6, -39.6, 35.6), (2.6, 4.4, 4), -0.5)  # the soft triangle between the tip and the wing
         out += pad((4, -37.4, 42.6), (4.2, 4.6, 5), 0.7)  # the two halves of the tip
         # the groove under the nose, between two soft ridges
@@ -118,12 +120,13 @@ class Clay:
         # chin: two soft points and the dent above them
         out += pad((8.6, -104.5, 22.5), (7.5, 7, 8), 0.7)
         out += groove([(0, -87.6, 21.8), (9, -87.4, 21), (17, -85.6, 17.4)], 0.6, 4.0, 0.4)
+        out += pad((37, -24, 13), (9, 8, 10), 0.9 * f["cheekbones"])  # the front of the cheek
         # cheekbone and the hollow below it
         out += pad((50, -21, 4), (13, 8.5, 14), 1.6 * f["cheekbones"])
         out += pad((55, -50, -14), (9, 13, 16), -1.0 * (2 - f["cheekFullness"]))
         # jaw muscle and the corner of the jaw
-        out += pad((57, -66, -52), (12, 16, 15), 1.0)
-        out += pad((54, -84, -60), (12, 9, 13), 1.3 * f["jawWidth"])
+        out += pad((57, -66, -52), (12, 16, 15), 0.6)
+        out += pad((54, -84, -60), (12, 9, 13), 0.8 * f["jawWidth"])
         # neck: larynx, and the cords from behind the ears to the breastbone
         out += pad((0, -150, -28), (7.5, 9.5, 12), 3.0 * f["neck"] ** 2)
         out += groove([(57, -100, -92), (49, -130, -70), (34, -164, -50), (17, -198, -44)], -3.2, 8.5, 0.12)
@@ -183,8 +186,9 @@ class Clay:
         p = self.surface(uv)
         centre = p.mean(0)
         rings = []
-        for size, up, back_ in ((0.93, 0.55, 0.0), (0.84, 1.8, 0.2), (0.8, 4.0, 1.2), (0.72, 7.0, 3.2), (0.5, 10.0, 6.0)):
+        for size, up, back_ in ((0.93, 0.5, 0.0), (0.82, 1.4, 0.3), (0.68, 2.6, 1.2), (0.52, 3.7, 3.4), (0.34, 4.6, 6.4)):
             q = centre + (p - centre) * (size, 1.0 if up < 2 else 0.5, size)
+            q[:, 0] -= 0.16 * up  # towards the wall between the two, so the wing keeps its thickness
             q[:, 1] += up
             q[:, 2] -= back_
             rings.append(q)
