@@ -25,8 +25,8 @@ GREEN = "Edit the picture: paint all of the scalp hair as one flat, solid, pure 
 VIEWS = {"half-left": (50, 5, "three-quarter view from the front left"), "half-right": (-50, 5, "three-quarter view from the front right"), "side-left": (92, 5, "side view, facing the left edge of the picture"),
          "side-right": (-92, 5, "side view, facing the right edge of the picture"), "back-left": (140, 5, "three-quarter view from behind"), "back-right": (-140, 5, "three-quarter view from behind"), "back": (180, 5, "seen exactly from behind"),
          "over-back": (180, 58, "seen from behind and high above, looking down on the crown"), "over-front": (0, 52, "seen from the front and high above, looking down on the top of the hair")}
+LIFT = 1.9  # a picture of hair is dark with its own shade; in the engine the strands cast that themselves
 ACROSS, ALONG = 9.0, 3.0  # dots of the picture for each millimetre of a card
-FACE = [1, 4, 5, 6, 168, 197, 195, 33, 133, 362, 263, 61, 291, 0, 17, 152, 105, 334, 107, 336, 98, 327, 2]
 
 
 def step(a, b, x):
@@ -152,8 +152,8 @@ def seat(p, n, hair, face, fn, at, head):
     and as leaves the hair room over the scalp. Returns a function."""
     d = np.load(at / "raw.npz")
     placed, scan = np.load(head / "placed.npz"), np.load(head / "scan.npz")
-    trust = (d["w"] * scan["w"])[FACE] + 1e-4
-    go, k, _ = fit.similarity(d["p"][FACE], placed["p"][FACE], trust)
+    trust = (d["w"] * scan["w"])[marks.FACE] + 1e-4
+    go, k, _ = fit.similarity(d["p"][marks.FACE], placed["p"][marks.FACE], trust)
     start, by = scan["deepen"]
     start = float((placed["middle"] + (placed["x"] - placed["middle"])[2] * start)[2])
     bare = np.nonzero(hair < 0.1)[0][::3]
@@ -328,10 +328,10 @@ def lay(f, rng):
 
 
 def comb(rng, wide, size, full, hair, tip, root):
-    """One card's strands. `hair`: how much hair grows along it (rows). Returns how much covers each dot, and how each strand is turned to the light.
+    """One card's strands. `hair`: how much hair grows along both its sides (rows, 2). Returns how much covers each dot, and how each strand is turned to the light.
     `tip`, `root`: whether it ends there because the hair ends."""
     rows, cols = max(int(size * ALONG), 4), int(wide * ACROSS)
-    count = max(int(wide * full * 5.5), 2)
+    count = max(int(wide * full * 6.5), 2)
     y = np.linspace(0, 1, rows)
     x0 = (rng.beta(1.6, 1.6, count) if full < 1.2 else rng.uniform(0, 1, count)) * (wide - 0.3) + 0.15
     locks = np.sort(rng.uniform(0.1, 0.9, max(int(wide / 1.6), 1))) * wide
@@ -343,16 +343,16 @@ def comb(rng, wide, size, full, hair, tip, root):
     # it starts and ends by itself, each strand where it likes; near the hair's end where the hair grows thin
     first = rng.uniform(0, 0.16, count) ** 1.0 * (0.6 if root else 1.4)
     last = 1 - rng.uniform(0, 1, count) ** 1.5 * (0.42 if tip else 0.34)
-    thin = rng.uniform(0.35, 0.95, count)
-    grows = hair[None] > thin[:, None]
-    half = rng.uniform(0.085, 0.15, count)[:, None] * (1.25 if full > 1.2 else 1)
+    thin = rng.uniform(0.02, 0.9, count)
+    grows = hair[None, :, 0] * (1 - x / wide) + hair[None, :, 1] * (x / wide) > thin[:, None]
+    half = rng.uniform(0.075, 0.13, count)[:, None] * (1.25 if full > 1.2 else 1)
     left, right = (y[None] - first[:, None]) * size, (last[:, None] - y[None]) * size
     half = half * np.clip(left / 1.5, 0, 1) * np.clip(right / 7.0, 0, 1) ** 0.6 * (left > 0) * (right > 0)
     grows = cv2.blur(grows.astype(np.float32), (7, 1))
     half = half * np.clip(grows * 1.5 - 0.25, 0, 1)
     at = (np.arange(cols) + 0.5) / ACROSS
     alpha, turn, tone = np.zeros((rows, cols), np.float32), np.zeros((rows, cols), np.float32), np.ones((rows, cols), np.float32)
-    light = rng.normal(1, 0.10, count)
+    light = rng.normal(1, 0.15, count)
     for i in rng.permutation(count):
         off = at[None] - x[i][:, None]
         cover = np.clip((half[i][:, None] - np.abs(off)) * ACROSS + 0.5, 0, 1) * (half[i][:, None] > 0.02)
@@ -386,8 +386,10 @@ def grow(at, headfolder, front, front_green):
     p, n = points(v, t, None, 0.8 * k)
     # what every picture says of every point
     W, M, T = np.zeros(len(p)), np.zeros(len(p)), np.zeros((len(p), 3, 3))
-    for x in views:
-        xy, w = x.on(p, n, 3 * k)
+    spots = [x.on(p, n, 3 * k) for x in views]
+    most = np.max([w for _, w in spots], 0)
+    for x, (xy, w) in zip(views, spots):
+        w = w * (w / np.maximum(most, 1e-6)) ** 3 * (0.1 if x.name == "over-back" else 1)  # no two pictures part the hair alike: the one that sees a place best is followed there
         W += w
         M += w * x.read(x.mask, xy)
         c2, s2, clear = x.read(x.lie, xy).T
@@ -410,7 +412,7 @@ def grow(at, headfolder, front, front_green):
     near, i = tree.query(p, k=48, workers=-1)
     soft = np.exp(-((near / (2.4 * k)) ** 2) / 2)
     hair = (hair[i] * soft).sum(1) / soft.sum(1)
-    for _ in range(2):
+    for _ in range(4):
         T = np.einsum("ijkl,ij->ikl", T[i], soft / soft.sum(1, keepdims=True))
         T = 0.5 * T + 0.5 * T / np.maximum(np.trace(T, axis1=1, axis2=2), 1e-4)[:, None, None] * 0.1
     val, vec = np.linalg.eigh(T)
@@ -440,14 +442,43 @@ def grow(at, headfolder, front, front_green):
     j = bald.query(q, k=6, workers=-1)[1]
     fm = unit(fn[~ear][j].mean(1))
     high = dot(q[:, None] - face[~ear][j], fm[:, None]).mean(1)
-    use = hair > 0.12
+    # beside and behind an ear the form knows no gap: what lies nearer to the ear than to the scalp is no hair
+    if ear.any():
+        by = cKDTree(face[ear]).query(q)[0]
+        hair = hair * step(1.5, 4.5, by) * ~((by < 14) & (by < 0.6 * high))
+    # a fringe that stands off the forehead has an underside, which grows nothing
+    under = dot(nn, fm) < -0.05
+    near, i = cKDTree(q).query(q, k=9, workers=-1)
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    # patches no wider than a finger and not grown together with the rest are scraps: a picture's fringe seen on the forehead below it
+    grown = (hair > 0.7) & ~under
+    deep = grown & (cKDTree(q[~grown]).query(q)[0] > 3.5) if (~grown).any() else grown
+    a, b = np.nonzero(deep[:, None] & deep[i] & (near < 3))
+    _, lump = connected_components(csr_matrix((np.ones(len(a)), (a, i[a, b])), (len(q),) * 2), directed=False)
+    much = np.bincount(lump[deep], minlength=lump.max() + 1)
+    true = deep & (much[lump] > 0.04 * deep.sum())
+    far, j = cKDTree(q[deep]).query(q)
+    hair = hair * step(9, 6, far) * true[deep][j]
+    # how thick it grows: thin at the edge, and at the nape it takes a finger's breadth to get full
+    inside = cKDTree(q[(hair < 0.35) & ~under]).query(q)[0] if (hair < 0.35).any() else np.full(len(q), 99.0)
+    if ear.any():
+        lobe, top_, at_ = np.percentile(face[ear][:, 1], 10), np.percentile(face[ear][:, 1], 90), np.median(face[ear][:, 2])
+    else:
+        lobe, top_, at_ = -70.0, 0.0, -90.0
+    nape = step((lobe + top_) / 2 + 10, lobe, q[:, 1]) * step(at_, at_ - 30, q[:, 2]) * (np.percentile(q[(hair > 0.6) & (q[:, 2] < at_)][:, 1], 1) > 1.6 * lobe - 0.6 * top_)  # not where long hair hangs
+    off = 2.0 * np.maximum(high - 7, 0) * (1 - nape)  # locks that stand off end in their own tips, not at a hairline
+    dense = step(0, 1, (inside + off - 5 * nape) / (9 + 15 * nape)) * step(0.3, 0.6, hair)
+    hair = np.where(dense < 0.02, np.minimum(hair, 0.3), hair)
+    use = (hair > 0.12) & ~under
     say(f"the hair stands {np.percentile(high[hair > 0.6], 5):.1f} .. {np.median(high[hair > 0.6]):.1f} .. {np.percentile(high[hair > 0.6], 95):.1f} mm off the scalp")
-    q, nn, way, hair, high, sure, fm, home = q[use], nn[use], way[use], hair[use], high[use], sure[use], fm[use], p[use]
+    q, nn, way, hair, high, sure, fm, home, inside, dense, nape = (a[use] for a in (q, nn, way, hair, high, sure, fm, p, inside, dense, nape))
     # thin at its edge, and never under the scalp
-    inside = cKDTree(q[hair < 0.35]).query(q)[0] if (hair < 0.35).any() else np.full(len(q), 99.0)
+    low = (np.minimum(high, 0.8 + 0.9 * inside) - high) * np.maximum(step(13, 7, high), nape)
     raise_ = np.maximum(0.9 * step(0.3, 0.8, hair) + 3.5 * step(4, 30, inside) - high, 0)
     j = cKDTree(q).query(q, k=40, workers=-1)[1]
-    raise_ = np.maximum(raise_, raise_[j].mean(1))
+    raise_ = np.maximum(raise_, raise_[j].mean(1)) + low[j].mean(1)
     q, high = q + fm * raise_[:, None], high + raise_
     foot = q - fm * high[:, None]
     crown = np.array([0, face[:, 1].max(), np.percentile(face[:, 2], 25)])
@@ -455,17 +486,19 @@ def grow(at, headfolder, front, front_green):
     prior = unit(away - dot(away, nn)[:, None] * nn) * 0.5 + unit(np.array([0, -1.0, 0]) + nn * nn[:, 1:2])
     prior = unit(q - crown - dot(q - crown, nn)[:, None] * nn) + 0.5 * prior
     way = one_way(q, way, sure, prior)
+    dense = -np.log(1 - 0.985 * dense) / 4.2  # cards lie five deep, so a tenth of the strands already covers half
     f = Field(q, nn, way, hair, np.maximum(high, 0), home)
+    f.dense = dense
     say("the strands have a root and a tip")
     cards = lay(f, rng)
     say(f"{len(cards)} cards laid")
-    np.savez(at / "field.npz", p=q.astype("f4"), n=nn.astype("f4"), o=way.astype("f4"), hair=hair.astype("f4"), high=high.astype("f4"), foot=foot.astype("f4"))
-    build(at, f, cards, views, (face, fn, ear), k, rng, say)
+    np.savez(at / "field.npz", p=q.astype("f4"), n=nn.astype("f4"), o=way.astype("f4"), hair=hair.astype("f4"), high=high.astype("f4"), foot=foot.astype("f4"), dense=dense.astype("f4"))
+    build(at, f, cards, views, (face[~ear], fn[~ear], face[ear]), k, rng, say)
 
 
 def build(at, f, cards, views, bald, k, rng, say):
     face, fn, ear = bald
-    scalp = cKDTree(face)
+    scalp, lobes = cKDTree(face), cKDTree(ear if len(ear) else face)
     # one tone for all pictures: the front one's, which is the person's own
     middle = []
     for x in views:
@@ -487,7 +520,7 @@ def build(at, f, cards, views, bald, k, rng, say):
         turn = np.radians(rng.normal(0, 7))
         side = unit(side * np.cos(turn) + nn * np.sin(turn))
         hair, high = f.mean(f.hair, j, w), f.mean(f.high, j, w)
-        if name == "wisps" and high.mean() < 2:
+        if (name == "wisps" and high.mean() < 2) or (len(ear) and np.median(lobes.query(mid)[0]) < 7 and high.mean() > 3):
             continue
         wide = wide * float(np.interp(high.mean(), [1, 8], [0.62, 1.0])) * rng.uniform(0.85, 1.15)
         t = np.linspace(0, 1, count)
@@ -499,7 +532,8 @@ def build(at, f, cards, views, bald, k, rng, say):
         both = np.stack([c - side * wide / 2, c + side * wide / 2], 1)
         flat = np.stack([mid - side * wide / 2, mid + side * wide / 2], 1)
         verts.append(both.reshape(-1, 3))
-        made.append((number, size, wide, hair, count, flat, nn, high))
+        j, w, _ = f.at(flat.reshape(-1, 3), k=6)
+        made.append((number, size, wide, hair, count, flat, nn, high, f.mean(f.dense, j, w).reshape(count, 2)))
         faces += [[total + 2 * i, total + 2 * i + 1, total + 2 * i + 3, total + 2 * i + 2] for i in range(count - 1)]
         total += 2 * count
     v = np.concatenate(verts)
@@ -540,10 +574,10 @@ def build(at, f, cards, views, bald, k, rng, say):
     colour[:] = own
     tex, start = [], 0
     for i, m in enumerate(made):
-        number, long_, wide, hair, count, _, _, high = m
+        number, long_, wide, hair, count, _, _, high, dense = m
         name, _, _, _, _, full, bright, _ = LAYERS[number]
         rows, cols = dims[i]
-        a, turn, tone = comb(rng, cols / ACROSS, long_, full, np.interp(np.linspace(0, 1, rows), np.linspace(0, 1, count), hair), hair[-1] < 0.75, hair[0] < 0.75)
+        a, turn, tone = comb(rng, cols / ACROSS, long_, full, np.stack([np.interp(np.linspace(0, 1, rows), np.linspace(0, 1, count), dense[:, j]) for j in (0, 1)], 1), hair[-1] < 0.75, hair[0] < 0.75)
         x = views[best[i]]
         xy = spots[best[i]][start : start + 2 * count].reshape(count, 2, 2)
         start += 2 * count
@@ -554,14 +588,14 @@ def build(at, f, cards, views, bald, k, rng, say):
         spot = (ends[:, :1] * (1 - u) + ends[:, 1:] * u).astype(np.float32) - 0.5
         c = cv2.remap(x.lab, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         there = cv2.remap(x.mask, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[..., None]
-        c = (c - middle[best[i]]) * (0.9, 0.7, 0.7) + own
+        c = own + np.clip((c - middle[best[i]]) * (0.65, 0.6, 0.6), (-9, -3, -4), (11, 3, 4))  # skin that shone through is no hair either
         c = c * there + own * (0.92, 1, 1) * (1 - there)  # beside the hair the picture shows skin or paper
         c = cv2.GaussianBlur(c, (0, 0), sigmaX=0.6, sigmaY=ALONG * 1.6)
         # deep in the hair it is dark, and so are the roots
         t = np.linspace(0, 1, rows)[:, None]
         shade = 1 - (1 - bright) * step(0.5, 4, float(high.mean()))
         shade = shade * (1 - 0.22 * (1 - step(0, 0.35, t)) * step(1, 5, float(high.mean())))
-        c = np.dstack([c[..., 0] * tone * shade, c[..., 1:] * (0.6 + 0.4 * shade)[..., None]])
+        c = np.dstack([c[..., 0] * tone * shade * LIFT, c[..., 1:] * (0.6 + 0.4 * shade)[..., None]])
         y0, x0, turned = place[i]
         a, turn, c = (cv2.resize(q.astype(np.float32), (cols, max(int(rows * shrink), 4)), interpolation=cv2.INTER_AREA) for q in (a, turn, c))
         c = np.pad(c, ((2, 2), (2, 2), (0, 0)), "edge")
@@ -579,7 +613,7 @@ def build(at, f, cards, views, bald, k, rng, say):
     ends = np.array([len(q) for q in faces])
     np.savez(at / "cards.npz", verts=v.astype("f4"), faces=np.concatenate([np.array(q) for q in faces]), count=ends, tex=np.concatenate(tex).astype("f4"))
     np.savez(at / "pictures.npz", colour=rgb.astype(np.float16), alpha=np.repeat(alpha[..., None], 3, 2).astype(np.float16), normal=normal.astype(np.float16))
-    (at / "root.json").write_text(json.dumps(cv2.cvtColor(np.float32([[own * (0.5, 0.8, 0.8)]]), cv2.COLOR_LAB2RGB)[0, 0].tolist()))
+    (at / "root.json").write_text(json.dumps(cv2.cvtColor(np.float32([[own * (0.42 * LIFT, 0.8, 0.8)]]), cv2.COLOR_LAB2RGB)[0, 0].tolist()))
     Image.fromarray((np.dstack([rgb, alpha])[::-1] * 255).astype(np.uint8)).save(at / "atlas.png")
     say("done")
 
@@ -606,28 +640,41 @@ def roots(at, colour, part):
     d = np.load(at / "field.npz")
     A = pt.Atlas(part.verts, part.faces, part.tex, 1024)
     ys, xs = np.nonzero(A.mask)
-    far, j = cKDTree(d["foot"]).query(A.pos[ys, xs], k=16, distance_upper_bound=7.0, workers=-1)
+    here = d["high"] < 14  # under a fringe that stands off there is skin
+    far, j = cKDTree(d["foot"][here]).query(A.pos[ys, xs], k=16, distance_upper_bound=6.0, workers=-1)
     there = np.isfinite(far)
-    grown = np.where(there, d["hair"][np.minimum(j, len(d["hair"]) - 1)], 0).sum(1) / 16
+    grown = np.where(there, d["dense"][here][np.minimum(j, here.sum() - 1)], 0).sum(1) / 16
     w = np.zeros((1024, 1024), np.float32)
-    w[ys, xs] = step(0.55, 0.98, grown) * 0.88
+    w[ys, xs] = 1 - np.exp(-4.2 * grown)
     size = len(colour)
-    w = cv2.resize(pt.grow(w[..., None], A.mask)[..., 0], (size, size), interpolation=cv2.INTER_LINEAR)[..., None]
+    w = cv2.resize(pt.grow(w[..., None], A.mask)[..., 0], (size, size), interpolation=cv2.INTER_LINEAR)
+    # where it thins out each root is a dot of its own
+    dots = cv2.GaussianBlur(np.random.default_rng(3).normal(0, 1, (size, size)).astype(np.float32), (0, 0), size / 3600)
+    dots = np.clip(dots / dots.std() * 0.22 + 0.5, 0.05, 0.85)
+    w = (np.clip((w - dots) / 0.25 + 0.5, 0, 1) * step(0.15, 0.9, w) * 0.85)[..., None]
     print(f"strands: roots painted on {(w > 0.4).mean() * 100:.0f}% of the skin's picture")
     return colour * (1 - w) + np.array(json.loads((at / "root.json").read_text()), np.float32) * w
 
 
-def clear(part, body, room=3.0):
-    """Hair that hangs over the clothes lies on them, not in them."""
+def follow(part, before, after):
+    """The hair goes where the skin under it went."""
+    d, j = cKDTree(before).query(part.verts, k=6, workers=-1)
+    w = 1 / (d + 1) ** 2
+    part.verts = part.verts + ((after - before)[j] * (w / w.sum(1, keepdims=True))[..., None]).sum(1) * step(30, 12, d[:, 0])[:, None]
+
+
+def clear(part, body, skin, room=3.0):
+    """Hair that hangs over the clothes lies on them, not in them. Short hair keeps to the skin, whatever a collar does round it."""
     from face.maths import triangles as tri
 
     t = tri(body.faces)
     n, tree = gl.normals(body.verts, t), cKDTree(body.verts)
+    free = step(12, 20, cKDTree(skin).query(part.verts)[0])
     for _ in range(2):
         d, j = tree.query(part.verts, k=5, workers=-1)
         m = unit(n[j].mean(1))
         off = dot(part.verts[:, None] - body.verts[j], m[:, None]).mean(1)
-        part.verts += m * (np.clip(room - off, 0, 30) * (d[:, 0] < 30))[:, None]
+        part.verts += m * (np.clip(room - off, 0, 30) * (d[:, 0] < 30) * free)[:, None]
 
 
 def parts(at):
@@ -636,7 +683,7 @@ def parts(at):
     a, pics = np.load(at / "cards.npz"), np.load(at / "pictures.npz")
     cut = np.cumsum(a["count"])[:-1]
     part = Part("hair volume", a["verts"], np.split(a["faces"], cut), np.split(a["tex"], cut), "hair volume")
-    return [part], {"hair volume": Look(two_sided=True, ior=1.5, rough=0.52, pictures={k: pics[k].astype(np.float32) for k in pics.files}, name="hair volume")}
+    return [part], {"hair volume": Look(two_sided=True, ior=1.36, rough=0.62, pictures={k: pics[k].astype(np.float32) for k in pics.files}, name="hair volume")}
 
 
 if __name__ == "__main__":

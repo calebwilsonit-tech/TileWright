@@ -259,6 +259,10 @@ class Painter:
         V = self.placed["v"].astype(float)
         near = paint.scan_normals(atlas, V, None, self.placed["n"].astype(float), 2.5)
         t_n = paint.tangent_normals(atlas, near)
+        # behind the ears the surface was followed only broadly: there the scan's slopes show our mesh's rows as ripples
+        plain = gl.Mesh(self.face.verts, atlas.tris, None, atlas.uv, np.repeat((self.face.names() != "ear")[:, None].astype(float), 3, 1)).draw(None, (atlas.size,) * 2)["col"][..., :1]
+        flat = paint.smooth(-45.0, -75.0, atlas.pos[..., 2])[..., None] * atlas.mask[..., None] * plain
+        t_n = t_n * (1 - flat) + np.array([0, 0, 1.0]) * flat
         size = atlas.size
         eye = self.eye_centre
         p = atlas.pos.astype(float)

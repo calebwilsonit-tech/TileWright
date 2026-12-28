@@ -1,6 +1,6 @@
 """A generated body under a finished head, in steps kept on disk.
 
-    python body.py folder place  body-solid.glb headfolder     sized and seated by its own face, its own head cut off inside the collar, joints found
+    python body.py folder place  body-solid.glb headfolder front.png   sized and seated by the face in its picture, its own head cut off inside the collar, joints found
     (then Blender: tw_person.py, "thin")                       fewer, even faces; texture layout; weights
     python body.py folder paint  look.json front=… left=… …    colours from the pictures, small forms from the scan
     python body.py folder join   headfolder out pixels [hair]  one character, ready for tw_person.py, "finish"
@@ -35,7 +35,29 @@ def spread(x, e, n, rounds):
     return x
 
 
-def place(at, model, headfolder):
+def sized(front, ours, trust):
+    """How tall the figure in the picture is in our head's millimetres, and how high its eyes are, as a share of that. The small face of a
+    generated body is too rough to be measured; the one in the picture it was made from is not."""
+    im = Image.open(front).convert("RGBA")
+    ys, xs = np.nonzero(np.asarray(im)[..., 3] > 128)
+    top, tall = ys.min(), np.ptp(ys) + 1
+    half, mid = 0.08 * tall, np.median(xs[ys < top + 0.1 * tall])
+    grey = Image.new("RGBA", im.size, (150, 150, 150, 255))
+    grey.alpha_composite(im)
+    left, up = int(mid - half), int(top - 0.01 * tall)
+    face = grey.convert("RGB").crop((left, up, left + int(2 * half), up + int(2 * half)))
+    more = 1024 / face.width
+    p = marks.find(np.asarray(face.resize((1024, 1024), Image.LANCZOS)))
+    if p is None:
+        return None
+    p = p / more + (left, up)
+    s, w = marks.FACE, trust[marks.FACE] / trust[marks.FACE].sum()
+    a, b = p[s] - w @ p[s], ours[s][:, :2] - w @ ours[s][:, :2]
+    eyes = p[marks.LEFT_EYE + marks.RIGHT_EYE][:, 1].mean()
+    return tall * np.sqrt((w @ b**2).sum() / (w @ a**2).sum()), (top + tall - eyes) / tall
+
+
+def place(at, model, headfolder, front):
     v, t, c = raw.load(model, True)
     c = np.clip(c, 0, 1)
     head = np.load(Path(headfolder) / "placed.npz")
@@ -53,7 +75,14 @@ def place(at, model, headfolder):
     tilt = np.degrees(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))
     # only sized and shifted, never tilted: the body stands as it stood
     a, b, x = p[s], head["p"][s], (w * trust)[s] + 1e-4
+    known = sized(front, head["p"], trust + 1e-4)
+    if known:
+        k = known[0] / tall
     shift = (x @ b - k * (x @ a)) / x.sum()
+    if known:
+        eyes = head["p"][marks.LEFT_EYE + marks.RIGHT_EYE][:, 1].mean()
+        print(f"body: its eyes are {(lo[1] + known[1] * tall) * k + shift[1] - eyes:.0f} mm higher in the picture than in the form")
+        shift[1] = eyes - (lo[1] + known[1] * tall) * k
     V = v * k + shift
     print(f"body: {tall * k / 10:.0f} cm tall with this head, its own face was turned {tilt:.1f} degrees against ours")
     floor = V[:, 1].min()
@@ -78,7 +107,7 @@ def place(at, model, headfolder):
     ok = may[e].all(1)
     _, lab = connected_components(sp.csr_matrix((np.ones(ok.sum()), (e[ok, 0], e[ok, 1])), (len(v),) * 2), directed=False)
     gone = (lab == lab[np.argmax(y)]).astype(float)
-    gone = spread(gone, e, len(v), 14) > 0.5
+    gone = spread(gone, e, len(v), 40) > 0.5  # a calm edge, whatever the colours did
     stay = ~gone[t].all(1)
     used = np.unique(t[stay])
     back = np.full(len(v), -1)
@@ -440,7 +469,7 @@ def neck_to(part, neck_weight, rim):
     mine = np.maximum(neck_weight, smoothstep(-95, -130, v[:, 2]) * smoothstep(20, -10, v[:, 1]))
     there = (np.abs(under) < 9) & (mine > 0.6)
     reach = curve(a[there], r[there], 2.5)
-    off = np.clip(wide(a) - 2.0 - reach(a), -30, 30)
+    off = np.clip(wide(a) - 2.0 - reach(a), -30, 6)  # a gap up to the collar is the collar's to fill
     new = r + off * smoothstep(-50, -2, under) * mine
     # inside the cloth it stays inside
     new = np.where(under > 0, np.minimum(new, np.maximum(wide(a) - 2.0 - 0.06 * under, 20)), new)
@@ -449,6 +478,64 @@ def neck_to(part, neck_weight, rim):
     v += relax(move, edges(part.faces), 25, 0.5)  # neighbours move alike: no crease where the cloth begins
     print(f"join: between neck and cloth there were {off[there].min():.0f} .. {off[there].max():.0f} mm to go")
     return v
+
+
+def lining(v, faces, tex, weights, neck, colour):
+    """The edge of the cut becomes a calm line, and from it a strip in the cloth's own colour goes down to the neck, so that nobody looks into
+    the hollow body."""
+    from scipy.spatial import cKDTree
+
+    ends, uv = {}, {}
+    for f, q in zip(faces, tex):
+        for i in range(len(f)):
+            ends[(int(f[i]), int(f[(i + 1) % len(f)]))] = True
+            uv.setdefault(int(f[i]), q[i])
+    open_ = [(a, b) for a, b in ends if (b, a) not in ends]
+    if not open_:
+        return v, faces, tex, weights
+    middle = np.mean([v[a] for a, _ in open_ if v[a][1] > -260] or [np.zeros(3)], 0)
+    edge = np.array([(a, b) for a, b in open_ if min(v[a][1], v[b][1]) > -260 and np.hypot(*(v[a] - middle)[[0, 2]]) < 130])
+    if len(edge) < 8:
+        return v, faces, tex, weights
+    v, rim = v.copy(), np.unique(edge)
+    n = len(v)
+    count = np.maximum(np.bincount(edge.ravel(), minlength=n), 1)[:, None]
+    before = v[rim].copy()
+    for turn in range(24):  # smoothed along itself without shrinking
+        mean = np.stack([np.bincount(edge[:, 0], v[edge[:, 1], j], n) + np.bincount(edge[:, 1], v[edge[:, 0], j], n) for j in range(3)], 1) / count
+        v[rim] += (mean[rim] - v[rim]) * (0.5 if turn % 2 == 0 else -0.52)
+    move = np.clip(v[rim] - before, -6, 6)
+    v[rim] = before
+    d, i = cKDTree(before).query(v, k=4)
+    w = np.exp(-((d / 4.0) ** 2))
+    v += (move[i] * (w / np.maximum(w.sum(1, keepdims=True), 1e-9))[..., None]).sum(1) * np.exp(-((d[:, :1] / 9.0) ** 2))
+    # a place in the picture that shows plain cloth from beside the cut
+    beside = np.array([j for j in np.nonzero((d[:, 0] > 8) & (d[:, 0] < 25))[0] if int(j) in uv])
+    spots = np.array([uv[int(j)] for j in beside]) if len(beside) else np.array([uv[int(rim[0])]])
+    size = len(colour)
+    seen = colour[np.clip((spots[:, 1] * size).astype(int), 0, size - 1), np.clip((spots[:, 0] * size).astype(int), 0, size - 1)].astype(float)
+    spot = spots[np.linalg.norm(seen - np.median(seen, 0), axis=1).argmin()]
+    skin_ = neck.verts[neck.verts[:, 1] < -60]
+    new, place = [], {}
+    for a in rim.tolist():
+        place[a] = n + len(new)
+        for down, part in ((7.0, 0.5), (18.0, 1.0)):
+            at = v[a] - (0, down, 0)
+            close = skin_[np.abs(skin_[:, 1] - at[1]) < 7]
+            if len(close):
+                way = (at - (close.min(0) + close.max(0)) / 2)[[0, 2]]
+                goal = close[np.argmin(np.linalg.norm(close[:, [0, 2]] - at[[0, 2]], axis=1))][[0, 2]] - 3 * way / max(np.hypot(*way), 1e-6)
+                at[[0, 2]] = at[[0, 2]] * (1 - part) + goal * part
+            new.append(at)
+    faces, tex = list(faces), list(tex)
+    tiny = spot + np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * 2 / size
+    for a, b in edge.tolist():
+        A, B = place[a], place[b]
+        faces += [np.array([b, a, A, B]), np.array([B, A, A + 1, B + 1])]
+        tex += [tiny, tiny]
+    own = np.repeat(rim, 2)
+    print(f"join: the collar's edge moved by up to {np.linalg.norm(move, axis=1).max():.1f} mm and is lined all round, {len(edge)} edges")
+    return np.concatenate([v, new]), faces, tex, {k_: np.concatenate([w_, w_[own]]) for k_, w_ in weights.items()}
 
 
 def toned(colour, hexa, where=None, much=0.85):
@@ -485,7 +572,8 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     face.verts = neck_to(face, nw, d["rim"])
     v, faces, tex, weights = low_mesh(at)
     pics = np.load(at / "pictures.npz")
-    body = Part("body", v + (0, floor, 0), faces, tex, "body")
+    v, faces, tex, weights = lining(v + (0, floor, 0), faces, tex, weights, face, pics["colour"])
+    body = Part("body", v, faces, tex, "body")
     # four bones a corner at most, as games hold them
     names = list(weights)
     w = np.stack([weights[n] for n in names], 1)
@@ -524,7 +612,8 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         import strands
 
         more, their = strands.parts(Path(hairfolder))
-        strands.clear(more[0], body)
+        strands.follow(more[0], whole_face.verts, face.verts)
+        strands.clear(more[0], body, face.verts)
         looks["skin"].pictures["colour"] = strands.roots(Path(hairfolder), looks["skin"].pictures["colour"].astype(np.float32), whole_face)
         parts += more
         looks.update(their)

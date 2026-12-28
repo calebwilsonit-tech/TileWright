@@ -206,7 +206,7 @@ def forms(at, job):
     step("Body: fine form with Direct3D-V3", "generate", form / "body4.glb", *views, *relief, "--coarse", form / "body4-coarse.glb", "--fine", "1024", "--seed", seed)
     step("Body: colour onto the fine form", "raw", "tint", form / "body4.glb", form / "body4-coarse.glb", form / "body-colour.glb")
     step("Body: closing the surface", "solid", form / "body-colour.glb", form / "body-solid.glb", "1024")
-    step("Body: under the head, joints found", "body", body, "place", form / "body-solid.glb", head)
+    step("Body: under the head, joints found", "body", body, "place", form / "body-solid.glb", head, cuts / "front.png")
     # what the painter is told of body and hair
     (body / "look.json").write_text(json.dumps({"materials": [*CLOTH, [look["tone"], 0.5], [hexa([int(look["tone"][i : i + 2], 16) * 0.85 for i in (1, 3, 5)]), 0.52]], "what": clothes(s)}))
     # words like "brown" leave the shade open, and the painter then takes a lighter one than the portrait has

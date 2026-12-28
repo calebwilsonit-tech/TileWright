@@ -60,11 +60,12 @@ def find(mesh, verts, picture=None, size=1280, say=print):
         foot = verts[(verts[:, 1] < verts[:, 1].min() + 60) & (np.abs(verts[:, 0] - at[side + "Foot"][0]) < 110)]
         at[side + "Tip"] = np.array([np.median(foot[foot[:, 2] > foot[:, 2].max() - 60, 0]), 24.0, foot[:, 2].max()])
     hands = _finder("hand")
+    unit = np.clip(np.ptp(verts[:, 1]) / 1650, 0.75, 1.3)  # a tall body's hands are looked for in larger windows
     for side, s in (("left", 1), ("right", -1)):
         wrist, elbow = at[side + "Hand"], at[side + "LowerArm"]
         along = (wrist - elbow) / np.linalg.norm(wrist - elbow)
-        for up, turn, reach in ((0, 0, 260), (0, 180, 260), (0, 90 * s, 260), (0, 45 * s, 260), (0, 0, 340), (0, 180, 340), (-20, 150 * s, 280), (20, 30 * s, 280)):
-            c = gl.camera(turn, up, centre=wrist + along * 80, distance=2000.0, fov=np.degrees(2 * np.arctan(reach / 2 / 2000)))
+        for up, turn, reach in ((0, 0, 260), (0, 180, 260), (0, 90 * s, 260), (0, 45 * s, 260), (0, 0, 340), (0, 180, 340), (-20, 150 * s, 280), (20, 30 * s, 280), (0, 0, 220), (0, 180, 300), (0, -45 * s, 260)):
+            c = gl.camera(turn, up, centre=wrist + along * 80 * unit, distance=2000.0, fov=np.degrees(2 * np.arctan(reach * unit / 2 / 2000)))
             b = mesh.draw(c, (768, 768))
             im = draw(b, c)
             # fingers up, as the finder likes them
@@ -77,7 +78,7 @@ def find(mesh, verts, picture=None, size=1280, say=print):
                 xy[:, :2] = np.stack([767 - xy[:, 1], xy[:, 0]], 1)  # back to the picture as it was drawn
             h = middle(mesh, xy, c, 768)
             size_ = np.linalg.norm(h[12] - h[0])
-            if not 110 < size_ < 260 or np.linalg.norm(h[0] - wrist) > 90:
+            if not 110 < size_ / unit < 260 or np.linalg.norm(h[0] - wrist) > 90 * unit:
                 continue
             palm = h[9] - h[0]
             if np.linalg.norm(palm) < 0.33 * size_ or palm @ along < 0.7 * np.linalg.norm(palm):  # a hand bent back on its arm was misread
