@@ -42,6 +42,31 @@ function DiffView({ diff }: { diff: NonNullable<Extract<ChatItem, { kind: 'propo
   );
 }
 
+/** Everything a script is, before it is allowed to run: nothing folded away or left out. */
+function ScriptView({ script }: { script: NonNullable<Extract<ChatItem, { kind: 'proposal' }>['script']> }) {
+  const lines = script.source.split('\n').length;
+  return (
+    <div className="script-view">
+      <p className="hint">It writes:</p>
+      <ul className="plain" data-testid="proposal-writes">
+        {script.writes.map((w) => (
+          <li key={w.path}>
+            <code>{w.path}</code>: {w.note}
+          </li>
+        ))}
+      </ul>
+      <p className="hint">Values given to it (TW_ARGS):{script.args ? '' : ' none'}</p>
+      {script.args && <pre data-testid="proposal-args">{script.args}</pre>}
+      <p className="hint">
+        {script.file}: the whole script, {lines} line{lines === 1 ? '' : 's'}
+      </p>
+      <pre data-testid="proposal-script" tabIndex={0}>
+        {script.source}
+      </pre>
+    </div>
+  );
+}
+
 function ProposalCard({ item }: { item: Extract<ChatItem, { kind: 'proposal' }> }) {
   useAssistant((s) => s.tick);
   const mine = assistant.canDecide(item.id);
@@ -68,6 +93,7 @@ function ProposalCard({ item }: { item: Extract<ChatItem, { kind: 'proposal' }> 
           <li key={i}>{l}</li>
         ))}
       </ul>
+      {item.script && <ScriptView script={item.script} />}
       {item.diff && <DiffView diff={item.diff} />}
       {item.status === 'pending' && (
         <div className="row">

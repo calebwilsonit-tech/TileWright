@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../../shared/mcp';
 import type { ExportJob, ExportResult, PreviewJob } from '@tilewright/exporter';
 
 export interface AssistantStatus {
@@ -57,6 +58,7 @@ export interface TilewrightApi {
   };
   editorClose(confirm: () => Promise<boolean>): void;
   project?: {
+    readViewportAsset(root: string, relative: string): Promise<Uint8Array>;
     unsaved(detail: string): Promise<'save' | 'discard' | 'cancel'>;
     trustScripts(dir: string): Promise<boolean>;
     watch(dir: string): Promise<void>;
@@ -80,7 +82,15 @@ export interface TilewrightApi {
     get(): Promise<Record<string, unknown>>;
     set(s: Record<string, unknown>): Promise<void>;
   };
+  mcp: {
+    ready(): void;
+    result(id: string, out: unknown): void;
+    onRequest(fn: (call: BridgeCall) => void): void;
+    onCancel(fn: (id: string) => void): void;
+  };
   assistant: {
+    projectFile<T>(request: { root: string; relative: string; deny: string[]; op: string; text?: string }): Promise<T>;
+    capture(): Promise<string>;
     status(): Promise<AssistantStatus>;
     setKey(key: string): Promise<AssistantStatus>;
     clearKey(): Promise<AssistantStatus>;
@@ -101,7 +111,11 @@ export interface TilewrightApi {
   };
   assets: {
     /** One of the 3D asset tools (packages/asset-tools), inside a project folder. */
-    run(projectDir: string, name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[] }>;
+    run(projectDir: string, name: string, input: unknown, deny?: readonly string[]): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[]; backup?: string }>;
+    /** What a modelling script of this name would write, and what is already there. */
+    plan(projectDir: string, name: string, deny?: readonly string[]): Promise<{ files: { path: string; exists: boolean }[]; others: string[] }>;
+    /** Put back the files a modelling script replaced. */
+    undo(projectDir: string, backup: string): Promise<string[]>;
     cancel(): Promise<void>;
     onProgress(fn: (line: string) => void): () => void;
   };

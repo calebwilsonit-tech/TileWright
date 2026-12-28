@@ -9,13 +9,14 @@
  */
 
 import { assetToolSpec } from '@tilewright/asset-tools/specs';
+import { isProjectCodePath } from './path-rules';
 
 export type ApprovalClass = 'edit' | 'delete' | 'plugins' | 'code' | 'network';
 
 const WHY: Record<Exclude<ApprovalClass, 'edit'>, string> = {
   delete: 'Claude always asks before it takes something away.',
   plugins: 'Claude always asks before it changes which plugins are on, or runs a plugin\'s tool (a plugin is code).',
-  code: 'Claude always asks before it runs a script on your computer: a script can do anything your account can.',
+  code: 'Claude always asks before it writes executable code or runs a script on your computer.',
   network: 'Claude always asks before it uses the network (a service may charge for it, and downloads can be large).',
 };
 
@@ -25,10 +26,16 @@ export const whyAsked = (cls: ApprovalClass): string => (cls === 'edit' ? '' : W
 function removes(name: string, input: Record<string, unknown>): boolean {
   switch (name) {
     case 'delete_objects':
+    case 'delete_3d_node':
+    case 'delete_project_file':
     case 'remove_wires':
       return true;
     case 'update_objects':
       return Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]).some((c) => Array.isArray(c.remove_behaviors) && c.remove_behaviors.length > 0) : false;
+    case 'update_3d_node':
+      return ['mesh', 'light', 'camera', 'body', 'collider', 'vehicle'].some((key) => input[key] === null);
+    case 'set_3d_environment':
+      return Object.values((input.settings ?? {}) as object).some((value) => value === null);
     case 'edit_event_rows':
       return Array.isArray(input.operations) ? (input.operations as Record<string, unknown>[]).some((o) => o.op === 'remove') : false;
     case 'write_world_map':
@@ -45,6 +52,8 @@ function removes(name: string, input: Record<string, unknown>): boolean {
 
 /** The class of a built-in tool call. Plugin tools are classified from what their plugin was granted (see `pluginToolKind`). */
 export function approvalClass(name: string, input: Record<string, unknown>): ApprovalClass {
+  if (['write_script', 'start_play', 'run_playbot', 'profile_game', 'run_playthroughs', 'send_game_input'].includes(name)) return 'code';
+  if (name === 'write_project_file' && isProjectCodePath(String(input.path ?? ''))) return 'code';
   if (name === 'set_plugins') return 'plugins';
   if (name === 'generate_image') return 'network';
   const asset = assetToolSpec(name)?.permission;

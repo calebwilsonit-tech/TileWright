@@ -90,6 +90,9 @@ export interface ScriptEntity {
   animate(clip: string): void;
   /** Set face shapes by name, 0 to 1, like { jawOpen: 0.6, mouthSmileLeft: 1 }. Shapes left out keep their value. */
   face(weights: Record<string, number>): void;
+
+  /** How dirty this 3D object is, 0 (clean) to 1 (caked). Shows on models that have a dirt mask. Assigning it gives the object the Dirt part if it has none. */
+  dirt: number;
 }
 
 /** The game, as a script sees it. */

@@ -1353,6 +1353,20 @@ button.small {
 .assistant .state.bad {
   color: var(--bad);
 }
+.assistant .script-view pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  background: rgb(0 0 0 / 25%);
+  border-radius: 4px;
+  padding: 6px;
+  user-select: text;
+}
+.assistant .script-view code {
+  overflow-wrap: anywhere;
+}
 .assistant .diff pre {
   margin: 4px 0;
   max-height: 220px;
@@ -1540,7 +1554,7 @@ button.small {
 .data-grid input[type='text'], .data-grid input[type='number'], .data-grid select { width: 100%; min-width: 70px; box-sizing: border-box; }
 
 /* ---- logic graph ---- */
-.graph-panel { display: flex; flex-direction: column; height: 100%; outline: none; }
+.graph-panel { display: flex; flex-direction: column; height: 100%; outline: none; overflow: auto; }
 .graph-bar { align-items: center; gap: 6px; padding: 4px; position: relative; }
 .graph-search { position: relative; min-width: 260px; flex: 1; }
 .graph-search input { width: 100%; }
@@ -1548,7 +1562,8 @@ button.small {
 .graph-results button { width: 100%; text-align: left; background: none; border: 0; padding: 3px 6px; }
 .graph-results button:hover { background: rgba(255, 255, 255, 0.08); }
 .graph-results small { opacity: 0.6; margin-left: 6px; }
-.graph-body { display: flex; flex: 1; min-height: 0; }
+/* a low dock scrolls to the boxes: the toolbar above must never squeeze them down to nothing */
+.graph-body { display: flex; flex: 1 0 220px; min-height: 220px; }
 .graph-canvas { position: relative; flex: 1; overflow: hidden; background: repeating-linear-gradient(0deg, rgba(255,255,255,0.03) 0 1px, transparent 1px 24px), repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 1px, transparent 1px 24px); cursor: grab; }
 .graph-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .graph-links { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }

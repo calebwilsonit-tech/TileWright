@@ -9,6 +9,8 @@ export interface Proposal {
   /** What it will do, one plain-English line each. */
   lines: string[];
   /** For text (scripts, notes, the event sheet): what changes. */
+  /** A script that will run: all of it, what it is given and what it writes. */
+  script?: { file: string; source: string; args: string; writes: { path: string; note: string }[] };
   diff?: { name: string; lines: DiffLine[] };
   /** Pictures to show with the card: what a drawing will look like, or what a picture maker made (set again by apply). */
   images?: { name: string; png: Uint8Array }[];
@@ -16,8 +18,10 @@ export interface Proposal {
   plan?: { steps: string[]; risks: string[] };
   /** Set when this change is always asked about, whatever the permission level (a plugin's own tool, for example). */
   ask?: ApprovalClass;
+  /** The approved operation returns a report instead of editing the project. */
+  report?: boolean;
   /** Does the change; returns what to tell Claude. */
-  apply(): Promise<string>;
+  apply(signal?: AbortSignal): Promise<string>;
   /** Take it back (only offered right after applying). */
   undo?(): Promise<boolean>;
 }

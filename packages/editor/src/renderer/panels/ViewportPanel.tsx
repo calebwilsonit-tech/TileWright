@@ -5,7 +5,7 @@ import { bindingLabel, mocapHub, type RenderStats3D } from '@tilewright/runtime'
 import { useApp, store } from '../app/store';
 import { viewportRef } from '../app/commands';
 import { ViewportController } from '../viewport/controller';
-import { Viewport3DController, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
+import { Viewport3DController, viewport3DRef, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
 
 /** The keys of the buttons the plugins that are on added (", J attacks, Q dodges"). */
 function pluginKeys(): string {
@@ -95,9 +95,11 @@ export function ViewportPanel() {
     const vp3d = new Viewport3DController();
     vp3d.mount(host3d.current);
     vp3dRef.current = vp3d;
+    viewport3DRef.current = vp3d;
     exposeForTests('__viewport3d', vp3d);
     return () => {
       vp3dRef.current = null;
+      if (viewport3DRef.current === vp3d) viewport3DRef.current = null;
       exposeForTests('__viewport3d', undefined);
       vp3d.dispose();
     };

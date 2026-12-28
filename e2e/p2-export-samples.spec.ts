@@ -39,6 +39,8 @@ async function exportSample(page: Page, workDir: string, sample: string, gameNam
   fs.rmSync(copy, { recursive: true, force: true });
   fs.cpSync(path.join(SAMPLES_DIR, sample), copy, { recursive: true });
   if (await page.getByTestId('editor-shell').isVisible()) await page.evaluate(() => window.__store!.closeProject());
+  // the app only takes a folder the person chose; in a test the picker answers with the projects folder the copy is in
+  await page.evaluate(() => window.tilewright.chooseFolder('Open Project'));
   await page.evaluate(([d, n]) => window.tilewright.recent.add(d!, n!), [copy, sample]); // a folder is only reopened when it is in the recent list
   await page.evaluate((d) => window.__store!.openRecent(d), copy);
   await page.getByTestId('editor-shell').waitFor();

@@ -1,3 +1,6 @@
+import { registerProjectTools } from './project-tools';
+import { atomicWrite } from '../mcp/project-files';
+import { startEditorMcp } from './mcp';
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -68,6 +71,12 @@ function readBuildInfo(): { commit: string; release: boolean; builtAt: string } 
 }
 
 function registerIpc(): void {
+  const activeProjects = new WeakMap<Electron.WebContents, string>();
+  registerProjectTools((sender) => activeProjects.get(sender));
+  ipcMain.handle('assistant:capture', async (event) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Only the editor can capture this window.');
+    return (await event.sender.capturePage()).toPNG().toString('base64');
+  });
   registerExport({ resolveInside, distDir: path.join(here, '..') });
   registerSamples({ resolveInside, distDir: path.join(here, '..') });
   const plugins = registerPlugins({ allow, settings: async () => readJsonFile<Record<string, unknown>>(userFile('settings.json'), {}), storeDir: process.env.TILEWRIGHT_PLUGINS ?? path.join(app.getPath('userData'), 'plugins'), testMode: TEST_DIR !== undefined });
@@ -157,22 +166,9 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('fs:read', async (_e, file: string) => fs.readFile(resolveInside(file), 'utf8'));
-  ipcMain.handle('fs:write', async (_e, file: string, text: string) => {
-    const target = resolveInside(file);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    // write to a temp file first so a crash can never leave a half-written project file
-    const tmp = `${target}.tmp`;
-    await fs.writeFile(tmp, text, 'utf8');
-    await fs.rename(tmp, target);
-  });
+  ipcMain.handle('fs:write', async (_e, file: string, body: string) => atomicWrite(resolveInside(file), body));
   ipcMain.handle('fs:readBinary', async (_e, file: string) => new Uint8Array(await fs.readFile(resolveInside(file))));
-  ipcMain.handle('fs:writeBinary', async (_e, file: string, bytes: Uint8Array) => {
-    const target = resolveInside(file);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const tmp = `${target}.tmp`;
-    await fs.writeFile(tmp, bytes);
-    await fs.rename(tmp, target);
-  });
+  ipcMain.handle('fs:writeBinary', async (_e, file: string, bytes: Uint8Array) => atomicWrite(resolveInside(file), bytes));
 
   /**
    * "Import a file": the user picks any file in a native dialog and only its bytes and name come back.
@@ -258,7 +254,7 @@ function registerIpc(): void {
     try {
       projectWatcher = fsSync.watch(safeDir, { recursive: true }, (_eventType, filename) => {
         const rel = filename ? String(filename).replace(/\\/g, '/') : '';
-        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || rel.startsWith('node_modules/')) {
+        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
           return;
         }
         projectWatchLastRel = rel;
@@ -362,7 +358,9 @@ function registerIpc(): void {
     }
     return out;
   });
-  ipcMain.handle('recent:add', async (_e, dir: string, name: string) => {
+  ipcMain.handle('recent:add', async (e, dir: string, name: string) => {
+    const root = allow(resolveInside(dir));
+    activeProjects.set(e.sender, root);
     const list = await readJsonFile<{ dir: string; name: string; opened: number }[]>(userFile('recent.json'), []);
     const next = [{ dir: path.resolve(dir), name, opened: Date.now() }, ...list.filter((r) => path.resolve(r.dir) !== path.resolve(dir))].slice(0, 12);
     await fs.mkdir(app.getPath('userData'), { recursive: true });
@@ -434,6 +432,13 @@ function createWindow(): BrowserWindow {
     }
     for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
   });
+
+  if (process.argv.includes('--enable-mcp')) {
+    void startEditorMcp(win.webContents).catch((e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e);
+      if (!win.isDestroyed()) dialog.showErrorBox('Could not start Tilewright MCP', message);
+    });
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {

@@ -190,6 +190,8 @@ export function loadScene(sim: Simulation, scene: SceneData, opts: LoadOptions =
     if (collider) collider.inside = [];
     byId.set(e.id, entity);
   }
+  // how dirty the player starts here: what a save that says nothing about dirt goes back to (see story/save.ts)
+  sim.runtime.scratch.set('authoredDirt', sim.world.withTag('player')[0]?.get<{ amount?: number }>('dirt3d')?.amount ?? 0);
   sim.runtime.wires = structuredClone(scene.wires);
   sim.runtime.sheet = structuredClone(scene.events);
   sim.runtime.graphs = structuredClone(scene.graphs ?? []);
@@ -200,6 +202,7 @@ export function loadScene(sim: Simulation, scene: SceneData, opts: LoadOptions =
   sim.runtime.plugin = {};
   sim.runtime.gravity = scene.gravity ?? '-z';
   sim.runtime.gravityTurn = scene.gravityTurn;
+  sim.runtime.scratch.set('env3d', scene.env3d); // (what the ground, the water and the weather are: see render3d/dirt3d.ts)
   sim.runtime.scratch.set('sceneGravity', sim.runtime.gravity); // (a save keeps gravity only when it has been turned from this)
   sim.runtime.blockRules = { enabled: scene.blocks?.runtime ?? false, limit: scene.blocks?.limit ?? 200 };
   sim.runtime.blockEdits = 0;

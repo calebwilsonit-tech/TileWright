@@ -89,6 +89,7 @@ import {
   mirrorBoxY,
   setBeams3D,
 } from './realism3d';
+import { DirtPainter3D, type DirtGltf } from './dirt-material3d';
 
 /** Changes a running game made to the look of its 3D scene (thicker fog, a darker sky). Shared like the camera; the scene itself is not touched. */
 export const sceneLook3d = {
@@ -174,6 +175,8 @@ export interface EntityMeshStats {
 }
 
 interface EntityNode3D {
+  /** The entity this is drawn for. */
+  id: number;
   group: THREE.Group;
   visual?: THREE.Object3D;
   /** Three LOD visual tiers (medium & low auto-generated for distance triangle reduction). */
@@ -517,6 +520,7 @@ export class Renderer3D {
   private readonly sceneIdToEntityId = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly gltfLoader = new GLTFLoader();
+  private readonly dirt = new DirtPainter3D();
   /** Pictures already loaded from models, so models that carry the same one share a single copy on the graphics card. */
   private readonly glbImages = new Map<string, THREE.Texture['source']>();
   private readonly fbxLoader = new FBXLoader();
@@ -1361,6 +1365,7 @@ export class Renderer3D {
         group.userData = { entityId: e.id };
         this.entitiesGroup.add(group);
         node = {
+          id: e.id,
           group,
           activeTier: 'high',
           fullTris: 0,
@@ -1465,6 +1470,7 @@ export class Renderer3D {
       this.caustics.uCausticTime.value = this.elapsed;
       applyCaustics3D(this.scene, this.caustics);
     }
+    this.dirt.sync(world, this.sceneIdToEntityId); // (after anything else that changes materials)
     for (const node of this.nodes.values()) {
       node.visual?.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
@@ -1721,6 +1727,7 @@ export class Renderer3D {
   }
 
   private clearVisual(node: EntityNode3D): void {
+    this.dirt.remove(node.id);
     for (const tier of [node.lodHigh, node.lodMedium, node.lodLow]) {
       if (!tier) continue;
       node.group.remove(tier);
@@ -1761,7 +1768,7 @@ export class Renderer3D {
     node.modelLoading = assetPath;
 
     const ext = assetPath.toLowerCase().split('.').pop() ?? '';
-    const onLoaded = (loaded: { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
+    const onLoaded = (loaded: DirtGltf & { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
       if (this.disposed || node.modelLoading !== assetPath) return;
       this.clearVisual(node);
       const rootObj = loaded.scene;
@@ -1776,6 +1783,8 @@ export class Renderer3D {
           if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
         }
       });
+
+      this.dirt.add(entityId, loaded, rootObj);
 
       const fullTris = countObjectTriangles(rootObj);
       rootObj.traverse((o) => {
@@ -2461,6 +2470,7 @@ export class Renderer3D {
       disposeObject3D(node.group);
     }
     this.nodes.clear();
+    this.dirt.dispose();
     disposeObject3D(this.mapGroup);
     if (this.terrainMesh) disposeObject3D(this.terrainMesh);
     if (this.waterPlaneMesh) this.disposeWaterPlane(this.waterPlaneMesh);

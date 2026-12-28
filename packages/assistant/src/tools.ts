@@ -1,5 +1,6 @@
 import { ASSET_TOOL_SPECS } from '@tilewright/asset-tools/specs';
 import { z } from 'zod';
+import { ENGINE_TOOL_SPECS } from './engine-tools';
 
 /**
  * The editor tools Claude can call. Each has a Zod schema: the JSON Schema sent to the API is made from it,
@@ -213,7 +214,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'run_playbot',
-    kind: 'read',
+    kind: 'act',
     description: 'Let the playbot play the open scene with only the buttons a player has. "walk_to_goal" just walks (it cannot use switches); "solve_to_goal" also uses levers and plates, and solves a crate puzzle first by pushing the crates onto the plates. Needs an object tagged "goal" or "exit". Reports whether it got there and how long it took.',
     schema: z.object({ mode: z.enum(['walk_to_goal', 'solve_to_goal']) }),
   },
@@ -225,7 +226,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'profile_game',
-    kind: 'read',
+    kind: 'act',
     description: 'Run the open scene with no window for a few seconds with the profiler on, and say where the time goes: the average and slowest game step, the objects, and the slowest behaviours and parts of the game. Nobody presses anything, so it measures the world running by itself. Use it when the user says the game is slow, or before and after you change something heavy.',
     schema: z.object({ seconds: z.number().min(1).max(60).optional().describe('How many game seconds to run (default 8).') }),
   },
@@ -237,15 +238,15 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'run_playthroughs',
-    kind: 'read',
+    kind: 'act',
     description: 'Run the project tests: every saved playthrough (recorded buttons with what must be true at the end) is played again with no window and checked. Say which still end as recorded and which no longer do and why. Pass a name to run just one.',
     schema: z.object({ name: z.string().optional().describe('The name of one saved playthrough.') }),
   },
   {
     name: 'screenshot',
     kind: 'read',
-    description: 'A picture of the viewport as the user sees it right now.',
-    schema: z.object({}),
+    description: 'Capture a PNG of the visible editor or running game. Viewport captures the world canvas (including 3D); window captures the editor window, including panels and game UI.',
+    schema: z.object({ view: z.enum(['viewport', 'window']).optional().describe('Default viewport.'), mode: z.enum(['editor', 'game']).optional().describe('Require this editor mode. Omit to capture the current mode.') }),
   },
   {
     name: 'story_overview',
@@ -332,6 +333,12 @@ export const TOOLS: ToolSpec[] = [
     name: 'list_plugins',
     kind: 'read',
     description: 'The plugins the game can switch on, which are on now, what each adds (behaviours, event blocks, buttons, screens) and what it needs. A new game has none on: turn-based play, control schemes (click to move, hotspots, grid cursor, box-select units, builder, camera), simulation helpers (producers, calendar, waves, villagers), combat, inventory, story, AI and lighting are all plugins. Check this before using a behaviour that is not listed by list_behaviors.',
+    schema: z.object({}),
+  },
+  {
+    name: 'get_3d_look',
+    kind: 'read',
+    description: 'How the open scene looks in 3D: the environment settings (sky, sun, shadows, exposure, tone mapping, ambient occlusion, fog, bloom, rain, terrain, water) and, for every 3D object, its shape and material. Call it before make_realistic.',
     schema: z.object({}),
   },
   {
@@ -624,6 +631,39 @@ export const TOOLS: ToolSpec[] = [
     schema: z.object({ enable: z.array(z.string()).max(20).optional(), disable: z.array(z.string()).max(20).optional() }),
   },
   {
+    name: 'make_realistic',
+    kind: 'act',
+    description: 'Make the open 3D scene look realistic: the same as the "Make it realistic" button (soft shadows, ACES tone mapping, ambient occlusion, volumetric fog, bloom, and water reflections and terrain detail when the scene has them), in one go. "environment" then adjusts any setting of get_3d_look on top (sunIntensity, exposure, skyColor...). "objects" gives built-in shapes a procedural surface (sand, rock, rust, dirt), light through thin things (subsurface: leaves, cloth, skin) or a rim light, and sets roughness and metalness. Use realistic values: most things are not metal (metalness 0) and not mirrors (roughness above 0.3). Recipes by what a thing is: stone = surface rock, surfaceBump 1.1, roughness 0.95; old painted metal = surface rust, surfaceWear 0.4, metalness 0.45, roughness 0.35, rimStrength 0.35; bare metal = metalness 1, roughness 0.15; cloth and leaves = subsurface 1.6 with a brighter subsurfaceColor; fire and lamps = emissive with emissiveIntensity 3 to 5. A mood needs a low warm or cool sun (sunColor, sunIntensity 3 to 4, sunX/sunY/sunZ), ambientIntensity about 0.35 and matching sky, horizon and fog colours. Colours are numbers (0xRRGGBB). Leave preset out or true unless the person only wants the adjustments.',
+    schema: z.object({
+      preset: z.boolean().optional(),
+      environment: z.record(z.string(), z.unknown()).optional(),
+      objects: z
+        .array(
+          z.object({
+            target,
+            surface: z.enum(['none', 'sand', 'rock', 'rust', 'dirt']).optional(),
+            roughness: z.number().min(0).max(1).optional(),
+            metalness: z.number().min(0).max(1).optional(),
+            subsurface: z.number().min(0).max(3).optional(),
+            rimStrength: z.number().min(0).max(3).optional(),
+            surfaceScale: z.number().min(0.05).max(10).optional(),
+            surfaceColor: z.number().min(0).max(1).optional(),
+            surfaceBump: z.number().min(0).max(2).optional(),
+            surfaceRoughness: z.number().min(0).max(1).optional(),
+            surfaceWear: z.number().min(0).max(1).optional(),
+            subsurfaceColor: z.number().int().min(0).max(0xffffff).optional(),
+            rimColor: z.number().int().min(0).max(0xffffff).optional(),
+            rimPower: z.number().min(0.5).max(10).optional(),
+            emissive: z.number().int().min(0).max(0xffffff).optional(),
+            emissiveIntensity: z.number().min(0).max(5).optional(),
+            beam: z.number().min(0).max(5).optional().describe('For a spot light: how visible its beam is in the fog.'),
+          }),
+        )
+        .max(100)
+        .optional(),
+    }),
+  },
+  {
     name: 'write_table',
     kind: 'act',
     description: 'Create a data table or replace one completely. Column types: text, number, boolean, color, select (with options), ref (a row of another table: give table), sprite, prefab, sound. Every row needs an id and a value for each column id. Example: {"name":"Waves","columns":[{"id":"enemy","type":"prefab"},{"id":"count","type":"number"}],"rows":[{"id":"w1","enemy":"Goblin","count":5}]}.',
@@ -670,7 +710,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'submit_plan',
     kind: 'act',
-    description: 'Show the user a plan before you build something bigger than a few small changes: a title and the steps you will take, in plain words. The user approves or rejects it. Depending on their permission setting, nothing may be changed until a plan is approved, and once it is you carry on with its steps without asking about each one. Keep steps short and in the order you will do them; name anything that is hard to take back.',
+    description: 'Show the user a plan before you build something bigger than a few small changes: a title and the steps you will take, in plain words. The user approves or rejects it. The built-in assistant may carry on after approval if the permission setting allows it. MCP clients still request approval for each change. Keep steps short and in the order you will do them; name anything that is hard to take back.',
     schema: z.object({
       title: z.string().min(1).max(120),
       steps: z.array(z.string().min(1).max(300)).min(1).max(25),
@@ -680,7 +720,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'plan_step',
     kind: 'read',
-    description: 'Tell the user which step of the approved plan you are on. Call it with status "start" before the first change of each step (a checkpoint of the project is taken, so the user can roll back to the start of the step) and with status "done" when the step is finished. The user sees the steps ticked off, can ask you to stop between steps, and can put the project back to the start of any step. If the answer says the user stopped the plan, change nothing more: say what is done and what is left.',
+    description: 'Tell the user which step of the approved plan you are on. Call it with status "start" before the first change of each step and "done" when the step is finished. The built-in assistant can take checkpoints in Plan first or automatic mode. MCP changes use their individual proposal undo when available. If the answer says the user stopped the plan, change nothing more: say what is done and what is left.',
     schema: z.object({
       step: z.number().int().min(1).max(25).describe('The number of the step in the plan, counting from 1.'),
       status: z.enum(['start', 'done']),
@@ -824,6 +864,7 @@ export const TOOLS: ToolSpec[] = [
 ];
 
 // 3D models: the same tools outside AIs run from the command line (packages/asset-tools). Kept last, so the prefix above stays cached.
+TOOLS.push(...ENGINE_TOOL_SPECS);
 TOOLS.push(...ASSET_TOOL_SPECS.map((t): ToolSpec => ({ name: t.name, kind: t.permission === 'read' ? 'read' : 'act', description: t.description, schema: t.schema })));
 
 export function getTool(name: string): ToolSpec | undefined {

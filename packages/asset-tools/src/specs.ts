@@ -3,6 +3,8 @@ import { CHARACTER_SPECS } from './character-specs';
 import sliders from '../py/face/drawn/adjust.json';
 import measured from '../py/face/measured/settings.json';
 
+import { isDeviceName } from '../../assistant/src/path-rules';
+
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to
  * outside AIs, and both run them through `runAssetTool`. No Node here: the editor's window imports this file.
@@ -23,7 +25,20 @@ export interface AssetToolSpec {
 
 export const RENDER_ANGLES = ['front', 'front-left', 'left', 'rear-left', 'rear', 'rear-right', 'right', 'front-right', 'top', 'low-front'] as const;
 
+/** The views a picture is taken from when none are asked for. */
+export const DEFAULT_ANGLES: readonly (typeof RENDER_ANGLES)[number][] = ['front-left', 'left', 'rear-left', 'front'];
+
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
+
+/** A model is a file: letters, numbers, - and _, and not a name Windows keeps for a device (CON, NUL, COM1...). */
+export const isModelName = (name: string): boolean => MODEL_NAME.test(name) && !isDeviceName(name);
+
+/**
+ * Text as a person must see it before approving it: line ends the way Python reads them, and characters that would not show (or
+ * would reorder what is shown) written out, as in "⟨U+202E⟩".
+ */
+export const visibleText = (text: string): string =>
+  text.replace(/\r\n?/g, '\n').replace(/(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟩`);
 
 const model = z.string().min(1).max(300).describe('The GLB file, as a path inside the project (like "assets/models/barrel.glb").');
 const maxTriangles = z.number().int().min(1).max(5_000_000).optional().describe('The triangle budget to check against.');
@@ -81,9 +96,9 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     name: 'run_model_script',
     permission: 'code',
     description:
-      'Make a 3D model by running a Python (bpy) script in Blender. The script starts in an empty scene; every mesh it leaves there is exported to assets/models/<name>.glb, and the script is kept beside it as <name>.blender.py. Blender is Z up: model facing -Y, 1 unit = 1 metre, standing on z = 0; the GLB comes out Y up facing +Z with the model\'s left at +X. Parts the game moves (wheels, doors) must be separate objects with their origin at the pivot and a clear name. Do not glue primitives together: build real forms (lofted or subdivided surfaces, bevels, booleans, lathed profiles), give every mesh UVs and PBR materials (Principled BSDF). The result reports triangles, open and non-manifold edges, UVs and materials. Then call render_model, look at every picture, say honestly what looks wrong, and improve the script until nothing does.',
+      'Make a 3D model by running a Python (bpy) script in Blender. The script starts in an empty scene; every mesh it leaves there is exported to assets/models/<name>.glb, and the script is kept beside it as <name>.blender.py. Lighter versions (LODs) the script writes into TW_OUT_DIR as <name>-lod1.glb and so on are kept too. Blender is Z up: model facing -Y, 1 unit = 1 metre, standing on z = 0; the GLB comes out Y up facing +Z with the model\'s left at +X. Parts the game moves (wheels, doors) must be separate objects with their origin at the pivot and a clear name. Do not glue primitives together: build real forms (lofted or subdivided surfaces, bevels, booleans, lathed profiles), give every mesh UVs and PBR materials (Principled BSDF). The result reports triangles, open and non-manifold edges, UVs and materials. Then call render_model, look at every picture, say honestly what looks wrong, and improve the script until nothing does.',
     schema: z.object({
-      name: z.string().regex(MODEL_NAME).describe('The model\'s file name without .glb: letters, numbers, - and _.'),
+      name: z.string().regex(MODEL_NAME).refine((n) => isModelName(n), 'That name is a device on Windows (like CON or COM1), so it cannot be a file.').describe('The model\'s file name without .glb: letters, numbers, - and _.'),
       script: z.string().min(1).max(400_000).describe('The whole Python script.'),
       args: z.record(z.string(), z.unknown()).optional().describe('Values the script reads as TW_ARGS.'),
       maxTriangles,

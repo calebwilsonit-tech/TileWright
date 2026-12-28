@@ -3,7 +3,7 @@ import { unzlibSync } from 'fflate';
 import { host } from '@tilewright/behaviors';
 import { compositeFrame, encodePng, parseSprite } from '@tilewright/runtime';
 import { store } from '../app/store';
-import { api, joinPath } from '../project/api';
+import { assistantFiles } from '../project/assistant-files';
 import { fail, json } from './tool-core';
 import { PictureProblem, bytesToBase64, pictureForClaude } from './pictures';
 import { browserRasterize } from './pictures-browser';
@@ -13,12 +13,9 @@ import { decodeInBrowser } from './audio-browser';
 import { tileTemplateText } from './image-tools';
 
 /**
- * Claude reading the project's files. Every path Claude names is checked here (`cleanRelative`: nothing that leaves the
- * project folder) and again by the main process, which refuses links and streams too (`resolveInsideAny`).
+ * Assistant project reads go through the scoped file operations in the main process.
  */
 
-/** Folders that are not part of the project's content. */
-const SKIPPED = new Set(['saves', '.tilewright', 'node_modules', '.git', 'release', 'dist', 'exports']);
 /** What one read may hand back. */
 const MAX_BYTES = 40 * 1024 * 1024;
 const MAX_FILES = 3000;
@@ -46,30 +43,28 @@ function cleanPath(rel: string): string {
   }
 }
 
-const absolute = (rel: string): string => joinPath(projectDir(), ...cleanPath(rel).split('/'));
+
 
 /** Every file of the project (skipping saves, exports and tool folders), with sizes. */
-export async function listProjectFiles(dir?: string): Promise<IndexedFile[]> {
-  const root = dir ?? projectDir();
-  const deny = extraDeny();
+export async function listProjectFiles(project = store.state.project): Promise<IndexedFile[]> {
+  const files = assistantFiles(project);
   const out: IndexedFile[] = [];
-  const walk = async (dir: string, rel: string): Promise<void> => {
+  const walk = async (rel: string): Promise<void> => {
     if (out.length >= MAX_FILES) return;
     let entries: { name: string; dir: boolean; size?: number }[];
     try {
-      entries = await api().fs.list(dir);
+      entries = await files.list(rel);
     } catch {
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (out.length >= MAX_FILES) return;
       const path = rel ? `${rel}/${e.name}` : e.name;
-      if (e.dir) {
-        if (!SKIPPED.has(e.name)) await walk(joinPath(dir, e.name), path);
-      } else if (!secretReason(path, deny)) out.push({ path, size: e.size });
+      if (e.dir) await walk(path);
+      else out.push({ path, size: e.size });
     }
   };
-  await walk(root, '');
+  await walk('');
   return out;
 }
 
@@ -152,10 +147,10 @@ function readPdf(clean: string, bytes: Uint8Array): ToolOutput {
 
 async function readProjectFile(rel: string, offset: number): Promise<ToolOutput> {
   const clean = cleanPath(rel);
-  const file = absolute(clean);
+
   let bytes: Uint8Array;
   try {
-    bytes = await api().fs.readBinary(file);
+    bytes = await assistantFiles().readBinary(clean);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (/ENOENT|no such file/i.test(message)) return fail(`There is no file "${clean}". project_index and list_project_files show what exists.`);
@@ -236,6 +231,7 @@ async function searchProject(input: Record<string, unknown>): Promise<ToolOutput
   let skipped = 0;
   let cut = false;
   if (query && where !== 'names') {
+    const access = assistantFiles();
     let match: (line: string) => number;
     try {
       match = textMatcher(query, { caseSensitive: input.caseSensitive === true, regex: input.regex === true });
@@ -255,7 +251,7 @@ async function searchProject(input: Record<string, unknown>): Promise<ToolOutput
       }
       let body: string;
       try {
-        body = await api().fs.read(absolute(f.path));
+        body = await access.read(cleanPath(f.path));
       } catch {
         skipped++;
         continue;
@@ -279,11 +275,12 @@ export async function projectReferences(files: IndexedFile[]): Promise<ProjectRe
   if (cachedRefs && cachedRefs.key === key && Date.now() - cachedRefs.at < 20_000) return cachedRefs.refs;
   const readable = files.filter((f) => /\.(json|ts|js)$/.test(f.path) && (f.size ?? 0) <= SEARCH_FILE_BYTES).slice(0, SEARCH_FILES);
   const texts: TextFile[] = [];
+  const access = assistantFiles();
   for (let i = 0; i < readable.length; i += 16) {
     const batch = await Promise.all(
       readable.slice(i, i + 16).map(async (f) => {
         try {
-          return { path: f.path, text: await api().fs.read(absolute(f.path)) };
+          return { path: f.path, text: await access.read(cleanPath(f.path)) };
         } catch {
           return null;
         }
@@ -339,16 +336,14 @@ export async function runFileRead(name: string, input: Record<string, unknown>):
       return referencesTool(input);
     case 'list_project_files': {
       const folder = typeof input.folder === 'string' ? input.folder.trim() : '';
-      const dir = folder === '' || folder === '.' ? projectDir() : absolute(folder);
+      const dir = folder === '' || folder === '.' ? '' : cleanPath(folder);
       let entries: { name: string; dir: boolean; size?: number }[];
       try {
-        entries = await api().fs.list(dir);
+        entries = await assistantFiles().list(dir);
       } catch {
         return fail(`There is no folder "${folder}". project_index shows what exists.`);
       }
-      const above = folder === '' || folder === '.' ? '' : `${cleanPath(folder)}/`;
-      const deny = extraDeny();
-      const shown = entries.filter((e) => !(e.dir && SKIPPED.has(e.name)) && !secretReason(`${above}${e.name}`, deny)).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+      const shown = entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
       return text(shown.length === 0 ? '(empty)' : shown.map((e) => (e.dir ? `${e.name}/` : `${e.name}${e.size !== undefined ? ` (${e.size} bytes)` : ''}`)).join('\n'));
     }
     case 'search_project':

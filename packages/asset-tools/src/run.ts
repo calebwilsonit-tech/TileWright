@@ -45,7 +45,7 @@ export interface RunResult {
 }
 
 /** What each job's script imports, beside the shared file. A modelling script may build with the face recipe too. */
-const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face'], tw_character: ['character', 'face'] };
+const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face', 'tw_dirt.py'], tw_character: ['character', 'face'] };
 
 /** Copy a file or a folder out by reading it: a packaged editor's archive can be read, but not copied from. */
 async function copyOut(from: string, to: string): Promise<void> {

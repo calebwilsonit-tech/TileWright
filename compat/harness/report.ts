@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { applySave, parseProject, parseSave, parseScene, serializeGame, stringifyScene } from '@tilewright/runtime';
+import { applySave, compatOf, parseProject, parseSave, parseScene, serializeGame, stringifyScene } from '@tilewright/runtime';
 import { tsTranspiler } from '@tilewright/behaviors';
 import { buildManifest, listGameFiles, parseSettings, settingsProblems } from '@tilewright/exporter';
 import { PlaythroughSchema, replayPlaythrough } from '@tilewright/playbot';
@@ -171,7 +171,7 @@ export async function buildReport(dir: string): Promise<CompatReport> {
       }
     }
 
-    const settings = parseSettings(null, p.project.name).settings;
+    const settings = parseSettings(null, p.project.name, compatOf(p.project).madeWithSplash).settings;
     const files = await listGameFiles(nodeFs, dir, joinPath);
     const shipped: Record<string, string> = {};
     for (const f of files) shipped[f] = fileHash(path.join(dir, ...f.split('/')));

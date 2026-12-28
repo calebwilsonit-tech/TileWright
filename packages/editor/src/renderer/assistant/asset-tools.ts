@@ -1,7 +1,8 @@
 import { lineDiff, type ToolOutput } from '@tilewright/assistant';
-import { assetToolSpec } from '@tilewright/asset-tools/specs';
+import { assetToolSpec, isModelName, visibleText } from '@tilewright/asset-tools/specs';
 import { store } from '../app/store';
 import { api } from '../project/api';
+import { assistantFiles } from '../project/assistant-files';
 import { bytesToBase64 } from './pictures';
 import { ToolProblem, fail, type Proposal } from './tool-core';
 
@@ -13,13 +14,17 @@ import { ToolProblem, fail, type Proposal } from './tool-core';
 
 const projectDir = (): string => store.state.project?.dir ?? fail('No project is open.');
 
-async function run(name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files?: string[] }> {
-  const dir = projectDir();
+/** What the project keeps from the assistant, as the editor has it now (project.json is checked as well, by the tools). */
+const deny = (): readonly string[] => store.state.project?.project.assistantDeny ?? [];
+
+/** The words a tool said, without Electron's wrapping. */
+const said = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+
+async function run(dir: string, name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files?: string[]; backup?: string }> {
   try {
-    return await api().assets.run(dir, name, input);
+    return await api().assets.run(dir, name, input, deny());
   } catch (e) {
-    // the words the tool said, without Electron's wrapping
-    throw new ToolProblem((e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    throw new ToolProblem(said(e));
   }
 }
 
@@ -46,8 +51,9 @@ function characterLines(input: Record<string, unknown>, glb: string): string[] {
 /** The tools that only look. Null when the name is not one of them. */
 export async function runAssetRead(name: string, input: Record<string, unknown>): Promise<ToolOutput | null> {
   if (assetToolSpec(name)?.permission !== 'read') return null;
+  if (typeof input.model === 'string') await assistantFiles().check(input.model);
   // pictures small enough to send back several at once
-  const res = await run(name, name === 'render_model' ? { width: 768, height: 480, ...input } : input);
+  const res = await run(projectDir(), name, name === 'render_model' ? { width: 768, height: 480, ...input } : input);
   if (res.images.length === 0) return { content: res.text };
   return {
     content: [
@@ -62,7 +68,12 @@ export async function runAssetRead(name: string, input: Record<string, unknown>)
 
 export async function prepareAssetAction(name: string, input: Record<string, unknown>): Promise<Proposal | null> {
   if (!assetToolSpec(name)) return null;
+  // the project this is proposed for: it is shown, applied and undone there and nowhere else
   const dir = projectDir();
+  const still = (): boolean => store.state.project?.dir === dir;
+  const sameProject = (): void => {
+    if (!still()) throw new ToolProblem('This was proposed for another project than the one open now, so nothing was written.');
+  };
   if (store.state.mode === 'play') fail('The game is running. Ask the user to stop it (Stop button) first.');
   if (name === 'install_blender') {
     return {
@@ -72,7 +83,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
       async apply() {
         const stop = api().assets.onProgress((line) => store.notify('info', line));
         try {
-          return (await run(name, input)).text;
+          return (await run(dir, name, input)).text;
         } finally {
           stop();
         }
@@ -85,7 +96,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
       tool: name,
       title: `Save the style "${String(input.name)}"`,
       lines: [`Writes assets/styles/${String(input.name)}.style.json, for characters to be made in.`, ...(style.what ? [String(style.what)] : [])],
-      apply: async () => (await run(name, input)).text,
+      apply: async () => (await run(dir, name, input)).text,
     };
   }
   if (name === 'make_face' || name === 'make_character') {
@@ -96,10 +107,11 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
       title: `Make the ${name === 'make_face' ? 'face' : 'character'} "${model}"`,
       lines: name === 'make_face' ? faceLines(input, glb) : characterLines(input, glb),
       async apply() {
-        const { text } = await run(name, input);
+        sameProject();
+        const { text } = await run(dir, name, input);
         await store.loadMocapAssets();
         try {
-          made.images = (await run('render_model', { model: glb, angles: ['front', 'front-left'], width: 768, height: 768 })).images;
+          made.images = (await run(dir, 'render_model', { model: glb, angles: ['front', 'front-left'], width: 768, height: 768 })).images;
         } catch (e) {
           return `${text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
         }
@@ -108,23 +120,59 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
     };
     return made;
   }
-  if (name === 'make_humanoid' || name === 'edit_model') return characterCard(name, input);
+  if (name === 'make_humanoid' || name === 'edit_model') return characterCard(dir, name, input);
   if (name !== 'run_model_script') return null;
   const model = String(input.name);
   const script = String(input.script);
+  if (!isModelName(model)) fail(`"${model}" cannot be a model name: letters, numbers, - and _, and not a Windows device name.`);
   const file = `assets/models/${model}.blender.py`;
-  const before = (await api().fs.exists(`${dir}/${file}`)) ? await api().fs.read(`${dir}/${file}`) : '';
+  const plan = await api()
+    .assets.plan(dir, model, deny())
+    .catch((e: unknown) => fail(said(e)));
+  const before = plan.files.some((f) => f.path === file && f.exists) ? await api().fs.read(`${dir}/${file}`) : null;
+  // the script already saved, unchanged, loses nothing by being written again
+  const taken = plan.files.filter((f) => f.exists && !(f.path === file && before === script)).map((f) => f.path);
+  if (taken.length && input.replace !== true) fail(`There is already a model called "${model}" (${taken.join(', ')}). Say "replace" to make it again.`);
+  const args = input.args && typeof input.args === 'object' && Object.keys(input.args).length ? JSON.stringify(input.args, null, 2) : '';
   const card: Proposal = {
     tool: name,
     title: `Make the 3D model "${model}"`,
-    lines: [`Runs this Python script in Blender and writes assets/models/${model}.glb.`, 'A script can do anything your account can: read it before you say yes.'],
-    diff: { name: file, lines: lineDiff(before, script) },
+    lines: [
+      `Runs this Python script in Blender, in ${dir}.`,
+      'A script can do anything your account can: read it before you say yes.',
+      ...(before === null ? [] : [before === script ? 'The script is the same as the one already saved.' : 'The script differs from the one already saved.']),
+    ],
+    script: {
+      file,
+      source: visibleText(script),
+      args: visibleText(args),
+      writes: [
+        ...plan.files.map((f) => ({ path: f.path, note: f.path === file && before === script ? 'unchanged: the same script is written again' : f.exists ? 'replaces the existing file' : 'new file' })),
+        ...plan.others.map((path) => ({ path, note: input.replace === true ? 'replaced if the script makes it again' : 'kept as it is' })),
+      ],
+    },
+    ...(before !== null && before !== script ? { diff: { name: file, lines: lineDiff(before, script) } } : {}),
     async apply() {
-      const made = await run(name, input);
-      await store.loadMocapAssets();
+      sameProject();
+      const made = await run(dir, name, input);
+      const backup = made.backup;
+      if (backup) {
+        card.undo = async () => {
+          if (!still()) return false;
+          try {
+            await api().assets.undo(dir, backup);
+          } catch (e) {
+            store.notify('warn', said(e));
+            return false;
+          }
+          await store.loadMocapAssets();
+          return true;
+        };
+      }
+      if (still()) await store.loadMocapAssets();
       // two pictures for the card, and for Claude to look at straight away
       try {
-        card.images = (await run('render_model', { model: `assets/models/${model}.glb`, angles: ['front-left', 'rear-left'], width: 768, height: 480 })).images;
+        card.images = (await run(dir, 'render_model', { model: `assets/models/${model}.glb`, angles: ['front-left', 'rear-left'], width: 768, height: 480 })).images;
       } catch (e) {
         return `${made.text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
       }
@@ -135,7 +183,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
 }
 
 /** A character made or changed from settings alone: no script, so the card just says what it will be. */
-function characterCard(name: 'make_humanoid' | 'edit_model', input: Record<string, unknown>): Proposal {
+function characterCard(dir: string, name: 'make_humanoid' | 'edit_model', input: Record<string, unknown>): Proposal {
   const making = name === 'make_humanoid';
   const flat = (value: unknown, key: string): string[] =>
     value && typeof value === 'object' ? Object.entries(value).flatMap(([k, v]) => flat(v, key ? `${key}.${k}` : k)) : value === undefined ? [] : [`${key} ${String(value)}`];
@@ -151,12 +199,12 @@ function characterCard(name: 'make_humanoid' | 'edit_model', input: Record<strin
     async apply() {
       const stop = api().assets.onProgress((line) => store.notify('info', line));
       try {
-        const made = await run(name, input);
+        const made = await run(dir, name, input);
         await store.loadMocapAssets();
         const glb = made.files?.find((f) => f.endsWith('.glb'));
         if (!glb) return made.text;
         try {
-          card.images = (await run('render_model', { model: glb, angles: ['front', 'front-left'], width: 640, height: 960 })).images;
+          card.images = (await run(dir, 'render_model', { model: glb, angles: ['front', 'front-left'], width: 640, height: 960 })).images;
         } catch (e) {
           return `${made.text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
         }

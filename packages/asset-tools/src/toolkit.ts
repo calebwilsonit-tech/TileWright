@@ -6,8 +6,10 @@ import { characterTool } from './character-tools';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { resolveIn } from './paths';
 import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
-import { CHARACTER_SLIDERS, assetToolSpec } from './specs';
+import { CHARACTER_SLIDERS, DEFAULT_ANGLES, assetToolSpec } from './specs';
 import { faceFields, readRecipe, recipeFile, sheetFields, type RecipeField } from './recipe';
+import { commitFiles, type Write } from './commit';
+import { allowedPath, checkReferences, projectDeny } from './guard';
 import { formatReport, type ModelReport } from './report';
 
 /**
@@ -18,6 +20,8 @@ import { formatReport, type ModelReport } from './report';
 export interface ToolkitOptions {
   /** The folder the tools work in (a project). Nothing outside it is read or written. */
   root: string;
+  /** Files kept from AIs, beside what project.json says (the editor's unsaved settings, say). */
+  deny?: readonly string[];
   /** Where models go, inside the root. */
   modelsDir?: string;
   /** Where preview pictures go. Default: a new temporary folder. */
@@ -39,6 +43,8 @@ export interface AssetResult {
   /** Files written, as paths inside the root. */
   files: string[];
   report?: ModelReport;
+  /** Undoes the files a model script wrote (`restoreBackup`). */
+  backup?: string;
 }
 
 export const result = (text: string, more: Partial<AssetResult> = {}): AssetResult => ({ text, images: [], files: [], ...more });
@@ -58,30 +64,93 @@ async function blender(job: BlenderJob, opts: ToolkitOptions): Promise<RunResult
   return runBlender(job, { executable: await executable(opts), env: opts.env, signal: opts.signal, timeoutMs: opts.timeoutMs });
 }
 
+const denied = async (opts: ToolkitOptions): Promise<string[]> => [...(opts.deny ?? []), ...(await projectDeny(opts.root))];
+
+const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => true, () => false);
+
 async function existingModel(opts: ToolkitOptions, file: unknown): Promise<string> {
-  const full = await resolveIn(opts.root, String(file));
+  const deny = await denied(opts);
+  const full = await allowedPath(opts.root, String(file), deny);
   if (!/\.(glb|gltf)$/i.test(full)) throw new Error('Give a .glb or .gltf file.');
   if (!(await fs.stat(full).then((s) => s.isFile(), () => false))) throw new Error(`There is no file "${String(file)}".`);
+  await checkReferences(opts.root, full, deny);
   return full;
+}
+
+export interface ScriptPlan {
+  /** The model and its script: always written. */
+  files: { path: string; exists: boolean; /** The script already saved is this one. */ same?: boolean }[];
+  /** Lighter versions already there, which the script may write again ("<name>-something.glb"). */
+  others: string[];
+}
+
+const extraFile = (name: string): RegExp => new RegExp(`^${name}-[A-Za-z0-9_-]{1,40}\\.glb$`);
+
+/**
+ * What running a modelling script would write, for showing to the person before they agree, and checked the same way when it
+ * runs. Throws when a destination is outside the project or kept from AIs.
+ */
+export async function planModelScript(name: string, opts: ToolkitOptions, source?: string): Promise<ScriptPlan> {
+  const dir = opts.modelsDir ?? 'assets/models';
+  const deny = await denied(opts);
+  const files = [];
+  for (const file of [`${name}.glb`, `${name}.blender.py`]) {
+    const rel = path.join(dir, file);
+    const full = await allowedPath(opts.root, rel, deny);
+    const same = source !== undefined && file.endsWith('.blender.py') && (await fs.readFile(full, 'utf8').catch(() => null)) === source;
+    files.push({ path: rel.split(path.sep).join('/'), exists: await exists(full), ...(same ? { same } : {}) });
+  }
+  const extra = extraFile(name);
+  const there = await fs.readdir(path.join(opts.root, dir)).catch(() => []);
+  return { files, others: there.filter((f) => extra.test(f)).sort().map((f) => path.join(dir, f).split(path.sep).join('/')) };
+}
+
+/**
+ * Python believes a "coding:" comment in the first two lines, so with another encoding what runs is not what was shown.
+ * Model scripts are written and read as UTF-8 only.
+ */
+function refuseOtherEncodings(script: string): void {
+  for (const line of script.split(/\r\n?|\n/).slice(0, 2)) {
+    const coding = /^[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)/.exec(line)?.[1];
+    if (coding && !/^utf-?8$/i.test(coding)) throw new Error(`The script declares the encoding "${coding}". Only UTF-8 scripts can be run, so that what you read is what runs.`);
+  }
 }
 
 async function runModelScript(input: { name: string; script: string; args?: Record<string, unknown>; maxTriangles?: number; replace?: boolean }, opts: ToolkitOptions): Promise<AssetResult> {
   const dir = opts.modelsDir ?? 'assets/models';
-  const glb = await resolveIn(opts.root, path.join(dir, `${input.name}.glb`));
-  const script = await resolveIn(opts.root, path.join(dir, `${input.name}.blender.py`));
-  if (!input.replace && (await fs.stat(glb).then(() => true, () => false))) throw new Error(`There is already a model called "${input.name}". Say "replace" to make it again.`);
-  await fs.mkdir(path.dirname(glb), { recursive: true });
+  // files come back as they really lie, so their names are told from where the project really is
+  const root = await fs.realpath(path.resolve(opts.root));
+  refuseOtherEncodings(input.script);
+  const plan = await planModelScript(input.name, opts, input.script);
+  const deny = await denied(opts);
+  const glb = await allowedPath(opts.root, path.join(dir, `${input.name}.glb`), deny);
+  const script = await allowedPath(opts.root, path.join(dir, `${input.name}.blender.py`), deny);
+  // a script that is already the one being run (written in the models folder, say) loses nothing by being written again
+  const taken = plan.files.filter((f) => f.exists && !f.same).map((f) => f.path);
+  if (!input.replace && taken.length) throw new Error(`There is already a model called "${input.name}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-model-'));
   try {
     const made = path.join(out, `${input.name}.glb`);
     const run = await blender({ kind: 'tw_model', source: input.script, job: { glb: made, outDir: out, args: input.args ?? {}, maxTriangles: input.maxTriangles } }, opts);
-    await fs.copyFile(made, glb);
-    await fs.writeFile(script, input.script);
+    // lighter versions and the like: whatever else the script wrote as "<name>-something.glb" is kept beside the model
+    const extra = extraFile(input.name);
+    const writes: Write[] = [{ to: glb, from: made }, { to: script, text: input.script }];
+    const beside: string[] = [];
+    for (const file of (await fs.readdir(out)).filter((f) => extra.test(f)).sort().slice(0, 8)) {
+      const to = await allowedPath(opts.root, path.join(dir, file), deny);
+      if (!input.replace && (await exists(to))) throw new Error(`There is already a file "${file}". Say "replace" to make it again.`);
+      writes.push({ to, from: path.join(out, file) });
+      beside.push(relative(root, to));
+    }
+    const committed = await commitFiles(opts.root, writes, input.name);
     const report = run.report as ModelReport;
     const printed = run.log.split('\n').filter((l) => l.startsWith('TW:')).join('\n');
-    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, formatReport(report), printed].filter(Boolean).join('\n'), {
-      files: [relative(opts.root, glb), relative(opts.root, script)],
+    const also = beside.length ? `Also kept: ${beside.join(', ')}.` : '';
+    const kept = committed.replaced.length ? `The files it replaced are kept in .tilewright/asset-backups/${committed.id}.` : '';
+    return result([`Made ${relative(root, glb)} (its script is ${relative(root, script)}).`, also, kept, formatReport(report), printed].filter(Boolean).join('\n'), {
+      files: [relative(root, glb), relative(root, script), ...beside],
       report,
+      backup: committed.id,
     });
   } finally {
     await fs.rm(out, { recursive: true, force: true });
@@ -321,7 +390,7 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     case 'render_model': {
       const model = await existingModel(opts, value.model);
       const outDir = await outFolder(opts);
-      const angles = (value.angles as string[] | undefined) ?? ['front-left', 'left', 'rear-left', 'front'];
+      const angles = (value.angles as string[] | undefined) ?? [...DEFAULT_ANGLES];
       const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup, poses: value.poses, clip: value.clip, moments: value.moments } }, opts);
       const { device } = run.report as { device: string };
       const poses = Object.keys((value.poses as object | undefined) ?? {});

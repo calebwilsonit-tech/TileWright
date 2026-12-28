@@ -4,6 +4,8 @@
 
 ![The Desert Rally starter with everything off, and with everything on](images/realism-before-after.jpg)
 
+**The built-in assistant** can do this: ask it to make the scene realistic. It reads the scene's lighting and materials (`get_3d_look`) and sets any of the twelve (`make_realistic`), as one change you can undo.
+
 **Quick start:** new project, **Desert Rally (realism showcase)**. Or, in any 3D scene, select nothing and press **Inspector -> Realism -> Make it realistic**. It is one undo step, and it keeps your colours, your sun and your terrain.
 
 ## The twelve
@@ -91,7 +93,7 @@ In each mesh3d.material, choose by what the object is:
 
 ## Beams you can see
 
-A **spot light** with **Visible beam** above 0 (`light3d.beam`) shows its cone in volumetric fog: a lighthouse, a torch in mist, headlights. On water with reflections it also lights the patch it falls on. A spot light shines down its own -Y, so an X rotation of 90 points it along -Z. Up to three beams show at once, and objects do not cut shadows into them. The game in `games/lighthouse-keeper` is built around one.
+A **spot light** with **Visible beam** above 0 (`light3d.beam`) shows its cone in volumetric fog: a lighthouse, a torch in mist, headlights. On water with reflections it also lights the patch it falls on. A spot light shines down its own -Y, so an X rotation of 90 points it along -Z. Up to three beams show at once, and objects do not cut shadows into them.
 
 ## Rain
 

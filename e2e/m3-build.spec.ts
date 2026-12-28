@@ -123,7 +123,7 @@ test('M3: build a small game with the editor tools (mouse and keyboard only), sa
   await page.getByTestId('project-screen').waitFor();
   await page.getByTestId('recent-item').first().click();
   await page.getByTestId('editor-shell').waitFor();
-  await page.waitForFunction(() => window.__viewport?.doc !== null && window.__store!.doc!.map.getDeck(9, 16) === 1);
+  await page.waitForFunction(() => Boolean(window.__viewport?.doc) && window.__store!.doc!.map.getDeck(9, 16) === 1);
   expect(await cellInfo(page, 22, 12)).toMatchObject({ tile: 2, height: 2 });
 
   // ---- play from the cell under the mouse: cross the bridge ----

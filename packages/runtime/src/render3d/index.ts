@@ -16,3 +16,5 @@ export * from './model-animator';
 export * from './model-face';
 export * from './model-retarget';
 export * from './renderer3d';
+export * from './dirt3d';
+export * from './dirt-material3d';

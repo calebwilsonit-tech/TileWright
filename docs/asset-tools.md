@@ -170,13 +170,40 @@ generated model**. That works for models of `make_character` (sliders, the colou
 `make_face`. Rebuilding writes `ada-v2.glb` beside the old file and points every object in the open scene at it, as one
 step that Undo takes back. Prefabs and other scenes are not repointed.
 
+## Levels of detail
+
+Files a script writes into `TW_OUT_DIR` as `<name>-lod1.glb`, `<name>-lod2.glb` and so on are kept beside the model. Keep the
+same node names in each. The engine does not switch between them yet: it makes its own distance versions by merging nearby
+vertices, which smears texture coordinates on a textured model.
+
+## Dirt masks
+
+A script can `import tw_dirt` to say where dust and mud should land on the model, for the engine to blend in while the game runs:
+see [dynamic dirt](dirt.md).
+
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky
-actions. The assistant shows the whole script on a card and waits, at every permission level; the editor's main process then
-asks once more in a system box, because project scripts and plugins run in the same window as the card. The command line asks `y/N`, and
-where nobody can be asked it refuses unless `--allow-run` is given. An outside AI should be given `--allow-run` only if its own
-command approval, or you, already cover it. Files are read and written only inside the project.
+actions, and asked about at every permission level. The assistant's card shows the whole script, the values it is given
+(`TW_ARGS`), and which files it writes or replaces. The editor's main process then asks again in a window of its own with the
+same things, because project scripts and plugins run in the same window as the card: no script runs in that window, and closing
+it or pressing Escape means no. Characters that would not show are written out (`⟨U+202E⟩`), and a script that declares an
+encoding other than UTF-8 is refused.
+
+The command line shows the same and asks `y/N`; where nobody can be asked it refuses unless `--allow-run` is given, and for a
+download unless `--allow-download` is. An outside AI should be given these only if its own command approval, or you, already
+cover them.
+
+The tools read and write only inside the project (on the command line `--project`, which the script file and `--out` must be
+in). They leave alone what `project.json` keeps from the assistant (`assistantDeny`) and the usual names of files with secrets,
+also when a link or a glTF's own file references lead there, or when the tools are pointed at a folder inside the project (the
+editor's tools only work in the project's own folder). A permitted script is not limited this way: it is a program.
+
+## Replacing and undoing
+
+Making a model again needs `replace` when either `<name>.glb` or `<name>.blender.py` is there. The files are written all at
+once or not at all, and what they replace is kept in `.tilewright/asset-backups/` (the last ten runs). The card's **Undo this**,
+or `tilewright-assets undo <id>`, puts them back, unless they have been changed since.
 
 ## Using a model in a game
 

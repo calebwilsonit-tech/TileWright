@@ -1,3 +1,4 @@
+import { assistantFiles } from '../project/assistant-files';
 import { api, joinPath } from '../project/api';
 import { store } from '../app/store';
 import { studio } from '../studio/store';
@@ -32,11 +33,12 @@ export async function takeSnapshot(): Promise<SnapshotResult> {
   await store.flushScene();
   await store.flushStory();
   if (studio.isDirty()) await studio.save();
-  const list = await listProjectFiles();
+  const list = await listProjectFiles(p);
+  const access = assistantFiles(p);
   const total = list.reduce((n, f) => n + (f.size ?? 0), 0);
   if (total > MAX_SNAPSHOT_BYTES) return { ok: false, reason: `The project is ${(total / 1024 / 1024).toFixed(0)} MB, which is too much to keep a copy of, so changes cannot be rolled back.` };
   const files = new Map<string, Uint8Array>();
-  for (const f of list) files.set(f.path, await api().fs.readBinary(joinPath(p.dir, ...f.path.split('/'))));
+  for (const f of list) files.set(f.path, await access.readAsset(f.path));
   return { ok: true, snapshot: { id: `s${++counter}`, dir: p.dir, takenAt: Date.now(), files, bytes: total } };
 }
 
@@ -50,7 +52,8 @@ export async function takeCheckpoint(base: Snapshot): Promise<Checkpoint> {
   await store.flushStory();
   if (studio.isDirty()) await studio.save();
   const now = new Map<string, Uint8Array>();
-  for (const f of await listProjectFiles()) now.set(f.path, await api().fs.readBinary(joinPath(p.dir, ...f.path.split('/'))));
+  const access = assistantFiles(p);
+  for (const f of await listProjectFiles(p)) now.set(f.path, await access.readAsset(f.path));
   return { id: `k${++checkpoints}`, takenAt: Date.now(), changed: deltaFrom(base.files, now) };
 }
 
@@ -70,15 +73,17 @@ export async function rollBack(snapshot: Snapshot): Promise<{ restored: number; 
   await store.closeProject();
   let restored = 0;
   let removed = 0;
-  const now = await listProjectFiles(snapshot.dir);
+  const access = assistantFiles(p);
+  const now = await listProjectFiles(p);
   for (const f of now) {
     if (snapshot.files.has(f.path)) continue;
-    await api().fs.remove(joinPath(snapshot.dir, ...f.path.split('/')));
+    await access.remove(f.path);
     removed++;
   }
   for (const [path, bytes] of snapshot.files) {
+    await access.check(path);
     const file = joinPath(snapshot.dir, ...path.split('/'));
-    const current = now.some((f) => f.path === path) ? await api().fs.readBinary(file).catch(() => null) : null;
+    const current = now.some((f) => f.path === path) ? await access.readAsset(path).catch(() => null) : null;
     if (current && same(current, bytes)) continue;
     await api().fs.writeBinary(file, bytes);
     restored++;

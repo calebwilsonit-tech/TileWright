@@ -8,4 +8,5 @@ if (!existsSync(built)) {
   console.error('Build the asset tools first: npm run build -w @tilewright/asset-tools');
   process.exit(1);
 }
-await import(built.href);
+const { main } = await import(built.href);
+await main();

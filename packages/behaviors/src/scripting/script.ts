@@ -1,6 +1,9 @@
 import {
   C,
   C3D,
+  DIRT3D,
+  makeDirt3D,
+  type Dirt3D,
   applyImpulse3D,
   applyImpulseAtPoint3D,
   applyTorqueImpulse3D,
@@ -273,6 +276,16 @@ class EntityView implements ScriptEntity {
     const now = this.entity.get<Face3D>(C3D.Face3D);
     this.entity.set(C3D.Face3D, { ...now, weights: { ...now?.weights, ...weights } });
   }
+  get dirt(): number {
+    return this.entity.get<Dirt3D>(DIRT3D)?.amount ?? 0;
+  }
+  set dirt(v: number) {
+    if (!Number.isFinite(v)) return;
+    const amount = Math.min(1, Math.max(0, v));
+    const d = this.entity.get<Dirt3D>(DIRT3D);
+    if (d) d.amount = amount;
+    else this.entity.set(DIRT3D, makeDirt3D({ amount }));
+  }
   /** Used for errors: which script this is. */
   get script(): string {
     return this.behaviourId;
@@ -462,7 +475,7 @@ class GameView implements ScriptGame {
     };
   }
   get physics3d(): ScriptGame['physics3d'] {
-    const ctx = { world: this.ctx.world, map: this.ctx.map, terrain: this.ctx.runtime.terrain3d };
+    const ctx = { world: this.ctx.world, map: this.ctx.map, terrain: this.ctx.runtime.terrain3d, compat: this.ctx.compat };
     return {
       raycast: (origin, direction, opts) => {
         const hit = raycast3D(
@@ -472,6 +485,7 @@ class GameView implements ScriptGame {
           {
             ...opts,
             excludeEntityId: opts?.exclude?.id,
+            includeVisuals: opts?.includeVisuals ?? (!this.ctx.compat.raycast3DCollidersOnly || !!opts?.tag),
           },
         );
         if (!hit) return null;

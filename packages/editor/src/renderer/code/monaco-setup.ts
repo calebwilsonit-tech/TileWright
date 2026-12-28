@@ -11,6 +11,24 @@ export function engineTypes(): string {
   return `${body}\n/** Describe a script: its settings, signals, and what it does each update. Use as \`export default defineScript({ ... })\`. */\ndeclare function defineScript(def: ScriptDef): ScriptDef;\n/** Messages written here appear in the editor's Console. */\ndeclare const console: { log(...v: unknown[]): void; info(...v: unknown[]): void; warn(...v: unknown[]): void; error(...v: unknown[]): void };\n`;
 }
 
+const scriptCompilerOptions: monaco.typescript.CompilerOptions = {
+  target: monaco.typescript.ScriptTarget.ESNext,
+  module: monaco.typescript.ModuleKind.ESNext,
+  strict: true,
+  noEmit: true,
+  allowNonTsExtensions: true,
+  lib: ['es2022'],
+};
+
+export function createScriptCheckWorker(): monaco.editor.MonacoWebWorker<monaco.typescript.TypeScriptWorker> {
+  const worker = new TsWorker();
+  // Initialize Monaco's dedicated TS worker with engine declarations and the same compiler options as Code.
+  const lib = 'file:///tilewright/api.d.ts';
+  worker.postMessage('ignore');
+  worker.postMessage({ compilerOptions: scriptCompilerOptions, extraLibs: { [lib]: { content: engineTypes(), version: 1 } } });
+  return monaco.editor.createWebWorker({ worker });
+}
+
 let ready = false;
 
 /** Set up Monaco once: its background workers, the TypeScript options, and the engine's API types. */
@@ -23,14 +41,7 @@ export function setupMonaco(): typeof monaco {
     },
   };
   const ts = monaco.typescript.typescriptDefaults;
-  ts.setCompilerOptions({
-    target: monaco.typescript.ScriptTarget.ESNext,
-    module: monaco.typescript.ModuleKind.ESNext,
-    strict: true,
-    noEmit: true,
-    allowNonTsExtensions: true,
-    lib: ['es2022'],
-  });
+  ts.setCompilerOptions(scriptCompilerOptions);
   ts.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
   ts.addExtraLib(engineTypes(), 'file:///tilewright/api.d.ts');
   exposeForTests('__monaco', monaco);

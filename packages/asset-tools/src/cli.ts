@@ -1,17 +1,20 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
-import { ASSET_TOOL_SPECS, MODEL_NAME, assetToolSpec } from './specs';
-import { runAssetTool, type ToolkitOptions } from './toolkit';
+import { restoreBackup } from './commit';
+import { allowedPath, projectDeny } from './guard';
+import { blenderStatus } from './install';
+import { ASSET_TOOL_SPECS, DEFAULT_ANGLES, RENDER_ANGLES, assetToolSpec, isModelName, visibleText } from './specs';
+import { planModelScript, runAssetTool, type ToolkitOptions } from './toolkit';
 
 /** The command line front of the asset tools, for people and for outside AIs. Same tools as the built-in assistant. */
 
 export const HELP = `tilewright-assets: make, check and look at 3D models with the engine's Blender.
 
   status                               is Blender installed?
-  install                              download it (about 390 MB, checksum verified)
+  install [--allow-download]           download it (about 390 MB, checksum verified)
   run <script.py> [--name N] [--replace] [--arg key=value ...] [--max-triangles N]
                                        run a modelling script and export <name>.glb
   face <name> [--settings face.json] [--replace] [--max-triangles N]
@@ -27,13 +30,16 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
                                        keep a style in the project
   render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--poses poses.json] [--clip walk] [--moments 6] [--out DIR]
   check <model.glb> [--max-triangles N] [--json]
+  undo <backup-id>                     put back the files the last "run" replaced (it says the id)
   tools                                the tools and their inputs, as JSON
   call <tool> '<json input>'           run a tool by name
 
-Common: --project DIR (default: here). Files are only read and written inside it. --models DIR (default assets/models).
+Common: --project DIR (default: here). The tools only read and write inside it (the script and --out too), and leave alone what
+project.json keeps from AIs. --models DIR (default assets/models).
 
 A modelling script can do anything your user account can. "run" asks before it runs one; where nobody can be asked (no terminal)
-it refuses unless --allow-run is given. An AI must only pass --allow-run when the person has allowed it to run scripts.`;
+it refuses unless --allow-run is given. An AI must only pass --allow-run when the person has allowed it to run scripts.
+Downloading Blender is asked about the same way; --allow-download answers it.`;
 
 export interface CliIo {
   out: (line: string) => void;
@@ -42,6 +48,24 @@ export interface CliIo {
   confirm: ((question: string) => Promise<boolean>) | null;
   cwd: string;
   toolkit?: Partial<ToolkitOptions>;
+}
+
+/**
+ * Where preview pictures go: a folder inside the project, and every picture that will be written in it has to be allowed too
+ * (not kept from AIs by the project, and not a link leading elsewhere).
+ */
+async function previewFolder(root: string, dir: string, angles: unknown): Promise<string> {
+  const deny = await projectDeny(root);
+  // the project's own folder is allowed; a path to it may differ in letter case on Windows, which path.relative knows
+  const out = path.relative(path.resolve(root), dir) === '' ? await realpath(root) : await allowedPath(root, dir, deny);
+  for (const angle of Array.isArray(angles) ? angles : DEFAULT_ANGLES) {
+    // anything else is not an angle: the tool refuses it before writing
+    if (!(RENDER_ANGLES as readonly unknown[]).includes(angle)) continue;
+    const file = path.join(out, `${String(angle)}.png`);
+    if (await lstat(file).then((s) => s.isSymbolicLink(), () => false)) throw new Error(`"${String(angle)}.png" in the output folder is a link; pick another folder.`);
+    await allowedPath(root, path.join(path.resolve(root), path.relative(await realpath(root), file)), deny);
+  }
+  return out;
 }
 
 function parseCloseup(text: string): { at: number[]; radius: number } {
@@ -78,6 +102,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         moments: { type: 'string' },
         'max-triangles': { type: 'string' },
         'allow-run': { type: 'boolean' },
+        'allow-download': { type: 'boolean' },
         help: { type: 'boolean' },
       },
     });
@@ -91,7 +116,12 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       return 0;
     }
     const root = path.resolve(io.cwd, values.project ?? '.');
-    const opts: ToolkitOptions = { root, modelsDir: values.models, previewDir: values.out ? path.resolve(io.cwd, values.out) : undefined, onProgress: io.err, ...io.toolkit };
+    const opts: ToolkitOptions = { root, modelsDir: values.models, onProgress: io.err, ...io.toolkit };
+    if (command === 'undo') {
+      if (!target) throw new Error('Give the backup id that "run" printed.');
+      io.out(`Put back: ${(await restoreBackup(root, target)).join(', ')}`);
+      return 0;
+    }
     const maxTriangles = values['max-triangles'] ? Number(values['max-triangles']) : undefined;
     const need = (what: string): string => {
       if (!target) throw new Error(`Give ${what}. See "tilewright-assets help".`);
@@ -107,9 +137,15 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     else if (command === 'run') {
       const file = path.resolve(io.cwd, need('the script'));
       const modelName = values.name ?? path.basename(file).replace(/(\.blender)?\.py$/i, '');
-      if (!MODEL_NAME.test(modelName)) throw new Error(`"${modelName}" cannot be a model name; give --name with letters, numbers, - and _.`);
-      const args = Object.fromEntries((values.arg ?? []).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
-      [name, input] = ['run_model_script', { name: modelName, script: await readFile(file, 'utf8'), args, maxTriangles, replace: values.replace }];
+      if (!isModelName(modelName)) throw new Error(`"${modelName}" cannot be a model name; give --name with letters, numbers, - and _.`);
+      const args = Object.fromEntries(
+        (values.arg ?? []).map((a) => {
+          const at = a.indexOf('=');
+          if (at < 1) throw new Error(`--arg takes key=value, not "${a}".`);
+          return [a.slice(0, at), a.slice(at + 1)];
+        }),
+      );
+      [name, input] = ['run_model_script', { name: modelName, script: await readFile(await allowedPath(root, file, await projectDeny(root)), 'utf8'), args, maxTriangles, replace: values.replace }];
     } else if (command === 'face') {
       [name, input] = ['make_face', { ...(await json(values.settings)), name: need('a name for the face'), maxTriangles, replace: values.replace }];
     } else if (command === 'character') {
@@ -126,13 +162,29 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     else if (command === 'call') [name, input] = [need('the tool'), JSON.parse(extra ?? '{}') as Record<string, unknown>];
     else throw new Error(`There is no command "${command}". See "tilewright-assets help".`);
 
-    // permission: a script is code, so it is asked about here, by name of the command or through "call"
-    if (assetToolSpec(name)?.permission === 'code' && !values['allow-run']) {
-      const source = String(input.script ?? '');
+    // permission: a script is code and a download is a download, asked about here by name of the command or through "call"
+    const spec = assetToolSpec(name);
+    if (spec?.permission === 'code' && !values['allow-run']) {
       if (!io.confirm) throw new Error('Running a modelling script needs the person\'s permission, and there is no terminal to ask in. Pass --allow-run only if they have allowed it.');
-      io.err(source);
-      if (!(await io.confirm(`Run this script (${source.split('\n').length} lines)? It can do anything your account can. [y/N] `))) throw new Error('Not run.');
+      const parsed = spec.schema.safeParse(input);
+      // what is not a valid call is refused below without running anything, so there is nothing to agree to
+      if (parsed.success) {
+        const run = parsed.data as { name: string; script: string; args?: unknown; replace?: boolean };
+        input = run;
+        const plan = await planModelScript(run.name, opts, run.script);
+        const source = visibleText(run.script);
+        io.err(source);
+        if (run.args && Object.keys(run.args).length) io.err(`TW_ARGS: ${visibleText(JSON.stringify(run.args, null, 2))}`);
+        io.err(['It writes:', ...plan.files.map((f) => `  ${f.path} (${f.same ? 'already there, unchanged' : f.exists ? (run.replace ? 'replaces the file there' : 'already there: refused without --replace') : 'new'})`), ...plan.others.map((f) => `  ${f} (${run.replace ? 'replaced if the script makes it again' : 'kept'})`)].join('\n'));
+        if (!(await io.confirm(`Run this script (${source.split('\n').length} lines)? It can do anything your account can. [y/N] `))) throw new Error('Not run.');
+      }
     }
+    if (spec?.permission === 'network' && !values['allow-download'] && !(await blenderStatus(opts.env)).installed) {
+      if (!io.confirm) throw new Error('Downloading Blender needs the person\'s permission, and there is no terminal to ask in. Pass --allow-download only if they have allowed it.');
+      if (!(await io.confirm('Download Blender (about 390 MB) from download.blender.org? [y/N] '))) throw new Error('Not downloaded.');
+    }
+
+    if (values.out && name === 'render_model') opts.previewDir = await previewFolder(root, path.resolve(io.cwd, values.out), input.angles);
 
     const res = await runAssetTool(name, input, opts);
     if (values.json && res.report) io.out(JSON.stringify(res.report, null, 2));
@@ -147,10 +199,8 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
   }
 }
 
-/** True when this file is the program being run (not imported by a test). */
-const isMain = process.argv[1] !== undefined && /(?:tilewright-assets|cli)\.mjs$/.test(process.argv[1]);
-
-if (isMain) {
+/** The program: called by bin/tilewright-assets.mjs, however that was started (npm links it without an extension). */
+export async function main(): Promise<void> {
   const confirm = process.stdin.isTTY
     ? async (question: string): Promise<boolean> => {
         const rl = createInterface({ input: process.stdin, output: process.stderr });

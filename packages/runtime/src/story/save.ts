@@ -5,6 +5,7 @@ import type { VariableValue } from '../project/schema';
 import type { Simulation } from '../core/simulation';
 import type { Entity } from '../scene/world';
 import { C, type TransformIso } from '../scene/components';
+import { DIRT3D, makeDirt3D, type Dirt3D } from '../render3d/dirt3d';
 import { sampleWorldGroundY } from '../render3d/physics3d';
 import type { TileMap } from '../tilemap/tilemap';
 import { C3D, LEVEL_HEIGHT_3D, makeTransform3D, type Body3D, type Terrain3D, type Transform3D } from '../render3d/types';
@@ -37,7 +38,7 @@ export const SaveSchema = z.object({
   playSeconds: z.number().min(0).default(0),
   /** Which way gravity pulls now, when that is not the way the scene says (a game saved on a wall). */
   gravity: GravitySchema.optional(),
-  player: z.object({ x: z.number(), y: z.number(), h: z.number(), facing: z.number().default(2), hp: z.number().nullable().default(null), /** The player's own gravity, when it has one. */ gdir: GravitySchema.optional(), t3: Pose3DSchema.optional() }).nullable().default(null),
+  player: z.object({ x: z.number(), y: z.number(), h: z.number(), facing: z.number().default(2), hp: z.number().nullable().default(null), /** The player's own gravity, when it has one. */ gdir: GravitySchema.optional(), t3: Pose3DSchema.optional(), /** How dirty the player is (see render3d/dirt3d.ts), when it collects dirt. */ dirt: z.number().min(0).max(1).optional() }).nullable().default(null),
   /** Objects tagged "persistent": their saved parts, by scene id. */
   objects: z.array(z.object({ id: z.string(), components: z.record(z.string(), z.unknown()) })).default([]),
   /** Persistent objects that no longer exist (a picked-up coin, a broken pot). */
@@ -68,6 +69,7 @@ export function serializeGame(sim: Simulation, meta: { stamp: string; label?: st
   const hp = playerEntity?.get<{ hp: number }>('state:health')?.hp ?? null;
   const gdir = playerEntity?.get<{ gdir?: string }>(C.Body)?.gdir;
   const t3 = playerEntity?.get<Transform3D>(C3D.Transform3D);
+  const dirt = playerEntity?.get<Dirt3D>(DIRT3D)?.amount;
   const authored = (r.scratch.get('sceneGravity') as string | undefined) ?? '-z';
   const objects: SaveData['objects'] = [];
   const present = new Set<string>();
@@ -102,7 +104,7 @@ export function serializeGame(sim: Simulation, meta: { stamp: string; label?: st
     difficulty: r.difficulty,
     playSeconds: meta.playSeconds ?? 0,
     ...(r.gravity !== authored ? { gravity: r.gravity } : {}),
-    player: t ? { x: t.x, y: t.y, h: t.h, facing: t.facing, hp, ...(gdir ? { gdir } : {}), ...(t3 ? { t3: { x: t3.x, y: t3.y, z: t3.z, rx: t3.rx, ry: t3.ry, rz: t3.rz } } : {}) } : null,
+    player: t ? { x: t.x, y: t.y, h: t.h, facing: t.facing, hp, ...(gdir ? { gdir } : {}), ...(t3 ? { t3: { x: t3.x, y: t3.y, z: t3.z, rx: t3.rx, ry: t3.ry, rz: t3.rz } } : {}), ...(dirt !== undefined ? { dirt } : {}) } : null,
     objects,
     gone: gone.filter((id) => persistentOnLoad.has(id)),
     tables: JSON.parse(JSON.stringify(r.tableEdits)),
@@ -151,6 +153,10 @@ export function applySave(sim: Simulation, save: SaveData): void {
       t.facing = save.player.facing;
     }
     restorePose3D(p, save.player);
+    // a save with nothing about dirt (the player had none, or it is older than dirt) is as dirty as the scene starts them
+    const d = p.get<Dirt3D>(DIRT3D);
+    if (d) d.amount = save.player.dirt ?? (r.scratch.get('authoredDirt') as number | undefined) ?? 0;
+    else if (save.player.dirt !== undefined) p.set(DIRT3D, makeDirt3D({ amount: save.player.dirt }));
     const b = p.get<{ vx: number; vy: number; vz: number; state: string; peakZ: number }>(C.Body);
     if (b) {
       b.vx = b.vy = b.vz = 0;

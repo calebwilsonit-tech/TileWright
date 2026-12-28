@@ -44,6 +44,8 @@ for (const p of projects()) {
       fs.rmSync(copy, { recursive: true, force: true });
       fs.cpSync(p.dir, copy, { recursive: true, filter: (src) => !/[\\/]\.tilewright([\\/]|$)/.test(src) });
       await page.getByTestId('btn-new-project').waitFor();
+      // the app only takes a folder the person chose; in a test the picker answers with the projects folder the copy is in
+      await page.evaluate(() => window.tilewright.chooseFolder('Open Project'));
       await page.evaluate((d) => window.tilewright.recent.add(d, 'compat'), copy);
       await page.evaluate((d) => window.__store!.openRecent(d), copy);
       await page.getByTestId('editor-shell').waitFor();

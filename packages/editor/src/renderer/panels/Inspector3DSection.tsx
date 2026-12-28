@@ -26,6 +26,8 @@ import {
   makeMesh3D,
   makeMeshLod,
   makeParticles3D,
+  DIRT3D,
+  makeDirt3D,
   makeScatter3D,
   makeSprite3D,
   makeSpriteRig3D,
@@ -67,6 +69,7 @@ import { AssetRecipeSection } from './AssetRecipeSection';
 import { store, useApp } from '../app/store';
 import { studio, useStudio } from '../studio/store';
 import { CheckField, NumberField, SelectField, TextField, hexToNumber, numberToHex } from './fields';
+import { Dirt3DSection } from './Dirt3DSection';
 
 const MESH_SHAPES: { value: Mesh3DShape; label: string }[] = [
   { value: 'humanoid', label: 'Articulated Humanoid (Mocap Ready)' },
@@ -867,6 +870,8 @@ export function Inspector3DSection({
         </fieldset>
       )}
 
+      <Dirt3DSection entity={entity} edit={edit} />
+
       {/* 2D Sprite Studio Sprite in 3D (HD-2D / Top-Down / Side-Scroller) */}
       {sprite3d && (
         <fieldset data-testid="insp-sprite3d">
@@ -928,6 +933,7 @@ export function Inspector3DSection({
           !sprite3d && { group: 'Visuals & 2D-in-3D', label: '🖼️ 2D Sprite in 3D (HD-2D / 2.5D)', add: () => edit('Add 2D Sprite in 3D', (x) => (x.components[C3D.Sprite3D] = makeSprite3D())) },
           !scatter3d && { group: 'Visuals & 2D-in-3D', label: '🌿 GPU Instanced Grass / Trees / Rocks', add: () => edit('Add GPU Scatter 3D', (x) => (x.components[C3D.Scatter3D] = makeScatter3D())) },
           !particles && { group: 'Visuals & 2D-in-3D', label: '✨ 3D Particle Emitter', add: () => edit('Add Particles 3D', (x) => (x.components[C3D.Particles3D] = makeParticles3D())) },
+          !entity.components[DIRT3D] && { group: 'Visuals & 2D-in-3D', label: '🟤 Dirt (gets dusty and muddy)', add: () => edit('Add Dirt', (x) => (x.components[DIRT3D] = makeDirt3D())) },
           !body3d && { group: 'Physics & Collision', label: '🧊 Physics Rigidbody 3D', add: () => edit('Add Physics Body 3D', (x) => (x.components[C3D.Body3D] = makeBody3D())) },
           !vehicle && { group: 'Physics & Collision', label: '🚗 Vehicle (suspension, tyres, engine)', add: () => applyPreset('rally') },
           !col3d && { group: 'Physics & Collision', label: '🛡️ 3D Collider / Trigger Volume', add: () => edit('Add Collider 3D', (x) => (x.components[C3D.Collider3D] = makeCollider3D())) },
