@@ -31,6 +31,16 @@ lo, hi = tw_common.world_bounds(meshes)
 centre = (lo + hi) / 2
 reach = max(hi - lo)
 
+for material in bpy.data.materials:
+    # light that goes into skin and comes out beside: glTF cannot say it, so the face recipe leaves a note in the extras
+    depth = material.get("tw_subsurface")
+    skin = material.node_tree and material.node_tree.nodes.get("Principled BSDF")
+    if depth and skin:
+        skin.subsurface_method = "BURLEY"
+        skin.inputs["Subsurface Weight"].default_value = depth
+        skin.inputs["Subsurface Radius"].default_value = (1, 0.36, 0.19)
+        skin.inputs["Subsurface Scale"].default_value = 0.0022
+
 if job.get("clay"):
     clay = bpy.data.materials.new("clay")
     clay.use_nodes = True

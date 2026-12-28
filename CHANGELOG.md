@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Realistic faces**: the `make_face` asset tool builds a human head from settings, with 52 ARKit face shapes, eyes, teeth, tongue and painted skin. See docs/asset-tools.md.
 - **3D physics is now Rapier**: tumbling rigid bodies, continuous collision, convex, triangle mesh and heightfield colliders, joints, deterministic 60 Hz replay. Only colliders are solid; `raycast` ignores bare meshes unless given a tag or `includeVisuals`.
 - **Vehicles**: raycast suspension, tyre slip curves per surface, engine and gears, brake, handbrake, anti-roll, wheel models; `game.vehicle3d` for scripts, Inspector controls and four presets. The chase camera follows cars, and the Desert Rally starter drives as one. See docs/physics-3d.md.
 

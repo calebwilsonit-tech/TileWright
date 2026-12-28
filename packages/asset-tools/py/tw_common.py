@@ -27,7 +27,7 @@ def to_gltf(v):
 
 def load_glb(path):
     empty_scene()
-    bpy.ops.import_scene.gltf(filepath=path)
+    bpy.ops.import_scene.gltf(filepath=path, disable_bone_shape=True)
     bpy.context.view_layer.update()
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
 

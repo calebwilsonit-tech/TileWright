@@ -7,7 +7,7 @@ import { ToolProblem, fail, type Proposal } from './tool-core';
 
 /**
  * Claude's 3D model tools. The work is done by packages/asset-tools in the main process (the same code the command line runs);
- * here the looking tools answer at once, and the two that change things become cards the person approves. Running a script and
+ * here the looking tools answer at once, and those that change things become cards the person approves. Running a script and
  * downloading Blender are asked about at every permission level (see approval.ts).
  */
 
@@ -58,6 +58,28 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
         }
       },
     };
+  }
+  if (name === 'make_face') {
+    const model = String(input.name);
+    const glb = `assets/models/${model}.glb`;
+    const settings = { ...(input.face as Record<string, unknown> | undefined), ...(input.skin as Record<string, unknown> | undefined) };
+    const set = Object.entries(settings).map(([k, v]) => `${k} ${String(v)}`);
+    const made: Proposal = {
+      tool: name,
+      title: `Make the face "${model}"`,
+      lines: [`Builds a human head in Blender and writes ${glb}.`, set.length ? `Settings: ${set.join(', ')}.` : 'An average adult face.'],
+      async apply() {
+        const { text } = await run(name, input);
+        await store.loadMocapAssets();
+        try {
+          made.images = (await run('render_model', { model: glb, angles: ['front', 'front-left'], width: 768, height: 768 })).images;
+        } catch (e) {
+          return `${text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
+        }
+        return text;
+      },
+    };
+    return made;
   }
   if (name !== 'run_model_script') return null;
   const model = String(input.name);

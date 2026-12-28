@@ -26,6 +26,7 @@ GPL-licensed and say so. A model you make is yours.
 | `install_blender` | `install` | yes (a download) |
 | `run_model_script` | `run script.blender.py --name car` | **yes, every time** |
 | `render_model` | `render car.glb --angles front,left` | no |
+| `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
 | `check_model` | `check car.glb --max-triangles 50000` | no |
 
 ```sh
@@ -41,6 +42,23 @@ tilewright-assets help                                    # every option; "tools
 `render` also takes `--closeup x,y,z,radius` to look at one part and `--backfaces` to paint inside-out faces red. `check` warns
 about no UVs or materials, open and non-manifold edges, degenerate faces, a budget overrun and untouched primitives. The
 numbers do not say whether a model looks good: render it and look.
+
+## Faces
+
+`make_face` builds a realistic adult head from settings: no script, no downloaded parts. The shape is a smooth surface through
+measured cross-sections, with loops of edges round the eyes, mouth, nostrils and ears. It comes with eyeballs, teeth, tongue,
+brows and lashes, painted skin, the 52 ARKit face shapes under their usual names and the bones `neck`, `head`, `jaw`, `leftEye`
+and `rightEye`, so face capture and lip sync drive it as it is.
+
+```sh
+tilewright-assets face ada                                # an average adult: assets/models/ada.glb and ada.face.json
+echo '{"face":{"jawWidth":0.9,"folds":1.8},"skin":{"tone":"#8a5a40","hairColor":"#1c1512"}}' > elder.json
+tilewright-assets face elder --settings elder.json
+```
+
+`tilewright-assets tools` lists every setting with its range. The head is real size: turn on **the model's own size** in the game.
+Skin in the game is a normal PBR material. glTF has no way to say that light goes into skin, so the material carries the note
+`tw_subsurface` in its extras; the preview renderer uses it, the game does not yet.
 
 ## Permission
 

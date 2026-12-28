@@ -14,6 +14,8 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
   install                              download it (about 390 MB, checksum verified)
   run <script.py> [--name N] [--replace] [--arg key=value ...] [--max-triangles N]
                                        run a modelling script and export <name>.glb
+  face <name> [--settings face.json] [--replace] [--max-triangles N]
+                                       make a human head with 52 face shapes; the settings are listed by "tools"
   render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--out DIR]
   check <model.glb> [--max-triangles N] [--json]
   tools                                the tools and their inputs, as JSON
@@ -56,6 +58,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         closeup: { type: 'string' },
         out: { type: 'string' },
         json: { type: 'boolean' },
+        settings: { type: 'string' },
         'max-triangles': { type: 'string' },
         'allow-run': { type: 'boolean' },
         help: { type: 'boolean' },
@@ -88,6 +91,9 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       if (!MODEL_NAME.test(modelName)) throw new Error(`"${modelName}" cannot be a model name; give --name with letters, numbers, - and _.`);
       const args = Object.fromEntries((values.arg ?? []).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
       [name, input] = ['run_model_script', { name: modelName, script: await readFile(file, 'utf8'), args, maxTriangles, replace: values.replace }];
+    } else if (command === 'face') {
+      const settings = values.settings ? (JSON.parse(await readFile(path.resolve(io.cwd, values.settings), 'utf8')) as Record<string, unknown>) : {};
+      [name, input] = ['make_face', { ...settings, name: need('a name for the face'), maxTriangles, replace: values.replace }];
     } else if (command === 'render') {
       const [width, height] = (values.size ?? '1280x800').split('x').map(Number);
       [name, input] = ['render_model', { model: need('the model'), angles: values.angles?.split(','), width, height, clay: values.clay, backfaces: values.backfaces, closeup: values.closeup ? parseCloseup(values.closeup) : undefined }];
