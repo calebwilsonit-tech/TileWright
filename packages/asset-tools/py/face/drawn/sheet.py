@@ -363,7 +363,8 @@ BASE = {
     "palette": {"skin": "#e0ac86", "ink": "#2a1d24", "eyeWhite": "#f7f3ea", "iris": "#4a6c8c", "pupil": "#16121a", "light": "#ffffff", "mouthInside": "#5a1f2a", "teeth": "#f4eee0", "tongue": "#c9606a", "hair": "#4a3428"},
     "head": {"front": {"half": [[0, 100], [24, 95], [36, 74], [36, 50], [30, 24], [15, 4], [0, 0]]}, "colour": "skin"},
     "eyes": {"kind": "set", "at": [16, 46], "size": [18, 11], "shape": "almond", "white": "eyeWhite", "lid": "skin", "layers": [{"size": [0.5, 0.85], "colour": "iris"}, {"size": [0.24, 0.42], "colour": "pupil"}]},
-    "mouth": {"at": [0, 18], "colour": "ink", "inside": "mouthInside", "tongue": "tongue", "teeth": {"upper": 3, "lower": 2, "colour": "teeth"}},
+    # Leave room above the chin for the lower teeth when a full jaw opening meets a sideways smile.
+    "mouth": {"at": [0, 20], "colour": "ink", "inside": "mouthInside", "tongue": "tongue", "teeth": {"upper": 3, "lower": 2, "colour": "teeth"}},
     "neck": {},
     "line": {"colour": "ink"},
 }
