@@ -19,6 +19,7 @@ export type PathLib = typeof nodePath.posix | typeof nodePath.win32;
 export interface RealFs {
   /** The real place a path is (links followed). Throws when the path does not exist. */
   realpathSync(p: string): string;
+  lstatSync?(p: string): { isSymbolicLink(): boolean };
 }
 
 const sameCase = (lib: PathLib): ((s: string) => string) => (lib === nodePath.win32 ? (s) => s.toLowerCase() : (s) => s);
@@ -56,7 +57,8 @@ export function resolveInsideAny(roots: Iterable<string>, file: string, opts: { 
   const lib = opts.lib ?? nodePath;
   if (typeof file !== 'string' || file.length === 0 || file.includes('\u0000')) throw new PathProblem('That is not a file path.');
   const resolved = lib.resolve(file);
-  for (const root of roots) {
+  const nearest = [...roots].sort((a, b) => lib.resolve(b).length - lib.resolve(a).length);
+  for (const root of nearest) {
     if (!isInside(root, resolved, lib)) continue;
     // a drive-relative or stream path ("C:foo", "file.txt:stream") resolves to somewhere else than it reads as
     const rest = lib.relative(lib.resolve(root), resolved);
@@ -96,9 +98,21 @@ function checkReal(root: string, full: string, fs: RealFs, lib: PathLib): void {
       return;
     } catch (e) {
       if (e instanceof PathProblem) throw e;
+      if (fs.lstatSync) {
+        const stat = tryLstat(fs.lstatSync, probe);
+        if (stat?.isSymbolicLink()) throw new PathProblem('That path contains a broken symbolic link.');
+      }
       const up = lib.dirname(probe);
       if (up === probe) return; // nothing on the way exists (a new file in a new folder): the name check already passed
       probe = up;
     }
+  }
+}
+
+function tryLstat(lstat: NonNullable<RealFs['lstatSync']>, file: string): ReturnType<NonNullable<RealFs['lstatSync']>> | undefined {
+  try {
+    return lstat(file);
+  } catch {
+    return undefined;
   }
 }

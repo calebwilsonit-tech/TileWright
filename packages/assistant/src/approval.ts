@@ -25,10 +25,16 @@ export const whyAsked = (cls: ApprovalClass): string => (cls === 'edit' ? '' : W
 function removes(name: string, input: Record<string, unknown>): boolean {
   switch (name) {
     case 'delete_objects':
+    case 'delete_3d_node':
+    case 'delete_project_file':
     case 'remove_wires':
       return true;
     case 'update_objects':
       return Array.isArray(input.updates) ? (input.updates as Record<string, unknown>[]).some((c) => Array.isArray(c.remove_behaviors) && c.remove_behaviors.length > 0) : false;
+    case 'update_3d_node':
+      return ['mesh', 'light', 'camera', 'body', 'collider', 'vehicle'].some((key) => input[key] === null);
+    case 'set_3d_environment':
+      return Object.values((input.settings ?? {}) as object).some((value) => value === null);
     case 'edit_event_rows':
       return Array.isArray(input.operations) ? (input.operations as Record<string, unknown>[]).some((o) => o.op === 'remove') : false;
     case 'write_world_map':
@@ -45,6 +51,7 @@ function removes(name: string, input: Record<string, unknown>): boolean {
 
 /** The class of a built-in tool call. Plugin tools are classified from what their plugin was granted (see `pluginToolKind`). */
 export function approvalClass(name: string, input: Record<string, unknown>): ApprovalClass {
+  if (['write_script', 'start_play', 'run_playbot', 'profile_game', 'run_playthroughs', 'send_game_input'].includes(name)) return 'code';
   if (name === 'set_plugins') return 'plugins';
   if (name === 'generate_image') return 'network';
   const asset = assetToolSpec(name)?.permission;

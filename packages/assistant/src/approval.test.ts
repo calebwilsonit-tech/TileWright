@@ -68,3 +68,13 @@ describe('what the assistant may do without asking', () => {
     expect(pluginToolKind('change', [])).toBe('act');
   });
 });
+
+it('engine tool approval protects script execution and removal at every permission level', () => {
+  for (const name of ['start_play', 'write_script', 'profile_game', 'run_playbot', 'run_playthroughs', 'send_game_input']) {
+    expect(approvalClass(name, {})).toBe('code');
+  }
+  for (const name of ['delete_3d_node', 'delete_project_file']) expect(approvalClass(name, {})).toBe('delete');
+  expect(approvalClass('update_3d_node', { collider: null })).toBe('delete');
+  expect(approvalClass('set_3d_environment', { settings: { postProcess: null } })).toBe('delete');
+  expect(approvalClass('update_3d_node', { transform: { x: 1 } })).toBe('edit');
+});

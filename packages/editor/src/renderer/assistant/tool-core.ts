@@ -16,8 +16,10 @@ export interface Proposal {
   plan?: { steps: string[]; risks: string[] };
   /** Set when this change is always asked about, whatever the permission level (a plugin's own tool, for example). */
   ask?: ApprovalClass;
+  /** The approved operation returns a report instead of editing the project. */
+  report?: boolean;
   /** Does the change; returns what to tell Claude. */
-  apply(): Promise<string>;
+  apply(signal?: AbortSignal): Promise<string>;
   /** Take it back (only offered right after applying). */
   undo?(): Promise<boolean>;
 }

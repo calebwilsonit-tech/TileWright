@@ -84,6 +84,8 @@ const door = {
     onCancel: (fn: (id: string) => void) => { ipcRenderer.on('mcp:cancel', (_e, id: string) => fn(id)); },
   },
   assistant: {
+    projectFile: (request: unknown) => invoke('assistant:project-file', request),
+    capture: () => invoke<string>('assistant:capture'),
     status: () => invoke('assistant:status'),
     setKey: (key: string) => invoke('assistant:set-key', key),
     clearKey: () => invoke('assistant:clear-key'),

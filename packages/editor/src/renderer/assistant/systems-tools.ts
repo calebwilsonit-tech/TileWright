@@ -1,4 +1,6 @@
-import { GENERATOR_NAMES, C3D, Environment3DSchema, defaultEnvironment3D, realisticEnvironment3D, type Environment3D, type Mesh3D, type Light3D, TableSchema, UiScreenSchema, generate, roleOfScreen, newGeneratorSpec, type TableData, type VariableData } from '@tilewright/runtime';
+import type { Light3D } from '@tilewright/runtime';
+import { lookView } from '../../shared/scene3d-data';
+import { GENERATOR_NAMES, C3D, Environment3DSchema, defaultEnvironment3D, realisticEnvironment3D, type Environment3D, type Mesh3D, TableSchema, UiScreenSchema, generate, roleOfScreen, newGeneratorSpec, type TableData, type VariableData } from '@tilewright/runtime';
 import { listPacks, packContents } from '@tilewright/behaviors';
 import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import { store } from '../app/store';
@@ -95,12 +97,7 @@ export async function runSystemsRead(name: string, input: Record<string, unknown
     case 'get_3d_look': {
       const doc = store.doc;
       if (!doc) return fail('No scene is open.');
-      const objects = doc.entities.flatMap((x) => {
-        const mesh = x.components[C3D.Mesh3D] as Mesh3D | undefined;
-        const light = x.components[C3D.Light3D] as Light3D | undefined;
-        return mesh || light ? [{ id: x.id, name: x.name, ...(mesh ? { shape: mesh.shape, material: mesh.material } : {}), ...(light ? { light } : {}) }] : [];
-      });
-      return text(json({ environment: defaultEnvironment3D(doc.env3d), objects: objects.slice(0, 200), ...(objects.length > 200 ? { omitted: objects.length - 200 } : {}) }, 0));
+      return text(json(lookView(doc.entities, doc.env3d), 0));
     }
     case 'list_templates':
       return text(json(listTemplates().map((t) => ({ id: t.id, name: t.name, description: t.description, plugins: t.build('x').project.plugins }))));

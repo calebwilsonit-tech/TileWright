@@ -345,9 +345,13 @@ class AssistantStore {
     const controller = new AbortController();
     this.external.set(id, controller);
     if (act) this.externalActions++;
+    const unsubscribe = store.subscribe(() => {
+      if (store.state.project?.dir !== project) controller.abort();
+    });
     try {
       await this.onToolCall({ callId: `mcp-${id}`, name, kind: spec.kind, input: checked.value }, out, { client, project, signal: controller.signal });
     } finally {
+      unsubscribe();
       if (act) this.externalActions--;
       this.external.delete(id);
     }
@@ -365,6 +369,9 @@ class AssistantStore {
         const epoch = this.epoch;
         const run = this.actChain.then(() => {
           if (epoch !== this.epoch || !available()) return ended();
+          if (external && this.state.settings.permission === 'look') {
+            return reply({ isError: true, content: this.refusal(call.name) });
+          }
           if (external && (this.externalPlan?.client !== external.client || this.externalPlan.project !== external.project)) {
             return reply({ isError: true, content: 'This client has no approved plan for the open project.' });
           }
@@ -504,10 +511,10 @@ class AssistantStore {
     const ownsPlan = !external || (this.externalPlan?.client === external.client && this.externalPlan.project === external.project);
     const refused = this.refusal(call.name, ownsPlan);
     const doc = store.doc;
-    const version = store.state.docVersion;
+    const history = doc?.history.top;
     const mode = store.state.mode;
     const current = (): boolean => !external || (!external.signal.aborted && external.project === store.state.project?.dir &&
-      doc === store.doc && version === store.state.docVersion && mode === store.state.mode && !this.refusal(call.name, ownsPlan));
+      doc === store.doc && history === doc?.history.top && mode === store.state.mode && !store.state.navigating && !this.refusal(call.name, ownsPlan));
     if (refused) {
       this.push({ kind: 'tool', id: call.callId, name: call.name, status: 'error', detail: 'Not allowed by the permission setting' });
       reply({ isError: true, content: refused });
@@ -579,7 +586,7 @@ class AssistantStore {
     }
     try {
       if (!current()) throw new ToolProblem('The editor changed while approval was pending. Request a fresh proposal.');
-      const message = await proposal.apply();
+      const message = await proposal.apply(external?.signal);
       if (proposal.plan) {
         if (external) {
           this.externalPlan = { client: external.client, project: external.project };
@@ -588,11 +595,11 @@ class AssistantStore {
           this.set({ rollbackAvailable: false });
         }
         this.set({ planApproved: true, plan: startPlan(String(call.input.title), proposal.plan.steps) });
-      } else if (!external && proposal.tool !== 'submit_plan') this.changesThisRun++;
+      } else if (!external && !proposal.report && proposal.tool !== 'submit_plan') this.changesThisRun++;
       else if (external && ownsPlan && this.state.plan) this.set({ plan: countChange(this.state.plan) });
       if (proposal.undo) this.undoers.set(call.callId, proposal.undo);
       this.patchItem(call.callId, { status: 'applied', message, undoable: proposal.undo !== undefined, ...(proposal.images ? { images: looks(proposal) } : {}) } as Partial<ChatItem>);
-      reply(await resultOf(proposal, proposal.plan ? message : `Applied. ${message}`));
+      reply(await resultOf(proposal, proposal.plan || proposal.report ? message : `Applied. ${message}`));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.patchItem(call.callId, { status: 'failed', message: msg } as Partial<ChatItem>);

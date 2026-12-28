@@ -2,6 +2,7 @@ import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import { assetToolSpec } from '@tilewright/asset-tools/specs';
 import { store } from '../app/store';
 import { api } from '../project/api';
+import { assistantFiles } from '../project/assistant-files';
 import { bytesToBase64 } from './pictures';
 import { ToolProblem, fail, type Proposal } from './tool-core';
 
@@ -26,6 +27,7 @@ async function run(name: string, input: unknown): Promise<{ text: string; images
 /** The tools that only look. Null when the name is not one of them. */
 export async function runAssetRead(name: string, input: Record<string, unknown>): Promise<ToolOutput | null> {
   if (assetToolSpec(name)?.permission !== 'read') return null;
+  if (typeof input.model === 'string') await assistantFiles().check(input.model);
   // pictures small enough to send back several at once
   const res = await run(name, name === 'render_model' ? { width: 768, height: 480, ...input } : input);
   if (res.images.length === 0) return { content: res.text };

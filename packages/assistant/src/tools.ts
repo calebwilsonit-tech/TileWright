@@ -1,5 +1,6 @@
 import { ASSET_TOOL_SPECS } from '@tilewright/asset-tools/specs';
 import { z } from 'zod';
+import { ENGINE_TOOL_SPECS } from './engine-tools';
 
 /**
  * The editor tools Claude can call. Each has a Zod schema: the JSON Schema sent to the API is made from it,
@@ -213,7 +214,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'run_playbot',
-    kind: 'read',
+    kind: 'act',
     description: 'Let the playbot play the open scene with only the buttons a player has. "walk_to_goal" just walks (it cannot use switches); "solve_to_goal" also uses levers and plates, and solves a crate puzzle first by pushing the crates onto the plates. Needs an object tagged "goal" or "exit". Reports whether it got there and how long it took.',
     schema: z.object({ mode: z.enum(['walk_to_goal', 'solve_to_goal']) }),
   },
@@ -225,7 +226,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'profile_game',
-    kind: 'read',
+    kind: 'act',
     description: 'Run the open scene with no window for a few seconds with the profiler on, and say where the time goes: the average and slowest game step, the objects, and the slowest behaviours and parts of the game. Nobody presses anything, so it measures the world running by itself. Use it when the user says the game is slow, or before and after you change something heavy.',
     schema: z.object({ seconds: z.number().min(1).max(60).optional().describe('How many game seconds to run (default 8).') }),
   },
@@ -237,15 +238,15 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'run_playthroughs',
-    kind: 'read',
+    kind: 'act',
     description: 'Run the project tests: every saved playthrough (recorded buttons with what must be true at the end) is played again with no window and checked. Say which still end as recorded and which no longer do and why. Pass a name to run just one.',
     schema: z.object({ name: z.string().optional().describe('The name of one saved playthrough.') }),
   },
   {
     name: 'screenshot',
     kind: 'read',
-    description: 'A picture of the viewport as the user sees it right now.',
-    schema: z.object({}),
+    description: 'Capture a PNG of the visible editor or running game. Viewport captures the world canvas (including 3D); window captures the editor window, including panels and game UI.',
+    schema: z.object({ view: z.enum(['viewport', 'window']).optional().describe('Default viewport.'), mode: z.enum(['editor', 'game']).optional().describe('Require this editor mode. Omit to capture the current mode.') }),
   },
   {
     name: 'story_overview',
@@ -863,6 +864,7 @@ export const TOOLS: ToolSpec[] = [
 ];
 
 // 3D models: the same tools outside AIs run from the command line (packages/asset-tools). Kept last, so the prefix above stays cached.
+TOOLS.push(...ENGINE_TOOL_SPECS);
 TOOLS.push(...ASSET_TOOL_SPECS.map((t): ToolSpec => ({ name: t.name, kind: t.permission === 'read' ? 'read' : 'act', description: t.description, schema: t.schema })));
 
 export function getTool(name: string): ToolSpec | undefined {

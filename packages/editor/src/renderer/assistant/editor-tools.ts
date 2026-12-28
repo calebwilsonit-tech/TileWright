@@ -31,12 +31,17 @@ import { prepareBlockAction } from './block-tools';
 import { prepareImageAction } from './image-tools';
 import { prepareSystemsAction, runSystemsRead } from './systems-tools';
 import { store } from '../app/store';
-import { viewportRef } from '../app/commands';
+
 import { readCell } from '../model/cells';
 import type { EditorDoc } from '../model/doc';
 import { knownVariables } from '../app/known-variables';
 import { validateScene } from '../model/validate';
-import { api, joinPath } from '../project/api';
+import { assistantFiles } from '../project/assistant-files';
+import { scriptPath } from '../project/scripts';
+import { prepare3DAction, read3DNodes } from './scene3d-tools';
+import { prepareProjectWrite } from './project-write-tools';
+import { gameState, preparePlayAction, takeScreenshot } from './play-tools';
+import { typecheckScripts } from './script-typecheck';
 import { storyNameProblem } from '../project/story';
 import { prefabNameProblem } from '../project/prefabs';
 import { studio } from '../studio/store';
@@ -98,18 +103,11 @@ export function sceneProblems(doc: EditorDoc): { severity: string; message: stri
 export async function readNotes(): Promise<string> {
   const p = store.state.project;
   if (!p) return '';
-  const file = joinPath(p.dir, NOTES_FILE);
   try {
-    return (await api().fs.exists(file)) ? await api().fs.read(file) : '';
+    return await assistantFiles(p).read(NOTES_FILE);
   } catch {
     return '';
   }
-}
-
-async function writeNotes(content: string): Promise<void> {
-  const p = store.state.project;
-  if (!p) return fail('No project is open.');
-  await api().fs.write(joinPath(p.dir, NOTES_FILE), content);
 }
 
 function eventFacts(doc: EditorDoc) {
@@ -272,7 +270,11 @@ export async function runReadTool(name: string, input: Record<string, unknown>):
       case 'list_prefabs':
         return text(json(allPrefabs(store.prefabs).map((p) => ({ id: p.id, label: p.label, group: p.group, about: p.hint })), 0));
       case 'read_script': {
-        const src = store.scripts.get(String(input.name));
+        const script = String(input.name);
+        const bad = storyNameProblem(script, [], 'script');
+        if (bad) return fail(bad);
+        await assistantFiles().check(scriptPath(script));
+        const src = store.scriptSource(script);
         if (src === undefined) return { isError: true, content: `There is no script called "${String(input.name)}". The scripts are: ${[...store.scripts.keys()].join(', ') || '(none yet)'}.` };
         const problems = store.state.scriptProblems.filter((p) => p.script === input.name).map((p) => `line ${p.line}: ${p.message}`);
         return text(`${src}${problems.length ? `\n\n// Compile problems:\n${problems.map((p) => `// ${p}`).join('\n')}` : ''}`);
@@ -304,12 +306,14 @@ export async function runReadTool(name: string, input: Record<string, unknown>):
       }
       case 'run_playbot':
         return await playbot(input.mode as 'walk_to_goal' | 'solve_to_goal');
-      case 'screenshot': {
-        if (store.state.mode === 'play') return { isError: true, content: 'A screenshot is only available while the editor is not running the game.' };
-        const png = await viewportRef.current?.screenshot();
-        if (!png) return { isError: true, content: 'The viewport is not visible right now (the Code or Sprites workspace may be open), so no screenshot could be taken.' };
-        return { content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } }, { type: 'text', text: 'The editor viewport right now.' }] };
-      }
+      case 'screenshot':
+        return await takeScreenshot(input);
+      case 'list_3d_nodes':
+        return read3DNodes(input);
+      case 'get_game_state':
+        return gameState(input);
+      case 'typecheck_scripts':
+        return await typecheckScripts(input);
       case 'read_project_notes': {
         const notes = await readNotes();
         return text(notes.trim() ? notes : '(The project notes file is empty or does not exist yet.)');
@@ -713,13 +717,16 @@ function createPrefab(input: Record<string, unknown>): Proposal {
 
 // ----- scripts and notes -----
 
-function writeScript(input: Record<string, unknown>): Proposal {
-  requireDoc();
+async function writeScript(input: Record<string, unknown>): Promise<Proposal> {
+  const doc = requireEditing();
+  const project = store.state.project;
+  const files = assistantFiles(project);
   const name = String(input.name).trim();
   const source = String(input.source);
   const bad = storyNameProblem(name, [], 'script');
   if (bad) fail(bad);
-  const previous = store.scripts.get(name);
+  await files.check(scriptPath(name));
+  const previous = store.scriptSource(name);
   const body = source.endsWith('\n') ? source : `${source}\n`;
   return {
     tool: 'write_script',
@@ -727,8 +734,11 @@ function writeScript(input: Record<string, unknown>): Proposal {
     lines: [previous === undefined ? `Create assets/scripts/${name}.script.ts (it becomes the behaviour script_${name.replace(/[^A-Za-z0-9]+/g, '_')})` : `Replace the source of assets/scripts/${name}.script.ts`],
     diff: { name: `${name}.script.ts`, lines: lineDiff(previous ?? '', body) },
     async apply() {
-      if (previous === undefined) await store.newScript(name, body);
-      else {
+      if (requireEditing() !== doc || store.state.project?.dir !== project?.dir || store.scriptSource(name) !== previous) return fail('The script changed. Request the edit again.');
+      await files.check(scriptPath(name));
+      if (previous === undefined) {
+        if (!await store.newScript(name, body)) return fail('The script could not be created.');
+      } else {
         store.putScript(name, body);
         await store.flushScripts();
         await store.recompileScripts();
@@ -737,6 +747,8 @@ function writeScript(input: Record<string, unknown>): Proposal {
       return problems.length === 0 ? `Saved "${name}". It compiles with no problems.` : `Saved "${name}", but it has problems:\n${problems.map((p) => `line ${p.line}: ${p.message}`).join('\n')}\nFix them with another write_script.`;
     },
     async undo() {
+      if (store.state.project?.dir !== project?.dir || store.state.mode !== 'edit' || store.scriptSource(name) !== body) return false;
+      await files.check(scriptPath(name));
       if (previous === undefined) await store.removeScript(name);
       else {
         store.putScript(name, previous);
@@ -748,17 +760,20 @@ function writeScript(input: Record<string, unknown>): Proposal {
   };
 }
 
-function writeProjectNotes(input: Record<string, unknown>): Proposal {
-  if (!store.state.project) fail('No project is open.');
-  const next = String(input.text);
+function runGameCheck(name: string, input: Record<string, unknown>): Proposal {
+  const doc = requireEditing();
   return {
-    tool: 'write_project_notes',
-    title: 'Change the project notes',
-    lines: [`Update ${NOTES_FILE}, which Claude reads at the start of every conversation.`],
-    diff: { name: NOTES_FILE, lines: [] }, // filled in by prepareAction (needs the current file)
+    tool: name,
+    ask: 'code',
+    report: true,
+    title: { run_playbot: 'Run the Playbot', profile_game: 'Profile the game', run_playthroughs: 'Replay saved playthroughs' }[name] ?? 'Run the game check',
+    lines: ['Run the game in a background simulation. Trusted scripts can execute.'],
     async apply() {
-      await writeNotes(next);
-      return 'Saved the project notes.';
+      if (requireEditing() !== doc) return fail('The scene changed. Request the check again.');
+      if (!store.allowScriptExecution()) return fail('Use the editor’s Trust project scripts command to run this project.');
+      const result = await runReadTool(name, input);
+      if (result.isError) return fail(String(result.content));
+      return String(result.content);
     },
   };
 }
@@ -787,18 +802,18 @@ export async function prepareAction(name: string, input: Record<string, unknown>
     case 'write_script':
       return writeScript(input);
     case 'write_project_notes': {
-      const p = writeProjectNotes(input);
-      const before = await readNotes();
-      const prev = before;
-      p.diff = { name: NOTES_FILE, lines: lineDiff(before, String(input.text)) };
-      p.undo = async () => {
-        await writeNotes(prev);
-        return true;
-      };
-      return p;
+      const proposal = await prepareProjectWrite('write_project_file', { path: NOTES_FILE, text: input.text });
+      if (!proposal) return fail('Could not prepare project notes.');
+      proposal.tool = name;
+      proposal.title = 'Change the project notes';
+      return proposal;
     }
+    case 'run_playbot':
+    case 'profile_game':
+    case 'run_playthroughs':
+      return runGameCheck(name, input);
     default: {
-      const story = (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? (await prepareAssetAction(name, input)) ?? preparePlan(name, input);
+      const story = (await prepare3DAction(name, input)) ?? (await prepareProjectWrite(name, input)) ?? preparePlayAction(name, input) ?? (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? (await prepareAssetAction(name, input)) ?? preparePlan(name, input);
       return story ?? fail(`"${name}" is not a tool that changes the project.`);
     }
   }

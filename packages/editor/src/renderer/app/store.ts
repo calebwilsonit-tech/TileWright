@@ -1389,6 +1389,11 @@ class AppStore {
     return this.scriptsAllowed ? this.scriptSources : NO_SCRIPTS;
   }
 
+  /** Source is readable and editable even if the user declined to execute scripts. */
+  scriptSource(name: string): string | undefined {
+    return this.scriptSources.get(name);
+  }
+
   /** Where the game is stopped at a breakpoint: the script object and the game, for the watch window. */
   hitContext: BreakHit | null = null;
   private recompileTimer: number | undefined;

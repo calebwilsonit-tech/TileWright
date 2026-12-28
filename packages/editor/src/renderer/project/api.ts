@@ -88,6 +88,8 @@ export interface TilewrightApi {
     onCancel(fn: (id: string) => void): void;
   };
   assistant: {
+    projectFile<T>(request: { root: string; relative: string; deny: string[]; op: string; text?: string }): Promise<T>;
+    capture(): Promise<string>;
     status(): Promise<AssistantStatus>;
     setKey(key: string): Promise<AssistantStatus>;
     clearKey(): Promise<AssistantStatus>;

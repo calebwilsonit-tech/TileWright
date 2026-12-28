@@ -3,9 +3,10 @@ import path from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { TOOLS, toolDefinitions } from '../../../assistant/src/tools';
+import { checkToolInput, TOOLS, toolDefinitions } from '../../../assistant/src/tools';
 import { MCP_TIMEOUT_MS, type BridgeRequest, type ExternalTool } from '../shared/mcp';
 import { newToken, readSession } from './session';
+import { HEADLESS_TOOLS, openHeadless } from './headless';
 
 export function mcpOutput(out: { content: unknown; isError?: boolean }): CallToolResult {
   const content: CallToolResult['content'] = [];
@@ -36,8 +37,11 @@ function defaultFile(): string {
 
 async function stdio(): Promise<void> {
   const option = process.argv.slice(2);
-  const file = option[0] === '--session' ? option[1] : defaultFile();
-  if (!file || (option.length && (option[0] !== '--session' || option.length !== 2))) throw new Error('Usage: node tilewright-mcp.cjs [--session /path/to/session.json]');
+  if (option.length && (option.length !== 2 || !option[1] || !['--session', '--project'].includes(option[0]!))) {
+    throw new Error('Usage: node tilewright-mcp.cjs [--session /path/to/session.json | --project /path/to/project]');
+  }
+  const headless = option[0] === '--project' ? await openHeadless(option[1]!) : null;
+  const file = option[0] === '--session' ? option[1]! : defaultFile();
   const client = newToken();
   const bridge = async <T>(req: BridgeRequest, signal: AbortSignal): Promise<T> => {
     const session = await readSession(file).catch((e: NodeJS.ErrnoException) => {
@@ -59,12 +63,19 @@ async function stdio(): Promise<void> {
   };
   const server = new Server({ name: 'tilewright', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async (_req, { signal }) => {
+    if (headless) return { tools: definitions.filter((t) => HEADLESS_TOOLS.has(t.name)).map(asMcpTool) };
     const extra = await bridge<ExternalTool[]>({ method: 'list' }, signal).catch(() => []);
     const names = new Set(definitions.map((t) => t.name));
     return { tools: [...definitions, ...extra.filter((t) => !names.has(t.name))].map(asMcpTool) };
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
+      if (headless) {
+        if (!HEADLESS_TOOLS.has(params.name)) throw new Error('This tool needs the running editor. Connect in live mode.');
+        const checked = checkToolInput(params.name, params.arguments);
+        if (!checked.ok) throw new Error(checked.message);
+        return mcpOutput(await headless(params.name, checked.value));
+      }
       return mcpOutput(await bridge({ method: 'call', client, name: params.name, args: params.arguments ?? {} }, signal));
     } catch (e) {
       return mcpOutput({ isError: true, content: e instanceof Error ? e.message : String(e) });
