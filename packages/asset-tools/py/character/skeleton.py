@@ -27,7 +27,8 @@ def _unit(v):
 class Skeleton:
     """The base body every character is modelled on; proportions.py moves it to the asked shape."""
 
-    def __init__(self, ex=31.5):
+    def __init__(self):
+        ex = 31.5
         self.scale, self.build, self.height = 1.0, 1.0, 1800.0
         k, w = self.scale, self.build
         # the head keeps its own size: it is placed by the eyes, a fixed way below the crown
@@ -101,6 +102,14 @@ class Skeleton:
         for side, s in (("left", 1.0), ("right", -1.0)):
             bone(f"{side}Eye", "head", o + (s * ex, 0, 0), o + (s * ex, 0, 24))
         self.index = {n: i for i, n in enumerate(self.names)}
+        self.crown = 1800.0  # the top of the head
+
+    def fit_head(self, joints, crown):
+        """Take the joints of the head the character wears: {bone: (head, tail)} for neck, head, jaw and the eyes."""
+        for name, (head, tail) in joints.items():
+            self.head[name], self.tail[name] = np.asarray(head, float), np.asarray(tail, float)
+        self.tail["upperChest"] = self.head["neck"]
+        self.crown = float(crown)
 
     def weights(self, count):
         return np.zeros((count, len(self.names)))

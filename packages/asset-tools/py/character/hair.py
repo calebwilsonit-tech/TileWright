@@ -1,20 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair made of cards: curved strips that grow from the skin, follow a combing direction and rest on the head. Also
-eyebrows (short cards) and eyelashes (a curved strip along each lid edge). Millimetres, head space.
-
-The hairline is a curve round the head given in relation to the eyes, so it fits any head the recipe shapes."""
+"""Hair for any head surface: strand cards that grow from the skin, follow a combing direction and rest on the head, or
+one solid sculpted shape for styles where strands would look wrong. Millimetres, origin between the eyes."""
 
 import math
 
 import numpy as np
 
 from . import geometry as g
-from . import textures
 
-# (degrees round from the front, height above the eyes) for an adult man's hairline
-HAIRLINE = [(0, 66), (16, 68), (30, 70), (42, 60), (52, 44), (62, 22), (70, -6), (76, -20), (80, 8), (88, 24), (102, 22), (114, 2), (128, -24), (148, -48), (180, -56)]
-CENTRE = np.array([0.0, 12.0, -85.0])
-EAR = np.array([74.0, -20.0, -93.0])
+CENTRE = np.array([0.0, 12.0, -85.0])  # the middle of the skull
 
 # length: multiplies every card; volume: how far the top stands off; sweep: where the top is combed
 STYLES = {
@@ -24,20 +18,6 @@ STYLES = {
     "curly": {"length": 1.0, "volume": 1.6, "part": 0.0, "gravity": 0.05, "sweep": "back", "curl": 1.0},
     "bob": {"length": 2.6, "volume": 1.1, "part": 26.0, "gravity": 0.55, "sweep": "down", "curl": 0.0},
 }
-
-
-def scalp(points, recede=0.0, soft=4.0):
-    """0..1 per point: how much hair grows there."""
-    p = points - CENTRE
-    theta = np.degrees(np.abs(np.arctan2(p[:, 0], p[:, 2])))
-    line = np.interp(theta, [a for a, _ in HAIRLINE], [h for _, h in HAIRLINE])
-    line = line + recede * 26 * np.exp(-(((theta - 38) / 18) ** 2))
-    line += 2.6 * (g.value_noise(points / 8.0, 77) - 0.5) * 2
-    out = g.smoothstep(line - soft, line + soft, points[:, 1])
-    # nothing grows on the ears
-    near = ((points[:, 1] - EAR[1]) / 36) ** 2 + ((points[:, 2] - EAR[2]) / 22) ** 2
-    out *= np.where(np.abs(points[:, 0]) > 58, g.smoothstep(0.8, 1.5, near), 1)
-    return out
 
 
 def _unit(v):
@@ -131,8 +111,10 @@ class _Cards:
         return part
 
 
-def build(verts, faces, spec, seed):
-    """The hair part, or None when the recipe asks for none. `verts`, `faces` are the head (also for collisions)."""
+def build(verts, faces, spec, seed, density, inland):
+    """Hair as strand cards, or None when the recipe asks for none. `verts`, `faces` are the head (also for collisions),
+    in millimetres with the origin between the eyes; `density` says per vertex how much grows there, and `inland` how far
+    inside the hairline it is."""
     from mathutils.bvhtree import BVHTree
 
     name = spec.get("style", "short")
@@ -146,9 +128,7 @@ def build(verts, faces, spec, seed):
     rng = np.random.default_rng(seed + 100)
     tree = BVHTree.FromPolygons([tuple(v) for v in verts], faces)
     normals = g.vertex_normals(verts, faces)
-    density = scalp(verts, float(spec.get("recede", 0.0)))
     amount = float(spec.get("density", 1.0))
-    inland = scalp(verts, float(spec.get("recede", 0.0)), 15.0)  # how far inside the hairline
     cards = _Cards()
     locks = []  # guide paths that neighbouring cards gather towards, so hair falls in locks and not as one shell
     # (name, how many, spacing, length, width, root lift, tip lift, atlas strips, segments)
@@ -244,77 +224,55 @@ def _gather(path, locks, reach, pull):
     return out
 
 
-def brows(verts, faces, spec, seed):
-    """Short hairs along each brow, lying on the skin and brushed outwards."""
-    from mathutils.bvhtree import BVHTree
+def _pairs(faces):
+    """Both directions of every open edge."""
+    seen = {}
+    for f in faces:
+        for i in range(len(f)):
+            key = tuple(sorted((f[i], f[(i + 1) % len(f)])))
+            seen[key] = seen.get(key, 0) + 1
+    e = np.array([k for k, n in seen.items() if n == 1])
+    return np.concatenate([e, e[:, ::-1]]) if len(e) else np.zeros((0, 2), int)
 
-    rng = np.random.default_rng(seed + 200)
-    tree = BVHTree.FromPolygons([tuple(v) for v in verts], faces)
+
+def solid(verts, faces, density, spec, seed):
+    """Hair as one sculpted shell with chunky locks."""
+    name = spec.get("style", "short")
+    if name == "bald":
+        return None
+    volume = {"short": 1.0, "crop": 0.55, "swept": 1.5, "curly": 1.7, "bob": 1.4}[name] * float(spec.get("volume", 1.0))
     normals = g.vertex_normals(verts, faces)
-    density = textures.brow_mask(verts, spec)
-    points, roots, _ = _scatter(verts, faces, normals, density, int(520 * float(spec.get("browThickness", 1.0))), 1.05, rng)
-    cards = _Cards()
-    for p, n in zip(points, roots):
-        side = 1.0 if p[0] >= 0 else -1.0
-        x = abs(p[0])
-        # up at the inner end, out along the arch, down at the tail
-        lean = np.interp(x, [9, 16, 30, 44, 56], [1.25, 0.8, 0.3, -0.05, -0.45]) + rng.normal(0, 0.12)
-        direction = _unit(np.array([side * math.cos(lean), math.sin(lean), 0.0]))
-        length = rng.uniform(6.5, 11.0) * float(np.interp(x, [9, 16, 44, 56], [0.8, 1.0, 1.0, 0.7]))
-        point = p + n * 0.15
-        path, surface = [point], [n]
-        for k in range(1, 3):
-            direction = _unit(direction - n * float(direction @ n) + np.array([0, -0.12 if lean > 0.2 else 0, 0]))
-            point = point + direction * length / 2
-            loc, nrm, _, _ = tree.find_nearest(tuple(point))
-            loc, nrm = np.array(loc), np.array(nrm)
-            point = loc + nrm * (0.3 + 0.5 * k)
-            path.append(point)
-            surface.append(nrm)
-        strip = int(rng.integers(5, 8))
-        u0, u1 = strip / 8 + 0.02, (strip + 1) / 8 - 0.02
-        cards.add(path, surface, rng.uniform(0.8, 1.3), u0, u1, crown=0.05, taper=0.3)
-    return cards.part("brows")
-
-
-def lashes(verts, lids, ex):
-    """A curved strip along each lid edge. Returns the part and, per vertex, the head vertex it moves with."""
-    all_verts, faces, uvs, roots = [], [], [], []
-    for side, lid in sorted(lids.items()):
-        ids, u, top = np.array(lid["margin"]), lid["u"], lid["top"]
-        for upper in (True, False):
-            mine = np.nonzero((top == upper) & (u > 0.04) & (u < 0.985))[0]
-            mine = mine[np.argsort(u[mine])]
-            length = 8.2 if upper else 4.2
-            rows = 5
-            start = len(all_verts)
-            for index in mine:
-                root = verts[ids[index]]
-                out = root - np.array([side * ex, 0, 0])
-                out = out / np.linalg.norm(out)
-                along = float(u[index])
-                long = length * (0.55 + 0.45 * math.sin(math.pi * min(0.97, 0.1 + 0.85 * along)))
-                flare = np.array([side * (along - 0.45) * 0.9, 0, 0])
-                point = root - out * 0.25
-                for r in range(rows):
-                    t = r / (rows - 1)
-                    if r:
-                        # leaves the lid forwards and a little down (up, for the lower), then curls away
-                        bend = (-0.32 + 1.25 * t) * (1 if upper else -1) - (0 if upper else 0.25)
-                        direction = out * np.array([0.6, 0.35, 1.0]) + np.array([0, bend, 0]) + flare * t
-                        direction = direction / np.linalg.norm(direction)
-                        point = point + direction * long / (rows - 1)
-                    all_verts.append(point)
-                    roots.append(int(ids[index]))
-            for c in range(len(mine) - 1):
-                for r in range(rows - 1):
-                    a, b = start + c * rows + r, start + (c + 1) * rows + r
-                    face = [a, b, b + 1, a + 1]
-                    coords = [(float(u[mine[c]]), r / (rows - 1)), (float(u[mine[c + 1]]), r / (rows - 1)),
-                              (float(u[mine[c + 1]]), (r + 1) / (rows - 1)), (float(u[mine[c]]), (r + 1) / (rows - 1))]
-                    if (side > 0) != upper:
-                        face, coords = face[::-1], coords[::-1]
-                    faces.append(face)
-                    uvs.append(np.array(coords))
-    part = g.Part("lashes", np.array(all_verts), faces, uvs)
-    return part, np.array(roots)
+    top = g.smoothstep(40, 95, verts[:, 1])
+    front = g.smoothstep(-70, -10, verts[:, 2]) * top
+    locks = g.value_noise(verts / np.array([13.0, 30.0, 30.0]), seed + 90) - 0.5
+    lift = (4.0 + 9.0 * top + 9.0 * front) * volume * (1 + 0.7 * locks)
+    lift *= g.smoothstep(0.3, 1.0, density) * 0.85 + 0.15
+    if name == "curly":
+        lift += 6 * (g.value_noise(verts / 9.0, seed + 91) - 0.5)
+    chosen = [f for f in faces if density[f].mean() > 0.4]
+    ids = sorted({v for f in chosen for v in f})
+    index = {v: i for i, v in enumerate(ids)}
+    new = [[index[v] for v in f] for f in chosen]
+    points = verts[ids] + normals[ids] * lift[ids][:, None]
+    if name == "bob":
+        low = (points[:, 1] < 20) & (points[:, 2] < -60)
+        points[low, 1] -= 55 * float(spec.get("length", 1.0))
+    edge = _pairs(new)
+    if not len(edge):
+        return None
+    border = np.unique(edge[:, 0])
+    # walk the hairline smooth, so it is a line and not a saw
+    for _ in range(6):
+        total = np.zeros_like(points)
+        np.add.at(total, edge[:, 0], points[edge[:, 1]])
+        count = np.maximum(np.bincount(edge[:, 0], minlength=len(points)), 1)
+        points[border] += (total[border] / count[border][:, None] - points[border]) * 0.5
+    under = {int(v): len(points) + i for i, v in enumerate(border)}
+    points = np.vstack([points, verts[ids][border] - normals[ids][border] * 1.5])
+    seen = {}
+    for f in new:
+        for i in range(len(f)):
+            a, b = f[i], f[(i + 1) % len(f)]
+            seen.setdefault((min(a, b), max(a, b)), []).append((a, b))
+    new += [[b, a, under[a], under[b]] for a, b in (e[0] for e in seen.values() if len(e) == 1)]
+    return g.Part("hair", points, new, [np.zeros((len(f), 2)) for f in new])

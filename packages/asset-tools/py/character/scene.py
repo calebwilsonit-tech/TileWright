@@ -121,37 +121,3 @@ def merge(name, pieces):
     if all(p.weights is not None for p in pieces):
         out.weights = np.concatenate([p.weights for p in pieces])
     return out
-
-
-def head_materials(groups, info, spec, folder, size, seed, extra_skin=()):
-    """Paint every texture the head (and any `extra_skin` parts sharing its atlas) needs; {group: material}."""
-    skin_spec, hair_spec = spec.get("skin", {}), spec.get("hair", {})
-    hair_colour = hair_spec.get("color", "#2f211a")
-    paint_spec = {**skin_spec, "hairColor": hair_colour}
-    albedo, normal, orm = textures.skin(groups["skin"] + list(extra_skin), paint_spec, size, seed, info["ex"])
-    out = {
-        "skin": material(
-            "skin",
-            textures.save(folder, "skin_albedo", albedo),
-            textures.save(folder, "skin_normal", normal, colour=False, quality=94),
-            textures.save(folder, "skin_orm", orm, colour=False),
-            ior=1.4,
-            shading="skin",
-        )
-    }
-    iris = textures.eye(min(size, 1024), spec.get("eyeColor", "#4a3020"), seed, 0.3)
-    out["eyes"] = material("eyes", textures.save(folder, "eye_albedo", iris, quality=94), roughness=0.12, coat=0.6, ior=1.38)
-    colour, bump, rough = textures.mouth(512, seed)
-    out["mouth"] = material(
-        "mouth",
-        textures.save(folder, "mouth_albedo", colour),
-        textures.save(folder, "mouth_normal", bump, colour=False),
-        textures.save(folder, "mouth_orm", rough, colour=False),
-    )
-    strands, strand_normal = textures.strand_atlas(1024, hair_colour, seed)
-    strand_image = textures.save(folder, "hair_cards", strands, kind="png")
-    out["hair"] = material("hair", strand_image, textures.save(folder, "hair_normal", strand_normal, colour=False), roughness=0.58, alpha=0.32, double=True, ior=1.55, shading="hair")
-    out["brows"] = material("brows", strand_image, roughness=0.55, alpha=0.25, double=True, shading="hair")
-    lashes = textures.lash_strip(512, 128, hair_colour, seed)
-    out["lashes"] = material("lashes", textures.save(folder, "lashes", lashes, kind="png"), roughness=0.55, alpha="blend", double=True, shading="hair")
-    return out

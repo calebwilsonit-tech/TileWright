@@ -22,7 +22,6 @@ DEFAULTS = {
     "girth": 1.0,  # how thick the trunk and limbs are
 }
 
-_CROWN = 1800.0  # the top of the base head
 _LIMBS = ("UpperArm", "LowerArm", "UpperLeg", "LowerLeg")
 _HANDS = ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 
@@ -65,7 +64,7 @@ class Proportions:
         floor = min(head[f"{s}Foot"][1] - a[f"{s}Foot"][1, 1] * base.head[f"{s}Foot"][1] for s in ("left", "right"))
         for name in head:
             head[name] = head[name] - (0, floor, 0)
-        top = head["head"][1] + a["head"][1, 1] * (_CROWN - base.head["head"][1])
+        top = head["head"][1] + a["head"][1, 1] * (base.crown - base.head["head"][1])
         k = float(p["height"]) / top
         self.a = np.stack([a[n] * k for n in base.names])
         self.to = np.stack([head[n] * k for n in base.names])
