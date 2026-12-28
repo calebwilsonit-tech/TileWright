@@ -13,6 +13,7 @@ from mathutils import Quaternion, Vector
 FPS = 30
 DOWN = Vector((0, 0, -1))
 FORWARD = Vector((0, -1, 0))
+SOFT_KNEE = 5.0  # degrees a standing knee stays bent
 
 
 def rx(deg):
@@ -39,6 +40,7 @@ class Rig:
         self.pace = 1.0  # leg length against the base body
         self.flare = 0.0  # degrees more the arms hang out, to clear a thick trunk
         self.narrow = 0.72
+        self.heights = {}  # walking height of the hips, by period
         bones = arm.data.bones
         self.order = [b.name for b in bones]
         self.parent = {b.name: (b.parent.name if b.parent else None) for b in bones}
@@ -153,28 +155,56 @@ def _foot_cycle(rig, side, phase, speed, period, stance, lift, strike, push, nar
     return Vector((a.x, y, z)), pitch, ta * (1 - smooth(u * 4))
 
 
-def walk(rig, phase, period, run=False):
+def _headroom(rig, side, hips_turn, move, ankle):
+    """How much higher the hips could sit before this leg was straighter than a relaxed knee (negative: it already is).
+    A few millimetres of hip height bend a knee a long way, so the height comes from the leg, not from a number."""
+    thigh, shin, foot = (f"{side}{n}" for n in ("UpperLeg", "LowerLeg", "Foot"))
+    l1 = (rig.head[shin] - rig.head[thigh]).length
+    l2 = (rig.head[foot] - rig.head[shin]).length
+    reach = math.sqrt(l1 * l1 + l2 * l2 + 2 * l1 * l2 * math.cos(math.radians(SOFT_KNEE)))
+    root = rig.head["hips"] + move + hips_turn @ (rig.head[thigh] - rig.head["hips"])
+    flat = (ankle.x - root.x) ** 2 + (ankle.y - root.y) ** 2
+    return ankle.z + math.sqrt(max(reach * reach - flat, 0.0)) - root.z
+
+
+def _stride(rig, phase, period, run):
+    """The hips and both feet at one moment of a gait. Walking, the hips' height is still to be added."""
     speed = (3.2 if run else 1.15) * math.sqrt(rig.pace)
     stance = 0.37 if run else 0.62
-    local, world = {}, {}
-    c = math.cos(2 * math.pi * phase)
     if run:
         bob = -0.075 + 0.05 * math.cos(4 * math.pi * (phase - 0.44))
         sway, twist, roll, lean = 0.012, 8.0, 3.0, 9.0
     else:
-        bob = -0.038 - 0.017 * math.cos(4 * math.pi * (phase - 0.03))
+        bob = -0.017 * math.cos(4 * math.pi * (phase - 0.03))
         sway, twist, roll, lean = 0.022, 5.5, 3.5, 2.5
+    c = math.cos(2 * math.pi * phase)
     move = Vector((sway * math.sin(2 * math.pi * (phase + 0.02)), 0, bob)) * rig.pace
     hips_turn = rz(-twist * c) @ ry(-roll * math.sin(2 * math.pi * phase)) @ rx(lean * 0.35)
+    feet = []
+    for side, offset in (("left", 0.0), ("right", 0.5)):
+        t = (phase + offset) % 1
+        foot = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace, 12 if run else 20, 48 if run else 40, rig.narrow - (0.1 if run else 0.0))
+        feet.append((side, t, t < stance, foot))
+    return hips_turn, move, feet, (twist, roll, lean)
+
+
+def walk(rig, phase, period, run=False):
+    local, world = {}, {}
+    c = math.cos(2 * math.pi * phase)
+    hips_turn, move, feet, (twist, roll, lean) = _stride(rig, phase, period, run)
+    if not run:
+        # as high as the most stretched moment of the whole cycle allows, so the bob stays one smooth wave
+        if period not in rig.heights:
+            samples = (_stride(rig, i / 48, period, run) for i in range(48))
+            rig.heights[period] = min(_headroom(rig, side, turn, at, foot[0]) for turn, at, pair, _ in samples for side, _, down, foot in pair if down)
+        move.z += rig.heights[period]
     local["hips"] = hips_turn
     local["spine"] = rx(lean * 0.3) @ ry(roll * 0.5 * math.sin(2 * math.pi * phase)) @ rz(twist * 0.55 * c)
     local["chest"] = rx(lean * 0.2 + (1.5 if run else 0.8) * math.cos(4 * math.pi * phase)) @ rz(twist * 0.75 * c) @ ry(roll * 0.4 * math.sin(2 * math.pi * phase))
     local["upperChest"] = rz(twist * 0.6 * c)
     local["neck"] = rz(-twist * 0.5 * c) @ rx(-lean * 0.45)
     local["head"] = rz(-twist * 0.4 * c) @ rx(-lean * 0.4 - (1.2 if run else 0.7) * math.cos(4 * math.pi * (phase - 0.08)))
-    for side, sign, offset in (("left", 1, 0.0), ("right", -1, 0.5)):
-        t = (phase + offset) % 1
-        ankle, pitch, toe = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace, 12 if run else 20, 48 if run else 40, rig.narrow - (0.1 if run else 0.0))
+    for (side, t, _, (ankle, pitch, toe)), sign in zip(feet, (1, -1)):
         rig.leg(side, hips_turn, move, ankle, pitch, toe, world)
         # arms swing against the leg on the same side
         swing = math.cos(2 * math.pi * (t - 0.02))
@@ -195,8 +225,12 @@ def idle(rig, phase, period):
     wave = 2 * math.pi * phase
     breath = 0.5 - 0.5 * math.cos(wave * 2)  # two breaths a loop
     shift = math.sin(wave)
-    move = Vector((0.016 * shift, 0.004 * math.sin(wave * 2), -0.016 - 0.004 * math.cos(wave * 2))) * rig.pace
+    move = Vector((0.016 * shift, 0.004 * math.sin(wave * 2), 0.0)) * rig.pace
     hips_turn = ry(-1.4 * shift) @ rz(1.2 * math.sin(wave + 0.9))
+    ankles = {side: rig.head[f"{side}Foot"].copy() for side in ("left", "right")}
+    for ankle in ankles.values():
+        ankle.x *= 0.82
+    move.z = min(_headroom(rig, side, hips_turn, move, ankle) for side, ankle in ankles.items()) - 0.001 * (1 + math.cos(wave * 2)) * rig.pace
     local["hips"] = hips_turn
     local["spine"] = ry(0.9 * shift) @ rx(0.6 * breath)
     local["chest"] = rx(-1.1 * breath) @ rz(-0.8 * math.sin(wave + 0.9))
@@ -204,9 +238,7 @@ def idle(rig, phase, period):
     local["neck"] = rx(1.2 * breath + 1.0) @ rz(1.5 * math.sin(wave + 2.2))
     local["head"] = rz(3.0 * math.sin(wave + 1.6)) @ rx(0.8 * math.sin(wave * 2 + 0.7) - 0.5) @ ry(1.0 * math.sin(wave + 3))
     for side, sign in (("left", 1), ("right", -1)):
-        ankle = rig.head[f"{side}Foot"].copy()
-        ankle.x *= 0.82
-        rig.leg(side, hips_turn, move, ankle, 0, 0, world)
+        rig.leg(side, hips_turn, move, ankles[side], 0, 0, world)
         world[f"{side}Foot"] = rz(sign * 7)
         world[f"{side}Toes"] = rz(sign * 7)
         local[f"{side}Shoulder"] = ry(sign * 1.6 * breath)

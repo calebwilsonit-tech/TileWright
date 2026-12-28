@@ -232,12 +232,16 @@ class Lofter:
         ragged = loft.get("ragged", 0.0) * self.scale
         if loft["bootTop"] <= 0:  # bare shins and feet below torn trousers
             boot = ankle[1] + (knee[1] - ankle[1]) * 0.55
-        y = [s[0][1] for s in stations]
-        self.tube(stations, lambda i: ("skin" if loft["bootTop"] <= 0 else "boots") if y[i + 1] < boot - 1 else "trousers", loft["sides"], caps=(True, True))
-        # the trouser hem
+        # a ring of the leg exactly where the trousers end, so that the colour changes there and not a ring higher
         i = next((i for i, s in enumerate(stations) if s[0][1] < boot), len(stations) - 1)
         at, above = stations[i], stations[i - 1]
-        mid = above[0] + (at[0] - above[0]) * float(np.clip((above[0][1] - boot) / max(above[0][1] - at[0][1], 1e-6), 0, 1))
+        t = float(np.clip((above[0][1] - boot) / max(above[0][1] - at[0][1], 1e-6), 0, 1))
+        mid = above[0] + (at[0] - above[0]) * t
+        bones = {n: above[3].get(n, 0) * (1 - t) + at[3].get(n, 0) * t for n in {*above[3], *at[3]}}
+        cut = stations[:i] + [(mid, above[1] + (at[1] - above[1]) * t, above[2] + (at[2] - above[2]) * t, bones)] + stations[i:]
+        y = [s[0][1] for s in cut]
+        self.tube(cut, lambda j: ("skin" if loft["bootTop"] <= 0 else "boots") if y[j + 1] < mid[1] - 1 else "trousers", loft["sides"], caps=(True, True))
+        # the trouser hem
         flare = loft["flare"]
         hem = [(mid + (0, 26 * self.scale, 0), above[1] * 1.02, above[2] * 1.02, above[3]), (mid + (0, 4, 0), at[1] * 1.14 * flare, at[2] * 1.14 * flare, at[3]), (mid - (0, 6 + ragged, 0), at[1] * 1.12 * flare, at[2] * 1.12 * flare, at[3])]
         self.tube(hem, "trousers", loft["sides"], caps=(False, False))
@@ -266,9 +270,9 @@ class Lofter:
                 r = half * thick
                 toe_line = [(np.array([x + (ball[0] - ankle[0]) * t + across * spread, r * lift + 2, back + length * t]), r * size_, r * size_ * 0.92, {toes: 1.0})
                             for t, spread, lift, size_ in ((0.66, 0.85, 1.25, 1.05), (0.84, 1.0, 1.05, 1.0), (long - 0.04, 1.1, 0.9, 0.92), (long, 1.12, 0.8, 0.62))]
-                self.tube(toe_line, "skin", loft["finger"], front=(0, 1, 0), caps=(False, True))
+                self.tube(toe_line, "skin", loft["finger"], front=(0, 1, 0))  # the start can show beside the foot
         self.tube(stations, material, loft["sides"] + (loft["sides"] % 2), front=(0, 1, 0), power=2.8)
-        collar = [(np.array([x, y, ankle[2] + 4]), loft["leg"][3] * self.r * k, loft["leg"][3] * self.r * k * 1.08, {foot: 1.0 - s, shin: s}) for y, k, s in ((high * 0.45, 1.16, 0.0), (ankle[1] + 16 * size, 1.06, 0.45), (ankle[1] + 40 * size, 1.02, 0.8))]
+        collar = [(np.array([x, y, ankle[2] + 4]), loft["leg"][3] * self.r * k, loft["leg"][3] * self.r * k * 1.08, {foot: 1.0 - s, shin: s}) for y, k, s in ((high * 0.45, 1.16, 0.0), (ankle[1] + 16 * size, 1.06, 0.45), (ankle[1] + 40 * size, 0.9 if bare else 1.02, 0.8))]  # bare: the top goes inside the shin
         self.tube(collar, material, loft["sides"], caps=(False, False))
         if not bare:
             sole = [(np.array([s[0][0], 7 * size, s[0][2]]), s[1] * 1.08, 7 * size, s[3]) for s in stations]
