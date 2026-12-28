@@ -1,0 +1,68 @@
+{
+ "what": "A lamp keeper with a turnip's head: lilac, wide at the cheeks, three leaves for hair, long drooping ears, one small tooth, a mustard coat, a brick scarf and round boots.",
+ "style": "storybook-gouache",
+ "frame": {"crown": [450, 236], "chin": [450, 700]},
+ "palette": {"skin": "#d0bcd4", "leaf": "#285757", "coat": "#dba23e", "brick": "#b74d39", "legs": "#5a4056"},
+ "head": {"front": {"region": 1}, "depth": 0.82, "square": 2.1, "colour": "skin"},
+ "eyes": {"shape": {"px": [[565, 438], [588, 455], [597, 494], [588, 535], [563, 553], [541, 540], [531, 500], [540, 455]]}},
+ "mouth": {"path": {"px": [[368, 618], [404, 641], [450, 650], [496, 642], [533, 618]]}},
+ "ears": [
+  {"kind": "solid", "outline": {"region": [10, 14]}, "thick": 9, "plump": 0.7, "z": -4, "colour": "skin"},
+  {"kind": "solid", "outline": {"region": 14}, "thick": 5, "plump": 0.6, "z": 0.4, "colour": "brick", "line": false}
+ ],
+ "hair": [
+  {
+   "kind": "solid",
+   "outline": {"px": [[462, 40], [492, 84], [512, 140], [516, 190], [508, 262], [400, 262], [398, 200], [410, 116], [434, 62]]},
+   "thick": 12,
+   "plump": 0.7,
+   "z": -6,
+   "colour": "leaf"
+  },
+  {
+   "kind": "solid",
+   "outline": {"px": [[668, 78], [690, 90], [692, 134], [672, 196], [610, 290], [560, 318], [500, 262], [508, 200], [545, 138], [600, 96]]},
+   "thick": 12,
+   "plump": 0.7,
+   "z": 0,
+   "colour": "leaf",
+   "mirror": true
+  }
+ ],
+ "pieces": [
+  {
+   "name": "tooth",
+   "kind": "solid",
+   "outline": {"px": [[487, 643], [499, 641], [511, 636], [503, 667]], "smooth": false},
+   "thick": 3,
+   "plump": 0.5,
+   "z": 0.9,
+   "follows": "upperLip",
+   "colour": "teeth",
+   "mirror": false
+  }
+ ],
+ "body": {
+  "torso": {"front": {"region": [2, 3]}, "depth": 0.62, "colour": "coat"},
+  "arms": {"path": {"px": [[566, 752], [640, 846], [712, 944]]}, "wide": [13, 17, 18.5], "colour": "coat", "cuff": true, "end": {"kind": "none"}},
+  "legs": {"path": {"px": [[518, 1060], [518, 1110], [518, 1165]]}, "wide": [9.5, 9.5, 9.5], "colour": "legs", "end": {"kind": "none"}},
+  "pieces": [
+   {"kind": "form", "front": {"region": 7}, "depth": 0.72, "square": 2.2, "z": -3, "colour": "brick"},
+   {"kind": "ball", "at": [6, -33], "size": [2.8, 2.8, 1.6], "drape": true, "colour": "brick", "mirror": false},
+   {"kind": "ball", "at": [6, -50], "size": [2.8, 2.8, 1.6], "drape": true, "colour": "brick", "mirror": false},
+   {"kind": "ball", "at": [6, -67], "size": [2.8, 2.8, 1.6], "drape": true, "colour": "brick", "mirror": false},
+   {"kind": "strand", "path": [[0, -16], [-0.8, -50], [0, -83]], "wide": [1.2, 1.2, 1.2], "z": 0.3, "drape": true, "colour": "ink", "line": false},
+   {
+    "kind": "form",
+    "front": {"px": [[690, 930], [742, 925], [750, 960], [738, 990], [712, 993], [688, 968]]},
+    "depth": 0.8,
+    "z": -4,
+    "colour": "skin",
+    "follows": "leftHand",
+    "mirror": true
+   },
+   {"kind": "form", "front": {"region": 13}, "depth": 0.95, "z": 4, "square": 2.4, "colour": "leaf", "follows": "leftFoot", "mirror": true}
+  ]
+ },
+ "neck": {"colour": "coat", "width": 20, "length": 10}
+}

@@ -16,7 +16,8 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
                                        run a modelling script and export <name>.glb
   face <name> [--settings face.json] [--replace] [--max-triangles N]
                                        make a realistic human or creature head with 52 face shapes; the settings are listed by "tools"
-  guide [style]                        how to write a character sheet or a style, with every key, slider and style
+  guide [--style NAME] [--example NAME]
+                                       how to write a character sheet or a style, with every key, slider, style and example
   drawing <picture> [--out DIR]        number the shapes in a drawing, for a character's sheet
   character <name> [--sheet sheet.json] [--style NAME] [--drawing picture] [--adjust slider=value ...] [--replace]
                                        make a character in any style from its sheet; with --replace, what is left out stays as it was
@@ -69,6 +70,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         settings: { type: 'string' },
         sheet: { type: 'string' },
         style: { type: 'string' },
+        example: { type: 'string' },
         drawing: { type: 'string' },
         adjust: { type: 'string', multiple: true },
         poses: { type: 'string' },
@@ -111,7 +113,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     } else if (command === 'character') {
       const adjust = values.adjust?.map((a) => a.split('=')).map(([k, v]) => [k, Number(v)] as const);
       [name, input] = ['make_character', { name: need('a name for the character'), sheet: await json(values.sheet), style: values.style, drawing: values.drawing, adjust: adjust && Object.fromEntries(adjust), maxTriangles, replace: values.replace }];
-    } else if (command === 'guide') [name, input] = ['character_guide', { style: target }];
+    } else if (command === 'guide') [name, input] = ['character_guide', { style: values.style, example: values.example }];
     else if (command === 'drawing') [name, input] = ['read_drawing', { drawing: need('the drawing') }];
     else if (command === 'compare') [name, input] = ['compare_drawing', { model: need('the model'), drawing: values.drawing }];
     else if (command === 'style') [name, input] = ['save_style', { name: need('a name for the style'), style: await json(values.settings), replace: values.replace }];
