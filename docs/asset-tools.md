@@ -35,6 +35,8 @@ wool coat and black boots”. A drawing sets the face, colours and style, with o
 5. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
    tooth comes through the lips in any of 710 mouth poses.
 
+It takes about an hour on an 8 GB card (52 minutes measured on an RTX card of that size, three levels included).
+
 The result is `<name>.glb` with `<name>.recipe.json` beside it, about 100,000 triangles with pictures of 4096
 pixels. `--texture 2048` makes a smaller file, and the lighter levels (`-lod1`, `-lod2`) are baked as for other models.
 The face sliders in the recipe can be turned afterwards in the Inspector or with `edit_model`; the generated form,
@@ -66,7 +68,8 @@ model revisions, file sizes and SHA-256 values. The installer checks hashes, use
 and hashed binary wheels, and loads only safetensors weights. BiRefNet includes publisher Python code.
 ComfyUI runs as a separate program bound to loopback with external API and custom nodes disabled. Inference
 is offline. Linux workers share a file lock. The systemd memory limit leaves 3 GiB available at launch and
-caps each job at 20 GiB with at most 1 GiB swap. A job may be stopped if it needs more memory.
+caps each job at 20 GiB. A job that starts with less free RAM may use swap for the rest, up to 21 GiB together: a
+character needs about 19 GiB for moments. Have 13 GiB free, or it will not start. A job may be stopped if it needs more memory.
 
 Cancel from the panel or press Ctrl+C in the terminal. Repeating installation rechecks completed downloads,
 resumes partial files where the server supports ranges, and asks for the licences again. Uninstall removes
