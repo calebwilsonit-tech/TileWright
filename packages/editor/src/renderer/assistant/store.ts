@@ -210,7 +210,6 @@ class AssistantStore {
   async newChat(): Promise<void> {
     await api().assistant.reset();
     this.rejectAll();
-    this.externalPlans.clear();
     this.snapshot = null;
     this.checkpoints.clear();
     this.rollbackText = '';

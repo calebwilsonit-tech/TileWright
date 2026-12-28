@@ -339,6 +339,7 @@ test('MCP plan approval leaves the built-in assistant retry and rollback state i
     await page.locator('.dv-tab', { hasText: 'Claude' }).click();
     await page.getByTestId('assistant-permission').selectOption('auto');
     await page.getByTestId('assistant-new').click();
+    expect((await call(mcp, 'plan_step', { step: 1, status: 'start' })).isError).toBeFalsy();
     const locations = ['.claude/settings.json', '.mcp.json', '.vscode/tasks.json', 'package.json', 'tools/build.js'];
     mock.enqueue(
       { content: locations.map((file, i) => ({ type: 'tool_use' as const, id: `file-${i}`, name: 'write_project_file', input: { path: file, text: '{}' } })) },
