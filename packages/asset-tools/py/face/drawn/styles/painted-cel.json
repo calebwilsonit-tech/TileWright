@@ -1,0 +1,35 @@
+{
+  "what": "Hand-painted cel animation: soft two-tone shading with a violet shadow, fine brown ink, very large layered eyes with heavy upper lashes, a nose that is hardly there, a small mouth, hair in big tapering clumps, a pale watercolour wash.",
+  "palette": {"ink": "#4a2c34", "skin": "#fbe0cd", "eyeWhite": "#fdf8f2", "iris": "#3f7d8c", "irisLight": "#9ad9cf", "pupil": "#1d2a3d", "light": "#ffffff", "hair": "#c8743c", "blush": "#f0a08c", "mouthInside": "#a3434a", "teeth": "#fffaf3", "tongue": "#e58a86", "lipShade": "#d98f80"},
+  "colours": {"saturation": [0.05, 0.68], "value": [0.35, 1.0]},
+  "line": {"width": 0.55, "colour": "ink"},
+  "shading": {"kind": "toon", "bands": 2, "shade": "#cfaecb"},
+  "surfaces": {"eyeWhite": {"kind": "flat"}, "eye": {"kind": "flat"}, "ink": {"kind": "flat"}, "lid": {"kind": "flat"}},
+  "passes": [{"kind": "wash", "amount": 0.1, "size": 26}, {"kind": "grain", "amount": 0.05, "size": 8}],
+  "density": 1.25,
+  "head": {
+    "front": {"half": [[0, 100], [20, 97.5], [35, 86], [41.5, 66], [40, 44], [33.5, 24], [21, 9.5], [8, 1.5], [0, 0]]},
+    "side": [[0, 100], [24, 95], [37, 78], [38.5, 58], [37, 42], [36, 28], [33, 12], [26, 1], [14, 3], [0, 16], [-22, 26], [-42, 42], [-48, 62], [-40, 84], [-22, 97]],
+    "square": 2.05, "colour": "skin",
+    "bumps": [{"at": [0, 27.5], "size": [3.6, 5], "out": 6, "hard": 0.1}, {"at": [0, 12.5], "size": [9, 7], "out": 1.6}]
+  },
+  "eyes": {
+    "kind": "set", "at": [18.5, 41], "size": [19, 21], "white": "eyeWhite", "lid": "skin", "sink": 2.4, "bulge": 0.4, "meet": 0.12, "travel": [0.26, 0.18],
+    "shape": {"points": [[-1, -0.1], [-0.72, 0.62], [-0.2, 0.98], [0.42, 0.92], [0.88, 0.45], [1, 0.05], [0.8, -0.62], [0.3, -0.96], [-0.3, -0.98], [-0.78, -0.66]], "unit": true, "corners": []},
+    "layers": [
+      {"at": [0.02, 0.02], "size": [0.7, 0.98], "colour": "pupil"},
+      {"at": [0.02, -0.02], "size": [0.62, 0.9], "colour": "iris", "to": "irisLight"},
+      {"at": [0.02, 0.1], "size": [0.3, 0.46], "colour": "pupil"},
+      {"at": [-0.24, 0.42], "size": [0.21, 0.25], "colour": "light", "still": true},
+      {"at": [0.3, -0.48], "size": [0.1, 0.12], "colour": "light", "still": true}
+    ],
+    "upper": {"wide": 2.6, "taper": [0.3, 0.9], "wing": [3.2, 1.8], "lashes": 0},
+    "lower": {"wide": 0.7, "taper": [0.05, 0.9]},
+    "fold": {"wide": 0.5, "taper": [0.1, 0.4], "lift": 3.4}
+  },
+  "brows": [{"kind": "strand", "path": [[7.5, 58], [17, 61.5], [29, 58.5]], "wide": [1.0, 1.7, 1.4, 0.2], "z": 0.5, "thick": 0.4}],
+  "mouth": {"at": [0, 13], "width": 14, "curve": 1.4, "open": 11, "act": 1.5, "ink": 0.75, "colour": "ink", "inside": "mouthInside", "teeth": {"upper": 1.6, "lower": 0, "colour": "teeth"}, "tongue": "tongue", "reach": 8},
+  "ears": [{"kind": "solid", "plane": "side", "outline": [[-6, 48], [1, 45], [2, 37], [-3, 28], [-8, 30], [-11, 40]], "z": 40, "thick": 5, "plump": 0.8, "turn": [-28, 0, 0], "colour": "skin"}],
+  "marks": [{"at": [26, 24], "size": [7, 3.6], "colour": "blush", "strength": 0.55, "soft": 5}, {"path": [[1.4, 24.2], [-1.6, 24]], "wide": 0.7, "colour": "lipShade", "soft": 0.3, "mirror": false}],
+  "neck": {"width": 20, "base": 21, "length": 16, "at": [0, -8]}
+}

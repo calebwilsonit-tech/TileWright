@@ -1,0 +1,27 @@
+{
+  "what": "Low-poly: a few thousand big flat faces, one plain colour each, no textures and no lines; wedge noses, shards for hair, eyes of a few corners.",
+  "facets": true,
+  "density": 1,
+  "palette": {"skin": "#c98a5e", "lip": "#a86449", "ink": "#3a241c", "eyeWhite": "#efe6d6", "iris": "#3d6a4d", "pupil": "#20160f", "hair": "#a4461f", "mouthInside": "#4a1a16", "teeth": "#e9dfc8", "tongue": "#b0564c"},
+  "colours": {"saturation": [0.1, 0.75], "value": [0.12, 0.92]},
+  "hand": {"angular": 0.7},
+  "line": {"width": 0},
+  "shading": {"kind": "pbr", "rough": 0.85},
+  "head": {
+    "front": {"half": [[0, 100], [22, 95], [33, 80], [35, 55], [33, 30], [23, 7], [12, 0], [0, 0]]},
+    "side": [[4, 100], [28, 88], [34, 66], [33, 48], [35, 25], [32, 2], [20, 0], [2, 14], [-26, 24], [-40, 50], [-36, 80], [-18, 97]],
+    "square": 2.6, "colour": "skin",
+    "bumps": [{"at": [16, 49], "size": [11, 7], "out": -4.5, "hard": 0.4}, {"path": [[-26, 58], [0, 57], [26, 58]], "wide": 14, "out": 3, "mirror": false}]
+  },
+  "eyes": {
+    "kind": "set", "at": [15.5, 48], "size": [15, 7], "shape": {"points": [[-1, -0.2], [-0.4, 0.9], [0.5, 0.9], [1, 0.1], [0.4, -0.9], [-0.5, -0.9]], "unit": true, "smooth": false},
+    "white": "eyeWhite", "sink": 1.6, "bulge": 0.4, "meet": 0.3,
+    "layers": [{"shape": {"points": [[-1, 0], [-0.5, 1], [0.5, 1], [1, 0], [0.5, -1], [-0.5, -1]], "unit": true, "smooth": false}, "at": [0, 0.1], "size": [0.42, 0.95], "colour": "iris"}, {"shape": "diamond", "at": [0, 0.1], "size": [0.2, 0.45], "colour": "pupil"}],
+    "upper": {"wide": 1.6, "colour": "ink", "taper": [0.6, 0.8]}
+  },
+  "nose": [{"kind": "wedge", "at": [0, 51], "size": [6.5, 24, 13]}],
+  "brows": [{"kind": "strand", "path": [[5, 57], [15, 61], [27, 57]], "wide": [4, 5, 2], "z": 1.5, "thick": 0.8, "sides": 4, "colour": "hair"}],
+  "mouth": {"at": [0, 15], "width": 24, "curve": -0.6, "open": 13, "ink": 0, "lips": {"upper": 2.2, "lower": 2.8, "colour": "lip", "out": 1.4}, "inside": "mouthInside", "teeth": {"upper": 2.4, "lower": 2, "colour": "teeth"}, "reach": 12},
+  "ears": [{"kind": "solid", "plane": "side", "outline": [[-4, 56], [3, 50], [1, 38], [-4, 32], [-10, 44], [-10, 54]], "z": 35, "thick": 5, "colour": "skin", "turn": [-20, 0, 0]}],
+  "neck": {"width": 34, "base": 40, "length": 18}
+}

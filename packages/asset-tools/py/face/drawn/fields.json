@@ -122,6 +122,7 @@
     "curve": ["number", "How much higher its corners are than its middle.", 1, -40, 40],
     "path": ["points", "Instead of at, width and curve: the line of the closed mouth, from the character's right (-x) to the left."],
     "open": ["number", "How far the jaw opens it.", 16, 2, 120],
+    "act": ["number", "How far it moves for a smile, a pout and the like. A small mouth, or a loud style, wants more than 1.", 1, 0.2, 4],
     "ink": ["number", "Width of its line; 0 for none.", 0.8, 0, 10],
     "colour": ["colour", "Of that line."],
     "lips": ["object", "{\"upper\": thickness, \"lower\": thickness, \"colour\": name, \"out\": how far they stand out}. None for no lips."],

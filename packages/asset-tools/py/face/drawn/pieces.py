@@ -124,12 +124,12 @@ class Asked:
         if p.shape[1] == 3:
             out = self.model.mm(p)
             if self.draped:
-                out[:, 2] = self.model.height(out[:, :2]) + p[:, 2] * self.k
+                out[:, 2] = self.model.lay(out[:, :2]) + p[:, 2] * self.k
             return out
         if self.side:
             return self.model.mm(np.column_stack([np.full(len(p), self.z / self.k), p[:, 1], p[:, 0]]))
         out = self.model.mm(np.column_stack([p, np.full(len(p), 0.0)]))
-        out[:, 2] = self.z + (self.model.height(out[:, :2]) if self.draped else 0)
+        out[:, 2] = self.z + (self.model.lay(out[:, :2]) if self.draped else 0)
         return out
 
     def step(self, size, parts):
@@ -140,7 +140,7 @@ class Asked:
 def _solid(a):
     p = a.outline("outline")
     size = np.ptp(p, axis=0).max()
-    surface = a.model.height if a.draped and not a.side else None
+    surface = a.model.lay if a.draped and not a.side else None
     part = kit.cushion(p, a.get("thick", 8.0) * a.k, "piece", None, a.get("plump", 1.0), a.step(size, 11), 0.35 if a.draped else 1.0, a.flat, surface)
     if a.side:
         v = part.verts
@@ -160,7 +160,7 @@ def _form(a):
     mid = a.z
     if a.draped:
         c = (front.min(0) + front.max(0)) / 2
-        mid += float(a.model.height(c[None])[0])
+        mid += float(a.model.lay(c[None])[0])
     form = kit.Form.outlined(front, side, a.get("depth", 0.9), mid, a.get("square", 2.0), rows, a.flat)
     return [form.solid(cols, rows, "piece", None, flat=a.flat)]
 
@@ -173,7 +173,7 @@ def _ball(a):
     size = np.asarray(size, float) * a.k
     size = size if len(size) == 3 else np.array([*size, min(size)])
     c = a.model.mm(np.array([*at[:2], 0.0]))
-    c[2] = a.z + (float(a.model.height(c[None, :2])[0]) if a.draped else 0)
+    c[2] = a.z + (float(a.model.lay(c[None, :2])[0]) if a.draped else 0)
     return [kit.ball(c, size, "piece", None, 8 if a.flat else 24, 5 if a.flat else 14, a.flat)]
 
 
@@ -185,7 +185,7 @@ def _wedge(a):
         fail(a.where, "a wedge needs \"at\" (its top) and \"size\" ([half width, height, how far out])")
     w, h, out = np.asarray(size, float) * a.k
     top = a.model.mm(np.array([*at[:2], 0.0]))
-    lay = lambda x, y, z: np.array([top[0] + x, top[1] + y, (float(a.model.height(np.array([[top[0] + x, top[1] + y]]))[0]) if a.draped else a.z) + z])  # noqa: E731
+    lay = lambda x, y, z: np.array([top[0] + x, top[1] + y, (float(a.model.lay(np.array([[top[0] + x, top[1] + y]]))[0]) if a.draped else a.z) + z])  # noqa: E731
     v = np.array([
         lay(-0.28 * w, 0, 0.02 * out), lay(0.28 * w, 0, 0.02 * out), lay(-0.24 * w, -0.45 * h, 0.55 * out), lay(0.24 * w, -0.45 * h, 0.55 * out),
         lay(-0.34 * w, -0.86 * h, out), lay(0.34 * w, -0.86 * h, out), lay(-w, -0.92 * h, 0.12 * out), lay(w, -0.92 * h, 0.12 * out), lay(0, -h * 1.04, 0.45 * out),
@@ -316,7 +316,7 @@ def _round(a, wide):
     else:
         p = a.outline("outline")
         p = p[:: max(1, len(p) // 48)]
-    ring = np.column_stack([p, a.model.height(p) + a.z + wide * 0.15])
+    ring = np.column_stack([p, a.model.lay(p) + a.z + wide * 0.15])
     run = np.roll(ring, -1, axis=0) - np.roll(ring, 1, axis=0)
     run /= np.maximum(np.linalg.norm(run, axis=1, keepdims=True), 1e-9)
     side = np.cross(run, (0, 0, 1.0))
@@ -335,7 +335,7 @@ def _place(model, key, part, follows, side):
         model.items.add(key, part)
     elif follows == "skin":
         # it goes with the skin under it, whatever stands out in front of it
-        base = np.column_stack([v[:, :2], model.height(v[:, :2])])
+        base = np.column_stack([v[:, :2], model.lay(v[:, :2])])
         inside = base[:, 2] > -1e8
         model.items.add(key, part, lambda face: v + (model.skin(base, face) - base) * inside[:, None])
     elif follows == "jaw":

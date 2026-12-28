@@ -71,6 +71,7 @@ class Drawn(Model):
         self.k = s["headSize"] / 100 if s.get("headSize") else 2.3
         self.facets, self.density = bool(s.get("facets")), (s.get("density") or 1.0) * a["density"]
         self.items = Items()
+        self.body = None
         self._adjust()
         self.eye_y = float(s["eyes"]["at"][1])
         self.mouth = Mouth(self, s["mouth"])
@@ -241,6 +242,9 @@ class Drawn(Model):
         out[:, 2] = p[:, 2] + self.height(out[:, :2]) - self.height(p[:, :2])
         return out
 
+    def lay(self, xy):
+        return self.height.lay(xy)
+
     # --- what author.py asks
     def pose(self, face):
         return self.items.pose(face)
@@ -331,7 +335,7 @@ class Height:
         p = form.rows
         self.lo = np.array([(p[:, 7] - p[:, 1]).min(), p[:, 0].min()])
         self.hi = np.array([(p[:, 7] + p[:, 1]).max(), p[:, 0].max()])
-        self.n = count
+        self.n, self.rows = count, p
         gx, gy = np.meshgrid(np.linspace(self.lo[0], self.hi[0], count), np.linspace(self.lo[1], self.hi[1], count))
         self.z = form.on(np.stack([gx.ravel(), gy.ravel()], axis=1))[:, 2].reshape(count, count)
 
@@ -342,6 +346,19 @@ class Height:
         x, y, a, b = i[:, 0], i[:, 1], f[:, 0], f[:, 1]
         z = self.z
         return (z[y, x] * (1 - a) + z[y, x + 1] * a) * (1 - b) + (z[y + 1, x] * (1 - a) + z[y + 1, x + 1] * a) * b
+
+
+    def lay(self, xy):
+        """The same for things that hang over the edge of the face, like a beard: there it goes on level instead of falling away behind."""
+        rows = self.rows
+        xy = np.asarray(xy, float).copy()
+        tall = rows[0, 0] - rows[-1, 0]
+        xy[:, 1] = np.clip(xy[:, 1], rows[-1, 0] + 0.07 * tall, rows[0, 0] - 0.05 * tall)
+        half = np.interp(-xy[:, 1], -rows[:, 0], rows[:, 1]) * 0.965
+        mid = np.interp(-xy[:, 1], -rows[:, 0], rows[:, 7])
+        out = np.maximum(np.abs(xy[:, 0] - mid) - half, 0)
+        xy[:, 0] = np.clip(xy[:, 0], mid - half, mid + half)
+        return self(xy) - out * 1.2
 
 
 class Mouth:
@@ -378,9 +395,10 @@ class Mouth:
         x, up, low, z = face.lips(s, 1.0)
         still = face.lips(s, 0.0) if face.jaw or face("mouthClose") else (x, up, low, z)
         # what the jaw adds is measured by the opening, everything else by the mouth's width
-        grow = lambda with_, without: (with_ - without) * self.open + without * self.half  # noqa: E731
+        act = self.spec["act"]
+        grow = lambda with_, without: (with_ - without) * self.open + without * self.half * act  # noqa: E731
         y = np.where(top, grow(up, still[1]), grow(low, still[2]))
-        return np.stack([x * self.half, y, z * self.half], axis=-1)
+        return np.stack([x * self.half * act, y, z * self.half * act], axis=-1)
 
     def near(self, p):
         """(how far, at which s, above?) of points from the closed mouth."""
@@ -673,7 +691,15 @@ class Eye:
         first = rim(rest)
         first.flat = m.facets
         m.items.add(m.materials.key(spec.get("lid") or "skin", surface="lid", line=False), first, lambda face: rim(face).verts)
+        level = None
+        if m.facets:
+            # an eye of a few triangles is one plane: on a curve its layers would cut through each other
+            q = self.at + np.array([(-0.8, 0), (0.8, 0), (0, -0.8), (0, 0.8)]) * half
+            h = m.height(q)
+            level = (h.mean() - sink, (h[1] - h[0]) / (1.6 * half[0]), (h[3] - h[2]) / (1.6 * half[1]))
         def deep(xy):
+            if level:
+                return level[0] + (xy - self.at) @ np.array(level[1:])
             r2 = (((xy - self.at) / (half * 1.25)) ** 2).sum(1)
             return m.height(xy) - sink + spec["bulge"] * 0.55 * sink * np.clip(1 - r2, -0.6, 1)
         step = max(half.max() / (3.5 if m.facets else 7), 0.4)
@@ -685,7 +711,7 @@ class Eye:
         self.centre = np.array([*self.at, float(deep(self.at[None])[0]) - half.max()])
         for p, layer, i in self._layers():
             pts, tris, tex = self._patch(self._put(p), step)
-            up = 0.16 * i * k * max(1, sink / (4 * k))
+            up = 0.16 * i * k * max(1, sink / (4 * k)) * (3 if m.facets else 1)
             fall = lambda q, up=up: np.column_stack([q, deep(q) + up])  # noqa: E731
             part = kit.Part("eye", fall(pts), tris, tex, None, m.facets)
             move = None if layer.get("still") else (lambda face, pts=pts, fall=fall: fall(pts + self._gaze(face)))

@@ -189,12 +189,12 @@ class _OnBody:
         self.__dict__.update(model=model, body=body, form=body.form)
         self.table = None
 
-    def height(self, xy):
+    def lay(self, xy):
         if self.table is None:
             from .compose import Height
 
             self.table = Height(self.body.form)
-        return self.table(xy)
+        return self.table.lay(xy)
 
     def __getattr__(self, name):
         return getattr(self.model, name)
