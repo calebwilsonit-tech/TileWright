@@ -23,7 +23,7 @@ from . import skeleton as sk
 from . import textures
 
 CLIPS = ("idle", "walk", "run")
-NO_OUTLINE = ("eyes", "eye corners", "mouth", "brows", "lashes")
+NO_OUTLINE = ("eyes", "eye corners", "mouth", "brows", "lashes", "face hair")
 
 
 def to_blender(points, is_offset=False):
@@ -107,37 +107,15 @@ def bind(obj, rig, skeleton, weights):
     obj.parent = rig
 
 
-def add_outline(obj, rig, thickness, material):
-    """An ink line: the same mesh a little larger and inside out, so only its far side shows round the edges. It carries
-    the same weights and face shapes."""
-    shell = obj.copy()
-    shell.data = obj.data.copy()
-    shell.name = f"{obj.name} outline"
-    bpy.context.scene.collection.objects.link(shell)
-    mesh = shell.data
-    count = len(mesh.vertices)
-    normals = np.empty(count * 3, np.float32)
-    mesh.vertex_normals.foreach_get("vector", normals)
-    for block in mesh.shape_keys.key_blocks if mesh.shape_keys else [None]:
-        data = block.data if block else mesh.vertices
-        co = np.empty(count * 3, np.float32)
-        data.foreach_get("co", co)
-        data.foreach_set("co", co + normals * thickness * 0.001)
-    if mesh.shape_keys:
-        mesh.vertices.foreach_set("co", _basis(mesh))
-    mesh.flip_normals()
-    mesh.materials.clear()
-    mesh.materials.append(material)
-    while mesh.color_attributes:
-        mesh.color_attributes.remove(mesh.color_attributes[0])
-    shell.parent = rig
-    return shell
-
-
-def _basis(mesh):
-    co = np.empty(len(mesh.vertices) * 3, np.float32)
-    mesh.shape_keys.key_blocks[0].data.foreach_get("co", co)
-    return co
+def set_look(material, surface, thickness, ink=True):
+    """Toon shading and the ink line, as material extras under the face recipe's names (see face/contract.py): the engine draws them."""
+    if surface["shading"] == "toon":
+        material["tw_shading"] = "toon"
+        material["tw_bands"] = 3
+        material["tw_shade"] = "#b9a9c4"
+    if surface["outline"] and ink:
+        material["tw_outline"] = surface["outline"] * thickness * 0.001
+        material["tw_ink"] = "#000000"
 
 
 def sculpted_body(skeleton, outfit, skin, folder, size, seed):
@@ -257,8 +235,6 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
         shape.apply(part)
         corners = facet_colours(part) if surface["flat"] and name in ("face", "mouth") else None
         if corners is None:
-            if surface["shading"] and part.material.name.startswith("skin"):
-                part.material["tilewrightShading"] = surface["shading"]
             pieces.append((part, part.material, None))
         else:
             pieces.append((part, flat_material(f"head_{name}", surface["roughness"], surface["coat"], surface["shading"]), corners))
@@ -311,13 +287,8 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
         bind(obj, rig, skeleton, part.weights)
         objects.append(obj)
         triangles[label] = part.triangles()
-    if surface["outline"]:
-        ink = scene.material("outline", colour="#000000", roughness=1.0, shading="outline")
-        for obj in list(objects):
-            if not obj.name.startswith(NO_OUTLINE):
-                objects.append(add_outline(obj, rig, surface["outline"] * skeleton.height / 1300, ink))
-                triangles[objects[-1].name] = triangles[obj.name]
-
+    for obj in objects:
+        set_look(obj.data.materials[0], surface, skeleton.height / 1300, not obj.name.startswith(NO_OUTLINE))
     pace = shape.leg()
     girth = float(shape.settings["girth"])
     reach = np.linalg.norm(skeleton.head["leftHand"] - skeleton.head["leftUpperArm"])

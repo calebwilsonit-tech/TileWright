@@ -47,6 +47,15 @@ export interface RunResult {
 /** Folders of Python a job's script imports from, beside the shared file. */
 const PACKAGES: Partial<Record<BlenderJob['kind'], string[]>> = { tw_face: ['face'], tw_character: ['character', 'face'] };
 
+/** A Python package with its data files and sub-packages. Read and written, not copied, so it works from inside an app archive. */
+async function copyPackage(from: string, to: string): Promise<void> {
+  await fs.mkdir(to, { recursive: true });
+  for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== '__pycache__') await copyPackage(path.join(from, entry.name), path.join(to, entry.name));
+    else if (/\.(py|json)$/.test(entry.name)) await fs.writeFile(path.join(to, entry.name), await fs.readFile(path.join(from, entry.name)));
+  }
+}
+
 const LOG_LIMIT = 16_000;
 
 function killTree(pid: number): void {
@@ -68,12 +77,7 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
     // copied out, because Blender cannot read files inside the editor's packaged archive
     const from = await scriptsDir(env);
     for (const name of ['tw_common.py', `${job.kind}.py`]) await fs.writeFile(path.join(work, name), await fs.readFile(path.join(from, name)));
-    for (const folder of PACKAGES[job.kind] ?? []) {
-      await fs.mkdir(path.join(work, folder), { recursive: true });
-      for (const name of await fs.readdir(path.join(from, folder))) {
-        if (/\.(py|json)$/.test(name)) await fs.writeFile(path.join(work, folder, name), await fs.readFile(path.join(from, folder, name)));
-      }
-    }
+    for (const folder of PACKAGES[job.kind] ?? []) await copyPackage(path.join(from, folder), path.join(work, folder));
     const report = path.join(work, 'report.json');
     const data: Record<string, unknown> = { ...job.job, report };
     if (job.source !== undefined) {

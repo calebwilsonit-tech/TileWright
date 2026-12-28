@@ -29,7 +29,7 @@ const opts = (): ToolkitOptions => ({ root, run: fake });
 
 describe('the asset tool layer', () => {
   it('says what each tool needs permission for', () => {
-    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write' });
+    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', make_character: 'write', read_model_recipe: 'read', edit_model: 'write' });
   });
 
   it('keeps the model and its script in the project', async () => {
@@ -56,12 +56,10 @@ describe('the asset tool layer', () => {
   });
 
   it('offers exactly the settings the recipe has', async () => {
-    const py = await fs.readFile(new URL('../py/face/settings.py', import.meta.url), 'utf8');
-    const skinPy = (await fs.readFile(new URL('../py/face/skin.py', import.meta.url), 'utf8')).match(/^SKIN = \{[\s\S]*?^\}/m)![0];
-    const keys = (text: string): string[] => [...text.matchAll(/"(\w+)":/g)].map((m) => m[1]!).sort();
+    const table = JSON.parse(await fs.readFile(new URL('../py/face/measured/settings.json', import.meta.url), 'utf8')) as { face: object; skin: object };
     const shape = ASSET_TOOL_SPECS.find((t) => t.name === 'make_face')!.schema.shape as unknown as Record<string, { unwrap(): { shape: object } }>;
-    expect(Object.keys(shape.face!.unwrap().shape).sort()).toEqual(keys(py.match(/^FACE = \{[\s\S]*?^\}/m)![0]));
-    expect(Object.keys(shape.skin!.unwrap().shape).sort()).toEqual(keys(skinPy));
+    expect(Object.keys(shape.face!.unwrap().shape).sort()).toEqual(Object.keys(table.face).sort());
+    expect(Object.keys(shape.skin!.unwrap().shape).sort()).toEqual(Object.keys(table.skin).sort());
   });
 
   it('refuses names and paths that leave the project', async () => {

@@ -2,8 +2,8 @@
 """Wearing a head. The face recipe (py/face) makes the head with its 52 shapes; this takes what it made as plain parts in
 millimetres, seats the bottom of its neck where the body's neck begins, and reports its joints and scalp.
 
-The head is used only through the face recipe's public calls: face.build.make (objects, a five-bone skeleton and
-landmarks), face.settings.resolve, and face.mesh.build and face.skin.hair_cover for where hair grows."""
+The head is used through the face recipe's calls: face.make (objects, a five-bone skeleton and landmarks), and for where hair
+grows the measured head's settings.resolve, mesh.build and skin.hair_cover."""
 
 import json
 
@@ -11,10 +11,10 @@ import bpy
 import mathutils
 import numpy as np
 
-from face import build as face_build
-from face import mesh as face_mesh
-from face import skin as face_skin
-from face.settings import resolve as face_resolve
+import face
+from face.measured import mesh as face_mesh
+from face.measured import skin as face_skin
+from face.measured.settings import resolve as face_resolve
 
 from . import geometry as g
 
@@ -59,7 +59,7 @@ def read_object(obj, names):
 
 def wear(args, folder, names):
     """Make the head `args` ask for. Returns (parts by name, joints, facts)."""
-    made = face_build.make(dict(args), folder=folder)
+    made = face.make(dict(args), folder=folder)
     armature = made["skeleton"]
     world = np.array(armature.matrix_world)
     ring = from_blender(np.array(made["landmarks"]["neckRing"]))

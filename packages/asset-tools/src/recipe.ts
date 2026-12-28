@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import table from '../py/face/settings.json';
+import table from '../py/face/measured/settings.json';
 
 /**
  * Recipes: how a generated model was made, kept beside it so it can be changed and made again. No Node here: the editor's
@@ -99,7 +99,7 @@ interface FaceSetting {
   colour?: boolean;
 }
 
-/** The head recipe's own list of settings (py/face/settings.json), so a setting added there shows up in the tool and the panel. */
+/** The head recipe's own list of settings (py/face/measured/settings.json), so a setting added there shows up in the tool and the panel. */
 const headFields = (part: 'face' | 'skin'): RecipeField[] =>
   Object.entries(table[part] as Record<string, FaceSetting>).map(([name, s]) =>
     s.colour ? colour(`${part}.${name}`, s.label, s.group) : num(`${part}.${name}`, s.label, s.group, s.min!, s.max!, s.step),

@@ -63,8 +63,11 @@ def material(name, base=None, normal=None, orm=None, roughness=0.5, colour=None,
         out = tree.nodes.new("ShaderNodeGroup")
         out.node_tree = group
         tree.links.new(split.outputs["Red"], out.inputs["Occlusion"])
-    if shading:
-        mat["tilewrightShading"] = shading
+    # what glTF has no words for, as extras the engine reads
+    if shading == "skin":
+        mat["tw_subsurface"] = 1.0
+    elif shading == "hair":
+        mat["tilewrightShading"] = "hair"
     if alpha is not None:
         mat.surface_render_method = "BLENDED" if alpha == "blend" else "DITHERED"
     return mat

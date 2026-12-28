@@ -39,7 +39,7 @@ describe('model recipes', () => {
     expect(schema.safeParse({ name: 'ada', style: 'goblin', face: { eyeScale: 1.2 }, skin: { tone: '#88aa55' } }).success).toBe(true);
     expect(schema.safeParse({ name: 'ada', face: { eyeScale: 9 } }).success).toBe(false);
     expect(schema.safeParse({ name: 'ada', face: { nothing: 1 } }).success).toBe(false);
-    const table = JSON.parse(py('face/settings.json')) as { face: object; skin: object };
+    const table = JSON.parse(py('face/measured/settings.json')) as { face: object; skin: object };
     const keys = CHARACTER_FIELDS.map((f) => f.key);
     for (const name of Object.keys(table.face)) expect(keys).toContain(`face.${name}`);
     for (const name of Object.keys(table.skin)) expect(keys).toContain(`skin.${name}`);
