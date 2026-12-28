@@ -15,6 +15,7 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
 
   local status|install|uninstall       optional Linux generator, Ctrl+C to cancel, install again to resume
   generate <name> --method code|local --kind KIND [--prompt TEXT] [--drawing PATH] [--sheet sheet.json]
+                                       [--seed N] [--texture 512|1024|2048|4096] [--lods 1,0.4,0.12]
   reduce <source.glb> --name NAME --kind KIND [--use hero|normal|background] [--triangles N] [--lods 1,0.4,0.12]
   status                               is Blender installed?
   install [--allow-download]           download it (about 390 MB, checksum verified)
@@ -101,6 +102,8 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         use: { type: 'string' },
         triangles: { type: 'string' },
         lods: { type: 'string' },
+        seed: { type: 'string' },
+        texture: { type: 'string' },
         sheet: { type: 'string' },
         style: { type: 'string' },
         example: { type: 'string' },
@@ -142,9 +145,9 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     let name: string;
     let input: Record<string, unknown>;
     if (command === 'generate' || command === 'reduce') {
-      const common = { kind: values.kind, use: values.use, triangles: values.triangles && Number(values.triangles), lods: values.lods?.split(',').map(Number) };
+      const common = { kind: values.kind, use: values.use, triangles: values.triangles && Number(values.triangles), lods: values.lods?.split(',').map(Number), texture: values.texture && Number(values.texture) };
       [name, input] = command === 'generate'
-        ? ['generate_asset', { ...common, name: need('a model name'), method: values.method, prompt: values.prompt, drawing: values.drawing, sheet: await json(values.sheet) }]
+        ? ['generate_asset', { ...common, name: need('a model name'), method: values.method, prompt: values.prompt, drawing: values.drawing, seed: values.seed && Number(values.seed), sheet: await json(values.sheet) }]
         : ['reduce_model', { ...common, name: values.name, model: need('the source GLB') }];
     } else if (command === 'local') {
       if (!['status', 'install', 'uninstall'].includes(target ?? '')) throw new Error('Use local status, install or uninstall.');

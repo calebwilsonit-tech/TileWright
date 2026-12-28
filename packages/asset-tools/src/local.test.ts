@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
 import { cli } from './cli';
 import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
@@ -130,4 +130,76 @@ it('reports when a rig or surface cannot be reduced to the requested target', as
   };
   const result = await runAssetTool('generate_asset', { name: 'rig', method: 'code', kind: 'character', prompt: 'an elf', triangles: 1000 }, opts);
   expect(result.text).toContain('Baked levels 1150. LOD 0 exceeds its target of 1000 triangles.');
+});
+
+describe('a local character', () => {
+  const facts = { triangles: 100319, bones: 55, shapes: 52, clips: ['idle', 'walk', 'run'], mouthPoses: 710, mouthPokes: 0, wrong: [] as string[], face: { jawWidth: 1.04, neck: 1.1 } };
+  const input = { name: 'ann', kind: 'character', method: 'local', prompt: 'a woman with short hair, wearing a coat', seed: 7 };
+  let done: string[];
+
+  /** The worker's three goes and Blender's jobs, faked: they only leave the files the next one needs. */
+  const person = async (given: Partial<typeof facts> = {}, bald = false): Promise<ToolkitOptions> => {
+    const opts = options();
+    opts.local!.ask = async () => true;
+    await runAssetTool('install_local_3d', {}, opts);
+    done = [];
+    opts.local!.worker = async ([script, stage, job]) => {
+      done.push(`${script} ${stage}`);
+      const spec = JSON.parse(await fs.readFile(job!, 'utf8')) as { out: string; prompt: string; seed: number };
+      expect(spec).toMatchObject({ prompt: input.prompt, seed: 7 });
+      for (const part of stage === 'forms' ? ['body', ...(bald ? [] : ['hair'])] : []) {
+        await fs.mkdir(path.join(spec.out, part), { recursive: true });
+        await fs.writeFile(path.join(spec.out, part, 'job.json'), '{}');
+      }
+      if (stage === 'check') await fs.writeFile(path.join(spec.out, 'facts.json'), JSON.stringify({ ...facts, ...given }));
+    };
+    opts.run = async ({ kind, job }) => {
+      done.push([kind, job.step, job.part && path.basename(path.dirname(String(job.part)))].filter(Boolean).join(' '));
+      if (kind === 'slim_blender') {
+        for (const i of (job.lods as number[]).keys()) await fs.writeFile(path.join(String(job.out), `${String(job.name)}-lod${i}.glb`), 'level');
+        return { report: { before: 1, budget: 1, lods: (job.lods as number[]).map(() => ({ triangles: 1 })) }, log: '' };
+      }
+      if (job.step === 'reshape') expect(await fs.readFile(String(job.model), 'utf8')).toBe('person');
+      if (job.step !== 'thin') await fs.writeFile(String(job.glb), job.step === 'reshape' ? JSON.stringify(job.face) : 'person');
+      return { report: { mouthPoses: 710, mouthPokes: 0 }, log: '' };
+    };
+    return opts;
+  };
+  const models = (file: string) => path.join(root, 'assets/models', file);
+
+  it('goes through every step in order and keeps its face sliders', async () => {
+    const opts = await person();
+    const made = await runAssetTool('generate_asset', { ...input, lods: [1] }, opts);
+    expect(done).toEqual(['person.py forms', 'tw_person thin body', 'tw_person thin hair', 'person.py paint', 'tw_person finish', 'person.py check']);
+    expect(made.files).toEqual(['assets/models/ann.glb', 'assets/models/ann.recipe.json']);
+    expect(made.text).toContain('0 of 710 mouth poses');
+    const recipe = (await runAssetTool('read_model_recipe', { model: 'assets/models/ann.glb' }, opts)).text;
+    expect(recipe).toContain('face.jawWidth = 1.04');
+    expect(recipe).not.toMatch(/face\.neck|skin\.|kind/);
+
+    // a second change starts from the first file again and remembers the first change
+    await runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.jawWidth': 1.1 } }, opts);
+    const second = await runAssetTool('edit_model', { model: 'assets/models/ann-v2.glb', changes: { 'face.noseScale': 1.05 } }, opts);
+    expect(second.files[0]).toBe('assets/models/ann-v3.glb');
+    expect(JSON.parse(await fs.readFile(models('ann-v3.glb'), 'utf8'))).toEqual({ jawWidth: 1.1, noseScale: 1.05 });
+    await expect(runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.jawWidth': 99 } }, opts)).rejects.toThrow(/must be from/);
+    await fs.rm(models('ann.glb'));
+    await expect(runAssetTool('edit_model', { model: 'assets/models/ann-v3.glb', changes: { 'face.jawWidth': 1 } }, opts)).rejects.toThrow(/ann\.glb is missing/);
+  });
+
+  it('works without hair and through the CLI, and has no sliders once reduced', async () => {
+    const opts = await person({}, true);
+    const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: { ...opts, timeoutMs: undefined } };
+    const args = ['generate', 'ann', '--kind', 'character', '--method', 'local', '--prompt', input.prompt, '--seed', '7', '--lods', '1'];
+    expect(await cli([...args, '--triangles', '20000'], io), String(io.err.mock.calls)).toBe(0);
+    expect(done).not.toContain('tw_person thin hair');
+    expect(done.at(-1)).toBe('slim_blender');
+    expect((await fs.readdir(path.join(root, 'assets/models'))).sort()).toEqual(['ann-slim.json', 'ann.glb']);
+  });
+
+  it('saves nothing when a mouth pose pokes through', async () => {
+    const opts = await person({ mouthPokes: 3, wrong: ['3 mouth poses poke through'] });
+    await expect(runAssetTool('generate_asset', input, opts)).rejects.toThrow(/3 mouth poses poke through.*another seed/);
+    expect(await fs.readdir(root)).not.toContain('assets');
+  });
 });

@@ -21,7 +21,7 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
     local: {
       home,
       hardware: async () => ({ supported: true, gpu: 8, ram: 32, disk: 100 }),
-      worker: async ([script, job], opts) => {
+      worker: async ([script, job, file], opts) => {
         if (script === 'install.py') {
           opts.onProgress?.('Test download 50%');
           await delay(1200, undefined, { signal: opts.signal });
@@ -29,11 +29,27 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
             await fs.mkdir(path.dirname(path.join(home, file)), { recursive: true });
             await fs.writeFile(path.join(home, file), 'fixture');
           }
+        } else if (script === 'person.py') {
+          // the three goes of a generated person: forms, paint, check
+          const { out } = JSON.parse(await fs.readFile(file!, 'utf8')) as { out: string };
+          opts.onProgress?.('Test person: ' + job);
+          for (const part of job === 'forms' ? ['body', 'hair'] : []) {
+            await fs.mkdir(path.join(out, part), { recursive: true });
+            await fs.writeFile(path.join(out, part, 'job.json'), '{}');
+          }
+          if (job === 'check') {
+            await fs.writeFile(path.join(out, 'facts.json'), JSON.stringify({ triangles: 1000, bones: 55, shapes: 52, clips: ['idle', 'walk', 'run'], mouthPoses: 710, mouthPokes: 0, wrong: [], face: { jawWidth: 1.04 } }));
+          }
         } else await model(JSON.parse(await fs.readFile(job!, 'utf8')).out);
       },
     },
     run: async ({ kind, job }) => {
       if (kind === 'tw_generate') await model(String(job.glb));
+      else if (kind === 'tw_person') {
+        if (job.step === 'thin') await fs.access(String(job.part));
+        else await model(String(job.glb));
+        if (job.step === 'reshape') return { report: { mouthPoses: 710, mouthPokes: 0 }, log: '' };
+      }
       else if (kind === 'slim_blender') {
         await fs.access(String(job.model));
         const lods = await Promise.all((job.lods as number[]).map(async (ratio, i) => {

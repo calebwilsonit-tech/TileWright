@@ -57,7 +57,7 @@ export function registerAssetTools(opts: { resolveInside: (file: string) => stri
     const state = { root, stop, line: 'Waiting for 3D job', done: false };
     if (long) job = state;
     const fixture = !app.isPackaged && process.env.TILEWRIGHT_TEST_DIR && process.env.TILEWRIGHT_TEST_LOCAL === 'fake' &&
-      (long || name === 'local_3d_status') ? assetFixture(path.join(app.getPath('userData'), 'fixture-models')) : {};
+      (long || name === 'local_3d_status' || name === 'edit_model') ? assetFixture(path.join(app.getPath('userData'), 'fixture-models')) : {};
     const execute = async () => {
       const previewDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-preview-'));
       running.add(stop);

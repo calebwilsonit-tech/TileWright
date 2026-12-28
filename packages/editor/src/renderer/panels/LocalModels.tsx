@@ -89,6 +89,7 @@ export function LocalModels() {
     </select></label> : <>
       {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours. For props, try a vase, bottle, pot or planter. A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
       {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
+      {method === 'local' && kind === 'character' && <div>Makes a person with a generated face, hair and body, ready to walk and talk. Say who it is, then “wearing” and the clothes. Leave the budget on Automatic to keep the face sliders in the Inspector.</div>}
       {method === 'code' && kind === 'character' && <details>
         <summary>Use a custom drawn character sheet</summary>
         <textarea aria-label="Character sheet JSON" style={{ width: '100%' }} rows={5} value={sheet} onChange={e => setSheet(e.target.value)} placeholder="Paste a character_guide sheet with a body. The sheet takes precedence over the description." />

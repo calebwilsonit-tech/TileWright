@@ -65,6 +65,15 @@ export async function localStatus(opts: ToolkitOptions) {
   return { installed: !!installed, partial, ready: !issues.length, text };
 }
 
+/** The face, hand and body finders the engine ships for motion capture: in the built editor, or in its source. */
+async function finders(scripts: string): Promise<string> {
+  for (const place of ['../../player', '../../editor/public', '../../../editor/public']) {
+    const dir = path.join(scripts, place, 'mediapipe/models');
+    if (await fs.stat(path.join(dir, 'face_landmarker.task')).then(() => true, () => false)) return dir;
+  }
+  throw new Error('The face finder (mediapipe/models) is missing from this build.');
+}
+
 /** A clean, temporary directory also works in an Electron archive. Never execute project files. */
 export async function worker(args: string[], opts: ToolkitOptions): Promise<void> {
   if (opts.local?.worker) return opts.local.worker(args, opts);
@@ -73,11 +82,16 @@ export async function worker(args: string[], opts: ToolkitOptions): Promise<void
   const work = await fs.mkdtemp(path.join(home, '.worker-'));
   try {
     const env = opts.env ?? process.env;
-    await copyOut(path.join(await scriptsDir(env), 'gen3d'), work);
+    const scripts = await scriptsDir(env);
+    await copyOut(path.join(scripts, 'gen3d'), work);
+    if (args[0] === 'person.py') {
+      for (const part of ['face', 'character']) await copyOut(path.join(scripts, part), path.join(work, part));
+      await copyOut(await finders(scripts), path.join(work, 'finders'));
+    }
     const python = args[0] === 'install.py' ? 'python3' : path.join(home, 'venv/bin/python');
     const [exe, argv] = bounded(python, ['-E', '-s', '-u', ...args], env, true);
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, TMPDIR: work, XDG_CACHE_HOME: path.join(home, 'cache'), HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, TW_FINDERS: path.join(work, 'finders'), TMPDIR: work, XDG_CACHE_HOME: path.join(home, 'cache'), HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let log = '';
       const abort = () => { if (child.pid) killTree(child.pid); };
       const timer = setTimeout(abort, opts.timeoutMs ?? 12 * 3600_000);
@@ -85,7 +99,9 @@ export async function worker(args: string[], opts: ToolkitOptions): Promise<void
       if (opts.signal?.aborted) abort();
       child.stdout.on('data', (data: Buffer) => opts.onProgress?.(data.toString().trim().slice(-500)));
       child.stderr.on('data', (data: Buffer) => {
-        log = (log + data.toString()).slice(-2400);
+        // progress bars and start-up notes would push out what went wrong
+        const said = data.toString().split('\n').filter(line => !/%\||^(INFO|WARNING)[: ]|^\s*$/.test(line)).join('\n');
+        if (said) log = (log + said + '\n').slice(-2400);
         if (args[0] === 'install.py' && /Downloading|Installed/.test(data.toString())) opts.onProgress?.(data.toString().trim().slice(-160));
       });
       child.on('error', reject);

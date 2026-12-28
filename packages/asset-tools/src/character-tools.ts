@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { reshapePerson } from './generation';
 import { allowedPath, projectDeny } from './guard';
 
 import { CHARACTER_FIELDS, changeRecipe, nextVersion, readRecipe, recipeFile, getValue, type Recipe } from './recipe';
@@ -71,11 +72,14 @@ export async function characterTool(name: string, value: Record<string, unknown>
     });
     return answer(`${model} was made by ${recipe.tool}. Its settings:\n${lines.join('\n')}`);
   }
+  const generated = recipe.tool === 'generate_asset';
   // only a recipe the engine's own code can run is made again from here; anything that runs a script goes through its own tool
-  if (!REMAKES.includes(recipe.tool)) throw new Error(`${model} was made by ${recipe.tool}: change its recipe's input and run that tool.`);
+  if (!REMAKES.includes(recipe.tool) && !generated) throw new Error(`${model} was made by ${recipe.tool}: change its recipe's input and run that tool.`);
   const input = changeRecipe(recipe, value.changes as Record<string, unknown>);
   const folder = path.dirname(file);
   const taken = new Set((await fs.readdir(folder)).map((f) => f.replace(/\.(glb|recipe\.json)$/i, '')));
   const next = nextVersion(path.basename(file).replace(/\.glb$/i, ''), (n) => taken.has(n));
-  return again(recipe.tool, { ...input, name: next, replace: undefined }, { ...opts, modelsDir: relative(opts.root, folder) });
+  const there = { ...opts, modelsDir: relative(opts.root, folder) };
+  if (generated) return reshapePerson({ ...recipe, input }, next, there, blender);
+  return again(recipe.tool, { ...input, name: next, replace: undefined }, there);
 }
