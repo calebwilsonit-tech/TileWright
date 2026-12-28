@@ -14,6 +14,7 @@ from . import face
 from . import faceshapes as fs
 from . import geometry as g
 from . import hair
+from . import head
 from . import proportions
 from . import scene
 from . import simplify
@@ -233,6 +234,24 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
         "walkSpeed": round(1.15 * float(np.sqrt(pace)), 3),
     }
     return rig, objects, facts
+
+
+def settings_used(spec):
+    """Every setting a resolved recipe ran with, filled in, so an editor can show what the model has now."""
+    skin = {"tone": "#bd8b72", "lipColor": "#a8655a", "stubble": 0.3, "freckles": 0.15, "moles": 0.7, "redness": 1.0, "browThickness": 1.0}
+    hair_defaults = {"style": "short", "color": "#2f211a", "length": 1.0, "volume": 1.0, "recede": 0.0}
+    return {
+        **spec,
+        "eyeColor": spec.get("eyeColor", "#4a3020"),
+        "eyeSize": spec.get("eyeSize", 1.0),
+        "noseSize": spec.get("noseSize", 1.0),
+        "earSize": spec.get("earSize", 1.0),
+        "proportions": {**proportions.DEFAULTS, **spec["proportions"]},
+        "face": head.face_settings(spec["face"]),
+        "skin": {**skin, **spec["skin"]},
+        "hair": {**hair_defaults, **spec["hair"]},
+        "outfit": {**OUTFIT, **spec["outfit"]},
+    }
 
 
 def export(path):

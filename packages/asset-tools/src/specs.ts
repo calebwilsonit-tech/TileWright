@@ -1,14 +1,16 @@
 import { z } from 'zod';
+import { CHARACTER_SPECS } from './character-specs';
 
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to
  * outside AIs, and both run them through `runAssetTool`. No Node here: the editor's window imports this file.
  *
  * `permission` says what the person must agree to: `read` only looks; `code` runs a script, which can do anything the person's
- * account can, so it is always asked about; `network` downloads something.
+ * account can, so it is always asked about; `network` downloads something; `write` makes files in the project from the engine's own
+ * code and checked settings.
  */
 
-export type AssetPermission = 'read' | 'code' | 'network';
+export type AssetPermission = 'read' | 'write' | 'code' | 'network';
 
 export interface AssetToolSpec {
   name: string;
@@ -73,6 +75,7 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     description: 'Measure a GLB: triangles, open and non-manifold edges, UVs, materials and textures, object names and origins, size in metres, and warnings.',
     schema: z.object({ model, maxTriangles }),
   },
+  ...CHARACTER_SPECS,
 ];
 
 export const assetToolSpec = (name: string): AssetToolSpec | undefined => ASSET_TOOL_SPECS.find((t) => t.name === name);

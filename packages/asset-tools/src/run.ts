@@ -23,8 +23,8 @@ async function scriptsDir(env: Env): Promise<string> {
 }
 
 export interface BlenderJob {
-  /** tw_model, tw_check or tw_render. */
-  kind: 'tw_model' | 'tw_check' | 'tw_render';
+  /** tw_model, tw_check, tw_render or tw_character. */
+  kind: 'tw_model' | 'tw_check' | 'tw_render' | 'tw_character';
   job: Record<string, unknown>;
   /** A modelling script, written into the job's folder and named in the job as "script". */
   source?: string;
@@ -65,6 +65,12 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
     // copied out, because Blender cannot read files inside the editor's packaged archive
     const from = await scriptsDir(env);
     for (const name of ['tw_common.py', `${job.kind}.py`]) await fs.writeFile(path.join(work, name), await fs.readFile(path.join(from, name)));
+    if (job.kind === 'tw_character') {
+      await fs.mkdir(path.join(work, 'character'));
+      for (const name of await fs.readdir(path.join(from, 'character'))) {
+        if (name.endsWith('.py')) await fs.writeFile(path.join(work, 'character', name), await fs.readFile(path.join(from, 'character', name)));
+      }
+    }
     const report = path.join(work, 'report.json');
     const data: Record<string, unknown> = { ...job.job, report };
     if (job.source !== undefined) {

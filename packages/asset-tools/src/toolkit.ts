@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { characterTool } from './character-tools';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { resolveIn } from './paths';
 import { runBlender, type BlenderJob, type RunResult } from './run';
@@ -39,7 +40,7 @@ export interface AssetResult {
   report?: ModelReport;
 }
 
-const result = (text: string, more: Partial<AssetResult> = {}): AssetResult => ({ text, images: [], files: [], ...more });
+export const result = (text: string, more: Partial<AssetResult> = {}): AssetResult => ({ text, images: [], files: [], ...more });
 
 const relative = (root: string, file: string): string => path.relative(root, file).split(path.sep).join('/');
 
@@ -120,6 +121,10 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
       const images = angles.map((a) => ({ name: a, path: path.join(outDir, `${a}.png`) }));
       return result(`Rendered ${String(value.model)} on the ${device} from: ${angles.join(', ')}.`, { images });
     }
+    case 'make_character':
+    case 'read_model_recipe':
+    case 'edit_model':
+      return characterTool(name, value, opts, blender);
     default:
       throw new Error(`The tool "${name}" has no implementation.`);
   }
