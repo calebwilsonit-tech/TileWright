@@ -34,6 +34,24 @@ describe('model recipes', () => {
     expect(looks).toEqual([...CHARACTER_STYLES]);
   });
 
+  // the styles are only built in Blender, so a head that has gone from the face recipe would otherwise show up there first
+  it('give every style a head that exists, with settings the face recipe accepts', () => {
+    type Range = { min?: number; max?: number; colour?: boolean };
+    const table = JSON.parse(py('face/measured/settings.json')) as { face: Record<string, Range>; skin: Record<string, Range>; styles: object };
+    const heads = JSON.parse(py('character/heads.json')) as Record<string, Record<'face' | 'skin', Record<string, number | string>>>;
+    const worn = [...py('character/looks.py').matchAll(/^ {8}"face": "(\w+)",$/gm)].map((m) => m[1]!);
+    expect(worn).toHaveLength(CHARACTER_STYLES.length);
+    for (const name of worn) expect([...Object.keys(table.styles), ...Object.keys(heads)]).toContain(name);
+    for (const head of Object.values(heads))
+      for (const part of ['face', 'skin'] as const)
+        for (const [key, value] of Object.entries(head[part])) {
+          const range = table[part][key];
+          expect(range, `${part}.${key}`).toBeDefined();
+          if (range!.colour) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
+          else expect((value as number) >= range!.min! && (value as number) <= range!.max!, `${part}.${key} ${value}`).toBe(true);
+        }
+  });
+
   it('give the tool a typed input made from the same list, with the head recipe\'s own settings', () => {
     const schema = assetToolSpec('make_humanoid')!.schema;
     expect(schema.safeParse({ name: 'ada', style: 'goblin', face: { eyeScale: 1.2 }, skin: { tone: '#88aa55' } }).success).toBe(true);

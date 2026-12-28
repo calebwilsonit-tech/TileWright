@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import heads from '../py/character/heads.json';
 import table from '../py/face/measured/settings.json';
 
 /**
@@ -84,7 +85,7 @@ export function nextVersion(name: string, taken: (name: string) => boolean): str
 
 /** The styles py/character/looks.py knows (a test keeps the two in step). */
 export const CHARACTER_STYLES = ['realistic', 'stylised', 'cartoon', 'goblin', 'lowpoly'] as const;
-export const FACE_STYLES = Object.keys(table.styles);
+export const FACE_STYLES = [...Object.keys(table.styles), ...Object.keys(heads)];
 export const HAIR_STYLES = ['short', 'crop', 'swept', 'curly', 'bob', 'bald'] as const;
 
 const num = (key: string, label: string, group: string, min: number, max: number, step = 0.01): RecipeField => ({ key, label, group, type: 'number', min, max, step });

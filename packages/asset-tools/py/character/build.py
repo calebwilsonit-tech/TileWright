@@ -216,7 +216,9 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
         skin_asked.update({"lashLength": 0.0, "browDensity": 0.12, "hairWidth": 4.0})
     face_style = spec.get("faceStyle") or look["face"]
     base = sk.Skeleton()
-    worn, joints, facts = head_join.wear({"style": face_style, "face": spec["face"], "skin": skin_asked, "textureSize": size, "seed": seed}, folder, base.names)
+    preset = looks.HEADS.get(face_style)  # settings of this recipe's own, laid over the face recipe's realistic head
+    head_args = {"style": "realistic" if preset else face_style, "face": {**(preset or {}).get("face", {}), **spec["face"]}, "skin": {**(preset or {}).get("skin", {}), **skin_asked}}
+    worn, joints, facts = head_join.wear({**head_args, "textureSize": size, "seed": seed}, folder, base.names)
     base.fit_head(joints, facts["crown"])
     hair_asked.setdefault("color", facts["skin"]["hairColor"])
     made_hair = None if look["hair"] == "none" else make_hair(spec, look, worn, facts, seed, folder)

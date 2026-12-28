@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Art styles. A style is data: which head recipe it wears, its body proportions, how the body is constructed (the
 painted, sculpted garments or a lofted mesh with its own ring and side counts), its hair, its materials and shading.
-Every style has the same skeleton, clips and face shape names. A new style is a new entry here."""
+Every style has the same skeleton, clips and face shape names. A new style is a new entry here.
+
+A style's "face" is one of the face recipe's own heads, or one of HEADS (heads.json): settings laid over the realistic head."""
+
+import json
+import os
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "heads.json"), encoding="utf-8") as _file:
+    HEADS = json.load(_file)
 
 # radii are millimetres on a 1.8 m body; the recipe scales them with the body
 LOOKS = {
