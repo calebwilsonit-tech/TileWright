@@ -150,21 +150,22 @@ def build(verts, faces, spec, seed):
     amount = float(spec.get("density", 1.0))
     inland = scalp(verts, float(spec.get("recede", 0.0)), 15.0)  # how far inside the hairline
     cards = _Cards()
-    segments = 5
-    # (name, how many, spacing, length, width, root lift, tip lift, atlas strips)
+    locks = []  # guide paths that neighbouring cards gather towards, so hair falls in locks and not as one shell
+    # (name, how many, spacing, length, width, root lift, tip lift, atlas strips, segments)
     layers = [
-        ("base", int(1500 * amount), 5.8, 24, 11, 0.4, 2.2, (0, 4)),
-        ("main", int(850 * amount), 7.6, 52, 11, 1.2, 7.5, (0, 5)),
-        ("top", int(260 * amount), 8.5, 62, 9.5, 2.5, 10, (3, 6)),
-        ("edge", int(500 * amount), 3.2, 12, 4.5, 0.1, 0.8, (4, 6)),
+        ("base", int(1000 * amount), 6.8, 24, 12, 0.4, 2.0, (0, 4), 3),
+        ("main", int(520 * amount), 9.6, 52, 11, 1.2, 8.0, (0, 5), 4),
+        ("top", int(230 * amount), 9.0, 62, 8.5, 2.5, 11, (3, 6), 5),
+        ("edge", int(420 * amount), 3.4, 10, 3.6, 0.1, 0.8, (5, 7), 2),
+        ("stray", int(70 * amount), 14.0, 34, 3.2, 3.0, 16, (6, 8), 4),
     ]
-    for layer, count, spacing, length, width, root_lift, tip_lift, strips in layers:
-        if layer == "top":
-            d = density * g.smoothstep(60, 85, verts[:, 1])
+    for layer, count, spacing, length, width, root_lift, tip_lift, strips, segments in layers:
+        if layer in ("top", "stray"):
+            d = density * g.smoothstep(60, 85, verts[:, 1]) * (inland > 0.8)
         elif layer == "edge":
-            d = np.where((density > 0.3) & (density < 0.9), 1.0, 0.0)
+            d = np.where((density > 0.55) & (density < 0.98), 1.0, 0.0)
         else:
-            d = np.where(density > 0.6, density, 0.0)
+            d = np.where((density > 0.6) & (inland > (0.7 if layer == "base" else 0.55)), density, 0.0)
         if d.max() <= 0:
             continue
         points, roots, _ = _scatter(verts, faces, normals, d, count, spacing, rng)
@@ -173,13 +174,16 @@ def build(verts, faces, spec, seed):
             theta = math.degrees(abs(math.atan2(q[0], q[2])))
             top = float(g.smoothstep(50, 95, np.array(p[1])))
             # short at the nape and sides, longer on top
-            long = 0.42 + 0.58 * top if style["sweep"] != "down" else 1.0
+            long = 0.62 + 0.38 * top if style["sweep"] != "down" else 1.0
             if layer != "edge" and theta > 140 and style["sweep"] != "down":
                 long *= 0.85
             reach = length * style["length"] * long * rng.uniform(0.75, 1.2)
             if layer == "edge":
                 reach = length * min(style["length"], 1.4) * rng.uniform(0.6, 1.2)
-            direction = _unit(_comb(style, p) + rng.normal(0, 0.11 if layer != "edge" else 0.08, 3))
+            combed = _comb(style, p)
+            if layer == "edge" and theta < 55 and style["sweep"] in ("side", "back"):
+                combed = _unit(combed + np.array([0.0, 0.9, -0.5]))  # the front hairline grows up and back
+            direction = _unit(combed + rng.normal(0, {"edge": 0.08, "stray": 0.3}.get(layer, 0.11), 3))
             lift_scale = style["volume"] * (0.3 + 0.7 * top)
             if style["sweep"] in ("side", "back"):
                 lift_scale *= 1 + 0.9 * top * max(0.0, (q[2] - 25) / 100)
@@ -206,14 +210,38 @@ def build(verts, faces, spec, seed):
                     point = point + nrm * (lift - off)
                 path.append(point)
                 surface.append(nrm)
+            if layer in ("main", "top"):
+                path = _gather(path, locks, 13.0, 0.8 if not style["curl"] else 0.4)
             # thin, see-through cards near the hairline so it feathers out instead of ending in scales
             edge_here = float(inland[int(np.argmin(np.sum((verts - p) ** 2, axis=1)))]) < 0.85
             strip = int(rng.integers(4, 8) if edge_here else rng.integers(strips[0], strips[1]))
             u0, u1 = strip / 8 + 0.003, (strip + 1) / 8 - 0.003
             if rng.random() < 0.5:
                 u0, u1 = u1, u0
-            cards.add(path, surface, width * rng.uniform(0.75, 1.25) * (0.6 if edge_here else 1.0), u0, u1, soft_from=CENTRE)
+            # short hair takes narrow cards, or each one reads as a petal
+            slim = min(1.0, max(0.5, reach / 34))
+            cards.add(path, surface, width * rng.uniform(0.75, 1.25) * slim * (0.6 if edge_here else 1.0), u0, u1, soft_from=CENTRE)
     return cards.part("hair")
+
+
+def _gather(path, locks, reach, pull):
+    """Draw a card's far end towards the nearest lock that starts close by and runs the same way; or start a lock."""
+    best, near = None, reach
+    for guide in locks:
+        d = float(np.linalg.norm(guide[0] - path[0]))
+        if d < near and len(guide) >= 3 and float(_unit(guide[-1] - guide[0]) @ _unit(path[-1] - path[0])) > 0.7:
+            best, near = guide, d
+    if best is None:
+        locks.append(path)
+        return path
+    out = [path[0]]
+    for k in range(1, len(path)):
+        s = k / (len(path) - 1)
+        at = s * (len(best) - 1)
+        i = min(int(at), len(best) - 2)
+        target = best[i] + (best[i + 1] - best[i]) * (at - i)
+        out.append(path[k] + (target - path[k]) * pull * s**1.5)
+    return out
 
 
 def brows(verts, faces, spec, seed):
