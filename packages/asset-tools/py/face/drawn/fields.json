@@ -143,7 +143,7 @@
     "name": ["text", "For you."],
     "colour": ["colour", "Its colour."],
     "to": ["colour", "Fades to this at its bottom, or at a strand's end."],
-    "follows": ["head|skin|jaw|upperLip|lowerLip|brow|hips|spine|chest|neck|leftUpperArm|leftLowerArm|leftHand|leftUpperLeg|leftLowerLeg|leftFoot|rightUpperArm|rightLowerArm|rightHand|rightUpperLeg|rightLowerLeg|rightFoot", "What it moves with. skin: whatever the face does under it (noses, beards, cheeks). upperLip, lowerLip: one place of that lip (a fang, half a moustache). Default head; brows follow the brow and noses the skin."],
+    "follows": ["head|skin|jaw|upperLip|lowerLip|brow|cloth|hips|spine|chest|upperChest|neck|leftUpperArm|leftLowerArm|leftHand|leftUpperLeg|leftLowerLeg|leftFoot|rightUpperArm|rightLowerArm|rightHand|rightUpperLeg|rightLowerLeg|rightFoot", "What it moves with. skin: whatever the face does under it (noses, beards, cheeks). upperLip, lowerLip: one place of that lip (a fang, half a moustache). cloth: bends with the body under it. Default head (cloth for pieces of the body); brows follow the brow and noses the skin."],
     "mirror": ["bool", "Also on the other side."],
     "facets": ["bool", "Flat faces on this piece alone."],
     "line": ["bool", "False: no ink outline round this piece."],
@@ -188,7 +188,8 @@
     "torso": ["bodyForm", "Chest to hips, as a form: the clothes it wears are its colour."],
     "arms": ["limb", "The left arm, from shoulder to wrist; the right one mirrors it."],
     "legs": ["limb", "The left leg, from hip to ankle."],
-    "pieces": ["pieces", "Clothes and gear; each follows a bone (default chest)."]
+    "pieces": ["pieces", "Clothes and gear. Each follows the cloth (it bends with the body and hangs with the legs: capes, belts, straps, skirts) unless \"follows\" names a bone."],
+    "motion": ["motion", "How it moves in its clips: idle, walk and run come with every body."]
   },
   "bodyForm": {
     "front": ["outline", "Its outline from the front (heights below the chin are below 0)."],
@@ -202,7 +203,30 @@
     "wide": ["widths", "Its width along it."],
     "colour": ["colour", "Its colour."],
     "cuff": ["bool", "True: its end is cut straight, like a sleeve, instead of round."],
-    "over": ["object", "A sleeve or trouser leg over it: {\"until\": 0..1 along it, \"wide\": [...], \"colour\": name}."],
-    "end": ["object", "The hand or foot: {\"kind\": \"mitten|ball|fingers|foot|none\" (none: make it from pieces that follow leftHand or leftFoot), \"size\": [half width, half height, half depth], \"colour\": name, \"fingers\": how many}."]
+    "over": ["limbOver", "A sleeve or trouser leg over it, from the top down."],
+    "end": ["limbEnd", "The hand or foot."]
+  },
+  "limbOver": {
+    "until": ["number", "How far down the limb it goes.", 0.5, 0.05, 1],
+    "wide": ["widths", "Its width along it. Default: a quarter wider than the limb."],
+    "colour": ["colour", "Its colour."]
+  },
+  "limbEnd": {
+    "kind": ["mitten|ball|fingers|hand|foot|shoe|boot|bare|none", "Hands: hand (four fingers and a thumb), fingers (cartoon: as many as \"fingers\" says), mitten, ball. Feet: shoe, boot, bare (with toes), foot (a plain rounded one). none: make it from pieces that follow leftHand or leftFoot."],
+    "size": ["widths", "[half width, half height, half depth]. A hand with fingers: [half its thickness, half its length, half its breadth]. A foot: [half its breadth, half its height, half its length]."],
+    "colour": ["colour", "Its colour. Default: the limb's."],
+    "fingers": ["number", "How many fingers besides the thumb.", 3, 1, 4],
+    "toes": ["number", "How many toes a bare foot has.", 5, 1, 6],
+    "sole": ["colour", "A shoe's or boot's sole in this colour."],
+    "soleThick": ["number", "How thick that sole is.", 1.2, 0.2, 10],
+    "toe": ["number", "The tip of a shoe: 0 round, 1 pointed.", 0, 0, 1],
+    "shaft": ["number", "How far a boot goes up the shin, as a share of it.", 0, 0, 1]
+  },
+  "motion": {
+    "bounce": ["number", "How much it bobs and lifts its feet when it walks.", 1, 0, 3],
+    "swing": ["number", "How far the arms swing.", 1, 0, 2.5],
+    "sway": ["number", "How much the hips and shoulders turn and tilt.", 1, 0, 3],
+    "stoop": ["number", "Degrees the back is bent forwards in every clip.", 0, -10, 45],
+    "tempo": ["number", "How quick its clips are.", 1, 0.4, 2]
   }
 }

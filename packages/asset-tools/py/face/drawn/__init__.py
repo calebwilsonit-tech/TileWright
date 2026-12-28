@@ -14,6 +14,7 @@ def build(args):
     model = Drawn(sheet, int(args.get("textureSize", 1024)))
     out = finish(model)
     out.stand = 0.0
+    out.motion = model.body.motion() if model.body else None
     out.made_from = {"sheet": args["sheet"], **{k: args[k] for k in ("style", "adjust") if args.get(k)}}
     out.marks.update({k: np.asarray(v, float) for k, v in model.marks().items()})
     return out

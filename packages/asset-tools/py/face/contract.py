@@ -49,12 +49,14 @@ class Look:
 class Character:
     """A finished head, or a head and its body. `bones`: name -> (head, tail, parent). `marks`: named points for whoever fits it on
     something else ("leftEye" always). `bottom`: the height it stands on; `stand`: how far forward its eyes are from the middle, in metres
-    along Blender's Y. `checks`: what was measured. `still`: movements smaller than this many mm are left out of the shapes."""
+    along Blender's Y. `checks`: what was measured. `still`: movements smaller than this many mm are left out of the shapes.
+    `motion`: how it moves (motion.STYLE), for a character with a body; None for a head, which gets no clips."""
 
-    def __init__(self, parts, looks, bones, marks, checks, bottom=None, stand=0.0, still=0.015):
+    def __init__(self, parts, looks, bones, marks, checks, bottom=None, stand=0.0, still=0.015, motion=None):
         self.parts, self.looks, self.bones, self.marks, self.checks = parts, looks, bones, marks, checks
         self.bottom = min(float(p.verts[:, 1].min()) for p in parts) if bottom is None else bottom
         self.stand, self.still = stand, still
+        self.motion = motion
 
 
 def check(parts, extra=None, least=0.25):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Puts a finished Character into Blender: meshes with their face shapes, materials, bones. It knows nothing of how any of them is made."""
 
+import json
 import os
 
 import bpy
@@ -192,5 +193,11 @@ def put(character, folder=None, armature=None, collection=None, eyes_at=None):
         ob.parent = skeleton
         ob.matrix_parent_inverse = skeleton.matrix_world.inverted()
         ob.modifiers.new("skeleton", "ARMATURE").object = skeleton
+    speeds = {}
+    if character.motion is not None and armature is None:
+        from . import motion
+
+        speeds = motion.add(skeleton, character.motion)
+        skeleton["tw_speeds"] = json.dumps(speeds)
     landmarks = {k: np.round(place(np.asarray(v, float)), 6).tolist() for k, v in character.marks.items()}
-    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in character.parts}, "checks": character.checks}
+    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in character.parts}, "checks": character.checks, "speeds": speeds}

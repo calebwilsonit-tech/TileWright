@@ -25,10 +25,11 @@ if job.get("onlyRead"):  # is this sheet or style written as it should be?
 made = face.make(args, folder=job["outDir"])
 bpy.ops.export_scene.gltf(
     filepath=job["glb"], export_format="GLB", export_yup=True, export_apply=False, export_cameras=False, export_lights=False, export_extras=True, export_skins=True,
-    export_morph=True, export_morph_normal=True, export_morph_tangent=False, export_try_sparse_sk=True, export_try_omit_sparse_sk=True, export_animations=False, export_image_format="AUTO",
+    export_morph=True, export_morph_normal=True, export_morph_tangent=False, export_try_sparse_sk=True, export_try_omit_sparse_sk=True, export_animations=bool(made["speeds"]), export_animation_mode="NLA_TRACKS", export_force_sampling=True, export_influence_nb=4, export_image_format="AUTO",
 )
 print("TW: triangles by part: " + ", ".join(f"{k} {v}" for k, v in made["triangles"].items()))
 report = tw_common.model_report(job["glb"], job.get("maxTriangles"))
 report["face"] = made["checks"]
+report["speeds"] = made["speeds"]
 report["warnings"] += [f"face: {w}" for w in made["checks"]["wrong"]]
 tw_common.write_json(job["report"], report)

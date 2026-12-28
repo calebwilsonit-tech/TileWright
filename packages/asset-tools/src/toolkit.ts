@@ -312,10 +312,13 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
       const model = await existingModel(opts, value.model);
       const outDir = await outFolder(opts);
       const angles = (value.angles as string[] | undefined) ?? ['front-left', 'left', 'rear-left', 'front'];
-      const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup, poses: value.poses } }, opts);
+      const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup, poses: value.poses, clip: value.clip, moments: value.moments } }, opts);
       const { device } = run.report as { device: string };
       const poses = Object.keys((value.poses as object | undefined) ?? {});
-      const images = angles.flatMap((a) => (poses.length ? poses.map((p) => `${a}-${p}`) : [a])).map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
+      const images = angles
+        .flatMap((a) => (poses.length ? poses.map((p) => `${a}-${p}`) : [a]))
+        .flatMap((a) => (value.clip ? Array.from({ length: (value.moments as number | undefined) ?? 6 }, (_, i) => `${a}-${i + 1}`) : [a]))
+        .map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
       return result(`Rendered ${String(value.model)} on the ${device} from: ${angles.join(', ')}.`, { images });
     }
     case 'make_humanoid':

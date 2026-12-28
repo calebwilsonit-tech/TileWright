@@ -108,6 +108,8 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
         .record(z.string().regex(/^[a-z0-9-]{1,30}$/i), weights)
         .optional()
         .describe('Face shapes to pull, one picture of each at every angle, like {"open": {"jawOpen": 1}, "smile": {"mouthSmile": 1}}. A name without Left or Right pulls both sides.'),
+      clip: z.string().min(1).max(60).optional().describe('Show one of the model\'s own clips ("walk", "idle"...) at moments through it, instead of the pose it was made in. Look at joints bending, feet on the floor and clothes against the legs.'),
+      moments: z.number().int().min(1).max(12).optional().describe('How many moments of the clip, evenly spread. Default 6.'),
       backfaces: z.boolean().optional().describe('Paint faces that are seen from behind red, to find inside-out faces (a game would not draw them).'),
     }),
   },

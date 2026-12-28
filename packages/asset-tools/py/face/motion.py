@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Idle, walk and run, written from how people move, in the armature's own axes (Z up, facing -Y, left at +X).
 
-Every bone's turn is given from a neutral stance (arms hanging, legs straight), so the same clips fit any body the
-recipe makes and either rest pose. Legs are solved backwards from where the feet must be, so planted feet stay put."""
+Every bone's turn is given from a neutral stance (arms hanging, legs straight), so the same clips fit any body either way of making a
+character builds, in whatever pose it was drawn. Legs are solved backwards from where the feet must be, so planted feet stay put. A body
+without legs hops. What makes a character move like itself is in STYLE; everything else follows from its proportions."""
 
 import math
 
@@ -14,6 +15,9 @@ FPS = 30
 DOWN = Vector((0, 0, -1))
 FORWARD = Vector((0, -1, 0))
 SOFT_KNEE = 5.0  # degrees a standing knee stays bent
+LEG = 0.857  # metres from hip to ankle in the body the numbers below are for
+STYLE = {"bounce": 1.0, "swing": 1.0, "sway": 1.0, "stoop": 0.0, "tempo": 1.0, "flare": 0.0, "narrow": 0.72}
+QUICKEST = {"walk": 0.62, "run": 0.44}  # seconds a stride takes at least: a tiny character's legs would only blur
 
 
 def rx(deg):
@@ -35,11 +39,11 @@ def smooth(t):
 
 
 class Rig:
-    def __init__(self, arm):
+    def __init__(self, arm, style=None):
         self.arm = arm
-        self.pace = 1.0  # leg length against the base body
-        self.flare = 0.0  # degrees more the arms hang out, to clear a thick trunk
-        self.narrow = 0.72
+        self.style = {**STYLE, **(style or {})}
+        self.flare = self.style["flare"]  # degrees more the arms hang out, to clear a thick trunk
+        self.narrow = self.style["narrow"]
         self.heights = {}  # walking height of the hips, by period
         bones = arm.data.bones
         self.order = [b.name for b in bones]
@@ -47,9 +51,11 @@ class Rig:
         self.rest = {b.name: b.matrix_local.to_quaternion() for b in bones}
         self.head = {b.name: b.head_local.copy() for b in bones}
         self.tail = {b.name: b.tail_local.copy() for b in bones}
+        self.legs, self.arms = "leftFoot" in self.head, "leftHand" in self.head
+        self.pace = (self.head["leftUpperLeg"].z - self.head["leftFoot"].z) / LEG if self.legs else self.head["hips"].z / 0.95  # its size against that body
         # the turn that brings each arm bone from its modelled pose to hanging straight down
         self.correct = {}
-        for side in ("left", "right"):
+        for side in ("left", "right") if self.arms else ():
             for bone, to in ((f"{side}UpperArm", f"{side}LowerArm"), (f"{side}LowerArm", f"{side}Hand"), (f"{side}Hand", f"{side}MiddleProximal")):
                 direction = (self.head[to] - self.head[bone]).normalized()
                 self.correct[bone] = direction.rotation_difference(DOWN)
@@ -167,9 +173,15 @@ def _headroom(rig, side, hips_turn, move, ankle):
     return ankle.z + math.sqrt(max(reach * reach - flat, 0.0)) - root.z
 
 
+def speed_of(rig, period, run):
+    """Metres a second over the ground: long legs take long steps."""
+    return (3.2 * 0.72 if run else 1.15 * 1.1) * rig.pace / period
+
+
 def _stride(rig, phase, period, run):
     """The hips and both feet at one moment of a gait. Walking, the hips' height is still to be added."""
-    speed = (3.2 if run else 1.15) * math.sqrt(rig.pace)
+    speed = speed_of(rig, period, run)
+    bounce, sways = rig.style["bounce"], rig.style["sway"]
     stance = 0.37 if run else 0.62
     if run:
         bob = -0.075 + 0.05 * math.cos(4 * math.pi * (phase - 0.44))
@@ -177,18 +189,34 @@ def _stride(rig, phase, period, run):
     else:
         bob = -0.017 * math.cos(4 * math.pi * (phase - 0.03))
         sway, twist, roll, lean = 0.022, 5.5, 3.5, 2.5
+    bob, sway, twist, roll = bob * bounce, sway * sways, twist * sways, roll * sways
     c = math.cos(2 * math.pi * phase)
     move = Vector((sway * math.sin(2 * math.pi * (phase + 0.02)), 0, bob)) * rig.pace
     hips_turn = rz(-twist * c) @ ry(-roll * math.sin(2 * math.pi * phase)) @ rx(lean * 0.35)
     feet = []
     for side, offset in (("left", 0.0), ("right", 0.5)):
         t = (phase + offset) % 1
-        foot = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace, 12 if run else 20, 48 if run else 40, rig.narrow - (0.1 if run else 0.0))
+        foot = _foot_cycle(rig, side, t, speed, period, stance, (0.2 if run else 0.075) * rig.pace * bounce, 12 if run else 20, 48 if run else 40, rig.narrow - (0.1 if run else 0.0))
         feet.append((side, t, t < stance, foot))
     return hips_turn, move, feet, (twist, roll, lean)
 
 
+def hop(rig, phase, period, run=False):
+    """How a body without legs gets about: it leans, leaps, and lands."""
+    k = rig.pace * rig.style["bounce"]
+    air = max(0.0, math.sin(2 * math.pi * phase)) if phase < 0.5 else 0.0
+    wave = math.sin(2 * math.pi * (phase - 0.05))
+    local = {"hips": rx(7 * wave), "spine": rx(-5 * wave), "chest": rx(-4 * math.sin(2 * math.pi * (phase - 0.12))), "head": rx(-3 * math.sin(2 * math.pi * (phase - 0.2)))}
+    for side, sign in (("left", 1), ("right", -1)):
+        local[f"{side}UpperArm"] = ry(-sign * (10 + rig.flare + 24 * air * rig.style["swing"]))
+        local[f"{side}LowerArm"] = rx(-12 - 10 * air)
+    fingers(local, 14)
+    return local, {}, Vector((0, 0, (0.22 if run else 0.13) * air * k))
+
+
 def walk(rig, phase, period, run=False):
+    if not rig.legs:
+        return hop(rig, phase, period, run)
     local, world = {}, {}
     c = math.cos(2 * math.pi * phase)
     hips_turn, move, feet, (twist, roll, lean) = _stride(rig, phase, period, run)
@@ -207,7 +235,7 @@ def walk(rig, phase, period, run=False):
     for (side, t, _, (ankle, pitch, toe)), sign in zip(feet, (1, -1)):
         rig.leg(side, hips_turn, move, ankle, pitch, toe, world)
         # arms swing against the leg on the same side
-        swing = math.cos(2 * math.pi * (t - 0.02))
+        swing = math.cos(2 * math.pi * (t - 0.02)) * rig.style["swing"]
         local[f"{side}Shoulder"] = rz(sign * 3 * swing)
         if run:
             local[f"{side}UpperArm"] = rx(36 * swing + 4) @ ry(-sign * (10 + rig.flare))
@@ -227,10 +255,10 @@ def idle(rig, phase, period):
     shift = math.sin(wave)
     move = Vector((0.016 * shift, 0.004 * math.sin(wave * 2), 0.0)) * rig.pace
     hips_turn = ry(-1.4 * shift) @ rz(1.2 * math.sin(wave + 0.9))
-    ankles = {side: rig.head[f"{side}Foot"].copy() for side in ("left", "right")}
+    ankles = {side: rig.head[f"{side}Foot"].copy() for side in ("left", "right")} if rig.legs else {}
     for ankle in ankles.values():
-        ankle.x *= 0.82
-    move.z = min(_headroom(rig, side, hips_turn, move, ankle) for side, ankle in ankles.items()) - 0.001 * (1 + math.cos(wave * 2)) * rig.pace
+        ankle.x *= max(0.82, rig.narrow)
+    move.z = 0 if not rig.legs else min(_headroom(rig, side, hips_turn, move, ankle) for side, ankle in ankles.items()) - 0.001 * (1 + math.cos(wave * 2)) * rig.pace
     local["hips"] = hips_turn
     local["spine"] = ry(0.9 * shift) @ rx(0.6 * breath)
     local["chest"] = rx(-1.1 * breath) @ rz(-0.8 * math.sin(wave + 0.9))
@@ -238,9 +266,9 @@ def idle(rig, phase, period):
     local["neck"] = rx(1.2 * breath + 1.0) @ rz(1.5 * math.sin(wave + 2.2))
     local["head"] = rz(3.0 * math.sin(wave + 1.6)) @ rx(0.8 * math.sin(wave * 2 + 0.7) - 0.5) @ ry(1.0 * math.sin(wave + 3))
     for side, sign in (("left", 1), ("right", -1)):
-        rig.leg(side, hips_turn, move, ankles[side], 0, 0, world)
-        world[f"{side}Foot"] = rz(sign * 7)
-        world[f"{side}Toes"] = rz(sign * 7)
+        if rig.legs:
+            rig.leg(side, hips_turn, move, ankles[side], 0, 0, world)
+            world[f"{side}Foot"] = world[f"{side}Toes"] = rz(sign * 7)
         local[f"{side}Shoulder"] = ry(sign * 1.6 * breath)
         local[f"{side}UpperArm"] = rx(1.5 + 1.8 * math.sin(wave + sign * 0.6)) @ ry(-sign * (7 + 0.8 * breath + rig.flare))
         local[f"{side}LowerArm"] = rx(-11 - 2.0 * math.sin(wave + sign))
@@ -260,20 +288,23 @@ CLIPS = {
 STOOP = {"spine": 0.45, "chest": 0.35, "upperChest": 0.2, "neck": -0.45, "head": -0.4, "leftUpperArm": -0.85, "rightUpperArm": -0.85}
 
 
-def add(arm, names, pace=1.0, flare=0.0, narrow=0.72, stoop=0.0):
-    """Bake the named clips onto the armature, one NLA track each (the exporter names animations after the tracks).
-    Short legs take quicker, shorter steps (`pace` is leg length against the base body)."""
-    rig = Rig(arm)
-    rig.pace, rig.flare, rig.narrow = pace, flare, narrow
+def add(arm, style=None, names=tuple(CLIPS)):
+    """Bake the named clips onto the armature, one NLA track each (the exporter names animations after the tracks). `style`: what differs from
+    STYLE. Returns how fast it walks and runs, in metres a second, for a game to move it by."""
+    rig = Rig(arm, style)
     data = arm.animation_data_create()
     bpy.context.scene.render.fps = FPS
+    speeds, stoop = {}, rig.style["stoop"]
     for bone in arm.pose.bones:
         bone.rotation_mode = "QUATERNION"
     for clip in names:
         make, period = CLIPS[clip]
         if clip != "idle":
-            period *= math.sqrt(pace)
+            period = max(QUICKEST[clip], period * math.sqrt(rig.pace))
+        period /= rig.style["tempo"]
         frames = round(period * FPS)
+        if clip != "idle":
+            speeds[clip] = round(speed_of(rig, period, clip == "run"), 3)
         action = bpy.data.actions.new(clip)
         data.action = action
         before = {}
@@ -302,3 +333,4 @@ def add(arm, names, pace=1.0, flare=0.0, narrow=0.72, stoop=0.0):
         for bone in arm.pose.bones:
             bone.rotation_quaternion = mathutils.Quaternion()
             bone.location = (0, 0, 0)
+    return speeds

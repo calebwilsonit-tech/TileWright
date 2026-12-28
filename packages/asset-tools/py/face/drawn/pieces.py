@@ -368,6 +368,10 @@ def _place(model, key, part, follows, side):
         c = v.mean(0)
         _, at, _ = model.mouth.near(c[None])
         model.items.add(key, part, lambda face: v + model.mouth.offsets(at, np.array([follows == "upperLip"]), face))
+    elif follows == "cloth":
+        if model.body is None:
+            fail("pieces", "it follows the cloth, but there is no body")
+        model.items.add(key, part, weights=model.body.cloth(v))
     elif follows == "brow":
         way = side if side else (1 if v[:, 0].mean() >= 0 else -1)
         model.items.add(key, part, lambda face: model.brow_move(v, way, face))

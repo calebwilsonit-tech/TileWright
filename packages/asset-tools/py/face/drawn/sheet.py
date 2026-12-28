@@ -290,7 +290,7 @@ def _together(outlines):
 # --- checking and reading -------------------------------------------------------------------------------------------------
 
 LISTS = {"pieces": "piece", "marks": "mark", "passes": "pass", "bumps": "bump", "layers": "layer"}
-NESTED = {"colourRule", "hand", "line", "surface", "head", "eyes", "mouth", "neck", "body", "bodyForm", "limb", "lidLine"}
+NESTED = {"colourRule", "hand", "line", "surface", "head", "eyes", "mouth", "neck", "body", "bodyForm", "limb", "limbOver", "limbEnd", "motion", "lidLine"}
 
 
 def _check(reader, where, section, value, partial=False):

@@ -324,7 +324,7 @@ class Drawn(Model):
             out[name] = (tuple(e.centre), tuple(e.centre + (0, 0, 0.08 * self.tall)), "head")
         if self.body:
             out = {**self.body.bones(), **out}
-            out["neck"] = (self.body.neck, joint, "chest")
+            out["neck"] = (self.body.neck, joint, "upperChest")
         return out
 
 

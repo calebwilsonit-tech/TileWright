@@ -25,7 +25,7 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
                                        lay a character over the drawing it was made from
   style <name> --settings style.json [--replace]
                                        keep a style in the project
-  render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--poses poses.json] [--out DIR]
+  render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--poses poses.json] [--clip walk] [--moments 6] [--out DIR]
   check <model.glb> [--max-triangles N] [--json]
   tools                                the tools and their inputs, as JSON
   call <tool> '<json input>'           run a tool by name
@@ -74,6 +74,8 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         drawing: { type: 'string' },
         adjust: { type: 'string', multiple: true },
         poses: { type: 'string' },
+        clip: { type: 'string' },
+        moments: { type: 'string' },
         'max-triangles': { type: 'string' },
         'allow-run': { type: 'boolean' },
         help: { type: 'boolean' },
@@ -119,7 +121,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     else if (command === 'style') [name, input] = ['save_style', { name: need('a name for the style'), style: await json(values.settings), replace: values.replace }];
     else if (command === 'render') {
       const [width, height] = (values.size ?? '1280x800').split('x').map(Number);
-      [name, input] = ['render_model', { model: need('the model'), angles: values.angles?.split(','), width, height, clay: values.clay, backfaces: values.backfaces, closeup: values.closeup ? parseCloseup(values.closeup) : undefined, poses: await json(values.poses) }];
+      [name, input] = ['render_model', { model: need('the model'), angles: values.angles?.split(','), width, height, clay: values.clay, backfaces: values.backfaces, closeup: values.closeup ? parseCloseup(values.closeup) : undefined, poses: await json(values.poses), clip: values.clip, moments: values.moments ? Number(values.moments) : undefined }];
     } else if (command === 'check') [name, input] = ['check_model', { model: need('the model'), maxTriangles }];
     else if (command === 'call') [name, input] = [need('the tool'), JSON.parse(extra ?? '{}') as Record<string, unknown>];
     else throw new Error(`There is no command "${command}". See "tilewright-assets help".`);

@@ -149,6 +149,34 @@ half_w = camera_data.sensor_width / 2 / camera_data.lens
 half_h = half_w * height / width
 made = []
 poses = job.get("poses") or {"": {}}
+
+
+def play(clip):
+    """Puts every skeleton on one of the model's own clips. Returns its first and last frame."""
+    found = None
+    for o in scene.objects:
+        data = o.animation_data
+        if o.type != "ARMATURE" or not data:
+            continue
+        for track in data.nla_tracks:
+            for strip in track.strips:
+                if strip.action and clip in (track.name, strip.name, strip.action.name):
+                    found = strip.action
+        if found:
+            data.use_nla = False
+            data.action = found
+            if data.action_slot is None:
+                data.action_slot = data.action_suitable_slots[0]
+    if not found:
+        raise SystemExit(f"This model has no clip called {clip!r}. It has: {', '.join(sorted(a.name for a in bpy.data.actions)) or 'none'}.")
+    return found.frame_range
+
+
+moments = [None]
+if job.get("clip"):
+    first, last = play(job["clip"])
+    count = job.get("moments") or 6
+    moments = [first + (last - first) * i / count for i in range(count)]
 for name in job["angles"]:
     azimuth, elevation = ANGLES[name]
     away = direction(azimuth, elevation)
@@ -161,9 +189,12 @@ for name in job["angles"]:
     camera.rotation_euler = turn.to_euler()
     for face, weights in poses.items():
         tw_look.pose(meshes, weights)
-        file = f"{name}-{face}" if face else name
-        scene.render.filepath = os.path.join(job["outDir"], file + ".png")
-        bpy.ops.render.render(write_still=True)
-        made.append(file)
+        for i, frame in enumerate(moments):
+            file = "-".join(str(part) for part in (name, face, i + 1 if frame is not None else "") if part != "")
+            if frame is not None:
+                scene.frame_set(int(frame), subframe=frame % 1)
+            scene.render.filepath = os.path.join(job["outDir"], file + ".png")
+            bpy.ops.render.render(write_still=True)
+            made.append(file)
 
 tw_common.write_json(job["report"], {"angles": made, "device": device})
