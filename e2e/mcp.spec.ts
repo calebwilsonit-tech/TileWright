@@ -407,3 +407,60 @@ test('the viewport loads denied project assets without sharing their contents or
     await app.close();
   }
 });
+
+test('local 3D through MCP and the editor requires separate human consent and can resume', async () => {
+  test.setTimeout(120_000);
+  const { app, page, base, workDir } = await launchEditor(undefined, { TILEWRIGHT_TEST_LOCAL: 'fake' }, flags);
+  let mcp: Client | undefined;
+  try {
+    await create3D(page);
+    const session = sessionFile(app, path.join(base, 'userdata'));
+    const client = mcp = await connect(['--session', session]);
+    const status = async () => words(await call(client, 'local_3d_status'));
+    expect(await status()).toContain('not installed');
+    expect((await call(client, 'install_local_3d', { accept: true })).isError).toBe(true);
+    const dialog = app.waitForEvent('window');
+    await approve(client, page, 'install_local_3d', {}, 'install local 3d');
+    const consent = await dialog;
+    await expect(consent.locator('pre')).toContainText('DINOv3 License');
+    await consent.locator('#cancel').click();
+    await expect.poll(status).toContain('No download started');
+
+    await page.getByTestId('btn-open-model-hub').click();
+    const panel = page.getByTestId('model-importer-modal');
+    await panel.getByText('Create or optimize 3D').click();
+    const clickAndConfirm = async (text: string) => {
+      const pendingWindow = app.waitForEvent('window');
+      await panel.getByText(text, { exact: true }).click();
+      await (await pendingWindow).locator('#accept').click();
+    };
+    await clickAndConfirm('Review licences and install');
+    await expect(panel).toContainText('Test download 50%');
+    await panel.getByText('Cancel job').click();
+    await clickAndConfirm('Resume installation');
+    await expect(panel).toContainText('Local 3D installed.');
+    await panel.getByLabel('Method').selectOption('local');
+    await panel.getByLabel('Asset type').selectOption('prop');
+    await panel.getByLabel('New file name').fill('pot');
+    await panel.getByLabel('Description').fill('blue ceramic teapot');
+    await panel.getByText('Generate model').click();
+    await expect(panel).toContainText('pot-lod2.glb');
+    await panel.getByText('✕ Close').click();
+    await approve(client, page, 'reduce_model', { name: 'small', kind: 'prop', model: 'assets/models/pot.glb', triangles: 1000 }, 'reduce model');
+    await expect.poll(status).toContain('small-lod2.glb');
+    const models = path.join(workDir, 'MCP Scene', 'assets', 'models');
+    await writeFile(path.join(workDir, 'MCP Scene', 'style.png'), 'fixture');
+    await approve(client, page, 'generate_asset', { name: 'keeper', kind: 'character', method: 'local', prompt: 'keeper', drawing: 'style.png' }, 'generate asset');
+    await expect.poll(status).toContain('keeper.glb');
+    const remove = app.waitForEvent('window');
+    const request = call(client, 'uninstall_local_3d');
+    await pending(page, 'uninstall local 3d').getByTestId('proposal-apply').click();
+    await (await remove).locator('#accept').click();
+    expect(words(await request)).toContain('uninstalled');
+    expect(await status()).toContain('not installed');
+    expect((await readFile(path.join(models, 'keeper.glb'))).subarray(0, 4).toString()).toBe('glTF');
+  } finally {
+    await mcp?.close();
+    await app.close();
+  }
+});

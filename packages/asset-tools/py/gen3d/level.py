@@ -17,9 +17,10 @@ def turn_to(n, to):
 
 def part_walls(v, t, by=2.5e-4):
     """Both sides of a thin sheet lie in one place after the clean-up; each steps out by a hair, or whatever reads the surface finds either."""
-    import gl
-
-    return v + gl.normals(v, t) * by * float(np.linalg.norm(np.ptp(v, 0)))
+    n = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    out = np.stack([np.bincount(t.ravel(), np.repeat(n[:, k], 3), len(v)) for k in range(3)], 1)
+    normals = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-20)
+    return v + normals * by * float(np.linalg.norm(np.ptp(v, 0)))
 
 
 def level(v, most=40.0):
@@ -32,8 +33,11 @@ def level(v, most=40.0):
     if not len(low):
         return np.eye(3), 0.0
     # every hull face votes for the ones that look nearly the same way
-    near = n[low] @ n[low].T > np.cos(np.radians(7))
-    best = near[np.argmax(near @ area[low])]
+    # Count votes in blocks so a rounded base cannot allocate a quadratic matrix.
+    candidates = n[low]
+    threshold = np.cos(np.radians(7))
+    votes = np.concatenate([(candidates[i:i+128] @ candidates.T > threshold) @ area[low] for i in range(0, len(low), 128)])
+    best = candidates @ candidates[np.argmax(votes)] > threshold
     m = (n[low[best]] * area[low[best], None]).sum(0)
     m /= np.linalg.norm(m)
     return turn_to(m, np.array([0, -1.0, 0])), float(np.degrees(np.arccos(np.clip(-m[1], -1, 1))))
