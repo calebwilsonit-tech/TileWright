@@ -19,7 +19,7 @@ def _verts(ob, graph):
     return out.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
 
 
-def _inside(points, normals_out, tree):
+def _inside(points, tree):
     """Which points are inside a closed shape: a line to the side goes through it an odd number of times."""
     way, out = mathutils.Vector((0.9701, 0.2425, 0.0)), np.zeros(len(points), bool)
     for i, p in enumerate(points):
@@ -48,11 +48,18 @@ def check(skeleton, objects, speeds, clip="walk", unders=(), over=None):
     hidden = {}
     if over:
         graph = bpy.context.evaluated_depsgraph_get()
-        tree = BVHTree.FromPolygons(_verts(over, graph).tolist(), faces)
+        whole = _verts(over, graph)
+        tree, edges = BVHTree.FromPolygons(whole.tolist(), faces), {}
+        for f in faces:
+            for a, b in zip(f, f[1:] + f[:1]):
+                edges[min(a, b), max(a, b)] = edges.get((min(a, b), max(a, b)), 0) + 1
+        rim = whole[sorted({v for e, n in edges.items() if n == 1 for v in e})]
         for ob in unders:
             v = _verts(ob, graph)
             pick = np.linspace(0, len(v) - 1, min(len(v), 500)).astype(int)
-            pick = pick[_inside(v[pick], None, tree)]
+            pick = pick[_inside(v[pick], tree)]
+            if len(pick) and len(rim):  # what stands in an opening may well come out of it
+                pick = pick[np.min(np.linalg.norm(v[pick][:, None] - rim[None], axis=2), axis=1) > 0.045 * height]
             if len(pick):
                 hidden[ob] = pick
     data.use_nla, action = False, track.strips[0].action
@@ -69,7 +76,7 @@ def check(skeleton, objects, speeds, clip="walk", unders=(), over=None):
             tree = BVHTree.FromPolygons(_verts(over, graph).tolist(), faces)
             for ob, pick in hidden.items():
                 v = _verts(ob, graph)[pick]
-                away = [0.0 if inside else (tree.find_nearest(mathutils.Vector(p))[3] or 0.0) for p, inside in zip(v, _inside(v, None, tree))]
+                away = [0.0 if inside else (tree.find_nearest(mathutils.Vector(p))[3] or 0.0) for p, inside in zip(v, _inside(v, tree))]
                 out.append(float((np.array(away) > 0.006 * height).mean()))
     if "leftFoot" in skeleton.pose.bones:
         # where the ball of each foot is while it is flat on the ground: it has to go back exactly as fast as the character goes forward

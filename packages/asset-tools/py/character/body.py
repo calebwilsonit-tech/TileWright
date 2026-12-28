@@ -364,7 +364,7 @@ class Body:
     def jeans(self, tucked=0.0, triangles=9000):
         """`tucked`: they go into a boot that ends at this height."""
         k, w = self.sk.scale, self.sk.build
-        rows = ((868, 130, 80, -92, 2.2), (905, 158, 92, -116, 2.3), (955, 160, 94, -114, 2.3), (1015, 150, 92, -100, 2.3))
+        rows = ((842, 44, 30, -46, 2.0), (862, 104, 62, -80, 2.1), (882, 142, 84, -104, 2.2), (905, 158, 92, -116, 2.3), (955, 160, 94, -114, 2.3), (1015, 150, 92, -100, 2.3))
         field = sdf.Sculpt().add(outline_field([(y * k, a * w, f, b, n) for y, a, f, b, n in rows]), 0.01)
         # the leg inside gives them thighs, knees and calves; cloth hangs a little straighter than that
         ease = lambda y: np.interp(y, [90, 250, 420, 520, 700, 900], [23, 17, 12, 13, 11, 9]) if not tucked else np.interp(y, [tucked, tucked + 60, 520, 900], [3, 12, 13, 9])  # noqa: E731

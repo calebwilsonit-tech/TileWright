@@ -116,6 +116,7 @@ class Wardrobe(Body):
         super().__init__(skeleton, seed, polygons)
         self.flesh = Flesh(skeleton, physique)
         self.worn = self.flesh.trunk  # what a belt goes round
+        self.neck = 60.0  # how thick the head's neck is where it is put on: half its breadth
 
     def mesh(self, field, lo, hi, voxel, rounds=3):
         verts, quads = sdf.surface_nets(field, np.asarray(lo, float), np.asarray(hi, float), voxel)
@@ -215,7 +216,7 @@ class Wardrobe(Body):
         low = 880 - 775 * length
 
         def field(p):
-            out = np.maximum(np.maximum(fl.trunk(p) - ease - 2, p[:, 1] - 1040), 845 - p[:, 1])
+            out = np.maximum(np.maximum(fl.trunk(p) - ease - 2, p[:, 1] - 1040), 815 - p[:, 1])
             more = ease + wide * 26 * np.clip((860 - p[:, 1]) / 700, 0, 1)
             if tucked:
                 t = S(tucked + 70, tucked - 6, p[:, 1])
@@ -294,9 +295,9 @@ class Wardrobe(Body):
         """A scarf in two loose rolls round the neck. It also covers where the head was put on."""
         turns = np.linspace(0, 2 * np.pi, 25)
         rows = []
-        for r, y, dip, thick_ in ((93, 1462, 40, 27), (80, 1494, 24, 23)):
+        for r, y, dip, thick_ in ((self.neck + 17, 1478, 14, 25),) if smooth else ((self.neck + 33, 1462, 40, 27), (self.neck + 20, 1494, 24, 23)):
             front = np.maximum(np.cos(turns), 0) ** 1.5
-            wob = np.sin(turns * 3 + r) * 3
+            wob = np.sin(turns * 3 + r) * (0 if smooth else 3)
             rows.append((np.stack([np.sin(turns) * (r + wob), y - dip * front - 5 * np.cos(turns) + wob, -14 + np.cos(turns) * (r + 4 + wob)], axis=1), thick_ * thick))
         s = sdf.Sculpt()
         for points, r in rows:

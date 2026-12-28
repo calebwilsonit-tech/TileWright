@@ -19,7 +19,7 @@ PHYSIQUE = {
 }
 
 # height, half width, front, back, squareness: a trunk without its muscles
-TRUNK = ((845, 128, 70, -88, 2.2), (900, 156, 84, -108, 2.3), (955, 160, 90, -112, 2.3), (1010, 146, 88, -98, 2.3), (1090, 130, 84, -88, 2.3), (1180, 138, 90, -98, 2.4),
+TRUNK = ((826, 40, 24, -44, 2.0), (846, 96, 52, -74, 2.1), (868, 134, 72, -94, 2.2), (900, 156, 84, -108, 2.3), (955, 160, 90, -112, 2.3), (1010, 146, 88, -98, 2.3), (1090, 130, 84, -88, 2.3), (1180, 138, 90, -98, 2.4),
          (1285, 154, 100, -112, 2.4), (1360, 152, 88, -110, 2.4), (1405, 128, 66, -100, 2.2), (1440, 92, 46, -86, 2.0), (1475, 60, 34, -66, 2.0))
 
 
@@ -85,7 +85,7 @@ class Flesh:
         out = np.cross(front, up / np.linalg.norm(up)) * x
         thin = 1 - 0.32 * max(0.0, 1 - m)
         s = sdf.Sculpt().add(sdf.chain([sh + (-x * 34, 2, 0), sh + up * 0.2, sh + up * 0.62, elbow], [48 * thin, 42 * thin, (35 + 2 * m) * thin, 33 + 9 * k]), 0.01)
-        s.add(sdf.chain([elbow, elbow + fore * 0.28, elbow + fore * 0.72, wrist], [33 + 9 * k, (34 + 5 * m) * thin, 28 * thin, 25 + 5 * k]), 14)
+        s.add(sdf.chain([elbow, elbow + fore * 0.28, elbow + fore * 0.72, wrist], [33 + 9 * k, max((34 + 5 * m) * thin, 29), max(28 * thin, 27), 27 + 4 * k]), 14)
         s.add(sdf.ellipsoid(sh + (x * 6, -14, 2), (30 + 24 * m, 62 + 4 * m, 34 + 20 * m)), 24)  # shoulder cap
         turn = np.stack([out, up / np.linalg.norm(up), np.cross(out, up / np.linalg.norm(up))], axis=1)
         s.add(sdf.ellipsoid(sh + up * 0.58 + front * 15, (18 + 13 * m, 82, 16 + 15 * m), turn), 14)  # biceps

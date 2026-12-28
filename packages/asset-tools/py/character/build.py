@@ -91,8 +91,12 @@ def dress(maker, outfit, skin, folder, size, seed):
         suit = wear == "suit"
         reach = 1.0 if suit else outfit["sleeves"]
         ends = 1.0 if suit else outfit["legs"]
+        # where a hand joins its arm there is always something round the wrist, and a long sleeve ends inside it
+        cuffs = "suit" if suit else "wraps" if outfit["cuffs"] == "none" and reach < 0.9 else outfit["cuffs"]
+        start = {"none": 1.0, "suit": 0.9, "wraps": 0.7, "leather": 0.68}[cuffs]
+        reach = min(reach, start + 0.06)
         if suit:
-            top = maker.top("suit", sleeves=1.0, hem=-0.12, ease=4.0, flare=0.0, belted=False, folds=0.18)
+            top = maker.top("suit", sleeves=reach, hem=-0.12, ease=4.0, flare=0.0, belted=False, folds=0.18)
             legs = maker.trousers(1.0, 5.0, 0.0, 0.0, boot_top, folds=0.25)
         else:
             top = maker.top("tunic", sleeves=reach, hem=outfit["hem"], flare=outfit["flare"], ragged=outfit["ragged"])
@@ -103,17 +107,11 @@ def dress(maker, outfit, skin, folder, size, seed):
         fabric_set("cowl", [maker.cowl(0.62 if suit else 1.0, smooth=suit)], "under", "suit" if suit else "cloth", half // 2)
         belt = maker.strap(wide=26.0 if suit else outfit["beltWidth"], buckle=not suit)
         add("belt", [belt], lambda ao: fabric.strap(belt, ao[0], outfit["belt"], seed, half // 2), half // 2)
-        # where a hand joins its arm there is always something round the wrist
-        cuffs = outfit["cuffs"] if reach < 0.9 or outfit["cuffs"] != "none" else "suit" if suit else "none"
-        if cuffs == "none" and reach < 0.9:
-            cuffs = "wraps"
         if cuffs != "none":
-            start, ease = (0.92, 7.0) if suit else (0.7 if cuffs == "wraps" else 0.68, 5.0 if cuffs == "wraps" else 8.0)
-            ease += 9.0 if reach > start else 0.0
-            bands = [maker.sleeve("cuff", side, start, 1.02, ease) for side in both]
+            bands = [maker.sleeve("cuff", side, start, 1.02, 5.0 if cuffs == "wraps" else 8.0) for side in both]
             along = [maker.arm_coords(p.verts, side)[0] for p, side in zip(bands, both)]
             fabric_set("cuffs", bands, "under" if suit else "boots", cuffs, half // 2, along)
-        if reach < 0.9:
+        if reach < start:
             flesh += [maker.bare_arm(side, reach) for side in both]
     if feet == "laced":
         boots = [maker.boot(side) for side in both]
@@ -203,6 +201,7 @@ def build(spec, folder, seed=1, size=None, clips=CLIPS):
 
     # --- the body, made on the base skeleton and then carried to the asked proportions with everything else
     maker = garments.Wardrobe(base, spec["physique"], seed)
+    maker.neck = float(np.ptp(facts["ring"][:, 0]) / 2)
     pieces += dress(maker, spec["outfit"], facts["skin"], folder, size, seed)
     shape = proportions.Proportions(base, spec["proportions"])
     skeleton = shape.skeleton

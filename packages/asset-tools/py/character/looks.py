@@ -16,7 +16,7 @@ LOOKS = {
         "physique": {"muscle": 0.75, "chest": 0.93, "waist": 0.9},
         "outfit": {"wear": "tunic", "feet": "soft", "cuffs": "leather", "top": "#3c5f50", "under": "#b9a878", "trousers": "#a89a80", "boots": "#5b3d25", "belt": "#5b3d25",
                    "sleeves": 0.96, "hem": 0.72, "flare": 1.2, "legs": 0.9, "loose": 0.0, "bootTop": 0.78, "ragged": 0.0, "worn": 0.15},
-        "hair": {"style": "crop"},
+        "hair": {"style": "bob"},
         "motion": {"bounce": 0.8, "sway": 0.85},
     },
     "orc": {
