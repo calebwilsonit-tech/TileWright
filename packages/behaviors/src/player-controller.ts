@@ -132,7 +132,7 @@ export function addStandardSystems(sim: Simulation, physics: (ctx: SimContext) =
   sim.addSystem('physics', physics, 'gameplay');
   sim.addSystem('physics3d', (ctx) => {
     driveVehicles3D(ctx.world.all(), ctx.input);
-    stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, events: ctx.events }, ctx.dt);
+    stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, events: ctx.events, compat: ctx.compat }, ctx.dt);
   }, 'gameplay');
   sim.addSystem('animation', animationSystem, 'gameplay');
 }

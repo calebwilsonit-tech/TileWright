@@ -25,6 +25,9 @@ const merge = (base: Record<string, unknown>, patch: Record<string, unknown>): R
   ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, isGroup(v) && isGroup(base[k]) ? merge(base[k], v) : v])),
 });
 
+/** A model brings its own materials: the engine only adds the realism settings on top of them. */
+const MODEL_SETTINGS = new Set(['surface', 'surfaceScale', 'surfaceColor', 'surfaceBump', 'surfaceRoughness', 'surfaceWear', 'subsurface', 'subsurfaceColor', 'rimStrength', 'rimColor', 'rimPower']);
+
 /** The "Make it realistic" button, plus adjustments to the environment and to objects' materials. */
 export function makeRealistic(input: Record<string, unknown>): Proposal {
   const doc = requireEditing();
@@ -32,18 +35,29 @@ export function makeRealistic(input: Record<string, unknown>): Proposal {
   const extra = (input.environment as Record<string, unknown> | undefined) ?? {};
   const unknown = Object.keys(extra).filter((k) => !(k in Environment3DSchema.shape));
   if (unknown.length > 0) fail(`There is no environment setting "${unknown.join('", "')}". The settings are: ${Object.keys(Environment3DSchema.shape).join(', ')}.`);
-  const now = defaultEnvironment3D(doc.env3d);
-  const parsed = Environment3DSchema.safeParse(merge({ ...now, ...(preset ? realisticEnvironment3D(now) : {}) }, extra));
-  if (!parsed.success) fail(`Those environment settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-  const env = parsed.data as Environment3D;
-  const looks = ((input.objects as Look[] | undefined) ?? []).map(({ target, beam, ...material }) => {
-    const found = doc.getEntity(target) ?? doc.entities.find((x) => x.name === target);
-    if (!found) fail(`There is no object "${target}". get_3d_look lists them.`);
-    if (Object.keys(material).length > 0 && !found!.components[C3D.Mesh3D]) fail(`"${target}" has no 3D shape or model. get_3d_look lists them.`);
-    if (beam !== undefined && !found!.components[C3D.Light3D]) fail(`"${target}" is not a light.`);
-    return { id: found!.id, name: found!.name, material, beam };
-  });
-  if (!preset && Object.keys(extra).length === 0 && looks.length === 0) fail('Nothing to change.');
+  const touchesEnv = preset || Object.keys(extra).length > 0;
+  /** The environment as it will be, worked out from how it is now (the person may change it while the card waits). */
+  const nextEnv = (): Environment3D => {
+    const now = defaultEnvironment3D(doc.env3d);
+    const parsed = Environment3DSchema.safeParse(merge({ ...now, ...(preset ? realisticEnvironment3D(now) : {}) }, extra));
+    if (!parsed.success) fail(`Those environment settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+    return parsed.data as Environment3D;
+  };
+  const wanted = (input.objects as Look[] | undefined) ?? [];
+  const resolve = () =>
+    wanted.map(({ target, beam, ...material }) => {
+      const found = doc.getEntity(target) ?? doc.entities.find((x) => x.name === target);
+      if (!found) fail(`There is no object "${target}". get_3d_look lists them.`);
+      const mesh = found!.components[C3D.Mesh3D] as Mesh3D | undefined;
+      if (Object.keys(material).length > 0 && !mesh) fail(`"${target}" has no 3D shape or model. get_3d_look lists them.`);
+      const fixed = mesh?.modelAsset ? Object.keys(material).filter((k) => !MODEL_SETTINGS.has(k)) : [];
+      if (fixed.length > 0) fail(`"${target}" is an imported model and keeps its own ${fixed.join(', ')}. Only the surface, subsurface and rim settings can be added to it.`);
+      if (beam !== undefined && !found!.components[C3D.Light3D]) fail(`"${target}" is not a light.`);
+      return { id: found!.id, name: found!.name, material, beam };
+    });
+  if (touchesEnv) nextEnv();
+  const looks = resolve();
+  if (!touchesEnv && looks.length === 0) fail('Nothing to change.');
   const label = 'Make the scene realistic';
   return {
     tool: 'make_realistic',
@@ -54,29 +68,28 @@ export function makeRealistic(input: Record<string, unknown>): Proposal {
       ...looks.map((l) => `${l.name}: ${Object.entries({ ...l.material, ...(l.beam !== undefined ? { beam: l.beam } : {}) }).map(([k, v]) => `${k} ${v}`).join(', ')}`),
     ],
     async apply() {
-      const depth = () => (doc.history.undoLabel === label ? 1 : 0);
-      let steps = 0;
-      const envBefore = JSON.stringify(doc.env3d);
-      doc.setEnv3D(env, label);
-      if (JSON.stringify(doc.env3d) !== envBefore) steps += depth();
-      for (const l of looks) {
-        const before = JSON.stringify(doc.getEntity(l.id));
-        doc.updateEntities([l.id], label, (x) => {
-          const mesh = x.components[C3D.Mesh3D] as Mesh3D | undefined;
-          if (mesh) Object.assign(mesh.material, l.material);
-          if (l.beam !== undefined) (x.components[C3D.Light3D] as Light3D).beam = l.beam;
-        });
-        if (JSON.stringify(doc.getEntity(l.id)) !== before) steps += depth();
-      }
-      this.undo = async () => {
-        if (store.doc !== doc) return false;
-        for (let i = 0; i < steps; i++) {
-          if (doc.history.undoLabel !== label) return false;
-          doc.undo();
+      if (store.doc !== doc) return fail('Another scene is open now, so nothing was changed.');
+      requireEditing();
+      const targets = resolve();
+      const env = touchesEnv ? nextEnv() : undefined;
+      const before = doc.history.top;
+      doc.history.batch(label, () => {
+        if (env) doc.setEnv3D(env, label);
+        for (const l of targets) {
+          doc.updateEntities([l.id], label, (x) => {
+            const mesh = x.components[C3D.Mesh3D] as Mesh3D | undefined;
+            if (mesh) Object.assign(mesh.material, l.material);
+            if (l.beam !== undefined) (x.components[C3D.Light3D] as Light3D).beam = l.beam;
+          });
         }
+      });
+      const mine = doc.history.top;
+      this.undo = async () => {
+        if (mine === before || store.doc !== doc || doc.history.top !== mine) return false;
+        doc.undo();
         return true;
       };
-      return steps === 0 ? 'The scene already looked like that; nothing changed.' : 'Done. The change shows in the 3D view.';
+      return mine === before ? 'The scene already looked like that; nothing changed.' : 'Done. The change shows in the 3D view.';
     },
   };
 }

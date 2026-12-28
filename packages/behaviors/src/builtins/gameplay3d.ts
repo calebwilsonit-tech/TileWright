@@ -4,6 +4,7 @@ import {
   LEVEL_HEIGHT_3D,
   applyImpulse3D,
   camera3dState,
+  heading3DRadians,
   makeAudioSource3D,
   makeBody3D,
   makeBoneSocket3D,
@@ -92,7 +93,7 @@ export const rigidbody3d = defineBehavior<Rigidbody3DSettings>({
 
     const pIn = input(e, 'push');
     if (pIn && !st.prevPush) {
-      const yaw = (t3.ry || 0) * DEG2RAD;
+      const yaw = heading3DRadians(t3, body);
       applyImpulse3D(e, Math.sin(yaw) * s.impulseStrength, s.impulseStrength * 0.25, Math.cos(yaw) * s.impulseStrength);
     }
     st.prevPush = pIn;
@@ -204,7 +205,7 @@ export const shooter3d = defineBehavior<Shooter3DSettings>({
     if (wantFire && st.cd <= 0) {
       st.cd = Math.max(0.05, s.cooldown);
       const t3 = ensureT3(e);
-      const yaw = (t3.ry || 0) * DEG2RAD;
+      const yaw = heading3DRadians(t3, e.get<Body3D>(C3D.Body3D));
       const origin: Vec3 = s.aimFromCamera
         ? { ...camera3dState.pos }
         : { x: t3.x + Math.sin(yaw) * 0.5, y: t3.y + 1.35, z: t3.z + Math.cos(yaw) * 0.5 };
@@ -214,7 +215,7 @@ export const shooter3d = defineBehavior<Shooter3DSettings>({
 
       if (s.mode === 'hitscan') {
         const hit = raycast3D(
-          { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
+          { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, compat: ctx.compat },
           origin,
           dir,
           { maxDistance: s.range, excludeEntityId: e.id, tag: s.targetTag || undefined, includeVisuals: true },
@@ -324,7 +325,7 @@ export const projectile3d = defineBehavior<Projectile3DSettings>({
     const stepLen = Math.hypot(dx, dy, dz);
     if (stepLen > 1e-4) {
       const hit = raycast3D(
-        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
+        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, compat: ctx.compat },
         { x: t3.x, y: t3.y, z: t3.z },
         { x: dx / stepLen, y: dy / stepLen, z: dz / stepLen },
         { maxDistance: stepLen + 0.15, excludeEntityId: s.ownerId >= 0 ? s.ownerId : e.id },
@@ -435,7 +436,7 @@ export const navAgent3d = defineBehavior<NavAgent3DSettings>({
       const step = Math.min(d, s.speed * ctx.dt);
       const mx = (dx / d) * step;
       const mz = (dz / d) * step;
-      moveAndSlide3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d }, e, mx, -0.1, mz, { stepHeight: 0.75 });
+      moveAndSlide3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, compat: ctx.compat }, e, mx, -0.1, mz, { stepHeight: 0.75 });
       const targetYaw = (Math.atan2(mx, mz) * 180) / Math.PI;
       const diff = ((targetYaw - t3.ry + 540) % 360) - 180;
       t3.ry += diff * Math.min(1, s.turnSpeed * ctx.dt);
@@ -718,9 +719,9 @@ registerCondition({
     for (const e of resolveRef(ctx, str(p, 'origin'), row.picked)) {
       const t3 = e.get<Transform3D>(C3D.Transform3D);
       if (!t3) continue;
-      const yaw = (t3.ry || 0) * DEG2RAD;
+      const yaw = heading3DRadians(t3, e.get<Body3D>(C3D.Body3D));
       const hit = raycast3D(
-        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d },
+        { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, compat: ctx.compat },
         { x: t3.x, y: t3.y + 1.3, z: t3.z },
         { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) },
         { maxDistance: range, excludeEntityId: e.id, includeVisuals: true },

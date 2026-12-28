@@ -453,7 +453,7 @@ class GameView implements ScriptGame {
     };
   }
   get physics3d(): ScriptGame['physics3d'] {
-    const ctx = { world: this.ctx.world, map: this.ctx.map, terrain: this.ctx.runtime.terrain3d };
+    const ctx = { world: this.ctx.world, map: this.ctx.map, terrain: this.ctx.runtime.terrain3d, compat: this.ctx.compat };
     return {
       raycast: (origin, direction, opts) => {
         const hit = raycast3D(
@@ -463,6 +463,7 @@ class GameView implements ScriptGame {
           {
             ...opts,
             excludeEntityId: opts?.exclude?.id,
+            includeVisuals: opts?.includeVisuals ?? (!this.ctx.compat.raycast3DCollidersOnly || !!opts?.tag),
           },
         );
         if (!hit) return null;

@@ -28,13 +28,14 @@ export type ExportSettings = z.infer<typeof ExportSettingsSchema>;
 
 export const SETTINGS_FILE = 'export-settings.json';
 
-export function defaultSettings(projectName: string): ExportSettings {
-  return { gameName: projectName.trim() || 'My Game', version: '1.0.0', windowWidth: 1280, windowHeight: 720, fullscreen: false, splashText: '', splashImage: '', madeWith: true, icon: '' };
+/** `madeWith` is off for a project made before the card existed (its `madeWithSplash` compatibility flag). */
+export function defaultSettings(projectName: string, madeWith = true): ExportSettings {
+  return { gameName: projectName.trim() || 'My Game', version: '1.0.0', windowWidth: 1280, windowHeight: 720, fullscreen: false, splashText: '', splashImage: '', madeWith, icon: '' };
 }
 
 /** Read saved settings; anything missing or damaged falls back to the defaults, so a bad file never blocks exporting. */
-export function parseSettings(text: string | null, projectName: string): { settings: ExportSettings; problem?: string } {
-  const fallback = defaultSettings(projectName);
+export function parseSettings(text: string | null, projectName: string, madeWith = true): { settings: ExportSettings; problem?: string } {
+  const fallback = defaultSettings(projectName, madeWith);
   if (text === null || text.trim() === '') return { settings: fallback };
   try {
     const r = ExportSettingsSchema.safeParse({ ...fallback, ...(JSON.parse(text) as object) });
