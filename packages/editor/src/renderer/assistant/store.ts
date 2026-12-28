@@ -513,8 +513,15 @@ class AssistantStore {
     const doc = store.doc;
     const history = doc?.history.top;
     const mode = store.state.mode;
-    const current = (): boolean => !external || (!external.signal.aborted && external.project === store.state.project?.dir &&
-      doc === store.doc && history === doc?.history.top && mode === store.state.mode && !store.state.navigating && !this.refusal(call.name, ownsPlan));
+    const stale = (): string | null => {
+      if (!external) return null;
+      if (external.signal.aborted) return 'The MCP request ended.';
+      if (external.project !== store.state.project?.dir || store.state.navigating) return 'The project is changing.';
+      if (doc !== store.doc) return 'The scene was reloaded.';
+      if (history !== doc?.history.top) return 'The scene was edited.';
+      if (mode !== store.state.mode) return 'The editor changed between Edit and Play.';
+      return this.refusal(call.name, ownsPlan);
+    };
     if (refused) {
       this.push({ kind: 'tool', id: call.callId, name: call.name, status: 'error', detail: 'Not allowed by the permission setting' });
       reply({ isError: true, content: refused });
@@ -534,7 +541,8 @@ class AssistantStore {
     const cls = proposal.ask ?? approvalClass(call.name, call.input);
     const goesAhead = !external && this.automatic(call.name) && mayRunUnasked(cls);
     if (external) {
-      if (!current()) return reply({ isError: true, content: 'The request ended or the editor changed while preparing the proposal.' });
+      const reason = stale();
+      if (reason) return reply({ isError: true, content: reason });
       proposal.lines = ['Requested by a connected MCP client.', ...proposal.lines];
       document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'assistant' }));
     } else if (!goesAhead && this.automatic(call.name) && cls !== 'edit') proposal.lines = [whyAsked(cls), ...proposal.lines];
@@ -585,7 +593,8 @@ class AssistantStore {
       return;
     }
     try {
-      if (!current()) throw new ToolProblem('The editor changed while approval was pending. Request a fresh proposal.');
+      const reason = stale();
+      if (reason) throw new ToolProblem(`${reason} Request a fresh proposal.`);
       const message = await proposal.apply(external?.signal);
       if (proposal.plan) {
         if (external) {

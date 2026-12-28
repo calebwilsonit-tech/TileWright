@@ -254,7 +254,7 @@ function registerIpc(): void {
     try {
       projectWatcher = fsSync.watch(safeDir, { recursive: true }, (_eventType, filename) => {
         const rel = filename ? String(filename).replace(/\\/g, '/') : '';
-        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || rel.startsWith('node_modules/')) {
+        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
           return;
         }
         projectWatchLastRel = rel;

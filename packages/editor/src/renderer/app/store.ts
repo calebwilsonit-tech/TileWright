@@ -627,7 +627,9 @@ class AppStore {
         try {
           const fresh = await loadScene(realFs, p.dir, rel);
           if (this.state.navigating || this.state.project !== p || this.state.scenePath !== rel || this.doc?.dirty) return;
-          this.attachDoc(EditorDoc.fromScene(fresh, this.prefabs), rel);
+          const incoming = EditorDoc.fromScene(fresh, this.prefabs);
+          if (this.doc && JSON.stringify(incoming.toScene()) === JSON.stringify(this.doc.toScene())) return;
+          this.attachDoc(incoming, rel);
           this.notify('info', `Live reload: updated scene ${rel} from external edit!`);
         } catch {
           /* ignore mid-write invalid JSON */
@@ -797,6 +799,7 @@ class AppStore {
       await this.autosaveWrite;
       const snapshot = doc.toScene();
       await saveScene(realFs, p.dir, path, snapshot);
+      this.suppressWatchUntil = Date.now() + 1000;
       if (JSON.stringify(snapshot) !== JSON.stringify(doc.toScene())) {
         this.notify('warn', 'More edits arrived while saving. Save again before leaving.');
         return false;
