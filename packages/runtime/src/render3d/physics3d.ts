@@ -456,6 +456,11 @@ class RapierScene3D {
     return !this.authoredGround || groupsMatch(groups(col), this.environmentGroups);
   }
 
+  /** Where the invisible floor is: Y=0 where the scene has one, nowhere when its own ground defines where bodies stand. */
+  get floorLevel(): number {
+    return this.floor ? 0 : -Infinity;
+  }
+
   groundHeight(x: number, z: number, col: Collider3D, floorY: number): number {
     return this.collidesWithWorld(col) ? sampleWorldGroundY(x, z, this.map, this.terrain, floorY) : floorY;
   }
@@ -463,7 +468,7 @@ class RapierScene3D {
   /** How far a teleported body and its wheels need to rise to stand on the world surface. */
   private buried(entity: Entity, matrix: Matrix4, col: Collider3D): number {
     if (!this.collidesWithWorld(col)) return 0;
-    const floorY = this.floor ? 0 : -Infinity;
+    const floorY = this.floorLevel;
     const bounds = colliderBounds3D(matrix, col);
     const center = bounds.getCenter(new Vector3());
     let rise = Math.max(0, this.groundHeight(center.x, center.z, col, floorY) - bounds.min.y);
@@ -736,11 +741,12 @@ export function moveAndSlide3D(
   opts: { floorY?: number; stepHeight?: number; collider?: Collider3D } = {},
 ): MoveAndSlideResult {
   const t3 = entity.get<Transform3D>(C3D.Transform3D);
-  const floorY = opts.floorY ?? 0;
-  const result: MoveAndSlideResult = { grounded: !t3, hitWall: false, hitCeiling: false, collidedEntities: [], groundY: floorY };
+  const result: MoveAndSlideResult = { grounded: !t3, hitWall: false, hitCeiling: false, collidedEntities: [], groundY: opts.floorY ?? 0 };
   if (!t3) return result;
   const scene = sceneFor(ctx.world);
   const transforms = scene.sync(ctx, ctx.world.all());
+  const floorY = opts.floorY ?? scene.floorLevel;
+  result.groundY = floorY;
   const matrix = transforms.matrix(entity);
   const col = opts.collider ?? resolveEntityCollider3D(entity) ?? makeCollider3D({ shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 });
   const bounds = colliderBounds3D(matrix, col);
@@ -784,6 +790,8 @@ export function moveAndSlide3D(
     result.grounded = true;
   } else result.grounded = scene.character.computedGrounded();
   if (rise > 0) result.groundY = Math.max(result.groundY, groundY);
+  // in the air with no floor below: there is no ground to name, so say where the feet are
+  if (!Number.isFinite(result.groundY)) result.groundY = foot + move.y;
   const updated = new Matrix4().makeTranslation(move.x, move.y, move.z).multiply(start);
   const local = transforms.parent(t3).clone().invert().multiply(updated);
   const position = new Vector3().setFromMatrixPosition(local);

@@ -200,3 +200,28 @@ test('project compatibility controls script rays against visible meshes without 
   await start(page);
   expect(await trace()).toMatchObject({ defaultHit: 'Decoration', explicitHit: 'Decoration', optOut: '', tagged: 'Decoration' });
 });
+
+test('a character a script walks can go below Y=0 on a new game’s own ground', async ({ editor: page }) => {
+  await page.evaluate(() => {
+    const doc = window.__store!.doc!;
+    doc.setEnv3D({ terrain: {
+      enabled: true, width: 8, depth: 8, segments: 8, offsetX: 32, offsetZ: 16, baseY: -2, heights: Array(81).fill(0),
+    } as NonNullable<typeof doc.env3d>['terrain'] });
+  });
+  const walker = object('Walker', { x: 32, y: -1.5, z: 16 }, { collider3d: { shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 } });
+  await page.evaluate((walker) => window.__store!.doc!.addEntities([walker]), walker);
+  await installScript(page, 'Walk', `export default defineScript({
+    name: 'Walk',
+    update(me, game) {
+      const walker = game.find('name:Walker');
+      if (walker) game.physics3d.moveAndSlide(walker, { x: 0, y: -0.1, z: 0 });
+    },
+  });`);
+  await start(page);
+  const y = await page.evaluate(() => {
+    const { runner, sim } = window.__play!;
+    for (let i = 0; i < 90; i++) runner.step();
+    return sim.world.all().find((e) => e.name === 'Walker')!.require<Transform3D>('transform3d').y;
+  });
+  expect(y).toBeCloseTo(-2, 1);
+});
