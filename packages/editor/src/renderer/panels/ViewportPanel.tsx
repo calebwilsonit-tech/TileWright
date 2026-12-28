@@ -494,7 +494,7 @@ export function ViewportPanel() {
       )}
       {mode === 'play' && !logicHit && (
         <div className="play-badge" data-testid="play-badge">
-          {paused ? 'Paused' : 'Playing'}: WASD move, Shift runs, Space jumps, E interacts{pluginKeys()}, P pauses. Esc stops.
+          {paused ? 'Paused' : 'Playing'}: {store.doc?.entities.some((e) => (e.components.vehicle3d as { bindings?: unknown } | undefined)?.bindings) ? 'W/S drive and brake, A/D steer, Space handbrake, E resets the car' : 'WASD move, Shift runs, Space jumps, E interacts'}{pluginKeys()}, P pauses. Esc stops.
         </div>
       )}
     </div>

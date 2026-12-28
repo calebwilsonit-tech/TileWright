@@ -7,7 +7,6 @@ import {
   makeTransform3D,
   mocapHub,
   moveAndSlide3D,
-  physics3dState,
   type Camera3D,
   type Camera3DFollowMode,
   type Entity,
@@ -162,7 +161,7 @@ export const platformer25d = defineBehavior<Platformer25DSettings>({
     const dy = st.vy * ctx.dt;
 
     const slide = moveAndSlide3D(
-      { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain, events: ctx.events },
+      { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, events: ctx.events, compat: ctx.compat },
       e,
       dx,
       dy,
@@ -275,7 +274,7 @@ export const topDown25d = defineBehavior<TopDown25DSettings>({
     const dy = st.vy * ctx.dt;
 
     const slide = moveAndSlide3D(
-      { world: ctx.world, map: ctx.map, terrain: physics3dState.terrain, events: ctx.events },
+      { world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, events: ctx.events, compat: ctx.compat },
       e,
       dx,
       dy,

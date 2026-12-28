@@ -2,20 +2,31 @@ import {
   C,
   C3D,
   applyImpulse3D,
+  applyImpulseAtPoint3D,
+  applyTorqueImpulse3D,
+  attachVehicle3D,
+  configureVehicle3D,
+  resetVehicle3D,
+  setVehicleInput3D,
+  vehicleState3D,
   camera3dState,
   facingOfGridDir,
   findPath,
   isGravityDir,
   makeTransform3D,
+  makeBody3D,
+  makeCollider3D,
+  moveAndSlide3D,
   mocapHub,
   nav3dHub,
-  physics3dState,
+  entitiesInTrigger3D,
   raycast3D,
   sceneLook3d,
   spatialAudio3d,
   teleportBody,
   type Body,
   type Body3D,
+  type Collider3D,
   type Entity,
   type Mesh3D,
   type MocapGestureName,
@@ -442,17 +453,17 @@ class GameView implements ScriptGame {
     };
   }
   get physics3d(): ScriptGame['physics3d'] {
+    const ctx = { world: this.ctx.world, map: this.ctx.map, terrain: this.ctx.runtime.terrain3d, compat: this.ctx.compat };
     return {
       raycast: (origin, direction, opts) => {
         const hit = raycast3D(
-          { world: this.ctx.world, map: this.ctx.map, terrain: physics3dState.terrain },
+          ctx,
           origin,
           direction,
           {
-            maxDistance: opts?.maxDistance,
+            ...opts,
             excludeEntityId: opts?.exclude?.id,
-            tag: opts?.tag,
-            includeTriggers: opts?.includeTriggers,
+            includeVisuals: opts?.includeVisuals ?? (!this.ctx.compat.raycast3DCollidersOnly || !!opts?.tag),
           },
         );
         if (!hit) return null;
@@ -461,8 +472,45 @@ class GameView implements ScriptGame {
           distance: hit.distance,
           point: hit.point,
           normal: hit.normal,
+          isTrigger: hit.isTrigger,
+          surface: hit.surface,
           entity: hit.entity ? this.view(hit.entity) : undefined,
         };
+      },
+      configureBody: (target, settings) => {
+        const entity = this.entityOf(target);
+        if (!entity) return false;
+        entity.set(C3D.Body3D, makeBody3D({ ...entity.get<Body3D>(C3D.Body3D), ...settings }));
+        return true;
+      },
+      configureCollider: (target, settings) => {
+        const entity = this.entityOf(target);
+        if (!entity) return false;
+        entity.set(C3D.Collider3D, makeCollider3D(structuredClone({ ...entity.get<Collider3D>(C3D.Collider3D), ...settings })));
+        return true;
+      },
+      setJoint: (target, joint) => {
+        const entity = this.entityOf(target);
+        if (!entity) return false;
+        if (joint) entity.set(C3D.Joint3D, structuredClone(joint));
+        else entity.remove(C3D.Joint3D);
+        return true;
+      },
+      applyImpulseAtPoint: (target, impulse, point) => {
+        const entity = this.entityOf(target);
+        return !!entity && applyImpulseAtPoint3D(entity, impulse, point);
+      },
+      applyTorqueImpulse: (target, impulse) => {
+        const entity = this.entityOf(target);
+        return !!entity && applyTorqueImpulse3D(entity, impulse);
+      },
+      moveAndSlide: (target, delta, options) => {
+        const entity = this.entityOf(target);
+        return entity ? moveAndSlide3D(ctx, entity, delta.x, delta.y, delta.z, options) : null;
+      },
+      setAngularVelocity: (target, velocity) => {
+        const body = this.entityOf(target)?.get<Body3D>(C3D.Body3D);
+        if (body) Object.assign(body, { wx: velocity.x, wy: velocity.y, wz: velocity.z });
       },
       applyImpulse: (target, x, y, z) => {
         const ent = this.entityOf(target);
@@ -478,7 +526,7 @@ class GameView implements ScriptGame {
         }
       },
       inTrigger: (trigger) => {
-        const ids = physics3dState.getEntitiesInTrigger(trigger.id);
+        const ids = entitiesInTrigger3D(this.ctx.world, trigger.id);
         const out: ScriptEntity[] = [];
         for (const id of ids) {
           const ent = this.ctx.world.get(id);
@@ -488,13 +536,30 @@ class GameView implements ScriptGame {
       },
     };
   }
+  get vehicle3d(): ScriptGame['vehicle3d'] {
+    const on = <T>(target: ScriptEntity, run: (e: Entity) => T, missing: T): T => {
+      const e = this.entityOf(target);
+      return e ? run(e) : missing;
+    };
+    return {
+      attach: (target, preset, settings) => on(target, (e) => {
+        if (!e.has(C3D.Transform3D)) return false;
+        attachVehicle3D(e, preset, settings);
+        return true;
+      }, false),
+      configure: (target, settings) => on(target, (e) => configureVehicle3D(e, settings), false),
+      drive: (target, input) => on(target, (e) => setVehicleInput3D(e, input), false),
+      state: (target) => on(target, vehicleState3D, null),
+      reset: (target) => on(target, resetVehicle3D, false),
+    };
+  }
   get nav3d(): ScriptGame['nav3d'] {
     return {
       rebuild: () => {
-        nav3dHub.build(this.ctx.world, this.ctx.map, physics3dState.terrain);
+        nav3dHub.build(this.ctx.world, this.ctx.map, this.ctx.runtime.terrain3d);
       },
       findPath: (from, to) => {
-        if (!nav3dHub.mesh) nav3dHub.build(this.ctx.world, this.ctx.map, physics3dState.terrain);
+        if (!nav3dHub.mesh) nav3dHub.build(this.ctx.world, this.ctx.map, this.ctx.runtime.terrain3d);
         return nav3dHub.findPath(from, to);
       },
     };

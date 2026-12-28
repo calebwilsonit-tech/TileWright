@@ -14,6 +14,7 @@ import { emptyUiDoc, type UiDoc } from '../ui/model';
 import type { TileSet } from '../tilemap/tilemap';
 import type { WorldMapData } from '../story/worldmap';
 import type { TableData, TableRow } from '../data/tables';
+import type { Terrain3D } from '../render3d/types';
 import type { TileMap } from '../tilemap/tilemap';
 import { EventBus } from './events';
 import { newClock, type SceneClock } from './clock';
@@ -58,6 +59,8 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 
 /** Per-scene data that logic reads and writes: wires, the event sheet, variables. All of it is part of the replayable state. */
 export interface SceneRuntime {
+  /** The active scene heightfield, including in headless simulations. */
+  terrain3d: Terrain3D | null;
   wires: WireData[];
   sheet: EventRow[];
   /** The scene's logic graphs. */
@@ -223,6 +226,7 @@ export type SystemMode = 'always' | 'gameplay' | 'player';
 
 export function newSceneRuntime(): SceneRuntime {
   return {
+    terrain3d: null,
     wires: [],
     sheet: [],
     graphs: [],

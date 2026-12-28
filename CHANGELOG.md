@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **3D physics is now Rapier**: tumbling rigid bodies, continuous collision, convex, triangle mesh and heightfield colliders, joints, deterministic 60 Hz replay. Only colliders are solid; `raycast` ignores bare meshes unless given a tag or `includeVisuals`.
+- **Vehicles**: raycast suspension, tyre slip curves per surface, engine and gears, brake, handbrake, anti-roll, wheel models; `game.vehicle3d` for scripts, Inspector controls and four presets. The chase camera follows cars, and the Desert Rally starter drives as one. See docs/physics-3d.md.
+
 ## 0.10.0 (2026-12-13)
 
 - **Full 3D Gameplay Systems**: Added real 3D Physics & Colliders (Box/Sphere/Capsule/Mesh, rigidbodies, trigger volumes, sub-stepped `moveAndSlide3D`, raycasting), FPS mouse-look & TPS spring-arm wall-avoidance cameras, multi-level 3D NavMesh A* pathfinding, HRTF 3D Spatial Audio, SLERP animation crossfading, runtime Bone Sockets, and Inverse Kinematics (2-bone arm/leg IK, head look-at, foot planting)

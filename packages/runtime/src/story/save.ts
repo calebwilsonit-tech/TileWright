@@ -203,7 +203,7 @@ export function settleIn3D(e: Entity, map: TileMap | null | undefined, terrain: 
 
 function stopFalling(e: Entity): void {
   const body = e.get<Body3D>(C3D.Body3D);
-  if (body) body.vx = body.vy = body.vz = 0;
+  if (body) body.vx = body.vy = body.vz = body.wx = body.wy = body.wz = 0;
   for (const [key, state] of e.components) if (key.startsWith('state:') && typeof (state as { vy?: unknown }).vy === 'number') (state as { vy: number }).vy = 0;
 }
 

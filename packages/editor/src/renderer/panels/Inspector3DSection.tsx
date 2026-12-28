@@ -14,6 +14,11 @@ import {
   makeBoneSocket3D,
   makeCamera3D,
   makeCollider3D,
+  VEHICLE_PRESETS_3D,
+  vehiclePreset3D,
+  type Vehicle3D,
+  type VehiclePreset3D,
+  type VehicleWheel3D,
   makeHumanoidAppearance,
   makeIK3D,
   makeLight3D,
@@ -95,6 +100,11 @@ const FOLLOW_MODES: { value: Camera3DFollowMode; label: string }[] = [
   { value: 'orbit', label: 'Orbit' },
 ];
 
+const PLAYER_DRIVING = { throttle: 'move_up', brakeReverse: 'move_down', left: 'move_left', right: 'move_right', handbrake: 'jump', reset: 'interact' };
+const WHEEL_TUNING: [keyof Pick<VehicleWheel3D, 'spring' | 'compressionDamping' | 'reboundDamping' | 'travel'>, string, number][] = [
+  ['spring', 'Spring (N/m)', 1000], ['travel', 'Travel (m)', 0.02], ['compressionDamping', 'Bump damping', 100], ['reboundDamping', 'Rebound damping', 100],
+];
+
 export function Inspector3DSection({
   entity,
   edit,
@@ -113,6 +123,7 @@ export function Inspector3DSection({
   const particles = entity.components[C3D.Particles3D] as Particles3D | undefined;
   const body3d = entity.components[C3D.Body3D] as Body3D | undefined;
   const col3d = entity.components[C3D.Collider3D] as Collider3D | undefined;
+  const vehicle = entity.components[C3D.Vehicle3D] as Vehicle3D | undefined;
   const socket3d = entity.components[C3D.BoneSocket3D] as BoneSocket3D | undefined;
   const audio3d = entity.components[C3D.AudioSource3D] as AudioSource3D | undefined;
   const scatter3d = entity.components[C3D.Scatter3D] as Scatter3D | undefined;
@@ -127,6 +138,16 @@ export function Inspector3DSection({
     if (!x.components[C3D.Mesh3D]) x.components[C3D.Mesh3D] = makeMesh3D();
     return x.components[C3D.Mesh3D] as Mesh3D;
   };
+
+  const editVehicle = (label: string, change: (v: Vehicle3D) => void): void => edit(label, (x) => change(x.components[C3D.Vehicle3D] as Vehicle3D));
+  const applyPreset = (preset: VehiclePreset3D): void => edit(`Make ${preset} vehicle`, (x) => {
+    ensureT3(x);
+    const made = vehiclePreset3D(preset, { bindings: vehicle ? vehicle.bindings : PLAYER_DRIVING });
+    // wheel models already chosen stay chosen
+    made.vehicle.wheels.forEach((w, i) => (w.node = vehicle?.wheels[i]?.node));
+    Object.assign(x.components, { [C3D.Body3D]: made.body, [C3D.Collider3D]: made.collider, [C3D.Vehicle3D]: made.vehicle });
+    delete x.components.controller3d;
+  });
 
   const importAndAssignModel = async (): Promise<void> => {
     const rel = await store.importModel3D();
@@ -645,6 +666,16 @@ export function Inspector3DSection({
           </div>
           <NumberField label="Smoothing" step={1} min={1} max={30} value={cam.smoothing} onCommit={(v) => edit('Cam smooth', (x) => ((x.components[C3D.Camera3D] as Camera3D).smoothing = v))} />
           <CheckField label="Mouse Look (Pointer Lock FPS/TPS)" value={Boolean(cam.mouseLook)} onChange={(v) => edit('Toggle mouse look', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseLook = v))} />
+          {cam.followMode === 'thirdPerson' && !cam.mouseLook && (
+            <>
+              <CheckField label="Stay behind the target (chase)" value={Boolean(cam.followHeading)} onChange={(v) => edit('Toggle chase', (x) => ((x.components[C3D.Camera3D] as Camera3D).followHeading = v))} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                <NumberField label="Turn damping" step={0.5} min={0.5} max={30} value={cam.headingDamping ?? 3} onCommit={(v) => edit('Cam turn damping', (x) => ((x.components[C3D.Camera3D] as Camera3D).headingDamping = v))} />
+                <NumberField label="Speed FOV" step={1} min={0} max={40} value={cam.speedFov ?? 0} onCommit={(v) => edit('Cam speed FOV', (x) => ((x.components[C3D.Camera3D] as Camera3D).speedFov = v))} />
+                <NumberField label="Look ahead" step={0.5} min={0} max={20} value={cam.lookAhead ?? 0} onCommit={(v) => edit('Cam look ahead', (x) => ((x.components[C3D.Camera3D] as Camera3D).lookAhead = v))} />
+              </div>
+            </>
+          )}
           <CheckField label="Spring-Arm Wall Collision" value={cam.springArmCollision !== false} onChange={(v) => edit('Toggle spring arm', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmCollision = v))} />
           {cam.mouseLook && (
             <NumberField label="Mouse sensitivity" step={0.02} min={0.02} max={1.5} value={cam.mouseSensitivity ?? 0.18} onCommit={(v) => edit('Cam sensitivity', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseSensitivity = v))} />
@@ -706,6 +737,36 @@ export function Inspector3DSection({
             </div>
           )}
           <NumberField label="Center Offset Y" step={0.1} value={col3d.offsetY} onCommit={(v) => edit('Col OffY', (x) => ((x.components[C3D.Collider3D] as Collider3D).offsetY = v))} />
+        </fieldset>
+      )}
+
+      {/* Vehicle 3D */}
+      {vehicle && (
+        <fieldset data-testid="insp-vehicle3d">
+          <legend>Vehicle 3D</legend>
+          <SelectField<string>
+            label="Apply a preset"
+            value=""
+            options={[{ value: '', label: 'Keep this tuning' }, ...VEHICLE_PRESETS_3D.map((v) => ({ value: v, label: v }))]}
+            onChange={(v) => v && applyPreset(v as VehiclePreset3D)}
+          />
+          <CheckField label="Driven by the player" value={Boolean(vehicle.bindings)} onChange={(on) => editVehicle('Toggle player driving', (v) => (v.bindings = on ? { ...PLAYER_DRIVING } : undefined))} />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <NumberField label="Steering (deg)" step={1} min={5} max={60} value={vehicle.maxSteer} onCommit={(n) => editVehicle('Steering angle', (v) => (v.maxSteer = n))} />
+            <NumberField label="Calmer above (m/s)" step={1} min={1} max={100} value={vehicle.highSpeedSteer} onCommit={(n) => editVehicle('High speed steering', (v) => (v.highSpeedSteer = n))} />
+            <NumberField label="Brake torque" step={100} min={0} value={vehicle.brakeTorque} onCommit={(n) => editVehicle('Brakes', (v) => (v.brakeTorque = n))} />
+            <NumberField label="Handbrake grip" step={0.05} min={0} max={1} value={vehicle.handbrakeGrip} onCommit={(n) => editVehicle('Handbrake grip', (v) => (v.handbrakeGrip = n))} />
+            <NumberField label="Anti-roll" step={500} min={0} value={vehicle.antiRoll} onCommit={(n) => editVehicle('Anti-roll', (v) => (v.antiRoll = n))} />
+            <NumberField label="Downforce" step={0.05} min={0} value={vehicle.downforce} onCommit={(n) => editVehicle('Downforce', (v) => (v.downforce = n))} />
+            <NumberField label="Final drive" step={0.1} min={0.5} max={12} value={vehicle.engine.finalDrive} onCommit={(n) => editVehicle('Final drive', (v) => (v.engine.finalDrive = n))} />
+            <NumberField label="Redline (rpm)" step={100} min={1000} max={20000} value={vehicle.engine.redlineRpm} onCommit={(n) => editVehicle('Redline', (v) => (v.engine.redlineRpm = n))} />
+            {WHEEL_TUNING.map(([key, label, step]) => (
+              <NumberField key={key} label={label} step={step} min={0} value={vehicle.wheels[0]?.[key] ?? 0} onCommit={(n) => editVehicle(label, (v) => v.wheels.forEach((w) => (w[key] = n)))} />
+            ))}
+          </div>
+          {vehicle.wheels.map((wheel, i) => (
+            <TextField key={i} label={`Wheel ${i + 1} node (object ID)`} value={String(wheel.node ?? '')} onCommit={(t) => editVehicle('Wheel node', (v) => (v.wheels[i]!.node = t.trim() || undefined))} />
+          ))}
         </fieldset>
       )}
 
@@ -866,6 +927,7 @@ export function Inspector3DSection({
           !scatter3d && { group: 'Visuals & 2D-in-3D', label: '🌿 GPU Instanced Grass / Trees / Rocks', add: () => edit('Add GPU Scatter 3D', (x) => (x.components[C3D.Scatter3D] = makeScatter3D())) },
           !particles && { group: 'Visuals & 2D-in-3D', label: '✨ 3D Particle Emitter', add: () => edit('Add Particles 3D', (x) => (x.components[C3D.Particles3D] = makeParticles3D())) },
           !body3d && { group: 'Physics & Collision', label: '🧊 Physics Rigidbody 3D', add: () => edit('Add Physics Body 3D', (x) => (x.components[C3D.Body3D] = makeBody3D())) },
+          !vehicle && { group: 'Physics & Collision', label: '🚗 Vehicle (suspension, tyres, engine)', add: () => applyPreset('rally') },
           !col3d && { group: 'Physics & Collision', label: '🛡️ 3D Collider / Trigger Volume', add: () => edit('Add Collider 3D', (x) => (x.components[C3D.Collider3D] = makeCollider3D())) },
           !socket3d && { group: 'Character & Rigging', label: '🦴 Bone Socket (Attach to Hand / Head)', add: () => edit('Add Bone Socket 3D', (x) => (x.components[C3D.BoneSocket3D] = makeBoneSocket3D())) },
           !ik3d && { group: 'Character & Rigging', label: '🦵 Inverse Kinematics (Foot / Look-At IK)', add: () => edit('Add IK 3D', (x) => (x.components[C3D.IK3D] = makeIK3D())) },
