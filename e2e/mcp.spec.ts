@@ -23,14 +23,13 @@ async function connect(args: string[]): Promise<Client> {
   return client;
 }
 
-async function create3D(page: Page): Promise<string> {
+async function create3D(page: Page): Promise<void> {
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('MCP Scene');
   await page.getByTestId('template-world-3d-mocap').locator('..').click();
   await page.getByTestId('btn-create-project').click();
   await expect(page.getByTestId('editor-shell')).toBeVisible();
-  await page.waitForFunction(() => '__viewport3d' in window && Boolean(window.__store?.doc));
-  return page.evaluate(() => window.__store!.state.project!.dir);
+  await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible();
 }
 
 function pending(page: Page, title: string) {
@@ -58,11 +57,12 @@ function png(result: CallToolResult): Buffer {
 
 test('real stdio MCP client edits, approves, undoes, plays and captures a live Electron 3D scene', async () => {
   test.setTimeout(240_000);
-  const { app, page, base, errors } = await launchEditor(undefined, {}, flags);
+  const { app, page, base, errors, workDir } = await launchEditor(undefined, {}, flags);
   let mcp: Client | undefined;
   let offline: Client | undefined;
   try {
-    const dir = await create3D(page);
+    await create3D(page);
+    const dir = path.join(workDir, 'MCP Scene');
     const session = path.join(base, 'userdata', 'mcp', 'session.json');
     await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
     const client = mcp = await connect(['--session', session]);
@@ -146,10 +146,11 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
 
 test('MCP file edits, TypeScript diagnostics and approvals enforce the project boundary', async () => {
   test.setTimeout(180_000);
-  const { app, page, base } = await launchEditor(undefined, {}, flags);
+  const { app, page, base, workDir } = await launchEditor(undefined, {}, flags);
   let mcp: Client | undefined;
   try {
-    const dir = await create3D(page);
+    await create3D(page);
+    const dir = path.join(workDir, 'MCP Scene');
     const session = path.join(base, 'userdata', 'mcp', 'session.json');
     await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
     const client = mcp = await connect(['--session', session]);
