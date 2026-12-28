@@ -137,8 +137,11 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
   {
     name: 'character_guide',
     permission: 'read',
-    description: 'How to write a character for make_character, and a style for save_style: the whole guide, every key with its meaning and range, the sliders and the styles there are. Read it before the first character of a conversation.',
-    schema: z.object({ style: z.string().max(60).optional().describe('Give a style\'s name to read that style alone, for example to learn from it.') }),
+    description: 'How to write a character for make_character, and a style for save_style: the whole guide, every key with its meaning and range, the sliders, and the styles and example characters there are. Read it before the first character of a conversation, and an example or two before the first sheet you write.',
+    schema: z.object({
+      style: z.string().max(60).optional().describe('Give a style\'s name to read that style alone.'),
+      example: z.string().max(60).optional().describe('Give an example\'s name to read its whole sheet.'),
+    }),
   },
   {
     name: 'read_drawing',

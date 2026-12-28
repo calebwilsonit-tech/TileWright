@@ -26,6 +26,11 @@ GPL-licensed and say so. A model you make is yours.
 | `install_blender` | `install` | yes (a download) |
 | `run_model_script` | `run script.blender.py --name car` | **yes, every time** |
 | `render_model` | `render car.glb --angles front,left` | no |
+| `make_character` | `character owl --sheet owl.json` | no: it only takes data |
+| `character_guide` | `guide` | no |
+| `read_drawing` | `drawing owl.png` | no |
+| `compare_drawing` | `compare owl.glb` | no |
+| `save_style` | `style lino-print --settings lino.json` | no: it only takes data |
 | `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
 | `make_humanoid` | `call make_humanoid '{"name":"ada","style":"cartoon"}'` | no: settings only |
 | `character_guide`, `read_drawing`, `compare_drawing` | `call read_drawing '{"drawing":"art/hero.png"}'` | no |
@@ -44,26 +49,81 @@ tilewright-assets render assets/models/barrel.glb --clay  # the shape alone
 tilewright-assets help                                    # every option; "tools" lists the input schemas as JSON
 ```
 
-`render` also takes `--closeup x,y,z,radius` to look at one part and `--backfaces` to paint inside-out faces red. `check` warns
+`render` also takes `--closeup x,y,z,radius` to look at one part, `--poses poses.json` to pull faces and `--backfaces` to paint inside-out faces red. `check` warns
 about no UVs or materials, open and non-manifold edges, degenerate faces, a budget overrun and untouched primitives. The
 numbers do not say whether a model looks good: render it and look.
 
-## Faces
+## Characters
 
-`make_face` builds a realistic adult head from settings: no script, no downloaded parts. The shape is a smooth surface through
-measured cross-sections, with loops of edges round the eyes, mouth, nostrils and ears. It comes with eyeballs, teeth, tongue,
-brows and lashes, painted skin, the 52 ARKit face shapes under their usual names and the bones `neck`, `head`, `jaw`, `leftEye`
-and `rightEye`, so face capture and lip sync drive it as it is.
+`make_character` builds a character from a **sheet**: a JSON object with its outlines, eyes, mouth, hair, clothes and the way it is
+drawn. Nothing in it starts from a human head, so a style is not a coat of paint: a rubber toy, a cut-paper owl and a grim relic have other
+shapes, other eyes, other meshes and other materials. What they share is what a game needs: the 52 ARKit face shapes under their usual
+names, the engine's bone names, and lids and lips that close.
+
+There are three ways to begin:
+
+```sh
+# 1. from a drawing: its shapes become the model's shapes
+tilewright-assets drawing art/owl.png                # numbers every patch of colour and stroke, and gives a picture of them
+tilewright-assets character owl --sheet owl.json --drawing art/owl.png
+tilewright-assets compare assets/models/owl.glb      # the model over the drawing: what is missing, what should move and how far
+
+# 2. from words: write the sheet (or have an AI write it) in a style that is there
+tilewright-assets character fox --sheet fox.json --style storybook-gouache
+
+# 3. from words, in the style of a drawing: read the drawing, write down how it is drawn, and use that for someone new
+tilewright-assets style my-ink --settings my-ink.json
+tilewright-assets character postman --sheet postman.json --style my-ink
+```
+
+`tilewright-assets guide` prints how to write a sheet and a style, with every key, its range and its default; `--style NAME` and
+`--example NAME` print one of those that come with the engine. The guide is [guide.md](../packages/asset-tools/py/face/drawn/guide.md).
+The engine reads outlines, colours and line widths out of a drawing by itself. Deciding that a patch is an ear and not a leaf, and what the
+back looks like, is up to whoever writes the sheet: the assistant, another AI or you.
+
+**Afterwards**, everything stays adjustable. `<name>.character.json` beside the model keeps the sheet, and making it again keeps whatever you
+leave out:
+
+```sh
+tilewright-assets character owl --adjust eyeSize=1.2 --adjust headWidth=0.9 --replace
+```
+
+**How it looks in the game.** A GLB's materials can only describe real surfaces, so the rest is written in the materials' extras, which the
+engine reads from any GLB, whoever made it:
+
+| Extra | Meaning |
+| --- | --- |
+| `tw_shading` | `"toon"`: light in steps. `"unlit"`: the plain colour |
+| `tw_bands`, `tw_shade` | how many steps, and the tint of the darkest (`#rrggbb`) |
+| `tw_outline`, `tw_ink` | an ink line of this many metres, and its colour |
+| `tw_subsurface` | light under skin, 0 to 1 |
+
+## Realistic heads
+
+`make_face` builds a head from measurements instead: a human by default, or `elf`, `orc`, `alien` or `goblin` (`"kind"`). The shape is a
+smooth surface through measured cross-sections, with loops of edges round the eyes, mouth, nostrils and ears. It comes with eyeballs, teeth,
+tongue, brows and lashes, painted skin, the 52 face shapes and the bones `neck`, `head`, `jaw`, `leftEye` and `rightEye`. It has no body.
 
 ```sh
 tilewright-assets face ada                                # an average adult: assets/models/ada.glb and ada.face.json
 echo '{"face":{"jawWidth":0.9,"folds":1.8},"skin":{"tone":"#8a5a40","hairColor":"#1c1512"}}' > elder.json
 tilewright-assets face elder --settings elder.json
+tilewright-assets call make_face '{"name":"grub","kind":"goblin"}'
 ```
 
-`tilewright-assets tools` lists every setting with its range. The head is real size: turn on **the model's own size** in the game.
-Skin in the game is a normal PBR material. glTF has no way to say that light goes into skin, so the material carries the note
-`tw_subsurface` in its extras; the preview renderer uses it, the game does not yet.
+`tilewright-assets tools` lists every setting with its range. They come from one table, `py/face/measured/settings.json`, with a name, a group,
+a range and a step for each, ready to be shown as sliders; `py/face/drawn/adjust.json` is the same for characters. The editor has no
+slider panel for them yet. Heads are real size: turn on **the model's own size** in the game.
+
+### What is checked before a head is saved
+
+A game adds face shapes up, so a mouth that looks right in one shape can be wrong in two. Every head and character is tested in 710 poses: each
+of the 52 shapes at half and full, and every mouth, cheek and jaw shape with the jaw closed, half open and open and the tongue in, half out and
+out. If the tongue or a tooth goes through a lip or the skin in any of them, the model is not saved, and the error names the worst pose and what to
+change. The tongue and the teeth are fitted to each head's own lips first (`py/face/tongue.py`), so this is rare. Because shapes add up in
+straight lines, `tongueOut` also opens the jaw by itself, by a quarter to two thirds.
+
+To run the same test on every head that ships: `python -m face.mouths` in `packages/asset-tools/py`.
 
 ## Characters
 

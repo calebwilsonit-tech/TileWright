@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- **Realistic faces**: the `make_face` asset tool builds a human head from settings, with 52 ARKit face shapes, eyes, teeth, tongue and painted skin. See docs/asset-tools.md.
+- **Characters in any style, from a drawing or from words**: `make_character` builds a 3D character from a sheet of outlines, features and a style, never from a human base. `read_drawing` numbers the shapes of a drawing so that they become the model's shapes, `compare_drawing` lays the model over it and says what to correct, and `save_style` keeps how something is drawn for other characters. Every one has the 52 ARKit face shapes, bones and about 30 sliders. Five styles and seven example characters come with it. See docs/asset-tools.md.
+- **Realistic heads**: `make_face` builds a human, elf, orc, alien or goblin head from about 60 settings, with eyes, teeth, tongue, painted skin and the same 52 shapes.
+- **No tongue or tooth through a lip**: tongue and teeth are fitted to each head's own lips, every head is tested in 710 added-up poses, and one that pokes through is refused.
+- **Models can say how they are drawn**: toon light with a tinted shade, ink outlines, plain unlit colour and skin light, from a GLB's material extras.
+- `render_model` can pull faces (`poses`), and `check_model` warns about a file that starts with face shapes already pulled.
 - **3D physics is now Rapier**: tumbling rigid bodies, continuous collision, convex, triangle mesh and heightfield colliders, joints, deterministic 60 Hz replay. Only colliders are solid; `raycast` ignores bare meshes unless given a tag or `includeVisuals`.
 - **Vehicles**: raycast suspension, tyre slip curves per surface, engine and gears, brake, handbrake, anti-roll, wheel models; `game.vehicle3d` for scripts, Inspector controls and four presets. The chase camera follows cars, and the Desert Rally starter drives as one. See docs/physics-3d.md.
 

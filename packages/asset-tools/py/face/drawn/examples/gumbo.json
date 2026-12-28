@@ -1,0 +1,12 @@
+{
+ "what": "Gumbo, a rubber toy diver: a turquoise head like an egg on its fat end, a yellow snorkel cap, a pink bobble.",
+ "style": "rubber-toy",
+ "palette": {"skin": "#19b8b0", "cap": "#ffc21f", "bobble": "#ff4f9a"},
+ "head": {"front": {"half": [[0, 100], [18, 96], [31, 82], [40, 60], [50, 36], [50, 16], [36, 3], [0, 0]]}, "depth": 0.85, "colour": "skin"},
+ "ears": [{"kind": "ball", "at": [50, 34, 0], "size": [6, 9, 8], "colour": "skin"}],
+ "hair": [
+  {"kind": "cap", "edge": [[0, 90], [60, 82], [110, 66], [180, 58]], "thick": 4.5, "colour": "cap"},
+  {"kind": "ball", "at": [0, 111, 0], "size": [9, 9, 9], "colour": "bobble"}
+ ],
+ "neck": {"width": 34, "base": 46, "length": 14}
+}

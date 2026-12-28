@@ -10,7 +10,7 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
     """Build a character in Blender from the asset tool's arguments: a "sheet" (drawn), or "style", "face" and "skin" (measured)."""
     import json
 
-    from . import blender
+    from . import blender, inside
 
     args = args or {}
     if "sheet" in args:
@@ -21,6 +21,7 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
         from .measured.build import build
 
         character = build(args, blender.occlusion)
+    inside.refuse(character.checks)
     made = blender.put(character, folder, armature, collection, eyes_at)
     made["skeleton"]["tw_face"] = json.dumps(character.made_from)
     made["skeleton"]["tw_marks"] = json.dumps(made["landmarks"])

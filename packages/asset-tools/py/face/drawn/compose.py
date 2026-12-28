@@ -10,6 +10,7 @@ from .. import kit
 from ..author import Model
 from ..contract import Look
 from ..maths import bell, smoothstep, to_polyline
+from ..tongue import Lip, blade
 from . import body, paint, pieces
 from .sheet import fail
 
@@ -252,6 +253,9 @@ class Drawn(Model):
     def gaps(self, face):
         return {"leftEye": self.left.gap(face), "rightEye": self.right.gap(face), "mouth": self.mouth.gap(face)}
 
+    def lip(self, parts):
+        return self.mouth.lip(parts)
+
     def looks(self):
         return self.materials.looks()
 
@@ -401,7 +405,9 @@ class Mouth:
         # a drawn mouth opens far for its width: its corners stay nearly where they are, or the skin beside them would crease
         arch = np.sqrt(np.clip(1 - np.abs(np.asarray(s, float)) ** 2.6, 0, 1))
         y = y + 0.27 * face.jaw * (1 - arch) * self.open
-        return np.stack([x * self.half * act, y, z * self.half * act], axis=-1)
+        # a lively style may stretch a mouth as far as it likes, but a pucker that closed it from the sides would leave no way through
+        narrow = np.asarray(x) * np.sign(np.asarray(s, float)) < 0
+        return np.stack([x * self.half * np.where(narrow, min(act, 1.0), act), y, z * self.half * act], axis=-1)
 
     def near(self, p):
         """(how far, at which s, above?) of points from the closed mouth."""
@@ -470,9 +476,16 @@ class Mouth:
                     p = self.edge(at, np.full(n, up), face)
                     p[:, 2] += 0.45 * k + ink * 0.25 + push * (1 - at**4)
                     w = ink * (0.35 + 0.65 * np.clip(1 - np.abs(at) ** 3, 0, 1)) * (0.6 + 0.4 * min(face.lip_bulk()))
-                    return kit.rope(p, w, w * 0.6, "ink", None, sides=5)
+                    return kit.rope(p, w, w * 0.6, "mouth line", None, sides=5)
                 items.add(m.materials.key(spec["colour"], surface="ink", line=False), line(rest), lambda face, f=line: f(face).verts)
         self._teeth(rest, depth, at)
+
+    def jaw_only(self, face):
+        """How far the jaw takes what is fixed to it: as far as the middle of the lower lip, when nothing but the jaw moves."""
+        from ..rig import Pose
+
+        only = Pose({n: w for n, w in face.w.items() if n.startswith("jaw")})
+        return self.offsets(np.zeros(1), np.zeros(1, bool), only)[0]
 
     def _teeth(self, rest, depth, at):
         m, spec, k = self.model, self.spec, self.model.k
@@ -497,33 +510,39 @@ class Mouth:
                 verts = np.concatenate(rings)
                 c = len(cols)
                 faces = [[a * c + i, a * c + i + 1, ((a + 1) % 4) * c + i + 1, ((a + 1) % 4) * c + i] for a in range(4) for i in range(c - 1)]
-                part = kit._outward(kit.Part("teeth", verts, faces, [np.zeros((4, 2))] * len(faces), None, bool(points) or m.facets))
-                chin = np.array([[0.0, m.low + 0.1 * m.tall, m.deep * 0.7]])
-                def bite(face, v=verts, up=up):
+                part = kit._outward(kit.Part("upper teeth" if up else "lower teeth", verts, faces, [np.zeros((4, 2))] * len(faces), None, bool(points) or m.facets))
+                def bite(face, v=verts, up=up, tall=tall):
                     if up:
                         return v + (0, 0.25 * max(face("mouthUpperUpLeft"), face("mouthUpperUpRight")) * 0, 0)
-                    # the lower ones go with the jaw, and hide behind the lip when it is only the lips that part
-                    go = m.skin(chin, face)[0] - chin[0]
-                    return v + go * (1, 1.15, 1)
+                    # the lower ones go with the jaw, and hide behind the lip when it is only the lips that part. Shut, they lie below
+                    # the line and come up as it opens: drawn teeth are taller than there is room for in a closed mouth
+                    return v + self.jaw_only(face) + (0, tall * (face.jaw - 0.85), 0)
                 items = m.items
                 if up:
                     items.add(m.materials.key(colour, surface="teeth", line=False), part)
                 else:
+                    part.verts = bite(rest)
                     items.add(m.materials.key(colour, surface="teeth", line=False), part, bite)
         if spec.get("tongue"):
-            size = np.array([self.half * 0.55, max(self.open * 0.13, 1.6 * k), depth * 0.42])
-            at0 = np.array([self.at[0], self.at[1] - size[1] * 1.1, float(m.height(self.at[None])[0]) - back - size[2] * 1.1 - 1.5 * k])
-            ball = kit.ball(at0, size, "tongue", None, 8 if m.facets else 16, 6 if m.facets else 10, m.facets)
-            chin = np.array([[0.0, m.low + 0.1 * m.tall, m.deep * 0.7]])
+            self.around = 8 if m.facets else 14
+            half, thick = self.half * 0.6, max(self.open * 0.24, 3 * k)
+            at0 = np.array([self.at[0], self.at[1] - 0.5 * thick, float(m.height(self.at[None])[0]) - back - 2.5 * k])
+            rings, _ = blade(at0, half, depth * 0.72, thick, rows=9 if m.facets else 16, cols=self.around)
+            ball = kit._tube(rings, "tongue", None, flat=m.facets)
             def lick(face, v=ball.verts):
-                p = v + (m.skin(chin, face)[0] - chin[0]) * (1, 0.9, 1)
-                out = face.tongue
-                tip = smoothstep(-0.2, 1.0, (v[:, 2] - at0[2]) / size[2])
-                reach = out * (back + size[2] * 1.5 + 5 * k)
-                p[:, 2] += tip * reach
-                p[:, 1] -= out * tip**2 * max(self.open * 0.4, 4 * k)
-                return p
+                # it goes with the jaw; face/tongue.py lays it on the lips
+                return v + self.jaw_only(face)
             m.items.add(m.materials.key(spec["tongue"], surface="mouthInside", line=False), ball, lick)
+
+    def lip(self, parts):
+        """Where the lips meet, on the finished skin: see tongue.Lip."""
+        shell = self.model.shell
+        loop = np.asarray(shell.loops["mouth"])
+        s, top = np.asarray(shell.s)[loop], np.asarray(shell.top)[loop]
+        o = np.argsort(s)
+        out = Lip(next(p for p in parts if p.name == "face"), loop[o][~top[o]], loop[o][top[o]])
+        out.around = getattr(self, "around", 0)
+        return out
 
     def gap(self, face):
         s = np.linspace(-1, 1, 21)

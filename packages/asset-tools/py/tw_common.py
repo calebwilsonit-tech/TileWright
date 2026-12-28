@@ -133,6 +133,9 @@ def model_report(path, max_triangles=None):
             warnings.append(f'{o["name"]}: {o["nonManifoldEdges"]} edges are shared by more than two faces.')
         if o["degenerateFaces"]:
             warnings.append(f'{o["name"]}: {o["degenerateFaces"]} faces have no area.')
+    pulled = [o.name for o in meshes if o.data.shape_keys and any(k.value > 0.001 for k in o.data.shape_keys.key_blocks[1:])]
+    if pulled:
+        warnings.append(f'{", ".join(pulled[:6])}: the file starts with face shapes already pulled. Set every shape key\'s value to 0 before exporting.')
     primitives = [o["name"] for o in objects if "looksLikePrimitive" in o]
     if primitives and len(primitives) * 2 >= len(objects):
         warnings.append("Most objects are untouched primitives (" + ", ".join(primitives[:6]) + "): model real forms instead of gluing shapes together.")

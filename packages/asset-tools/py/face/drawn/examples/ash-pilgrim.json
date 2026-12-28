@@ -1,0 +1,55 @@
+{
+ "what": "A pilgrim who should have died long ago: gaunt, hollow-eyed, an iron band nailed round the skull, matted grey hair, a rotted cowl.",
+ "style": "grim-relic",
+ "palette": {"iron": "#4a4642", "cloth": "#3b312b", "mat": "#5b5348"},
+ "hair": [
+  {
+   "kind": "tuft",
+   "roots": [[33, 74, 10], [38, 72, -10], [32, 73, -30], [14, 74, -44], [-14, 74, -44], [-32, 73, -30], [-38, 72, -10], [-33, 74, 10]],
+   "count": 54,
+   "fall": [[4, -62, 2], [7, -76, -4], [6, -84, -8], [2, -88, -10], [-2, -88, -10], [-6, -82, -8], [-7, -72, -4], [-4, -56, 2]],
+   "bend": [0, 0, 3],
+   "wide": [4, 8, 6, 0.4],
+   "thick": 0.5,
+   "spread": 0.5,
+   "colour": "mat"
+  }
+ ],
+ "ears": [
+  {
+   "kind": "solid",
+   "plane": "side",
+   "outline": [[-6, 58], [1, 55], [0, 45], [-4, 37], [-9, 42], [-11, 52]],
+   "z": 32,
+   "thick": 4,
+   "colour": "skin",
+   "turn": [-24, 0, 0]
+  }
+ ],
+ "pieces": [
+  {"name": "iron band", "kind": "band", "edge": [[0, 66], [90, 69], [180, 71]], "tall": 7, "thick": 2.2, "colour": "iron"},
+  {"name": "nail", "kind": "wedge", "at": [13, 75], "size": [2.4, 9, 6], "colour": "iron", "drape": true, "z": 1.5},
+  {"name": "nail", "kind": "wedge", "at": [-8, 76], "size": [2, 8, 5], "colour": "iron", "drape": true, "z": 1.5},
+  {
+   "name": "scar",
+   "kind": "strand",
+   "path": [[-19, 40], [-16, 28], [-20, 16]],
+   "wide": [0.6, 1.8, 1.4, 0.4],
+   "thick": 0.5,
+   "z": 0.1,
+   "follows": "skin",
+   "colour": "gum",
+   "mirror": false
+  },
+  {
+   "name": "cowl",
+   "kind": "form",
+   "front": [[-20, 6], [0, -6], [20, 6], [34, -2], [52, -16], [62, -40], [62, -60], [-62, -60], [-62, -40], [-52, -16], [-34, -2]],
+   "depth": 0.62,
+   "z": -10,
+   "square": 2.8,
+   "colour": "cloth",
+   "follows": "neck"
+  }
+ ]
+}

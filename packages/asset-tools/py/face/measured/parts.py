@@ -20,6 +20,7 @@ def join(name, parts):
         tex += p.tex
         base += len(p.verts)
     out = Part(name, np.concatenate(verts), faces, tex, parts[0].material)
+    out.what = np.concatenate([p.names() for p in parts])
     for shape in sorted({s for p in parts for s in p.shapes}):
         out.shapes[shape] = np.concatenate([p.shapes.get(shape, np.zeros_like(p.verts)) for p in parts])
     for bone in sorted({b for p in parts for b in p.weights}):
@@ -210,7 +211,9 @@ def teeth(upper, width=1.0, seed=3):
         q[:, 1] = y
         rings.append(q)
     gum = tube(rings, GUM_BOX, "mouth", "gum")
-    return join("upper teeth" if upper else "lower teeth", crowns + [gum])
+    out = join("upper teeth" if upper else "lower teeth", crowns + [gum])
+    out.what = None
+    return out
 
 
 def tongue():

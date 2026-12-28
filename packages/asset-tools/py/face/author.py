@@ -4,8 +4,10 @@ keeps the differences. The style only has to know how its face looks in a pose; 
 
 import numpy as np
 
+from . import inside
 from .contract import ARKIT, Character, check
 from .rig import Pose
+from .tongue import fit
 
 
 def _same(rest, posed, name):
@@ -25,6 +27,10 @@ def finish(model):
             d = q.verts - (o.verts if over else p.verts)
             if np.abs(d).max() > 1e-4:
                 p.shapes[name] = d
+    lip = model.lip(rest)
+    fitted = {}
+    if lip:
+        fitted = fit(rest, lip, model.k, lip.around)
     bones = model.bones()
     for p in rest:
         p.shapes = {n: d for n, d in p.shapes.items() if np.abs(d).max() > 0.01}
@@ -34,7 +40,8 @@ def finish(model):
         d = p.shapes.get("jawOpen")
         w = np.zeros(len(p.verts)) if d is None else np.clip(-d[:, 1] / max(-min(q.shapes["jawOpen"][:, 1].min() for q in rest if "jawOpen" in q.shapes), 1e-6), 0, 1)
         p.weights = {"jaw": w, "head": 1 - w}
-    return Character(rest, model.looks(), bones, model.marks(), check(rest, _seals(model)))
+    seals, mouth = _seals(model), inside.check(rest)
+    return Character(rest, model.looks(), bones, model.marks(), check(rest, {**mouth, **fitted, **seals, "wrong": seals["wrong"] + mouth["wrong"]}))
 
 
 def _seals(model):
@@ -73,6 +80,10 @@ class Model:
     def looks(self):
         """{material name: Look} for every material the parts use."""
         raise NotImplementedError
+
+    def lip(self, parts):
+        """Where the lips meet on the finished parts, as a tongue.Lip; None for a head without a mouth."""
+        return None
 
     def gaps(self, face):
         """How wide the eyes and the mouth are open in this Pose, in mm."""

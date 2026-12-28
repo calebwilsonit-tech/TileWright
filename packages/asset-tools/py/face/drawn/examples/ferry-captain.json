@@ -1,0 +1,84 @@
+{
+ "what": "An old ferry captain, told in words only: a head like a tall loaf, an enormous white moustache, thick white brows, a navy cap with a brass badge, a navy coat with brass buttons, sea boots.",
+ "style": "storybook-gouache",
+ "palette": {"skin": "#e0a184", "wool": "#f0e6d2", "navy": "#2c3f63", "brass": "#d9a441", "boots": "#6b4a3c", "nose": "#c9604c"},
+ "head": {"front": {"half": [[0, 100], [24, 98], [35, 88], [38, 60], [40, 30], [37, 10], [22, 1], [0, 0]]}, "depth": 0.9, "square": 2.6, "colour": "skin"},
+ "eyes": {"at": [15.5, 57], "size": [10, 16]},
+ "nose": [{"kind": "ball", "at": [0, 42], "size": [8, 9, 8], "z": 3, "colour": "nose"}],
+ "brows": [{"kind": "strand", "path": [[7, 70], [16, 75], [27, 70]], "wide": [4, 8, 7, 1.5], "thick": 0.5, "z": 1.5, "colour": "wool", "line": true}],
+ "mouth": {"at": [0, 16], "width": 26, "curve": 3},
+ "marks": [{"at": [28, 42], "size": [7, 4.5], "colour": "blush", "strength": 0.9, "soft": 0.5}],
+ "ears": [{"kind": "solid", "outline": [[36, 56], [44, 60], [49, 52], [46, 42], [37, 40]], "thick": 7, "z": -4, "colour": "skin"}],
+ "hair": [
+  {"name": "side hair", "kind": "cap", "edge": [[0, 96], [60, 92], [74, 56], [100, 48], [180, 34]], "thick": 3.5, "colour": "wool"},
+  {
+   "name": "crown of the cap",
+   "kind": "form",
+   "front": [[-44, 86], [-52, 104], [-34, 116], [0, 119], [34, 116], [52, 104], [44, 86], [0, 82]],
+   "depth": 0.95,
+   "square": 2.1,
+   "colour": "navy"
+  },
+  {
+   "name": "band",
+   "kind": "form",
+   "front": [[-41, 80], [-42, 92], [0, 94], [42, 92], [41, 80], [0, 77]],
+   "depth": 0.98,
+   "square": 2.3,
+   "colour": "brass"
+  },
+  {
+   "name": "peak",
+   "kind": "solid",
+   "outline": [[-30, 82], [0, 84], [30, 82], [26, 73], [0, 69], [-26, 73]],
+   "thick": 6,
+   "z": 40,
+   "turn": [0, 24, 0],
+   "colour": "navy"
+  }
+ ],
+ "pieces": [
+  {
+   "name": "moustache",
+   "kind": "solid",
+   "outline": [[0, 33], [10, 37], [24, 33], [36, 19], [40, 8], [28, 12], [14, 15], [0, 21], [-14, 15], [-28, 12], [-40, 8], [-36, 19], [-24, 33], [-10, 37]],
+   "thick": 14,
+   "z": 1.5,
+   "plump": 0.8,
+   "follows": "upperLip",
+   "colour": "wool"
+  }
+ ],
+ "neck": {"colour": "navy", "width": 30, "length": 10},
+ "body": {
+  "torso": {"front": {"half": [[0, 2], [22, -2], [35, -14], [40, -48], [42, -82], [30, -88], [0, -88]]}, "depth": 0.78, "colour": "navy"},
+  "arms": {
+   "path": [[29, -14], [48, -36], [54, -60]],
+   "wide": [16, 17, 16],
+   "colour": "navy",
+   "cuff": true,
+   "end": {"kind": "mitten", "size": [6.5, 8, 6], "colour": "skin"}
+  },
+  "legs": {
+   "path": [[17, -80], [18, -96], [18, -112]],
+   "wide": [16, 15, 14],
+   "colour": "boots",
+   "end": {"kind": "foot", "size": [10, 9, 15], "colour": "boots"}
+  },
+  "pieces": [
+   {
+    "name": "collar",
+    "kind": "solid",
+    "outline": [[3, 1], [20, -1], [24, -14], [8, -24]],
+    "thick": 4,
+    "z": 0.8,
+    "drape": true,
+    "colour": "navy",
+    "mirror": true
+   },
+   {"kind": "ball", "at": [9, -36], "size": [3, 3, 1.8], "drape": true, "colour": "brass", "mirror": true},
+   {"kind": "ball", "at": [9, -52], "size": [3, 3, 1.8], "drape": true, "colour": "brass", "mirror": true},
+   {"kind": "ball", "at": [9, -68], "size": [3, 3, 1.8], "drape": true, "colour": "brass", "mirror": true}
+  ]
+ }
+}

@@ -55,6 +55,7 @@ import {
   type HumanoidPoseData,
   type HumanoidPoseTarget,
 } from './humanoid-rig';
+import { applyLooks3D, isInkLine3D } from './looks3d';
 import {
   SoftwareOcclusionCuller,
   countGeometryTriangles,
@@ -1765,10 +1766,11 @@ export class Renderer3D {
       if (this.disposed || node.modelLoading !== assetPath) return;
       this.clearVisual(node);
       const rootObj = loaded.scene;
+      applyLooks3D(rootObj); // toon light, ink lines and so on, where the model's materials ask for them
       rootObj.traverse((o) => {
         o.userData = { entityId };
         const m = o as THREE.Mesh;
-        if (m.isMesh) {
+        if (m.isMesh && !isInkLine3D(m)) {
           m.castShadow = true;
           m.receiveShadow = true;
           // an imported model keeps its own materials; the realism settings are added on top

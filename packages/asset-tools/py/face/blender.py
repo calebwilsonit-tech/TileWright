@@ -145,6 +145,7 @@ def _object(part, place, materials, collection, still):
             key = ob.shape_key_add(name=name, from_mix=False)
             key.data.foreach_set("co", (place(part.verts) + place.way(d)).astype(np.float32).ravel())
             key.slider_min, key.slider_max = 0, 1
+            key.value = 0  # Blender starts a new key at 1, and a GLB keeps that: every game would open on a face pulling them all
     for bone, w in (part.weights or {"head": np.ones(len(part.verts))}).items():
         if w.max() <= 0.001:
             continue

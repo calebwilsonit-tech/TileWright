@@ -183,15 +183,22 @@ async function saveStyle({ name, style, replace }: { name: string; style: Json; 
   return result(`Saved ${saved}. Characters use it with "style": "${name}".`, { files: [saved] });
 }
 
+/** Every JSON file of a folder, by name. */
+async function jsonFolder(dir: string): Promise<Record<string, Json>> {
+  const out: Record<string, Json> = {};
+  for (const file of (await fs.readdir(dir)).sort()) if (file.endsWith('.json')) out[file.slice(0, -5)] = await readJson(path.join(dir, file));
+  return out;
+}
+
 /** The guide and the tables, read from the recipe's own files so that they cannot say anything else than what it does. */
-async function characterGuide(style: string | undefined, opts: ToolkitOptions): Promise<AssetResult> {
+async function characterGuide(ask: { style?: string; example?: string }, opts: ToolkitOptions): Promise<AssetResult> {
   const from = path.join(await scriptsDir(opts.env ?? process.env), 'face', 'drawn');
-  const styles: Record<string, Json> = {};
-  for (const file of (await fs.readdir(path.join(from, 'styles'))).sort()) styles[file.replace(/\.json$/, '')] = await readJson(path.join(from, 'styles', file));
-  Object.assign(styles, await projectStyles(opts));
-  if (style !== undefined) {
-    if (!styles[style]) throw new Error(`There is no style called "${style}". There are: ${Object.keys(styles).join(', ')}.`);
-    return result(JSON.stringify(styles[style], null, 1));
+  const styles = { ...(await jsonFolder(path.join(from, 'styles'))), ...(await projectStyles(opts)) };
+  const examples = await jsonFolder(path.join(from, 'examples'));
+  for (const [kind, name, all] of [['style', ask.style, styles], ['example', ask.example, examples]] as const) {
+    if (name === undefined) continue;
+    if (!Object.hasOwn(all, name)) throw new Error(`There is no ${kind} called "${name}". There are: ${Object.keys(all).join(', ')}.`);
+    return result(JSON.stringify(all[name]));
   }
   const fields = await readJson(path.join(from, 'fields.json'));
   const line = ([key, [kind, what, standard, low, high]]: [string, unknown[]]): string =>
@@ -205,6 +212,8 @@ async function characterGuide(style: string | undefined, opts: ToolkitOptions): 
       ...Object.entries(CHARACTER_SLIDERS).map(([k, s]) => `- ${k}: ${s.what} ${s.min} to ${s.max}, default ${s.default}.`),
       '# Styles there are (character_guide with "style" shows one)',
       ...Object.entries(styles).map(([k, s]) => `- ${k}: ${String(s.what ?? '')}`),
+      '# Examples (character_guide with "example" shows one)',
+      ...Object.entries(examples).map(([k, s]) => `- ${k}: ${String(s.what ?? '')} Style: ${String(s.style)}.`),
     ].join('\n'),
   );
 }
@@ -288,7 +297,7 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     case 'save_style':
       return saveStyle(value as Parameters<typeof saveStyle>[0], opts);
     case 'character_guide':
-      return characterGuide(value.style as string | undefined, opts);
+      return characterGuide(value, opts);
     case 'read_drawing':
       return readDrawing(value as Parameters<typeof readDrawing>[0], opts);
     case 'compare_drawing':

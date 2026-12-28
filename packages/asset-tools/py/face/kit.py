@@ -432,7 +432,9 @@ def join(name, parts):
         faces += [[v + base for v in f] for f in p.faces]
         tex += p.tex
         base += len(p.verts)
-    return Part(name, np.concatenate(verts), faces, tex, parts[0].material, parts[0].flat)
+    out = Part(name, np.concatenate(verts), faces, tex, parts[0].material, parts[0].flat)
+    out.what = np.concatenate([p.names() for p in parts])
+    return out
 
 
 def mirrored(part, name=None):

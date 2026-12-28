@@ -6,8 +6,10 @@ import copy
 import numpy as np
 
 from . import checks, hairs, mesh, parts, shapes, skin
+from .. import inside
 from ..maths import smoothstep, triangles, vertex_normals
 from .style import Style
+from ..tongue import Lip, fit
 
 
 def assemble(f, look, lap=lambda what: None):
@@ -23,7 +25,7 @@ def assemble(f, look, lap=lambda what: None):
     shapes.inner_shapes(eyes, corners, upper, lower, tongue, info)
 
     head = parts.Part("face", pos, faces, tex, "skin")
-    head.shapes = moves
+    head.shapes, head.what = moves, region
     neck = 1 - smoothstep(-150, -100, pos[:, 1] + 0.35 * (pos[:, 2] + 78) * smoothstep(-20, -90, pos[:, 1]) * -1)
     neck = np.clip(neck * (1 - jaw), 0, 1)
     head.weights = {"neck": neck, "jaw": jaw, "head": np.clip(1 - neck - jaw, 0, 1)}
@@ -60,7 +62,16 @@ def assemble(f, look, lap=lambda what: None):
             opening = p.shapes.get("jawOpen")
             p.shapes = {n: style.moved(rest, d, opening if n == "mouthClose" else None) for n, d in p.shapes.items()}
         p.verts = styled
+    # last, on the finished head: the tongue and the teeth are fitted to the lips this style has
+    get = lambda key: np.array([float(t.get(key) or 0) for t in tags])  # noqa: E731
+    line, along = np.nonzero((region == "lip") & (get("ring") == 6))[0], get("s")
+    line = line[np.argsort(along[line])]
+    upper_edge = get("top")[line] > 0
+    fitted = fit(everything_made, Lip(head, line[~upper_edge], line[upper_edge], rooted=True), around=18)
+    lap("tongue and teeth")
     centre = style.eyeball(info["eye"])
     found = checks.measure(head, {s: (centre * (s, 1, 1), style.eye_scale) for s in (1, -1)}, everything_made, tags, region)
-    lap("style and checks")
+    mouth = inside.check(everything_made)
+    found = {**mouth, **fitted, **found, "wrong": found["wrong"] + mouth["wrong"]}
+    lap("checks")
     return {"pos": pos, "faces": faces, "tex": tex, "tags": tags, "info": info, "region": region, "eyes": eyes_at_rest, "parts": everything_made, "style": style, "centre": centre, "checks": found}

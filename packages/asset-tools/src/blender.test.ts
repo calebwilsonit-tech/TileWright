@@ -1,6 +1,9 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { blenderStatus } from './install';
 import { runAssetTool } from './toolkit';
@@ -36,5 +39,68 @@ print("TW: hello")
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  }, 300_000);
+
+  it('makes every example character from its sheet, whole and with all 52 face shapes', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-examples-'));
+    const from = fileURLToPath(new URL('../py/face/drawn/examples', import.meta.url));
+    try {
+      await fs.copyFile(path.join(from, 'lamp-keeper.webp'), path.join(root, 'lamp-keeper.webp'));
+      const names = (await fs.readdir(from)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+      expect(names.length).toBeGreaterThan(5);
+      const make = async (name: string): Promise<void> => {
+        const sheet = JSON.parse(await fs.readFile(path.join(from, `${name}.json`), 'utf8')) as object;
+        const { report } = await runAssetTool('make_character', { name, sheet, ...('frame' in sheet ? { drawing: `${name}.webp` } : {}) }, { root });
+        expect(report!.face, name).toMatchObject({ shapes: 52, wrong: [] });
+        expect(report!.warnings.join(' '), name).not.toMatch(/already pulled|no material|no UVs/);
+        expect(report!.totals.triangles, name).toBeLessThan(40_000);
+      };
+      const queue = [...names];
+      await Promise.all([1, 2, 3].map(async () => {
+        for (let name = queue.shift(); name; name = queue.shift()) await make(name);
+      }));
+      // the model made from the drawing covers the drawing
+      const { text } = await runAssetTool('compare_drawing', { model: 'assets/models/lamp-keeper.glb' }, { root, previewDir: path.join(root, 'previews') });
+      expect(Number(/"silhouette":([\d.]+)/.exec(text)![1])).toBeGreaterThan(0.95);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  it('refuses a style that says something the recipe does not know, and names the place', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-style-'));
+    try {
+      await expect(runAssetTool('save_style', { name: 'x', style: { shading: { kind: 'oil' } } }, { root })).rejects.toThrow(/at shading\.kind/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  /** Runs a module of the recipe with Blender's own Python, which has the NumPy it needs. */
+  const recipe = async (...args: string[]): Promise<string> => {
+    const { executable } = await blenderStatus();
+    const home = path.dirname(executable!);
+    const windows = process.platform === 'win32';
+    const versions = (await fs.readdir(home)).filter((d) => /^\d+\.\d+$/.test(d));
+    const bin = path.join(home, versions[0] ?? '', 'python', 'bin');
+    const python = (await fs.readdir(bin)).find((f) => (windows ? f === 'python.exe' : /^python3\.\d+$/.test(f)));
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' };
+    return (await promisify(execFile)(path.join(bin, python!), ['-m', ...args], { cwd: fileURLToPath(new URL('../py', import.meta.url)), env })).stdout;
+  };
+
+  it('keeps the tongue and the teeth behind the lips, in every pose of every head it ships', async () => {
+    const out = await recipe('face.mouths');
+    expect(out).toContain('the test notices what is wrong: yes');
+    // the measured presets, the examples and the drawn styles; a poke would have ended it with an error
+    const heads = [...out.matchAll(/^MOUTH (.+): (\d+) of (\d+) poses poke through/gm)];
+    expect(heads.length).toBeGreaterThan(15);
+    for (const [, name, pokes, poses] of heads) {
+      expect(Number(poses), name).toBeGreaterThan(500);
+      expect(Number(pokes), name).toBe(0);
+    }
+  }, 300_000);
+
+  it('still makes the very same goblin', async () => {
+    expect(await recipe('face.measured.lock')).toContain('the same');
   }, 300_000);
 });

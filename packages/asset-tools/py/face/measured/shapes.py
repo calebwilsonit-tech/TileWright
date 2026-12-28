@@ -42,7 +42,8 @@ class Skin:
         self.f = info["clay"].f
         self.pairs = edges(faces)
         self.count = np.bincount(self.pairs[:, 0], minlength=len(pos)).astype(float)
-        self.normals = vertex_normals(pos, triangles(faces))
+        self.tris = triangles(faces)
+        self.normals = vertex_normals(pos, self.tris)
         self.region = info["region"]
         get = lambda k, d=0.0: np.array([float(t.get(k, d)) for t in tags])  # noqa: E731
         self.s, self.t, self.ring, self.deep, self.side = get("s"), get("t"), get("ring"), get("deep"), get("side")
@@ -74,6 +75,33 @@ class Skin:
             out[held] = fixed[held]
         out[free & (self.count == 0)] = 0
         return out.reshape(value.shape)
+
+    def unfold(self, moved, least=0.25, rounds=60):
+        """The same movement, but where it would turn skin over on itself it is evened out with what is round it until the skin lies flat.
+        The lips stay as they were, so that they still close."""
+        t, p = self.tris, self.p
+        visible = ~np.isin(self.region, ("mouth", "nostril", "ear"))[t].any(1)
+
+        def flat(q):
+            n = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]])
+            n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+            total = np.zeros_like(q)
+            for k in range(3):
+                np.add.at(total, t[:, k], n)
+            total /= np.linalg.norm(total, axis=1, keepdims=True) + 1e-12
+            return (n * total[t].sum(1)).sum(1) / 3
+
+        good, moved = np.minimum(flat(p), least + 0.05), moved.copy()
+        soft = np.zeros(len(p))
+        for _ in range(rounds):
+            bad = visible & (flat(p + moved) < good - 0.05)
+            if not bad.any():
+                break
+            soft[t[bad]] = 1
+            wide = np.maximum(soft, 0.7 * (np.bincount(self.pairs[:, 0], weights=soft[self.pairs[:, 1]], minlength=len(p)) > 0))
+            wide[self.lips] = 0
+            moved = relax(moved, self.pairs, 3, 0.6, wide)
+        return moved
 
     def near(self, centre, size):
         c = settle(np.array(centre, float) * (np.sign(centre[0]) or 1, 1, 1), self.f) * (np.sign(centre[0]) or 1, 1, 1)
@@ -167,9 +195,18 @@ def skin_shapes(pos, faces, tags, info):
     def vec(w, v):
         return np.asarray(w)[:, None] * np.asarray(v, float)[None, :]
 
-    def lips(move, leak=1.0):
-        """Spread a movement given on the lips through the skin."""
+    def lips(move, leak=1.0, carry=0.0):
+        """Spread a movement given on the lips through the skin. `carry`: how much the skin right beside the lips goes with them, as the
+        muscle under it does; without it a corner that travels far would run over its own skin."""
         out = k.spread(move * seal[:, None], k.lips, np.clip(stiff * leak, 0, 1))
+        if carry:
+            with_ = (carry * np.where((k.region == "muzzle") & ~k.lips, smoothstep(0.05, 0.75, k.t), 0))[:, None]
+            out = out * (1 - with_) + move * with_
+            out = np.where(k.lips[:, None], out, relax(out, k.pairs, 12, 0.5, np.where(k.region == "skin", smoothstep(-30, 0, z), np.where(k.region == "muzzle", smoothstep(1.0, 0.4, k.t), 0))))
+            # the lining draws in behind a corner that is pulled out, or it would show through it
+            inward = np.where(k.mouth, 0.4 + 0.6 * smoothstep(0.0, 0.12, k.deep), np.where(k.region == "lip", 0.4 * smoothstep(0.0, 0.4, k.t), 0)) * smoothstep(0.8, 1.0, a) * np.linalg.norm(out, axis=1)
+            out[:, 0] -= 0.45 * inward * np.sign(s)
+            out[:, 2] -= 0.35 * inward
         return relax(out, k.pairs, 5, 0.5, ease)
 
     ease = np.where(k.region == "muzzle", 0.9, np.where(k.region == "lip", 0.8 * smoothstep(0.55, 0.1, k.t), 0.0))
@@ -247,8 +284,8 @@ def skin_shapes(pos, faces, tags, info):
         mine = np.clip(side * s, 0, 1)
         over = smoothstep(-0.22, 0.22, side * s)  # one half of the mouth, softly
         half = smoothstep(-6, 6, side * x)
-        cheek = k.near((side * 37, -33, 10), (15, 14, 24)) * skin_only
-        crease = k.along(fold, side, 3.0) * skin_only
+        cheek = k.near((side * 37, -33, 10), (15, 14, 24)) * skin_only * k.f["cheekLift"]
+        crease = k.along(fold, side, 4.0) * skin_only
 
         def corner(dx, dy, dz, power=1.5, thin=0.0, climb=None):
             w = mine**power
@@ -259,24 +296,24 @@ def skin_shapes(pos, faces, tags, info):
         smile = corner(8.0, 7.0, -5.4, 1.3, 0.10, 2.3)
         smile[:, 1] += np.where(top, 1.0, 0.5) * over * (1 - mine) * smoothstep(0, 5, np.abs(off[:, 1]))  # the red of the lips draws thin
         smile[:, 2] -= 0.8 * over
-        out[f"mouthSmile{name}"] = lips(smile, 0.8) + vec(cheek, (side * 1.4, 4.8, 0.6)) + n * (cheek * 4.6 - crease * 3.2)[:, None] + lid_moves(k, side, 0.0, 0.16)
-        out[f"mouthFrown{name}"] = lips(corner(1.2, -6.8, -1.8, 2.4), 1.1) + n * (-1.0 * k.along([(27, -73, 13), (29.5, -79, 10.6), (30.5, -87, 7)], side, 2.6))[:, None] + vec(k.near((0, -101, 24), (16, 10, 16)) * half, (0, 1.0, 0.4))
-        out[f"mouthDimple{name}"] = lips(corner(4.2, 0.6, -4.6, 2.6)) + n * (-1.4 * k.near((side * 31, -70, 11), (5, 6, 9)) * ~k.lips)[:, None]
-        out[f"mouthStretch{name}"] = lips(corner(7.4, -3.4, -4.4, 1.4, 0.14)) + vec(k.near((side * 30, -112, -12), (14, 20, 24)), (side * 1.0, -1.6, 0))
+        out[f"mouthSmile{name}"] = lips(smile, 0.8, 1.0) + vec(cheek, (side * 1.4, 4.8, 0.6)) + n * (cheek * 4.6 - crease * 2.5)[:, None] + lid_moves(k, side, 0.0, 0.16)
+        out[f"mouthFrown{name}"] = lips(corner(1.2, -6.8, -1.8, 2.4), 1.1, 1.0) + n * (-1.0 * k.along([(27, -73, 13), (29.5, -79, 10.6), (30.5, -87, 7)], side, 2.6))[:, None] + vec(k.near((0, -101, 24), (16, 10, 16)) * half, (0, 1.0, 0.4))
+        out[f"mouthDimple{name}"] = lips(corner(4.2, 0.6, -4.6, 2.6), 1.0, 1.0) + n * (-1.4 * k.near((side * 31, -70, 11), (5, 6, 9)) * ~k.lips)[:, None]
+        out[f"mouthStretch{name}"] = lips(corner(7.4, -3.4, -4.4, 1.4, 0.14), 1.0, 1.0) + vec(k.near((side * 30, -112, -12), (14, 20, 24)), (side * 1.0, -1.6, 0))
         press = k.zero()
         press[:, 1] = -off[:, 1] * 0.36 * over * round_
         press[:, 2] = -1.9 * over * round_
         out[f"mouthPress{name}"] = lips(press + corner(1.4, 0.4, -1.2, 2.0))
         raised = np.where(top, np.exp(-(((side * s - 0.36) / 0.36) ** 2)), 0) * round_
         m = np.stack([side * 0.6 * raised, 6.2 * raised, -0.6 * raised], axis=1)
-        out[f"mouthUpperUp{name}"] = lips(m, 0.7) + vec(k.near((side * 17, -40, 24), (8, 9, 12)), (side * 0.3, 1.6, 0)) + n * (-0.8 * crease + 0.9 * cheek)[:, None]
+        out[f"mouthUpperUp{name}"] = lips(m, 0.7, 0.8) + vec(k.near((side * 17, -40, 24), (8, 9, 12)), (side * 0.3, 1.6, 0)) + n * (-0.8 * crease + 0.9 * cheek)[:, None]
         lowered = np.where(top, 0, np.exp(-(((side * s - 0.34) / 0.36) ** 2))) * round_
         out[f"mouthLowerDown{name}"] = lips(np.stack([side * 0.8 * lowered, -6.0 * lowered, -0.4 * lowered], axis=1))
 
         wing = k.near((side * 15.5, -40, 26), (7.5, 8, 11))
         m = np.stack([0 * s, 2.2 * raised * at_line_only, 0 * s], axis=1)
         out[f"noseSneer{name}"] = vec(wing, (side * 1.0, 4.0, 0.2)) + vec(k.near((side * 10, -14, 20), (8, 12, 12)) * skin_only, (0, 2.2, 0)) + n * (k.near((side * 9, -9, 18), (5, 7, 9)) * 1.1 * skin_only)[:, None] + lips(m, 0.7) + n * (-0.9 * crease)[:, None] + vec(k.near((side * 14, 19, 20), (12, 8, 14)) * skin_only, (0, -1.6, 0))
-        squeeze = k.near((side * 38, -21, 10), (17, 9, 22)) * skin_only
+        squeeze = k.near((side * 38, -21, 10), (17, 9, 22)) * skin_only * k.f["cheekLift"]
         out[f"cheekSquint{name}"] = vec(squeeze, (0, 3.6, 0.4)) + n * (squeeze * 1.6)[:, None] + lid_moves(k, side, 0.0, 0.42)
 
         # brows: the muscle pulls the skin over the bone, so it slides and bunches but does not leave the skull
@@ -299,9 +336,9 @@ def skin_shapes(pos, faces, tags, info):
     both = np.clip(k.near((13, 24, 21), (12, 14, 20)) + k.near((-13, 24, 21), (12, 14, 20)), 0, 1.05) * skin_only
     wrinkle = sum(k.along([(-26, h, 19), (-10, h + 1, 22.6), (10, h + 1, 22.6), (26, h, 19)], 1, 1.8) for h in (43, 53, 62))
     out["browInnerUp"] = vec(both, (0, 7.4, -0.3)) - n * (wrinkle * 0.5)[:, None]
-    out["tongueOut"] = lips(np.stack([0 * s, np.where(top, 0.8, -1.0) * arch, 0 * s], axis=1)) * 0
+    out["tongueOut"] = k.zero()  # face/tongue.py gives it what it needs of the open jaw
     # nothing may push the lining of the mouth forward through the lips, and inside the nose follows its rim
-    return {name: out[name] for name in ARKIT}, np.clip(jaw, 0, 1)
+    return {name: k.unfold(out[name]) if name[:5] in ("mouth", "jawOp", "cheek", "noseS") else out[name] for name in ARKIT}, np.clip(jaw, 0, 1)
 
 
 def inner_shapes(eyes, corners, upper, lower, tongue, info):
@@ -316,13 +353,3 @@ def inner_shapes(eyes, corners, upper, lower, tongue, info):
         part.shapes["jawOpen"] = jaw_turn(part.verts)
         for name, v in (("jawForward", (0, 0, 7)), ("jawLeft", (8, 0, -0.5)), ("jawRight", (-8, 0, -0.5))):
             part.shapes[name] = one[:, None] * np.array(v, float)
-    t = tongue.along
-    p = tongue.verts
-    forward = smoothstep(0.05, 0.75, t) * 34
-    z = p[:, 2] + forward
-    # out over the lower lip, then down; it needs an open jaw, as a real one does
-    bend = np.maximum(z - 27, 0)
-    path = 5.5 * smoothstep(-5, 16, z) * smoothstep(0.1, 0.5, t) - bend**1.5 * 0.13
-    mid = np.interp(t, np.linspace(0, 1, 6), [np.mean(p[np.abs(t - q) < 0.03, 1]) if (np.abs(t - q) < 0.03).any() else p[:, 1].mean() for q in np.linspace(0, 1, 6)])
-    thin = (p[:, 1] - mid) * -0.25 * smoothstep(0.4, 0.9, t)
-    tongue.shapes["tongueOut"] = np.stack([p[:, 0] * -0.12 * smoothstep(0.4, 1, t), path + thin, forward - bend * 0.18], axis=1)

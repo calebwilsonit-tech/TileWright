@@ -119,7 +119,9 @@ describe('the asset tool layer', () => {
   it('gives a guide that names every key, slider and style', async () => {
     const { text } = await runAssetTool('character_guide', {}, opts());
     for (const key of Object.keys(CHARACTER_SLIDERS)) expect(text).toContain(`- ${key}: `);
-    for (const word of ['- follows', '- front', '- layers', 'storybook-gouache', 'compare_drawing', 'poses']) expect(text).toContain(word);
+    for (const word of ['- follows', '- front', '- layers', 'storybook-gouache', 'fox-post', 'compare_drawing', 'poses']) expect(text).toContain(word);
+    expect(JSON.parse((await runAssetTool('character_guide', { example: 'fox-post' }, opts())).text)).toHaveProperty('head');
+    await expect(runAssetTool('character_guide', { example: 'toString' }, opts())).rejects.toThrow(/There are: /);
   });
 
   it('names a picture for every pose at every angle', async () => {
