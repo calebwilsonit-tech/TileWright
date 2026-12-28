@@ -22,3 +22,5 @@ games/
 # what playing a game in the editor leaves behind
 games/*/saves/
 e2e/.artifacts/
+
+__pycache__/

@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Idle, walk and run, written from how people move, in the armature's own axes (Z up, facing -Y, left at +X).
+
+Every bone's turn is given from a neutral stance (arms hanging, legs straight), so the same clips fit any body the
+recipe makes and either rest pose. Legs are solved backwards from where the feet must be, so planted feet stay put."""
+
+import math
+
+import bpy
+import mathutils
+from mathutils import Quaternion, Vector
+
+FPS = 30
+DOWN = Vector((0, 0, -1))
+FORWARD = Vector((0, -1, 0))
+
+
+def rx(deg):
+    """About the left-right axis: positive tips the top of the body forward, and swings a hanging limb back."""
+    return Quaternion((1, 0, 0), math.radians(deg))
+
+
+def ry(deg):
+    return Quaternion((0, 1, 0), math.radians(deg))
+
+
+def rz(deg):
+    return Quaternion((0, 0, 1), math.radians(deg))
+
+
+def smooth(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+class Rig:
+    def __init__(self, arm):
+        self.arm = arm
+        bones = arm.data.bones
+        self.order = [b.name for b in bones]
+        self.parent = {b.name: (b.parent.name if b.parent else None) for b in bones}
+        self.rest = {b.name: b.matrix_local.to_quaternion() for b in bones}
+        self.head = {b.name: b.head_local.copy() for b in bones}
+        self.tail = {b.name: b.tail_local.copy() for b in bones}
+        # the turn that brings each arm bone from its modelled pose to hanging straight down
+        self.correct = {}
+        for side in ("left", "right"):
+            for bone, to in ((f"{side}UpperArm", f"{side}LowerArm"), (f"{side}LowerArm", f"{side}Hand"), (f"{side}Hand", f"{side}MiddleProximal")):
+                direction = (self.head[to] - self.head[bone]).normalized()
+                self.correct[bone] = direction.rotation_difference(DOWN)
+
+    def pose(self, local, world, hips):
+        """Key one frame's values. `local`: turns from neutral, per bone. `world`: bones whose whole turn is given."""
+        total, final = {}, {}
+        for name in self.order:
+            parent = self.parent[name]
+            above = total.get(parent, Quaternion())
+            total[name] = above @ local.get(name, Quaternion())
+            if name in world:
+                final[name] = world[name]
+                total[name] = world[name]
+            elif name in self.correct:
+                final[name] = total[name] @ self.correct[name]
+            else:
+                # bones with no correction of their own (fingers, toes) keep the one they inherit
+                inherited = Quaternion()
+                p = parent
+                while p:
+                    if p in self.correct:
+                        inherited = self.correct[p]
+                        break
+                    p = self.parent[p]
+                final[name] = total[name] @ inherited
+        out = {}
+        for name in self.order:
+            parent = self.parent[name]
+            above = final.get(parent, Quaternion())
+            out[name] = self.rest[name].conjugated() @ above.conjugated() @ final[name] @ self.rest[name]
+        return out, self.rest["hips"].conjugated() @ hips, final
+
+    def leg(self, side, hips_turn, hips_move, ankle, foot_pitch, toe_bend, world):
+        """Aim thigh and shin so the ankle lands on `ankle`, knee forward."""
+        thigh, shin, foot, toes = (f"{side}{n}" for n in ("UpperLeg", "LowerLeg", "Foot", "Toes"))
+        root = self.head["hips"] + hips_move + hips_turn @ (self.head[thigh] - self.head["hips"])
+        l1 = (self.head[shin] - self.head[thigh]).length
+        l2 = (self.head[foot] - self.head[shin]).length
+        to = ankle - root
+        reach = min(to.length, (l1 + l2) * 0.9995)
+        along = to.normalized()
+        bend = math.acos(max(-1.0, min(1.0, (l1 * l1 + reach * reach - l2 * l2) / (2 * l1 * reach))))
+        axis = along.cross(FORWARD)
+        upper = (Quaternion(axis.normalized(), bend) @ along) if axis.length > 1e-6 else along
+        knee = root + upper * l1
+        lower = (root + along * reach - knee).normalized()
+        world[thigh] = (self.head[shin] - self.head[thigh]).normalized().rotation_difference(upper)
+        world[shin] = (self.head[foot] - self.head[shin]).normalized().rotation_difference(lower)
+        world[foot] = rx(foot_pitch)
+        world[toes] = rx(foot_pitch - toe_bend)
+
+
+def fingers(local, curl, spread=0.0):
+    """A relaxed or clenched hand, in the arms-down stance where the palms face the thighs."""
+    for side, sign in (("left", 1), ("right", -1)):
+        for i, finger in enumerate(("Index", "Middle", "Ring", "Little")):
+            for joint, share in (("Proximal", 0.8), ("Intermediate", 1.0), ("Distal", 0.7)):
+                local[f"{side}{finger}{joint}"] = ry(sign * curl * share * (0.8 + 0.14 * i))
+        local[f"{side}ThumbProximal"] = ry(sign * curl * 0.35)
+        local[f"{side}ThumbDistal"] = ry(sign * curl * 0.4)
+
+
+def _planted(rig, side):
+    """The ankle, heel and ball of a foot as modelled (standing flat)."""
+    ankle = rig.head[f"{side}Foot"]
+    ball = rig.head[f"{side}Toes"]
+    heel = Vector((ankle.x, ankle.y + 0.055, 0.0))
+    return ankle.copy(), Vector((ball.x, ball.y, 0.0)), heel
+
+
+def _foot_cycle(rig, side, phase, speed, period, stance, lift, strike, push, narrow):
+    """Where one ankle is at a moment of a gait cycle: returns (ankle, foot pitch, toe bend)."""
+    ankle, ball, heel = _planted(rig, side)
+    ankle.x *= narrow
+    travel = speed * stance * period
+    front = -travel * 0.46  # where the foot lands, ahead of the hips
+
+    def on_ground(u):  # u: 0 at landing, 1 at leaving
+        shift = Vector((0, front + travel * u, 0))
+        if u < 0.2:
+            pitch = -strike * (1 - smooth(u / 0.2))
+            pivot = heel
+        elif u > 0.55:
+            pitch = push * smooth((u - 0.55) / 0.45) ** 1.3
+            pivot = ball
+        else:
+            pitch, pivot = 0.0, ankle
+        pivot = Vector((ankle.x, pivot.y, pivot.z))
+        return pivot + rx(pitch) @ (ankle - pivot) + shift, pitch, max(0.0, pitch) if u > 0.55 else 0.0
+
+    if phase < stance:
+        return on_ground(phase / stance)
+    u = (phase - stance) / (1 - stance)
+    a, pa, ta = on_ground(1.0)
+    b, pb, _ = on_ground(0.0)
+    # leave and arrive at ground speed, so the foot never slides
+    drift = travel * (1 - stance) / stance
+    u2, u3 = u * u, u * u * u
+    y = (2 * u3 - 3 * u2 + 1) * a.y + (u3 - 2 * u2 + u) * drift + (-2 * u3 + 3 * u2) * b.y + (u3 - u2) * drift
+    z = a.z + (b.z - a.z) * smooth(u) + lift * math.sin(math.pi * u**0.8) ** 1.5
+    pitch = pa + (pb - pa) * smooth(u * 1.15)
+    return Vector((a.x, y, z)), pitch, ta * (1 - smooth(u * 4))
+
+
+def walk(rig, phase, period, run=False):
+    speed = 3.2 if run else 1.15
+    stance = 0.37 if run else 0.62
+    local, world = {}, {}
+    c = math.cos(2 * math.pi * phase)
+    if run:
+        bob = -0.075 + 0.05 * math.cos(4 * math.pi * (phase - 0.44))
+        sway, twist, roll, lean = 0.012, 8.0, 3.0, 9.0
+    else:
+        bob = -0.038 - 0.017 * math.cos(4 * math.pi * (phase - 0.03))
+        sway, twist, roll, lean = 0.022, 5.5, 3.5, 2.5
+    move = Vector((sway * math.sin(2 * math.pi * (phase + 0.02)), 0, bob))
+    hips_turn = rz(-twist * c) @ ry(-roll * math.sin(2 * math.pi * phase)) @ rx(lean * 0.35)
+    local["hips"] = hips_turn
+    local["spine"] = rx(lean * 0.3) @ ry(roll * 0.5 * math.sin(2 * math.pi * phase)) @ rz(twist * 0.55 * c)
+    local["chest"] = rx(lean * 0.2 + (1.5 if run else 0.8) * math.cos(4 * math.pi * phase)) @ rz(twist * 0.75 * c) @ ry(roll * 0.4 * math.sin(2 * math.pi * phase))
+    local["upperChest"] = rz(twist * 0.6 * c)
+    local["neck"] = rz(-twist * 0.5 * c) @ rx(-lean * 0.45)
+    local["head"] = rz(-twist * 0.4 * c) @ rx(-lean * 0.4 - (1.2 if run else 0.7) * math.cos(4 * math.pi * (phase - 0.08)))
+    for side, sign, offset in (("left", 1, 0.0), ("right", -1, 0.5)):
+        t = (phase + offset) % 1
+        ankle, pitch, toe = _foot_cycle(rig, side, t, speed, period, stance, 0.2 if run else 0.075, 12 if run else 20, 48 if run else 40, 0.62 if run else 0.72)
+        rig.leg(side, hips_turn, move, ankle, pitch, toe, world)
+        # arms swing against the leg on the same side
+        swing = math.cos(2 * math.pi * (t - 0.02))
+        local[f"{side}Shoulder"] = rz(sign * 3 * swing)
+        if run:
+            local[f"{side}UpperArm"] = rx(36 * swing + 4) @ ry(-sign * 10)
+            local[f"{side}LowerArm"] = rx(-84 + 22 * max(0.0, -swing))
+        else:
+            local[f"{side}UpperArm"] = rx(17 * swing) @ ry(-sign * 7.5)
+            local[f"{side}LowerArm"] = rx(-13 - 14 * max(0.0, -math.cos(2 * math.pi * (t - 0.08))))
+        local[f"{side}Hand"] = rx(-4)
+    fingers(local, 42 if run else 16)
+    return local, world, move
+
+
+def idle(rig, phase, period):
+    local, world = {}, {}
+    wave = 2 * math.pi * phase
+    breath = 0.5 - 0.5 * math.cos(wave * 2)  # two breaths a loop
+    shift = math.sin(wave)
+    move = Vector((0.016 * shift, 0.004 * math.sin(wave * 2), -0.016 - 0.004 * math.cos(wave * 2)))
+    hips_turn = ry(-1.4 * shift) @ rz(1.2 * math.sin(wave + 0.9))
+    local["hips"] = hips_turn
+    local["spine"] = ry(0.9 * shift) @ rx(0.6 * breath)
+    local["chest"] = rx(-1.1 * breath) @ rz(-0.8 * math.sin(wave + 0.9))
+    local["upperChest"] = rx(-0.9 * breath) @ ry(0.4 * shift)
+    local["neck"] = rx(1.2 * breath + 1.0) @ rz(1.5 * math.sin(wave + 2.2))
+    local["head"] = rz(3.0 * math.sin(wave + 1.6)) @ rx(0.8 * math.sin(wave * 2 + 0.7) - 0.5) @ ry(1.0 * math.sin(wave + 3))
+    for side, sign in (("left", 1), ("right", -1)):
+        ankle = rig.head[f"{side}Foot"].copy()
+        ankle.x *= 0.82
+        rig.leg(side, hips_turn, move, ankle, 0, 0, world)
+        world[f"{side}Foot"] = rz(sign * 7)
+        world[f"{side}Toes"] = rz(sign * 7)
+        local[f"{side}Shoulder"] = ry(sign * 1.6 * breath)
+        local[f"{side}UpperArm"] = rx(1.5 + 1.8 * math.sin(wave + sign * 0.6)) @ ry(-sign * (7 + 0.8 * breath))
+        local[f"{side}LowerArm"] = rx(-11 - 2.0 * math.sin(wave + sign))
+        local[f"{side}Hand"] = rx(-2 + 2 * math.sin(wave * 2 + sign))
+    fingers(local, 15 + 4 * math.sin(wave + 0.4))
+    return local, world, move
+
+
+CLIPS = {
+    "idle": (idle, 6.0),
+    "walk": (walk, 1.1),
+    "run": (lambda rig, phase, period: walk(rig, phase, period, run=True), 0.72),
+}
+
+
+def add(arm, names):
+    """Bake the named clips onto the armature, one NLA track each (the exporter names animations after the tracks)."""
+    rig = Rig(arm)
+    data = arm.animation_data_create()
+    bpy.context.scene.render.fps = FPS
+    for bone in arm.pose.bones:
+        bone.rotation_mode = "QUATERNION"
+    for clip in names:
+        make, period = CLIPS[clip]
+        frames = round(period * FPS)
+        action = bpy.data.actions.new(clip)
+        data.action = action
+        before = {}
+        for frame in range(frames + 1):
+            local, world, move = make(rig, (frame % frames) / frames, period)
+            turns, place, _ = rig.pose(local, world, move)
+            for name, turn in turns.items():
+                if name in ("jaw", "leftEye", "rightEye"):
+                    continue  # left free for scripts and face capture
+                if name in before and before[name].dot(turn) < 0:
+                    turn.negate()
+                before[name] = turn
+                bone = arm.pose.bones[name]
+                bone.rotation_quaternion = turn
+                bone.keyframe_insert("rotation_quaternion", frame=frame)
+            hips = arm.pose.bones["hips"]
+            hips.location = place
+            hips.keyframe_insert("location", frame=frame)
+        data.action = None
+        track = data.nla_tracks.new()
+        track.name = clip
+        track.strips.new(clip, 0, action).name = clip
+        track.mute = True
+        for bone in arm.pose.bones:
+            bone.rotation_quaternion = mathutils.Quaternion()
+            bone.location = (0, 0, 0)
