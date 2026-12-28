@@ -105,10 +105,11 @@ export async function worker(args: string[], opts: ToolkitOptions): Promise<void
         if (args[0] === 'install.py' && /Downloading|Installed/.test(data.toString())) opts.onProgress?.(data.toString().trim().slice(-160));
       });
       child.on('error', reject);
-      child.on('close', code => {
+      child.on('close', (code, signal) => {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', abort);
         if (opts.signal?.aborted) reject(new Error('Cancelled. Partial downloads can be resumed.'));
+        else if (signal === 'SIGKILL' || signal === 'SIGTERM') reject(new Error('The local models ran out of memory, so nothing was saved. Close other programs and try again. ' + log));
         else if (code !== 0) reject(new Error('Local worker stopped (' + code + '). Check memory, CUDA and Python 3.12+. ' + log));
         else resolve();
       });
