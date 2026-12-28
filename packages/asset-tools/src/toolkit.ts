@@ -73,12 +73,23 @@ async function runModelScript(input: { name: string; script: string; args?: Reco
   try {
     const made = path.join(out, `${input.name}.glb`);
     const run = await blender({ kind: 'tw_model', source: input.script, job: { glb: made, outDir: out, args: input.args ?? {}, maxTriangles: input.maxTriangles } }, opts);
+    // lighter versions and the like: whatever else the script wrote as "<name>-something.glb" is kept beside the model
+    const extra = new RegExp(`^${input.name}-[A-Za-z0-9_-]{1,40}\\.glb$`);
+    const extras: { from: string; to: string }[] = [];
+    for (const file of (await fs.readdir(out)).filter((f) => extra.test(f)).sort().slice(0, 8)) {
+      const to = await resolveIn(opts.root, path.join(dir, file));
+      if (!input.replace && (await fs.stat(to).then(() => true, () => false))) throw new Error(`There is already a file "${file}". Say "replace" to make it again.`);
+      extras.push({ from: path.join(out, file), to });
+    }
     await fs.copyFile(made, glb);
+    for (const e of extras) await fs.copyFile(e.from, e.to);
     await fs.writeFile(script, input.script);
     const report = run.report as ModelReport;
     const printed = run.log.split('\n').filter((l) => l.startsWith('TW:')).join('\n');
-    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, formatReport(report), printed].filter(Boolean).join('\n'), {
-      files: [relative(opts.root, glb), relative(opts.root, script)],
+    const beside = extras.map((e) => relative(opts.root, e.to));
+    const also = beside.length ? `Also kept: ${beside.join(', ')}.` : '';
+    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, also, formatReport(report), printed].filter(Boolean).join('\n'), {
+      files: [relative(opts.root, glb), relative(opts.root, script), ...beside],
       report,
     });
   } finally {

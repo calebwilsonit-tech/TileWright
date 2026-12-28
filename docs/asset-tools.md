@@ -42,6 +42,12 @@ tilewright-assets help                                    # every option; "tools
 about no UVs or materials, open and non-manifold edges, degenerate faces, a budget overrun and untouched primitives. The
 numbers do not say whether a model looks good: render it and look.
 
+## Levels of detail
+
+Files a script writes into `TW_OUT_DIR` as `<name>-lod1.glb`, `<name>-lod2.glb` and so on are kept beside the model. Keep the
+same node names in each. The engine does not switch between them yet: it makes its own distance versions by merging nearby
+vertices, which smears texture coordinates on a textured model.
+
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky

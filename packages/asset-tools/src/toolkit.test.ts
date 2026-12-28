@@ -43,6 +43,20 @@ describe('the asset tool layer', () => {
     await expect(runAssetTool('run_model_script', { name: 'barrel', script: 'x', replace: true }, opts())).resolves.toBeTruthy();
   });
 
+  it('keeps the lighter versions a script writes beside the model, and nothing else it leaves', async () => {
+    const run: ToolkitOptions['run'] = async (job) => {
+      const out = job.job.outDir as string;
+      await fs.writeFile(job.job.glb as string, 'glb');
+      for (const file of ['car-lod1.glb', 'car-lod2.glb', 'other.glb', 'car-notes.txt']) await fs.writeFile(path.join(out, file), file);
+      return { report, log: '' };
+    };
+    const res = await runAssetTool('run_model_script', { name: 'car', script: 'x' }, { root, run });
+    expect(res.files).toEqual(['assets/models/car.glb', 'assets/models/car.blender.py', 'assets/models/car-lod1.glb', 'assets/models/car-lod2.glb']);
+    expect((await fs.readdir(path.join(root, 'assets/models'))).sort()).toEqual(['car-lod1.glb', 'car-lod2.glb', 'car.blender.py', 'car.glb']);
+    await fs.rm(path.join(root, 'assets/models/car.glb'));
+    await expect(runAssetTool('run_model_script', { name: 'car', script: 'x' }, { root, run })).rejects.toThrow(/car-lod1/);
+  });
+
   it('refuses names and paths that leave the project', async () => {
     await expect(runAssetTool('run_model_script', { name: '../x', script: 'x' }, opts())).rejects.toThrow(/not valid/);
     await expect(runAssetTool('check_model', { model: '../../etc/passwd.glb' }, opts())).rejects.toThrow(/outside/);
