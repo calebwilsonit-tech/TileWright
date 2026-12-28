@@ -45,6 +45,7 @@ The aim is for Tilewright and its AI to build game-ready assets themselves, with
 - **Wide 3D Format Support:** Drag-and-drop or import via HTTPS URL: **`.glb`**, **`.gltf`**, **`.vrm`**, **`.fbx`**, **`.obj`**, **`.stl`**, and **`.ply`** — with auto-scaling, ground alignment, and Ready Player Me ARKit blendshape support.
 - **"Put Myself in Game":** 1-click Webcam Face Scan self-avatar and stylized humanoid presets.
 - **Live External-Edit Hot Reload:** Edit project scenes, JSON, or scripts from external tools (like Claude or VS Code) and watch the open Tilewright editor reload your changes automatically.
+- **Local MCP for AI clients:** Edit the open scene, write and check scripts, drive Play, and capture screenshots from Claude Code or Codex. [MCP setup](docs/MCP.md)
 
 ### Built-in 3D Optimization Engine
 - **Quality-Preserving Mesh Simplifier:** Per-object and global triangle-reduction sliders right in the Inspector.
