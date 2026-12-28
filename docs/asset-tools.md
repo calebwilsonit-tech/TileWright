@@ -45,7 +45,8 @@ numbers do not say whether a model looks good: render it and look.
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky
-actions. The assistant shows the whole script on a card and waits, at every permission level. The command line asks `y/N`, and
+actions. The assistant shows the whole script on a card and waits, at every permission level; the editor's main process then
+asks once more in a system box, because project scripts and plugins run in the same window as the card. The command line asks `y/N`, and
 where nobody can be asked it refuses unless `--allow-run` is given. An outside AI should be given `--allow-run` only if its own
 command approval, or you, already cover it. Files are read and written only inside the project.
 
@@ -54,7 +55,7 @@ command approval, or you, already cover it. Files are read and written only insi
 Models are Y up, 1 unit = 1 metre, and face **+Z** with their left at **+X** (in the Blender script: face **-Y**). Name moving
 parts and put each one's origin at its pivot; a car's wheels are `wheel_fl`, `wheel_fr`, `wheel_rl`, `wheel_rr`.
 
-A `gltf` 3D node scales a model to the height of a person unless **the model's own size** is on (`modelOwnSize`). Turn it on for
-anything that is not a character.
+A `gltf` 3D node scales a model shorter than 0.4 m or taller than 4 m to the height of a person, and centres it and stands it on
+the ground, unless **the model's own size** is on (`modelOwnSize`). Turn it on for a vehicle or anything built to real size.
 
 Keep games and their models in the game's own folder, never in the engine repository.
