@@ -26,6 +26,10 @@ class Part:
         self.tex = [np.asarray(t, float) for t in tex]
         self.shapes = {}  # face shape -> (n, 3) offsets
         self.weights = {}  # bone -> 0..1 per vertex; empty means the head bone
+        self.what = None  # what each vertex belongs to ("lip", "tongue", ...), kept when pieces are joined; None: all of it is `name`
+
+    def names(self):
+        return np.full(len(self.verts), self.name, dtype=object) if self.what is None else np.asarray(self.what, dtype=object)
 
     def triangles(self):
         return sum(len(f) - 2 for f in self.faces)
