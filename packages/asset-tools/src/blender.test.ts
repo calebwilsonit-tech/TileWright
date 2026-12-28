@@ -235,7 +235,7 @@ store.save(sys.argv[1], c.parts, c.looks, c.bones, c.marks, c.checks, {**{k: c.m
       const about = JSON.parse(await fs.readFile(path.join(stored, 'about.json'), 'utf8')) as { made_from: { face: Record<string, number> } };
       const { jawWidth, eyeSpacing, noseScale } = about.made_from.face as { jawWidth: number; eyeSpacing: number; noseScale: number };
       await fs.writeFile(path.join(models, 'ann.recipe.json'), JSON.stringify({ tool: 'generate_asset', input: { name: 'ann', kind: 'character', method: 'local', model: 'ann.glb', face: {} }, fields: [] }));
-      const { text } = await runAssetTool('edit_model', { name: 'ann', set: { 'face.jawWidth': jawWidth + 0.08, 'face.eyeSpacing': eyeSpacing + 1.5, 'face.noseScale': noseScale + 0.1 } }, { root });
+      const { text } = await runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.jawWidth': jawWidth + 0.08, 'face.eyeSpacing': eyeSpacing + 1.5, 'face.noseScale': noseScale + 0.1 } }, { root });
       expect(text).toMatch(/0 of 710 mouth poses/);
       const [was, now] = [await glb(path.join(models, 'ann.glb')), await glb(path.join(models, 'ann-v2.glb'))];
       const shape = (g: typeof was) => ({ skin: g.skins![0]!.joints.length, nodes: g.nodes.map((n) => n.name), meshes: g.meshes.map((m) => m.extras?.targetNames) });
@@ -254,7 +254,7 @@ print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITIO
       expect(moved.face).toBeGreaterThan(2);
       expect(moved.face).toBeLessThan(15);
       expect(moved.lashes).toBeGreaterThan(0.5);
-      await expect(runAssetTool('edit_model', { name: 'ann', set: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/collar/);
+      await expect(runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/collar/);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

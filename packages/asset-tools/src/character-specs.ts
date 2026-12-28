@@ -29,7 +29,7 @@ export const CHARACTER_SPECS: AssetToolSpec[] = [
     name: 'edit_model',
     permission: 'write',
     description:
-      'Change settings of a model made by make_character, make_humanoid or make_face (keys from read_model_recipe, like {"proportions.headSize": 1.4, "outfit.top": "#8a2020"}) and make it again as a new version beside the old one, which is kept. Returns the new file; point the scene\'s model at it.',
+      'Change settings of a model made by make_character, make_humanoid or make_face, or the face sliders of a Local generate_asset character (keys from read_model_recipe, like {"proportions.headSize": 1.4, "outfit.top": "#8a2020"}) and make it again as a new version beside the old one, which is kept. Returns the new file; point the scene\'s model at it.',
     schema: z.object({
       model,
       changes: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).describe('Setting key to new value.'),

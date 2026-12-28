@@ -22,7 +22,7 @@ Creatures and other assets are static. Only generated output goes into the game.
 ### A local character
 
 A **character** is an adult humanoid with a generated face, hair and body on the engine's own skeleton. Say who
-it is, then “wearing” and the clothes: “a woman of forty with a round face and long red hair, wearing a green
+it is, then “wearing” and the clothes: “a woman of forty with a round face and short red hair, wearing a green
 wool coat and black boots”. A drawing sets the face, colours and style, with or without words.
 
 1. FLUX.2 klein draws a portrait, the same head without hair, and the whole figure from both sides. Pixal3D and
@@ -77,7 +77,7 @@ tilewright-assets local status
 tilewright-assets local install
 tilewright-assets generate ranger --method code --kind character --prompt "green elf"
 tilewright-assets generate jar --method local --kind prop --prompt "blue porcelain jar" --drawing art/style.png
-tilewright-assets generate ann --method local --kind character --prompt "a woman of forty with long red hair, wearing a green coat"
+tilewright-assets generate ann --method local --kind character --prompt "a woman of forty with short red hair, wearing a green coat"
 tilewright-assets call edit_model '{"model":"assets/models/ann.glb","changes":{"face.jawWidth":1.05}}'
 tilewright-assets reduce assets/models/jar.glb --name jar-small --kind prop --triangles 4000 --lods 1,0.4,0.12
 tilewright-assets local uninstall
