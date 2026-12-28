@@ -189,7 +189,7 @@ def finish(job):
     tw_common.empty_scene()
     bpy.context.scene.render.fps = 30
     parts, looks, about = store.load(job["stored"])
-    c = Character(parts, looks, {k: tuple(v) for k, v in about["bones"].items()}, about["marks"], dict(about["checks"]), bottom=about["bottom"], stand=about["stand"], motion=about["motion"])
+    c = Character(parts, looks, {k: tuple(v) for k, v in about["bones"].items()}, about["marks"], dict(about["checks"]), bottom=about["bottom"], stand=about["stand"], motion=about.get("motion"))
     c.checks.setdefault("wrong", [])
     made = blender.put(c, tempfile.mkdtemp())
     strands(looks)
