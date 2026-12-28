@@ -18,7 +18,7 @@ from face.measured.settings import resolve as face_resolve
 
 from . import geometry as g
 
-NECK_BASE = np.array([0.0, 1464.0, -8.0])  # where the bottom ring of the neck sits on the base body
+NECK_BASE = np.array([0.0, 1452.0, -8.0])  # where the bottom ring of the neck sits on the base body
 
 
 def from_blender(points):

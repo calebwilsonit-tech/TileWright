@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair for any head surface: strand cards that grow from the skin, follow a combing direction and rest on the head, or
-one solid sculpted shape for styles where strands would look wrong. Millimetres, origin between the eyes."""
+"""Hair for any head surface: strand cards that grow from the skin, follow a combing direction and rest on the head. Millimetres, origin
+between the eyes."""
 
 import math
 
@@ -222,57 +222,3 @@ def _gather(path, locks, reach, pull):
         target = best[i] + (best[i + 1] - best[i]) * (at - i)
         out.append(path[k] + (target - path[k]) * pull * s**1.5)
     return out
-
-
-def _pairs(faces):
-    """Both directions of every open edge."""
-    seen = {}
-    for f in faces:
-        for i in range(len(f)):
-            key = tuple(sorted((f[i], f[(i + 1) % len(f)])))
-            seen[key] = seen.get(key, 0) + 1
-    e = np.array([k for k, n in seen.items() if n == 1])
-    return np.concatenate([e, e[:, ::-1]]) if len(e) else np.zeros((0, 2), int)
-
-
-def solid(verts, faces, density, spec, seed):
-    """Hair as one sculpted shell with chunky locks."""
-    name = spec.get("style", "short")
-    if name == "bald":
-        return None
-    volume = {"short": 1.0, "crop": 0.55, "swept": 1.5, "curly": 1.7, "bob": 1.4}[name] * float(spec.get("volume", 1.0))
-    normals = g.vertex_normals(verts, faces)
-    top = g.smoothstep(40, 95, verts[:, 1])
-    front = g.smoothstep(-70, -10, verts[:, 2]) * top
-    locks = g.value_noise(verts / np.array([13.0, 30.0, 30.0]), seed + 90) - 0.5
-    lift = (4.0 + 9.0 * top + 9.0 * front) * volume * (1 + 0.7 * locks)
-    lift *= g.smoothstep(0.3, 1.0, density) * 0.85 + 0.15
-    if name == "curly":
-        lift += 6 * (g.value_noise(verts / 9.0, seed + 91) - 0.5)
-    chosen = [f for f in faces if density[f].mean() > 0.4]
-    ids = sorted({v for f in chosen for v in f})
-    index = {v: i for i, v in enumerate(ids)}
-    new = [[index[v] for v in f] for f in chosen]
-    points = verts[ids] + normals[ids] * lift[ids][:, None]
-    if name == "bob":
-        low = (points[:, 1] < 20) & (points[:, 2] < -60)
-        points[low, 1] -= 55 * float(spec.get("length", 1.0))
-    edge = _pairs(new)
-    if not len(edge):
-        return None
-    border = np.unique(edge[:, 0])
-    # walk the hairline smooth, so it is a line and not a saw
-    for _ in range(6):
-        total = np.zeros_like(points)
-        np.add.at(total, edge[:, 0], points[edge[:, 1]])
-        count = np.maximum(np.bincount(edge[:, 0], minlength=len(points)), 1)
-        points[border] += (total[border] / count[border][:, None] - points[border]) * 0.5
-    under = {int(v): len(points) + i for i, v in enumerate(border)}
-    points = np.vstack([points, verts[ids][border] - normals[ids][border] * 1.5])
-    seen = {}
-    for f in new:
-        for i in range(len(f)):
-            a, b = f[i], f[(i + 1) % len(f)]
-            seen.setdefault((min(a, b), max(a, b)), []).append((a, b))
-    new += [[b, a, under[a], under[b]] for a, b in (e[0] for e in seen.values() if len(e) == 1)]
-    return g.Part("hair", points, new, [np.zeros((len(f), 2)) for f in new])

@@ -1,76 +1,34 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The whole character: a worn head, a body in the chosen style, hair, one skeleton, weights and clips.
+"""The whole character: a measured head, a body and clothes to its measure, hair, one skeleton, weights and clips.
 
 Bodies are shaped in millimetres with the floor at the origin, Y up, facing +Z and the character's left at +X, then turned
 into Blender's axes (metres, Z up, facing -Y). Everything is bound on the base proportions or built directly on the
 asked ones, so every style and shape ends up with the same bones, clips and face shape names."""
 
+import json
+
 import bpy
 import numpy as np
 
-from . import anim
-from . import body as body_maker
+from face import motion, moves
+
 from . import cloth
+from . import fabric
+from . import garments
 from . import geometry as g
 from . import hair
 from . import head_join
-from . import loft
 from . import looks
 from . import proportions
 from . import scene
-from . import simplify
 from . import skeleton as sk
 from . import textures
 
 CLIPS = ("idle", "walk", "run")
-NO_OUTLINE = ("eyes", "eye corners", "mouth", "brows", "lashes", "face hair")
 
 
 def to_blender(points, is_offset=False):
     return np.stack([points[:, 0], -points[:, 2], points[:, 1]], axis=1) * 0.001
-
-
-def flat_material(name, roughness, coat=0.0, shading=None, colour=None):
-    """A material that takes its colour from the vertices (or one flat `colour`)."""
-    mat = scene.material(name, roughness=roughness, coat=coat, double=False, shading=shading, colour=colour)
-    if colour is None:
-        tree = mat.node_tree
-        node = tree.nodes.new("ShaderNodeVertexColor")
-        node.layer_name = "Col"
-        tree.links.new(node.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
-    return mat
-
-
-def set_colours(obj, corners):
-    linear = np.where(corners <= 0.04045, corners / 12.92, ((corners + 0.055) / 1.055) ** 2.4)
-    data = np.ones((len(linear), 4), np.float32)
-    data[:, :3] = linear
-    attribute = obj.data.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
-    attribute.data.foreach_set("color", data.ravel())
-
-
-def facet_colours(part):
-    """One colour for every face, read from the part's own painted texture, so a faceted style carries flat tones and
-    no skin detail. Returns a colour a corner, or None for a part that needs its texture (cut-outs, or none at all)."""
-    tree = part.material.node_tree
-    shader = tree.nodes["Principled BSDF"]
-    links = shader.inputs["Base Color"].links
-    if shader.inputs["Alpha"].links or not links or links[0].from_node.type != "TEX_IMAGE":
-        return None
-    image = links[0].from_node.image
-    width, height = image.size
-    pixels = np.empty(width * height * 4, np.float32)
-    image.pixels.foreach_get(pixels)
-    pixels = pixels.reshape(height, width, 4)
-    corners = []
-    for face, uvs in zip(part.faces, part.uvs):
-        # the middle and three points towards the corners, so one dark speck does not colour a whole facet
-        middle = uvs.mean(axis=0)
-        spots = np.concatenate([middle[None], (uvs + middle) / 2])
-        x = np.clip((spots[:, 0] % 1) * width, 0, width - 1).astype(int)
-        y = np.clip((spots[:, 1] % 1) * height, 0, height - 1).astype(int)
-        corners.append(np.tile(np.median(pixels[y, x, :3], axis=0), (len(face), 1)))
-    return np.concatenate(corners)
 
 
 def armature(skeleton):
@@ -107,62 +65,93 @@ def bind(obj, rig, skeleton, weights):
     obj.parent = rig
 
 
-def set_look(material, surface, thickness, ink=True):
-    """Toon shading and the ink line, as material extras under the face recipe's names (see face/contract.py): the engine draws them."""
-    # eyeballs sit in the shade of their sockets and read black in bands of light, so they stay as they are
-    if surface["shading"] == "toon" and not material.name.startswith("eye"):
-        material["tw_shading"] = "toon"
-        material["tw_bands"] = 3
-        material["tw_shade"] = "#b9a9c4"
-    if surface["outline"] and ink:
-        material["tw_outline"] = surface["outline"] * thickness * 0.001
-        material["tw_ink"] = "#000000"
+def dress(maker, outfit, skin, folder, size, seed):
+    """The clothes, the hands and whatever else shows below the neck, painted. Returns [(part, material)]."""
+    sets, half = [], max(512, size // 2)  # (name, parts, how to paint them, texture size, material options)
 
+    def add(name, parts, painter, pixels, **options):
+        sets.append((name, parts, painter, pixels, {"double": True, **options}))
 
-def sculpted_body(skeleton, outfit, skin, folder, size, seed):
-    """The realistic clothes and hands, painted. Returns [(part, material)]."""
-    maker = body_maker.Body(skeleton, seed)
-    jacket, shirt, collar, jeans, belt = maker.jacket(), maker.shirt(), maker.collar(), maker.jeans(), maker.belt()
-    boots = [maker.boot(side) for side in ("left", "right")]
-    laces = [maker.laces(boot, side) for boot, side in zip(boots, ("left", "right"))]
-    hands = [maker.hand(side) for side in ("left", "right")]
-    everything = [jacket, shirt, collar, jeans, belt, *boots, *laces, *hands]
+    def fabric_set(name, parts, colour, kind, pixels, along=None, worn=None):
+        add(name, parts, lambda ao: fabric.paint(parts, ao, outfit[colour], kind, seed, pixels, outfit["worn"] if worn is None else worn, along), pixels)
+
+    both, wear, feet = ("left", "right"), outfit["wear"], outfit["feet"]
+    flesh = [maker.hand(side) for side in both]
+    boot_top = maker.boot_top(outfit["bootTop"]) if feet == "soft" else 0.0
+    ends = 1.0  # how far down the leg cloth goes
+    if wear == "jacket":
+        jacket, shirt, collar = maker.jacket(), maker.shirt(), maker.collar()
+        jeans, belt = maker.jeans(tucked=boot_top), maker.belt()
+        add("jacket", [jacket], lambda ao: cloth.jacket(jacket, maker, outfit["top"], ao[0], seed, half), half)
+        add("shirt", [shirt], lambda ao: cloth.shirt(shirt, maker, outfit["under"], ao[0], seed, half // 2), half // 2)
+        add("collar", [collar], lambda ao: cloth.collar(collar, maker, outfit["top"], ao[0], seed, half // 4), half // 4)
+        add("jeans", [jeans], lambda ao: cloth.jeans(jeans, maker, outfit["trousers"], ao[0], seed, half), half)
+        add("belt", [belt], lambda ao: cloth.belt(belt, maker, outfit["belt"], ao[0], seed, half // 2), half // 2)
+    else:
+        suit = wear == "suit"
+        reach = 1.0 if suit else outfit["sleeves"]
+        ends = 1.0 if suit else outfit["legs"]
+        if suit:
+            top = maker.top("suit", sleeves=1.0, hem=-0.12, ease=4.0, flare=0.0, belted=False, folds=0.18)
+            legs = maker.trousers(1.0, 5.0, 0.0, 0.0, boot_top, folds=0.25)
+        else:
+            top = maker.top("tunic", sleeves=reach, hem=outfit["hem"], flare=outfit["flare"], ragged=outfit["ragged"])
+            legs = maker.trousers(ends, 8.0, outfit["loose"], outfit["ragged"] if feet == "bare" else 0.0, boot_top)
+        kind = "suit" if suit else outfit["fabric"]
+        fabric_set("top", [top], "top", kind, half)
+        fabric_set("trousers", [legs], "trousers", "suit" if suit else "cloth", half)
+        fabric_set("cowl", [maker.cowl(0.62 if suit else 1.0, smooth=suit)], "under", "suit" if suit else "cloth", half // 2)
+        belt = maker.strap(wide=26.0 if suit else outfit["beltWidth"], buckle=not suit)
+        add("belt", [belt], lambda ao: fabric.strap(belt, ao[0], outfit["belt"], seed, half // 2), half // 2)
+        # where a hand joins its arm there is always something round the wrist
+        cuffs = outfit["cuffs"] if reach < 0.9 or outfit["cuffs"] != "none" else "suit" if suit else "none"
+        if cuffs == "none" and reach < 0.9:
+            cuffs = "wraps"
+        if cuffs != "none":
+            start, ease = (0.92, 7.0) if suit else (0.7 if cuffs == "wraps" else 0.68, 5.0 if cuffs == "wraps" else 8.0)
+            ease += 9.0 if reach > start else 0.0
+            bands = [maker.sleeve("cuff", side, start, 1.02, ease) for side in both]
+            along = [maker.arm_coords(p.verts, side)[0] for p, side in zip(bands, both)]
+            fabric_set("cuffs", bands, "under" if suit else "boots", cuffs, half // 2, along)
+        if reach < 0.9:
+            flesh += [maker.bare_arm(side, reach) for side in both]
+    if feet == "laced":
+        boots = [maker.boot(side) for side in both]
+        laces = [maker.laces(boot, side) for boot, side in zip(boots, both)]
+        add("boots", boots + laces, lambda ao: cloth.boots(boots, laces, maker, outfit["boots"], ao, seed, half), half)
+    elif feet == "soft":
+        boots = [maker.soft_boot(side, outfit["bootTop"]) for side in both]
+        fabric_set("boots", boots, "boots", "leather", half)
+        if ends * 775 < 880 - boot_top - 30:
+            flesh += [maker.bare_foot(side, max(ends - 0.08, 0.0)) for side in both]
+    else:
+        flesh += [maker.bare_foot(side, max(ends * 0.92 - 0.1, 0.0)) for side in both]
+    hands, bare = flesh[:2], flesh[2:]
+    add("hands", hands, lambda ao: cloth.hands(hands, maker, skin, ao, seed, half), half, ior=1.4, shading="skin")
+    if bare:
+        add("body_skin", bare, lambda ao: fabric.skin(bare, ao, skin, seed, half, maker.flesh.how["knots"]), half, ior=1.4, shading="skin")
+
+    everything = [p for _, parts, *_ in sets for p in parts]
     verts = np.concatenate([p.verts for p in everything])
     faces, offset = [], 0
     for p in everything:
         faces += [[v + offset for v in f] for f in p.faces]
         offset += len(p.verts)
-    value = g.occlusion(verts, faces, 75.0, 28, seed=seed)
-    ao = dict(zip((p.name for p in everything), np.split(value, np.cumsum([len(p.verts) for p in everything])[:-1])))
-    half = max(512, size // 2)
-
-    def material(name, painted, **options):
-        albedo, normal, orm = painted
-        return scene.material(
-            name,
-            textures.save(folder, f"{name}_albedo", albedo),
-            textures.save(folder, f"{name}_normal", normal, colour=False, quality=94),
-            textures.save(folder, f"{name}_orm", orm, colour=False),
-            **options,
-        )
-
-    out = [
-        (jacket, material("jacket", cloth.jacket(jacket, maker, outfit["top"], ao["jacket"], seed, half), double=True)),
-        (shirt, material("shirt", cloth.shirt(shirt, maker, outfit["under"], ao["shirt"], seed, half // 2), double=True)),
-        (collar, material("collar", cloth.collar(collar, maker, outfit["top"], ao["collar"], seed, half // 4), double=True)),
-        (jeans, material("jeans", cloth.jeans(jeans, maker, outfit["trousers"], ao["jeans"], seed, half), double=True)),
-        (belt, material("belt", cloth.belt(belt, maker, outfit["belt"], ao["belt"], seed, half // 2))),
-    ]
-    boot = material("boots", cloth.boots(boots, laces, maker, outfit["boots"], [ao[p.name] for p in boots + laces], seed, half), double=True)
-    flesh = material("body_skin", cloth.hands(hands, maker, skin, [ao[p.name] for p in hands], seed, half), ior=1.4, shading="skin")
-    return out + [(p, boot) for p in boots + laces] + [(p, flesh) for p in hands]
+    shade = iter(np.split(g.occlusion(verts, faces, 75.0, 28, seed=seed), np.cumsum([len(p.verts) for p in everything])[:-1]))
+    out = []
+    for name, parts, painter, _, options in sets:
+        albedo, normal, orm = painter([next(shade) for _ in parts])
+        made = scene.material(name, textures.save(folder, f"{name}_albedo", albedo), textures.save(folder, f"{name}_normal", normal, colour=False, quality=94),
+                              textures.save(folder, f"{name}_orm", orm, colour=False), **options)
+        out += [(p, made) for p in parts]
+    return out
 
 
-def make_hair(spec, look, worn, facts, seed, folder):
+def make_hair(spec, worn, facts, seed, folder):
     """The hair asked for, in body millimetres and bound to the head, with its material; or None."""
     settings = spec["hair"]
     style = settings["style"]
-    if style in ("bald", "none") or (style == "crop" and look["hair"] == "cards"):
+    if style in ("bald", "crop"):
         return None  # the face recipe's own cropped hair, or none
     face = worn["face"]
     origin = facts["eyes"] * (1, 1, 0) + (0, 0, facts["ring"][:, 2].mean() + 96)
@@ -176,143 +165,98 @@ def make_hair(spec, look, worn, facts, seed, folder):
         total = np.zeros(len(inland))
         np.add.at(total, pairs[:, 0], inland[pairs[:, 1]])
         inland = total / np.maximum(np.bincount(pairs[:, 0], minlength=len(inland)), 1)
-    if look["hair"] == "cards":
-        part = hair.build(verts, faces, settings, seed, density, inland)
-    else:
-        part = hair.solid(verts, face.faces, density, settings, seed)
+    part = hair.build(verts, faces, settings, seed, density, inland)
     if part is None:
         return None
     part.verts = part.verts + origin
     part.name = "hair"
-    colour = settings["color"]
-    if look["hair"] == "cards":
-        atlas, bump = textures.strand_atlas(1024, colour, seed)
-        material = scene.material("hair", textures.save(folder, "hair_cards", atlas, kind="png"), textures.save(folder, "hair_bump", bump, colour=False),
-                                  roughness=0.58, alpha=0.32, double=True, ior=1.55, shading="hair")
-    else:
-        material = scene.material("hair", colour=colour, roughness=max(0.45, look["surface"]["roughness"] - 0.1), double=True, shading=look["surface"]["shading"])
-    return part, material
+    atlas, bump = textures.strand_atlas(1024, settings["color"], seed)
+    return part, scene.material("hair", textures.save(folder, "hair_cards", atlas, kind="png"), textures.save(folder, "hair_bump", bump, colour=False),
+                                roughness=0.58, alpha=0.32, double=True, ior=1.55, shading="hair")
 
 
 def build(spec, folder, seed=1, size=None, clips=CLIPS):
-    """Make the character in the open Blender scene. Returns (armature, mesh objects, facts about what was made).
+    """Make the character in the open Blender scene. Returns (armature, mesh objects, facts about what was made, every setting as used).
 
-    `spec` is the recipe's only input: style, proportions, face, skin, hair and outfit."""
-    spec, look = looks.resolve(spec)
+    `spec` is the recipe's only input: style, proportions, physique, face, skin, hair, outfit and motion."""
+    spec = looks.resolve(spec)
     seed = int(spec.get("seed", seed))
-    size = int(size or spec.get("textureSize") or (2048 if look["body"] == "sculpted" else 256 if look["surface"]["flat"] else 1024))
-    surface = look.get("surface", {"flat": False, "outline": 0.0, "shading": None})
-    facets = look.get("facets")
+    size = int(size or spec.get("textureSize") or 2048)
 
     # --- the head
-    skin_asked = dict(spec["skin"])
-    hair_asked = spec["hair"]
-    hair_asked.setdefault("style", look.get("hairStyle") or ("crop" if look["hair"] == "cards" else "short" if look["hair"] == "solid" else "none"))
-    own_crop = hair_asked["style"] == "crop" and look["hair"] == "cards"
-    skin_asked["hairCount"] = int(skin_asked.get("hairCount", 8000)) if own_crop else 0
+    hair_asked, skin_asked = spec["hair"], dict(spec["skin"])
+    hair_asked.setdefault("style", "crop")
+    if hair_asked["style"] != "crop":
+        skin_asked["hairCount"] = 0
     if "color" in hair_asked:
         skin_asked["hairColor"] = hair_asked["color"]
-    if facets:  # few thick strands, or they would outweigh the whole body
-        skin_asked.update({"lashLength": 0.0, "browDensity": 0.12, "hairWidth": 4.0})
-    face_style = spec.get("faceStyle") or look["face"]
+    head = spec.get("faceStyle") or spec["style"]
     base = sk.Skeleton()
-    preset = looks.HEADS.get(face_style)  # settings of this recipe's own, laid over the face recipe's realistic head
-    head_args = {"style": "realistic" if preset else face_style, "face": {**(preset or {}).get("face", {}), **spec["face"]}, "skin": {**(preset or {}).get("skin", {}), **skin_asked}}
-    worn, joints, facts = head_join.wear({**head_args, "textureSize": size, "seed": seed}, folder, base.names)
+    worn, joints, facts = head_join.wear({"style": head, "face": spec["face"], "skin": skin_asked, "textureSize": size, "seed": seed}, folder, base.names)
     base.fit_head(joints, facts["crown"])
     hair_asked.setdefault("color", facts["skin"]["hairColor"])
-    made_hair = None if look["hair"] == "none" else make_hair(spec, look, worn, facts, seed, folder)
+    pieces = [(part, part.material) for part in worn.values()]
+    made_hair = make_hair(spec, worn, facts, seed, folder)
     if made_hair:
         made_hair[0].weights = base.rigid("head", len(made_hair[0].verts))
-    if facets:
-        for name, part in worn.items():
-            simplify.simplify(part, max(60, int(part.triangles() * facets)) if name in ("face", "eyes", "mouth") else part.triangles())
-        worn.pop("eye corners", None)
+        pieces.append(made_hair)
 
+    # --- the body, made on the base skeleton and then carried to the asked proportions with everything else
+    maker = garments.Wardrobe(base, spec["physique"], seed)
+    pieces += dress(maker, spec["outfit"], facts["skin"], folder, size, seed)
     shape = proportions.Proportions(base, spec["proportions"])
     skeleton = shape.skeleton
-
-    # --- every part, on the asked proportions
-    pieces = []  # (part, material, corner colours or None)
-    for name, part in worn.items():
+    for part, _ in pieces:
         shape.apply(part)
-        corners = facet_colours(part) if surface["flat"] and name in ("face", "mouth") else None
-        if corners is None:
-            pieces.append((part, part.material, None))
-        else:
-            pieces.append((part, flat_material(f"head_{name}", surface["roughness"], surface["coat"], surface["shading"]), corners))
-    if made_hair:
-        shape.apply(made_hair[0])
-        pieces.append((made_hair[0], made_hair[1], None))
-
-    skin_tone = facts["skin"]["tone"]
-    if look["body"] == "sculpted":
-        for part, material in sculpted_body(base, spec["outfit"], {**facts["skin"]}, folder, size, seed):
-            shape.apply(part)
-            pieces.append((part, material, None))
-    else:
-        ring = np.concatenate([facts["ring"]])
-        weights = base.rigid("neck", len(ring))
-        neck = g.Part("ring", ring, [], [])
-        neck.weights = weights
-        shape.apply(neck)
-        lo, hi = neck.verts.min(axis=0), neck.verts.max(axis=0)
-        maker = loft.Lofter(skeleton, look, ((hi[0] - lo[0]) / 2, (hi[2] - lo[2]) / 2, (lo + hi) / 2), seed, float(shape.settings["girth"]))
-        colours = {**spec["outfit"], "skin": skin_tone, "sole": "#1d1712"}
-        materials = {}
-        for part in maker.build():
-            key = "skin" if part.name == "skin" else "cloth"
-            if key not in materials:
-                materials[key] = flat_material(f"body_{key}", surface["roughness"], surface["coat"], surface["shading"])
-            corners = loft.paint(part, skeleton.height, surface, colours[part.name], seed)
-            part.name = f"body_{part.name}"
-            pieces.append((part, materials[key], corners))
 
     # --- Blender objects: one mesh to a material
     rig = armature(skeleton)
     groups = {}
-    for part, material, corners in pieces:
-        groups.setdefault(material.name, (material, []))[1].append((part, corners))
-    objects, triangles = [], {}
-    for name, (material, members) in groups.items():
-        parts = [p for p, _ in members]
+    for part, material in pieces:
+        groups.setdefault(material.name, (material, []))[1].append(part)
+    objects, triangles = {}, {}
+    for name, (material, parts) in groups.items():
         part = scene.merge(name, parts) if len(parts) > 1 else parts[0]
         label = parts[0].name if len(parts) == 1 else name
         part.name = label
         obj = scene.mesh_object(part, material, to_blender)
         obj.name = label
-        if members[0][1] is not None:
-            set_colours(obj, np.concatenate([c for _, c in members]))
-        if surface["flat"]:
-            obj.data.polygons.foreach_set("use_smooth", np.zeros(len(obj.data.polygons), dtype=bool))
         if part.morphs:
             scene.add_shapes(obj, part, list(part.morphs), to_blender)
         bind(obj, rig, skeleton, part.weights)
-        objects.append(obj)
+        objects[name if name in ("top", "trousers", "jacket", "jeans", "body_skin") else label] = obj
         triangles[label] = part.triangles()
-    for obj in objects:
-        set_look(obj.data.materials[0], surface, skeleton.height / 1300, not obj.name.startswith(NO_OUTLINE))
-    pace = shape.leg()
+
+    # --- its clips, for its own legs and its own width
     girth = float(shape.settings["girth"])
     reach = np.linalg.norm(skeleton.head["leftHand"] - skeleton.head["leftUpperArm"])
-    over = 215 * girth * shape.settings["hipWidth"] * skeleton.height / 1800 - abs(skeleton.head["leftUpperArm"][0])
+    stout = maker.flesh.how["belly"] * 40 + max(0.0, maker.flesh.how["chest"] - 1) * 120 + max(0.0, maker.flesh.how["muscle"] - 1) * 22
+    over = (215 + stout) * girth * shape.settings["hipWidth"] * skeleton.height / 1800 - abs(skeleton.head["leftUpperArm"][0])
     flare = max(0.0, float(np.degrees(np.arcsin(np.clip(over / reach, -1, 1)))) - 5)
-    anim.add(rig, clips, pace=pace, flare=flare, narrow=min(0.95, 0.72 + max(0.0, girth - 1) * 1.6), stoop=float(look.get("stoop", 0.0)))
+    style = {"flare": flare, "narrow": min(0.95, 0.72 + max(0.0, girth - 1) * 1.6), **spec["motion"]}
+    speeds = motion.add(rig, style, clips)
+    rig["tw_speeds"] = json.dumps(speeds)
+    made = list(objects.values())
+    legs = objects.get("trousers") or objects.get("jeans")
+    checks = list(facts["checks"])
+    moved = moves.check(rig, made, speeds, unders=[objects["body_skin"]] if "body_skin" in objects else [], over=legs) if "walk" in clips else {"wrong": []}
+    checks += moved.pop("wrong")
     facts_out = {
         "style": spec["style"],
-        "faceStyle": face_style,
+        "faceStyle": head,
         "height": skeleton.height / 1000,
         "triangles": int(sum(triangles.values())),
         "trianglesByMesh": triangles,
         "bones": len(skeleton.names),
-        "blendshapes": sorted({k.name for o in objects if o.data.shape_keys for k in o.data.shape_keys.key_blocks if k.name != "Basis"}),
+        "blendshapes": sorted({k.name for o in made if o.data.shape_keys for k in o.data.shape_keys.key_blocks if k.name != "Basis"}),
         "clips": list(clips),
-        "walkSpeed": round(1.15 * float(np.sqrt(pace)), 3),
-        "faceChecks": facts["checks"],
+        "speeds": speeds,
+        **moved,
+        "wrong": checks,
     }
-    settings = {**spec, "seed": seed, "textureSize": size, "faceStyle": face_style, "proportions": {**proportions.DEFAULTS, **spec["proportions"]},
-                "face": facts["face"], "skin": facts["skin"]}
-    return rig, objects, facts_out, settings
+    settings = {**spec, "seed": seed, "textureSize": size, "faceStyle": head, "proportions": {**proportions.DEFAULTS, **spec["proportions"]},
+                "physique": maker.flesh.how, "face": facts["face"], "skin": facts["skin"], "motion": {**motion.STYLE, **spec["motion"]}}
+    return rig, made, facts_out, settings
 
 
 def export(path):

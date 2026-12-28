@@ -92,10 +92,10 @@ class Skeleton:
                     bone(f"{side}{finger}{name}", parent, hand(joint), hand(end))
                     parent, joint = f"{side}{finger}{name}", end
 
-            bone(f"{side}UpperLeg", "hips", at(s * 92, 945, 0), at(s * 98, 520, 8))
-            bone(f"{side}LowerLeg", f"{side}UpperLeg", at(s * 98, 520, 8), at(s * 102, 88, -20))
-            bone(f"{side}Foot", f"{side}LowerLeg", at(s * 102, 88, -20), at(s * 108, 28, 100))
-            bone(f"{side}Toes", f"{side}Foot", at(s * 108, 28, 100), at(s * 111, 24, 175))
+            bone(f"{side}UpperLeg", "hips", at(s * 92, 945, 0), at(s * 87, 520, 8))
+            bone(f"{side}LowerLeg", f"{side}UpperLeg", at(s * 87, 520, 8), at(s * 86, 88, -20))
+            bone(f"{side}Foot", f"{side}LowerLeg", at(s * 86, 88, -20), at(s * 95, 28, 100))
+            bone(f"{side}Toes", f"{side}Foot", at(s * 95, 28, 100), at(s * 99, 24, 175))
 
         o = self.head_offset
         bone("jaw", "head", o + (0, -14, -84), o + (0, -100, 5))

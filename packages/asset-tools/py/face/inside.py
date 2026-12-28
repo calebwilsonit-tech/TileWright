@@ -13,6 +13,7 @@ SKIN = ("face", "skin", "muzzle", "lip", "lips", "mouth line")  # what may not b
 TEETH = ("upper teeth", "lower teeth")
 POKES = "the tongue or the teeth go through the lips"
 SOFT = 0.35  # how much of its thickness a tongue gives way where it lies against a tooth
+PRESS = 0.2  # mm more than that which still count as lying against it, out of sight behind the lips
 NEVER = 0.02  # mm: a touch shorter than this is rounding
 
 
@@ -210,7 +211,8 @@ class Mouth:
                     far, where = float(past.max()), at[past.argmax()]
             if name == "teeth" or not weights.get("tongueOut"):
                 who = np.unique(tris)
-                deep = in_front(q[who], q, self.skin)
+                skin = self.skin[q[self.skin][:, :, 2].max(1) > q[who, 2].min()]  # what lies behind the last tooth is the neck
+                deep = in_front(q[who], q, skin)
                 if deep.max() > far:
                     far, where = float(deep.max()), q[who[deep.argmax()]]
             if far:
@@ -223,7 +225,7 @@ class Mouth:
             np.minimum.at(below, i, y)
             who, above, below = (v[np.isfinite(above)] for v in (who, above, below))
             deep = np.minimum(above - q[who, 1], q[who, 1] - below) - SOFT * (above - below)
-            if deep.max(initial=0) > NEVER:
+            if deep.max(initial=0) > PRESS:
                 out.append(("tongue through the teeth", float(deep.max()), np.round(q[who[deep.argmax()]], 1).tolist()))
         return out
 

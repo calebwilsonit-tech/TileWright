@@ -45,16 +45,15 @@ def mesh_from_obj(name, obj, verts=None, keep=None):
 
 
 def vertex_normals(verts, faces):
-    normals = np.zeros_like(verts)
-    for f in faces:
+    normals = np.zeros((len(verts), 3))
+    for size in {len(f) for f in faces}:
+        f = np.array([f for f in faces if len(f) == size])
         p = verts[f]
-        n = np.zeros(3)
-        for i in range(len(f)):
-            a, b = p[i], p[(i + 1) % len(f)]
-            n += np.cross(a, b)
-        normals[f] += n
-    length = np.linalg.norm(normals, axis=1, keepdims=True)
-    return normals / np.maximum(length, 1e-12)
+        n = np.cross(p, np.roll(p, -1, axis=1)).sum(1)
+        for i in range(size):
+            for axis in range(3):
+                normals[:, axis] += np.bincount(f[:, i], n[:, axis], len(verts))
+    return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
 
 
 def subdivide(part):

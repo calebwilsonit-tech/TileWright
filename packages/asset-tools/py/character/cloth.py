@@ -266,7 +266,7 @@ def jeans(part, body, colour, ao, seed, size):
     x, y, z = p[:, 0], p[:, 1], p[:, 2]
     ax = np.abs(x)
     base = textures.srgb(colour).astype(np.float64)
-    centre = 98 * w
+    centre = 89 * w
     lateral = (ax - centre)
 
     twill = np.sin(2 * math.pi * (y + np.abs(lateral) * 0.9 + z * 0.4) / 2.7)
@@ -288,7 +288,7 @@ def jeans(part, body, colour, ao, seed, size):
         line = np.where(front, np.exp(-((d / 3.2) ** 2)) * np.sin(math.pi * np.clip(t / 90, 0, 1)), 0)
         wear += 0.55 * line
         height -= 0.6 * line
-    wear *= np.clip(1 + 1.0 * slub + 1.2 * sheet.noise(9.0, seed + 18), 0, 2)
+    wear *= np.clip(1 + 0.7 * slub + 0.5 * sheet.noise(14.0, seed + 18), 0, 2)
     rgb += (pale - rgb) * np.clip(wear, 0, 0.75)[:, None]
     thread = np.zeros(sheet.n)
 

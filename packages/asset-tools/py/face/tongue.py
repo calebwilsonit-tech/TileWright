@@ -81,20 +81,22 @@ class Fit:
         if self.home is not None:
             before = self.home.verts.copy(), {n: d.copy() for n, d in self.home.shapes.items()}
             # a mouth with little room gets a slimmer tongue (its sides meet the eye teeth first), then a thinner one that lies less close
-            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.44, 1), (0.17, 0.4, 1.5), (0.14, 0.4, 1), (0.11, 0.38, 1), (0.09, 0.34, 0.7)):
+            # and at last one that lies further back
+            for much, broad, clear, back in ((0.21, 0.56, 1, 0), (0.21, 0.44, 1, 0), (0.17, 0.4, 1.5, 0), (0.14, 0.4, 1, 0), (0.11, 0.38, 1, 0), (0.09, 0.34, 0.7, 0),
+                                             (0.14, 0.4, 1, 3), (0.11, 0.36, 1, 5), (0.09, 0.32, 0.7, 8), (0.07, 0.28, 0.6, 5)):
                 self.home.verts, self.home.shapes = before[0].copy(), {n: d.copy() for n, d in before[1].items()}
                 self._part_lips(LEAST)
                 self.clear = 0.35 * self.k * clear
-                self._tongue(much, broad)
+                self._tongue(much, broad, back * self.k)
                 if not self._pokes():
                     break
         return {"tongueOpensJaw": round(self.share, 2)}
 
     def _pokes(self):
-        """The real test, for the tongue alone: does it go through anything on its way out, or when the jaw slides sideways?"""
+        """The real test, for the tongue alone: does it go through anything in any pose?"""
         mouth = Mouth(self.parts)
         mouth.teeth = mouth.teeth[:0]
-        return any(mouth.poking(w) for w in poses().values() if w.get("tongueOut") or "jawLeft" in w or "jawRight" in w)
+        return any(mouth.poking(w) for w in sorted(poses().values(), key=lambda w: -sum(w.values())))
 
     # --- the jaw
     def _part_lips(self, share):
@@ -154,8 +156,8 @@ class Fit:
         return float(max(deep, np.maximum(z[near] - p[i, 2][near] + self.clear, 0).max(initial=0.0)))
 
     # --- the tongue
-    def _tongue(self, much, broad):
-        """Lay it, no thicker than `much` of what the teeth part and no wider than `broad` of the mouth."""
+    def _tongue(self, much, broad, back):
+        """Lay it, no thicker than `much` of what the teeth part and no wider than `broad` of the mouth, its tip `back` behind the teeth."""
         k, lip, home = self.k, self.lip, self.home
         v0 = home.verts[self.index].copy()
         base = {n: d[self.index].copy() for n, d in home.shapes.items() if n != "tongueOut"}
@@ -174,8 +176,8 @@ class Fit:
         # from the back of the lower teeth to the front of the lower lip: what it must come over
         start = float(jaw[:, 2].min()) if len(jaw) else front - 4 * k
         # where a shape makes the lower teeth stand back, the tongue has to lie behind that too
-        back = [-float(p.shapes[n][p.names() == "lower teeth", 2].min()) for p in self.parts if (p.names() == "lower teeth").any() for n in MOUTHS if n in p.shapes]
-        start -= min(max(back, default=0.0), 5 * k) if not lip.rooted else 0
+        teeth_back = [-float(p.shapes[n][p.names() == "lower teeth", 2].min()) for p in self.parts if (p.names() == "lower teeth").any() for n in MOUTHS if n in p.shapes]
+        start -= back + (min(max(teeth_back, default=0.0), 5 * k) if not lip.rooted else 0)
         guard = max(float(line[np.abs(line[:, 0] - middle) < 0.4 * wide, 1].max()), float(jaw[:, 1].max()) if len(jaw) else -1e9)
         gape = lip.moved("jawOpen") - lip.at_low(lip.moved("jawOpen", True))
         opening = float(np.linalg.norm(gape, axis=1).max())

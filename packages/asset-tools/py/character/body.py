@@ -361,17 +361,15 @@ class Body:
 
     # --- legs ---------------------------------------------------------------------------------------------------------
 
-    def jeans(self, triangles=9000):
+    def jeans(self, tucked=0.0, triangles=9000):
+        """`tucked`: they go into a boot that ends at this height."""
         k, w = self.sk.scale, self.sk.build
         rows = ((868, 130, 80, -92, 2.2), (905, 158, 92, -116, 2.3), (955, 160, 94, -114, 2.3), (1015, 150, 92, -100, 2.3))
         field = sdf.Sculpt().add(outline_field([(y * k, a * w, f, b, n) for y, a, f, b, n in rows]), 0.01)
-        for side, sign in (("left", 1), ("right", -1)):
-            hip = self.sk.head[f"{side}UpperLeg"]
-            knee = self.sk.head[f"{side}LowerLeg"]
-            ankle = self.sk.head[f"{side}Foot"]
-            points = [hip + (sign * 1, -8, -4), hip + (knee - hip) * 0.35, knee, knee + (ankle - knee) * 0.3 + (0, 0, -8), ankle + (0, 46, 2), ankle + (0, 6, 2)]
-            radii = [90 * w, 80 * w, 64 * w, 63 * w, 57 * w, 59 * w]
-            field.add(sdf.chain(points, radii), 16)
+        # the leg inside gives them thighs, knees and calves; cloth hangs a little straighter than that
+        ease = lambda y: np.interp(y, [90, 250, 420, 520, 700, 900], [23, 17, 12, 13, 11, 9]) if not tucked else np.interp(y, [tucked, tucked + 60, 520, 900], [3, 12, 13, 9])  # noqa: E731
+        for side in ("left", "right"):
+            field.add(lambda p, side=side: np.maximum(self.flesh.leg[side](p) - ease(p[:, 1]), 58 - p[:, 1]), 16)
         verts, quads = sdf.surface_nets(field, np.array([-220 * w, 60 * k, -160]), np.array([220 * w, 1030 * k, 140]), 6.5)
         faces = [list(map(int, q)) for q in quads]
         verts = sdf.smooth(verts, sdf.neighbours(faces, len(verts)), 4, 0.5)
@@ -403,7 +401,7 @@ class Body:
         uvs = []
         for f in faces:
             side = 1 if verts[f, 0].mean() >= 0 else -1
-            centre = side * 98 * w
+            centre = side * 89 * w
             angle = (np.arctan2((verts[f, 0] - centre) * side, verts[f, 2]) / (2 * math.pi) + 0.5) % 1.0
             if angle.max() - angle.min() > 0.5:
                 angle[angle < 0.5] += 1
