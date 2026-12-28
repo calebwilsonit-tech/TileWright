@@ -13,6 +13,9 @@ separate window. There is no consent parameter. A rejected or missing installati
 - Call `generate_asset` with `{"method":"code","kind":"character","name":"keeper","prompt":"green elf"}`.
 - For free-form generation use `{"method":"local","kind":"prop","name":"jar","drawing":"art/jar.png"}`.
   Add a prompt to use the drawing as a style reference.
+- For a person use `{"method":"local","kind":"character","name":"ann","prompt":"a woman of forty with long red hair, wearing a green coat"}`.
+  It has a generated face, hair and body, 52 face shapes and three clips. `read_model_recipe` lists its face sliders and
+  `edit_model` turns them, for example `{"model":"assets/models/ann.glb","changes":{"face.jawWidth":1.05}}`.
 - Call `reduce_model` with `{"model":"assets/models/jar.glb","name":"jar-small","kind":"prop","use":"background","lods":[1,0.4,0.12]}`.
 
 Installation, generation and reduction return after the request is queued. Poll `local_3d_status` for the

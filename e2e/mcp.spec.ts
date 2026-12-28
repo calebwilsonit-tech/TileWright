@@ -452,6 +452,39 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await writeFile(path.join(workDir, 'MCP Scene', 'style.png'), 'fixture');
     await approve(client, page, 'generate_asset', { name: 'keeper', kind: 'character', method: 'local', prompt: 'keeper', drawing: 'style.png' }, 'generate asset');
     await expect.poll(status).toContain('keeper.glb');
+    await expect.poll(status).toContain('0 of 710 mouth poses');
+
+    // its face sliders: read and turned by an AI client, always from the first version
+    expect(words(await call(client, 'read_model_recipe', { model: 'assets/models/keeper.glb' }))).toContain('face.jawWidth = 1.04');
+    const turned = await approve(client, page, 'edit_model', { model: 'assets/models/keeper.glb', changes: { 'face.jawWidth': 1.1 } }, 'Rebuild assets/models/keeper.glb with changes');
+    expect(words(turned)).toContain('keeper-v2.glb');
+    const recipe = async (name: string) => JSON.parse(await readFile(path.join(models, name + '.recipe.json'), 'utf8')) as { tool: string; input: Record<string, unknown> };
+    expect(await recipe('keeper-v2')).toMatchObject({ tool: 'generate_asset', input: { model: 'keeper.glb', prompt: 'keeper', face: { jawWidth: 1.1 } } });
+    // the same in the window: generated in the panel, given to an object, and turned with the Inspector's sliders
+    await page.getByTestId('btn-open-model-hub').click();
+    await panel.getByText('Create or optimize 3D').click();
+    await panel.getByLabel('Method').selectOption('local');
+    await panel.getByLabel('Asset type').selectOption('character');
+    await expect(panel).toContainText('a generated face');
+    await panel.getByLabel('New file name').fill('warden');
+    await panel.getByLabel('Description').fill('a woman of forty, long red hair, wearing a green coat');
+    await panel.getByText('Generate model').click();
+    await expect(panel).toContainText('55 bones, 52 face shapes');
+    await panel.getByText('✕ Close').click();
+    await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
+    await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
+    const mesh = page.getByTestId('insp-mesh3d');
+    await mesh.getByLabel('Mesh type').selectOption('gltf');
+    await mesh.getByLabel('3D Model (.glb/.vrm)').selectOption('assets/models/warden.glb');
+    await page.getByTestId('recipe-settings').locator('summary').first().click();
+    const group = page.getByTestId('recipe-settings').locator('details').filter({ has: page.getByTestId('recipe-face.jawWidth') });
+    await group.locator('summary').click();
+    await expect(page.getByTestId('recipe-face.neck')).toHaveCount(0);
+    await page.getByTestId('recipe-face.jawWidth').fill('0.95');
+    await page.getByTestId('recipe-rebuild').click();
+    const shown = () => page.evaluate(() => (window.__store!.doc!.getEntity('e1')!.components.mesh3d as { modelAsset?: string }).modelAsset);
+    await expect.poll(shown).toBe('assets/models/warden-v2.glb');
+    expect(await recipe('warden-v2')).toMatchObject({ input: { model: 'warden.glb', face: { jawWidth: 0.95 } } });
     const remove = app.waitForEvent('window');
     const request = call(client, 'uninstall_local_3d');
     await pending(page, 'uninstall local 3d').getByTestId('proposal-apply').click();

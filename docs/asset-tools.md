@@ -17,10 +17,35 @@ Choose **Local models** for general text generation. You can also give just a PN
 or use it with text as a style reference. Local generation uses one front view. It first draws the object with
 FLUX.2 klein 4B, removes the background with BiRefNet, creates the coloured shape with Pixal3D and refines
 it with Direct3D-V3 1.1 at 512 and 1024. The worker closes the surface, transfers colour and levels the result.
-A **character** means an adult humanoid. The worker asks for an A pose, fits the generated body to the engine's
-animated skeleton by transferring weights, and uses a procedural expressive head. Check the collar, hands and
-walk in the editor. A free-form face or pose is not guaranteed to match a drawing. Creatures and other assets
-are static. Only generated output goes into the game.
+Creatures and other assets are static. Only generated output goes into the game.
+
+### A local character
+
+A **character** is an adult humanoid with a generated face, hair and body on the engine's own skeleton. Say who
+it is, then “wearing” and the clothes: “a woman of forty with a round face and long red hair, wearing a green
+wool coat and black boots”. A drawing sets the face, colours and style, with or without words.
+
+1. FLUX.2 klein draws a portrait, the same head without hair, and the whole figure from both sides. Pixal3D and
+   Direct3D-V3 make 3D forms of the head, the hair and the body.
+2. The engine's measured head (the one `make_face` builds) has its sliders turned until it looks like the
+   generated one, and is then laid onto its surface. Eyes, lids, teeth, tongue, brows, lashes and the 52 face
+   shapes go through the same movement, so a closed lid still lies on its eye.
+3. Head, hair and body are painted from the pictures and from new pictures of their other sides.
+4. The body and hair are thinned in Blender, tied to 55 named bones with fingers, and given idle, walk and run.
+5. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
+   tooth comes through the lips in any of 710 mouth poses.
+
+The result is `<name>.glb` with `<name>.recipe.json` beside it, about 100,000 triangles with pictures of 4096
+pixels. `--texture 2048` makes a smaller file, and the lighter levels (`-lod1`, `-lod2`) are baked as for other models.
+The face sliders in the recipe can be turned afterwards in the Inspector or with `edit_model`; the generated form,
+hair, pictures and clothes stay. That makes `<name>-v2.glb` from the first file, tests its mouth again, and needs
+Blender but not the local models. Keep the first file. The neck has no sliders, because it is fitted to the collar.
+A `--triangles` target or a `--use` preset reduces the model itself, and then it has no face sliders.
+
+Give the face two visible eyes, a nose and a mouth. Hats, helmets, masks and glasses are left off, hair below the
+shoulders is cut short, and what the hands hold is not made. Look at the fringe, the collar and the hands before you
+use a character close up. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails,
+nothing is saved; try another `--seed`.
 
 ### Optional installation
 
@@ -52,6 +77,8 @@ tilewright-assets local status
 tilewright-assets local install
 tilewright-assets generate ranger --method code --kind character --prompt "green elf"
 tilewright-assets generate jar --method local --kind prop --prompt "blue porcelain jar" --drawing art/style.png
+tilewright-assets generate ann --method local --kind character --prompt "a woman of forty with long red hair, wearing a green coat"
+tilewright-assets call edit_model '{"model":"assets/models/ann.glb","changes":{"face.jawWidth":1.05}}'
 tilewright-assets reduce assets/models/jar.glb --name jar-small --kind prop --triangles 4000 --lods 1,0.4,0.12
 tilewright-assets local uninstall
 ```
