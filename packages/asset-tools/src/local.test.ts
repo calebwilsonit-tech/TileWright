@@ -138,7 +138,7 @@ describe('a local character', () => {
   let done: string[];
 
   /** The worker's three goes and Blender's jobs, faked: they only leave the files the next one needs. */
-  const person = async (given: Partial<typeof facts> = {}, bald = false): Promise<ToolkitOptions> => {
+  const person = async (given: Partial<typeof facts> = {}): Promise<ToolkitOptions> => {
     const opts = options();
     opts.local!.ask = async () => true;
     await runAssetTool('install_local_3d', {}, opts);
@@ -147,9 +147,9 @@ describe('a local character', () => {
       done.push(`${script} ${stage}`);
       const spec = JSON.parse(await fs.readFile(job!, 'utf8')) as { out: string; prompt: string; seed: number };
       expect(spec).toMatchObject({ prompt: input.prompt, seed: 7 });
-      for (const part of stage === 'forms' ? ['body', ...(bald ? [] : ['hair'])] : []) {
-        await fs.mkdir(path.join(spec.out, part), { recursive: true });
-        await fs.writeFile(path.join(spec.out, part, 'job.json'), '{}');
+      if (stage === 'forms') {
+        await fs.mkdir(path.join(spec.out, 'body'), { recursive: true });
+        await fs.writeFile(path.join(spec.out, 'body/job.json'), '{}');
       }
       if (stage === 'check') await fs.writeFile(path.join(spec.out, 'facts.json'), JSON.stringify({ ...facts, ...given }));
     };
@@ -170,7 +170,7 @@ describe('a local character', () => {
   it('goes through every step in order and keeps its face sliders', async () => {
     const opts = await person();
     const made = await runAssetTool('generate_asset', { ...input, lods: [1] }, opts);
-    expect(done).toEqual(['person.py forms', 'tw_person thin body', 'tw_person thin hair', 'person.py paint', 'tw_person finish', 'person.py check']);
+    expect(done).toEqual(['person.py forms', 'tw_person thin body', 'person.py paint', 'tw_person finish', 'person.py check']);
     expect(made.files).toEqual(['assets/models/ann.glb', 'assets/models/ann.recipe.json']);
     expect(made.text).toContain('0 of 710 mouth poses');
     const recipe = (await runAssetTool('read_model_recipe', { model: 'assets/models/ann.glb' }, opts)).text;
@@ -187,12 +187,11 @@ describe('a local character', () => {
     await expect(runAssetTool('edit_model', { model: 'assets/models/ann-v3.glb', changes: { 'face.jawWidth': 1 } }, opts)).rejects.toThrow(/ann\.glb is missing/);
   });
 
-  it('works without hair and through the CLI, and has no sliders once reduced', async () => {
-    const opts = await person({}, true);
+  it('works through the CLI, and has no sliders once reduced', async () => {
+    const opts = await person();
     const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: { ...opts, timeoutMs: undefined } };
     const args = ['generate', 'ann', '--kind', 'character', '--method', 'local', '--prompt', input.prompt, '--seed', '7', '--lods', '1'];
     expect(await cli([...args, '--triangles', '20000'], io), String(io.err.mock.calls)).toBe(0);
-    expect(done).not.toContain('tw_person thin hair');
     expect(done.at(-1)).toBe('slim_blender');
     expect((await fs.readdir(path.join(root, 'assets/models'))).sort()).toEqual(['ann-slim.json', 'ann.glb']);
   });

@@ -46,14 +46,12 @@ def outside(mesh, centre, reach, step, views=70, size=1400, low=-0.75):
     return p[keep], n[keep], c[keep]
 
 
-def seen_only(v, t, views=60, size=2200, slack=1.2, rings=8, low=-0.9, solid=None):
+def seen_only(v, t, views=60, size=2200, slack=1.2, rings=8, low=-0.9):
     """The triangles that can be seen from somewhere outside (and a little way round every corner): hidden second layers would poke through
-    once the mesh is thinned. `solid`: (corners, triangles) of what it sits on, which nobody can look through. Returns which triangles stay."""
+    once the mesh is thinned. Returns which triangles stay."""
     lo, hi = v.min(0), v.max(0)
     centre, reach = (lo + hi) / 2, np.linalg.norm(hi - lo) / 2
     m = gl.Mesh(v, t)
-    block = gl.Mesh(*solid) if solid else None
-    N = gl.normals(v, t)
     seen = np.zeros(len(v), bool)
     i = np.arange(views) + 0.5
     for u, a in zip(1 - (1 - low) * i / views, math.pi * (1 + 5**0.5) * i):
@@ -61,12 +59,7 @@ def seen_only(v, t, views=60, size=2200, slack=1.2, rings=8, low=-0.9, solid=Non
         b = m.draw(cam, (size, size))
         _, dz = gl.project(b["pos"].reshape(-1, 3), cam, (size, size))
         depth = np.where(b["mask"], dz.reshape(size, size), 1e9)
-        if block:
-            q = block.draw(cam, (size, size))
-            _, dz = gl.project(q["pos"].reshape(-1, 3), cam, (size, size))
-            depth = np.minimum(depth, np.where(q["mask"], dz.reshape(size, size), 1e9))
         todo = np.nonzero(~seen)[0]
-        todo = todo[(N[todo] * (cam["eye"] - v[todo])).sum(1) > 0] if solid else todo
         xy, far = gl.project(v[todo], cam, (size, size))
         x, y = np.clip(xy[:, 0].astype(int), 0, size - 1), np.clip(xy[:, 1].astype(int), 0, size - 1)
         seen[todo[far < depth[y, x] + slack]] = True

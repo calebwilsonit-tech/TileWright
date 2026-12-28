@@ -178,10 +178,12 @@ def _spread(atlas, value, weight, radius):
 
 
 def blend(atlas, seen, under=None, broad=None, sharp=5.0, match=True, say=print):
-    """`seen`: [(colour, weight)] in order of trust. `under`: linear colour for what nobody sees. Returns linear colour and how well it was seen."""
+    """`seen`: [(colour, weight)] in order of trust. `under`: linear colour for what nobody sees. Returns linear colour and how well it was seen.
+    One picture is worked on at a time and `seen` is used up: at 4096 dots each holds a quarter of a gigabyte."""
     size = atlas.size
     broad = broad or size / 90
-    seen = [(c.copy(), w) for c, w in seen]
+    f4 = np.float32
+    seen = [(c, np.asarray(w, f4)) for c, w in seen]
     if match:
         total, count = seen[0][0] * seen[0][1][..., None], seen[0][1].copy()
         for k in range(1, len(seen)):
@@ -193,28 +195,32 @@ def blend(atlas, seen, under=None, broad=None, sharp=5.0, match=True, say=print)
                 gain = np.exp(np.average(np.log(have) - np.log(np.maximum(c[pick], 1e-4)), axis=0, weights=both[pick]))
                 gain = np.clip(gain, 0.6, 1.6)
                 say(f"paint: picture {k} evened by {np.round(gain, 2).tolist()}")
-                c *= gain
+                c *= gain.astype(f4)
             seen[k] = (c, w)
             total += c * w[..., None]
             count += w
-    lows = [_spread(atlas, c, w + 1e-6 * atlas.mask, broad)[0].astype(np.float32) for c, w in seen]
-    wide = np.stack([w for _, w in seen])
+        del total, count
     # soft weights for the broad colour, hard ones for the detail
-    soft = np.stack([_spread(atlas, w[..., None], atlas.mask.astype(np.float32), broad * 0.8)[0][..., 0] * smooth(0, 0.05, w) for w in wide]) + 1e-9
-    soft /= soft.sum(0)
-    best = np.stack([gaussian_filter(w, 2.0) * (w > 0.02) for w in wide]) ** sharp + 1e-12
-    best /= best.sum(0)
-    low = sum(s[..., None] * l for s, l in zip(soft, lows))
-    high = sum(b[..., None] * (np.log(np.maximum(c, 1e-4)) - np.log(np.maximum(l, 1e-4))) for b, (c, _), l in zip(best, seen, lows))
+    soft = [(_spread(atlas, w[..., None], atlas.mask.astype(f4), broad * 0.8)[0][..., 0] * smooth(0, 0.05, w)).astype(f4) + f4(1e-9) for _, w in seen]
+    best = [((gaussian_filter(w, 2.0) * (w > 0.02)) ** sharp + 1e-12).astype(f4) for _, w in seen]
+    softs, bests, most = sum(soft), sum(best), np.max([w for _, w in seen], 0)
+    low, high = np.zeros((size, size, 3), f4), np.zeros((size, size, 3), f4)
+    while seen:
+        c, w = seen.pop(0)
+        broadly = _spread(atlas, c, w + f4(1e-6) * atlas.mask, broad)[0].astype(f4)
+        low += (soft.pop(0) / softs)[..., None] * broadly
+        high += (best.pop(0) / bests)[..., None] * (np.log(np.maximum(c, f4(1e-4))) - np.log(np.maximum(broadly, f4(1e-4))))
+    del c, w, broadly, softs, bests
     out = low * np.exp(np.clip(high, -2.5, 1.5))
-    know = np.clip(wide.max(0) * 4, 0, 1) * atlas.mask
-    know = np.minimum(know, smooth(0, 1, gaussian_filter((wide.max(0) > 0.03).astype(np.float32), 3) * 2 - 0.9))
+    del high
+    know = np.clip(most * 4, 0, 1) * atlas.mask
+    know = np.minimum(know, smooth(0, 1, gaussian_filter((most > 0.03).astype(f4), 3) * 2 - 0.9)).astype(f4)
     if under is not None:
         # the painted-by-rule colour takes over the tint of the pictures beside it
         ratio, w = _spread(atlas, np.log(np.maximum(low, 1e-4)) - np.log(np.maximum(_spread(atlas, under, atlas.mask.astype(np.float32), broad)[0], 1e-4)), know + 1e-6, size / 24)
         middle = (np.average((np.log(np.maximum(low, 1e-4)) - np.log(np.maximum(under, 1e-4))).reshape(-1, 3), axis=0, weights=know.ravel() + 1e-9))
         t = smooth(0.0, 0.08, w)[..., None]
-        base = under * np.exp(ratio * t + middle * (1 - t))
+        base = (under * np.exp(ratio * t + middle * (1 - t))).astype(f4)
         out = out * know[..., None] + base * (1 - know[..., None])
     return np.clip(out, 0, 1), know
 

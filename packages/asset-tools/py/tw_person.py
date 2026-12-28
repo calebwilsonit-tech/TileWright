@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The generated person's work inside Blender (the rest of it is gen3d/person.py). The job's "step":
 
-    thin      a raw generated body or hair becomes one a game can bend: far fewer triangles, a texture layout, weights
+    thin      a raw generated body becomes one a game can bend: far fewer triangles, a texture layout, weights
     finish    the stored parts become a GLB through the engine's own hand-over (face.contract.Character, face.blender.put)
     reshape   the face sliders of a finished one turned (face/reshape.py)"""
 
@@ -150,7 +150,7 @@ def thin(given):
     alone(work)
     collapse(work, job)
     layout(work)
-    held = weights(work, job["bones"]) if job["bones"] else {}  # hair is stiff: it hangs on the head
+    held = weights(work, job["bones"])
     me, co = work.data, corners(work)
     uv, faces, count = np.empty(len(me.loops) * 2, np.float32), np.empty(len(me.loops), int), np.empty(len(me.polygons), int)
     me.uv_layers.active.uv.foreach_get("vector", uv)

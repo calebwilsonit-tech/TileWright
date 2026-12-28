@@ -220,8 +220,8 @@ class Painter:
             c, w = paint.sample(atlas, im, cam, [eyes], None, power=2.5)
             seen.append((c, w))
         # what stays by rule: the inside of mouth and nose, and the lid's own edge
-        rule = np.clip(np.maximum(inner * 1.5, self.folded(atlas)), 0, 1)
-        seen = [(c, w * (1 - rule)) for c, w in seen]
+        rule = np.clip(np.maximum(inner * 1.5, self.folded(atlas)), 0, 1).astype(np.float32)
+        seen = [(c, (w * (1 - rule)).astype(np.float32)) for c, w in seen]
         out, know = paint.blend(atlas, seen, base, say=print)
         out = paint.unlight(out, base, atlas, 0.45)
         # round the eyes the photograph's light sits deepest, and the brows move over it: there the broad tone is the skin's own

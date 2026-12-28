@@ -30,9 +30,13 @@ wool coat and black boots”. A drawing sets the face, colours and style, with o
 2. The engine's measured head (the one `make_face` builds) has its sliders turned until it looks like the
    generated one, and is then laid onto its surface. Eyes, lids, teeth, tongue, brows, lashes and the 52 face
    shapes go through the same movement, so a closed lid still lies on its eye.
-3. Head, hair and body are painted from the pictures and from new pictures of their other sides.
-4. The body and hair are thinned in Blender, tied to 55 named bones with fingers, and given idle, walk and run.
-5. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
+3. Head and body are painted from the pictures and from new pictures of their other sides. The body is sized by the
+   face in its own picture, and goes round the neck; the neck keeps its shape.
+4. The hair is laid as about 5,000 small cards of single strands, in four layers. Ten pictures of the hair, each also
+   drawn with the hair in flat green, say where it grows, which way it lies and what colour it has. It thins out at the
+   hairline and the nape.
+5. The body is thinned in Blender, tied to 55 named bones with fingers, and given idle, walk and run.
+6. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
    tooth comes through the lips in any of 710 mouth poses.
 
 It takes about an hour on an 8 GB card (52 minutes measured on an RTX card of that size, three levels included).
@@ -45,7 +49,7 @@ Blender but not the local models. Keep the first file. The neck has no sliders, 
 A `--triangles` target or a `--use` preset reduces the model itself, and then it has no face sliders.
 
 Give the face two visible eyes, a nose and a mouth. Hats, helmets, masks and glasses are left off, hair below the
-shoulders is cut short, and what the hands hold is not made. Look at the fringe, the collar and the hands before you
+shoulders is cut short, and what the hands hold is not made. Look at the hairline, the collar and the hands before you
 use a character close up. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails,
 nothing is saved; try another `--seed`.
 

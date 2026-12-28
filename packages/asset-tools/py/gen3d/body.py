@@ -193,8 +193,7 @@ def paint(at, look, *pictures):
     atlas = pt.Atlas(v, faces, tex, size)
     print(f"paint: {atlas.mask.mean() * 100:.0f}% of the picture is used, {len(faces)} faces")
     V, t, C = d["v"].astype(float) - (0, floor, 0), d["t"], d["c"].astype(float)
-    if not look.get("trust"):
-        C = specks(V, C)
+    C = specks(V, C)
     ys, xs = np.nonzero(atlas.mask)
     tree = cKDTree(V)
     dist, i = tree.query(atlas.pos[ys, xs], k=4, workers=-1)
@@ -205,17 +204,15 @@ def paint(at, look, *pictures):
     a = np.load(at / "whole.npz")
     whole = gl.Mesh(a["v"].astype(float), a["t"], colour=pt.enc(a["c"].astype(float)))
     hat = gl.Mesh(a["v"].astype(float), a["t"][a["head"]], colour=pt.enc(a["c"].astype(float)))
-    base_seen = None if look.get("trust") else pt.enc(base)
+    base_seen = pt.enc(base)
     seen, proof = [], []
     for spec in pictures:
         side, path = spec.split("=")
         n = 2048
         if side in SIDES:  # painted over a picture of this very mesh: nothing to line up
-            cam = side_camera(side, atlas.verts, look)
+            cam = side_camera(side, atlas.verts)
             pic = np.asarray(Image.open(path).convert("RGB").resize((n, int(n * 1.5)), Image.LANCZOS))
-            seen.append(agree(pt.sample(atlas, pic, cam, [hat], ~paper(pic, 25 if look.get("trust") else 5), edge=8, power=3.0), base_seen, atlas))
-            if side in OVER:  # only for what the level views miss
-                seen[-1] = (seen[-1][0], seen[-1][1] * 0.3)
+            seen.append(agree(pt.sample(atlas, pic, cam, [hat], ~paper(pic), edge=8, power=3.0), base_seen, atlas))
             continue
         cam = gl.camera(TURN[side], 0, shift, 1.1 * 0.5 / np.tan(np.radians(10)) * k, 20.0, 1.0)
         pic = np.asarray(Image.open(path).convert("RGBA").resize((n, n), Image.LANCZOS))
@@ -224,7 +221,7 @@ def paint(at, look, *pictures):
         # sized and shifted so that both stand in the same box, then
         box = lambda m: np.array([np.nonzero(m.any(0))[0][[0, -1]], np.nonzero(m.any(1))[0][[0, -1]]], float)  # noqa: E731
         q, r = box(pic[..., 3] > 128), box(b["mask"])
-        if q[1, 1] > q[1, 0] and "room" not in look:  # a part was made from this very picture: it already lies right
+        if q[1, 1] > q[1, 0]:
             grow_ = (r[:, 1] - r[:, 0]) / (q[:, 1] - q[:, 0])
             fit_ = np.array([[grow_[0], 0, r[0, 0] - grow_[0] * q[0, 0]], [0, grow_[1], r[1, 0] - grow_[1] * q[1, 0]]])
             pic = cv2.warpAffine(pic, fit_, (n, n), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT)
@@ -241,10 +238,7 @@ def paint(at, look, *pictures):
         proof.append(np.concatenate([light, bent[..., :3]], 0)[::4, ::4])
     if proof:
         Image.fromarray(np.concatenate(proof, 1)).save(at / "match.png")
-    if look.get("trust"):  # the pictures know better than the scan, brightness included
-        colour = pt.blend(atlas, seen[len(proof):] + seen[:len(proof)], base, match=False)[0]
-    else:
-        colour = pt.unlight(pt.blend(atlas, seen, base)[0], base, atlas, 0.35) if seen else base
+    colour = pt.unlight(pt.blend(atlas, seen, base)[0], base, atlas, 0.35) if seen else base
     colour = mend(atlas, colour)
     if len(d["rim"]):
         colour = hem(atlas, colour, d["rim"] - (0, floor, 0), ys, xs)
@@ -275,33 +269,6 @@ def paint(at, look, *pictures):
     orm = np.stack([0.2 + 0.8 * aom, rough, np.zeros_like(rough)], 2)
     del y
     out = {"colour": pt.grow(pt.enc(colour).astype(np.float32), atlas.mask), "normal": np.where(atlas.mask[..., None], n * 0.5 + 0.5, (0.5, 0.5, 1)).astype(np.float32), "surface": pt.grow(orm.astype(np.float32), atlas.mask)}
-    if "a" in d.files:  # where it ends, it ends in single hairs
-        import hair
-
-        q = np.zeros((size, size), np.float32)
-        blur = lambda x: cv2.GaussianBlur(x.astype(np.float32), (0, 0), 5)  # noqa: E731
-        tone = blur(pt.enc(colour) * atlas.mask[..., None]) / np.maximum(blur(atlas.mask), 1e-3)[..., None]
-        # and where the pictures show skin there is none: how far from the hair's own colour (0) to the skin's (1)
-        ref, bare = (np.array([int(look[k_][j : j + 2], 16) / 255 for j in (1, 3, 5)], np.float32) for k_ in ("hair", "bare"))
-        apart = bare - ref
-        toward = (tone - ref) @ apart / max(float(apart @ apart), 1e-4)
-        bare = pt.smooth(0.37, 0.59, toward) * pt.smooth(0.1, 0.25, np.linalg.norm(apart))
-        if "free" in d.files:  # what stands well off the head is hair, whatever colour the pictures left in its shade
-            loose = np.zeros((size, size), np.float32)
-            loose[ys, xs] = pt.smooth(5, 9, (d["free"][i] * (w / w.sum(1, keepdims=True))).sum(1))
-            bare = bare * (1 - loose)
-        # that border is read off a picture and is ragged; made wide and soft, it ends in single hairs below
-        bare = cv2.GaussianBlur((bare * atlas.mask).astype(np.float32), (0, 0), size / 200) / np.maximum(cv2.GaussianBlur(atlas.mask.astype(np.float32), (0, 0), size / 200), 1e-3)
-        # skin that shone through between the hairs takes the hair's own tint
-        own = float(ref[0] - ref[2])
-        solid = toward[ys, xs] < 0.3
-        ref = np.median(out["colour"][ys[solid], xs[solid]], 0) if solid.sum() > 99 else ref
-        red = pt.smooth(own - 0.03, own + 0.05, tone[..., 0] - tone[..., 2])[..., None]
-        out["colour"] = out["colour"] * (1 - red) + red * (out["colour"].mean(2, keepdims=True) * 0.75) * (ref / ref.mean())
-        q[ys, xs] = hair.ends(atlas.pos[ys, xs], (d["a"][i] * (w / w.sum(1, keepdims=True))).sum(1) * (1 - bare[ys, xs]))
-        lost = hair.crumbs(atlas.pos[ys, xs], q[ys, xs])
-        q[ys[lost], xs[lost]] = 0
-        out["alpha"] = np.repeat(pt.grow(np.repeat(q[..., None], 3, 2), atlas.mask)[..., :1], 3, 2)
     np.savez(at / "pictures.npz", **{a: b_.astype(np.float16) for a, b_ in out.items()})
     Image.fromarray((np.clip(np.concatenate([out[a][::-4, ::4] for a in out], 1), 0, 1) * 255).astype(np.uint8)).save(at / "atlas.png")
     show(at / "painted.png", atlas, out["colour"])
@@ -309,9 +276,7 @@ def paint(at, look, *pictures):
         what = look.get("what", "the same clothed figure")
         jobs = []
         for name, (_, _, says) in SIDES.items():
-            if name in OVER and "room" not in look:
-                continue
-            cam = side_camera(name, atlas.verts, look)
+            cam = side_camera(name, atlas.verts)
             b, q = atlas.mesh.draw(cam, (2048, 3072)), hat.draw(cam, (2048, 3072))
             uv = b["uv"] * size - 0.5
             b["col"] = cv2.remap(out["colour"], uv[..., 0].astype(np.float32), uv[..., 1].astype(np.float32), cv2.INTER_LINEAR)
@@ -380,24 +345,15 @@ def hem(atlas, colour, rim, ys, xs):
     return out
 
 
-OVER = {"over-back": (180, 58, "seen from behind and high above, looking down on the crown"), "over-front": (0, 52, "seen from the front and high above, looking down on the top of the hair")}
-SIDES.update(OVER)
-
-
-def side_camera(name, v, look={}):
+def side_camera(name, v):
     turn, up, _ = SIDES[name]
     lo, hi = v.min(0), v.max(0)
-    if "room" in look:  # a part of something: the rest hangs below it
-        tall = (hi[1] - lo[1]) * look["room"]
-        return gl.camera(turn, up, np.array([0, hi[1] + 0.05 * tall - tall / 2, (lo[2] + hi[2]) / 2]), tall / 2 / np.tan(np.radians(9)), 18.0, 2 / 3)
     tall = (hi[1] - lo[1]) * 1.17  # with the head
     return gl.camera(turn, up, np.array([0, lo[1] + tall / 2, (lo[2] + hi[2]) / 2]), tall / 2 / 0.94 / np.tan(np.radians(9)), 18.0, 2 / 3)
 
 
 def agree(got, base, atlas):
     """A picture has no say where it shows something else than the form has there (a shirt where the form has the jacket's edge)."""
-    if base is None:
-        return got
     import paint as pt
 
     c, w = got
@@ -640,15 +596,14 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     print(f"join: {sum(p.triangles() for p in parts)} triangles, {len(bones)} bones, {tall / 10:.0f} cm")
 
 
-def outer(at, v, t, solid=None, before=None):
+def outer(at, v, t):
     """What the thinning gets: the outside only."""
-    stay = skin.seen_only(v if before is None else before, t, solid=solid, slack=0.5 if solid else 1.2, rings=4 if solid else 8)
+    stay = skin.seen_only(v, t)
     used = np.unique(t[stay])
     new = np.full(len(v), -1)
     new[used] = np.arange(len(used))
     write_ply(at / "scan.ply", v[used], new[t[stay]])
     print(f"scan: {(~stay).mean() * 100:.0f}% of its triangles lie hidden inside and are left out")
-    return used, new[t[stay]]
 
 
 def write_ply(path, v, t):

@@ -33,9 +33,9 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
           // the three goes of a generated person: forms, paint, check
           const { out } = JSON.parse(await fs.readFile(file!, 'utf8')) as { out: string };
           opts.onProgress?.('Test person: ' + job);
-          for (const part of job === 'forms' ? ['body', 'hair'] : []) {
-            await fs.mkdir(path.join(out, part), { recursive: true });
-            await fs.writeFile(path.join(out, part, 'job.json'), '{}');
+          if (job === 'forms') {
+            await fs.mkdir(path.join(out, 'body'), { recursive: true });
+            await fs.writeFile(path.join(out, 'body/job.json'), '{}');
           }
           if (job === 'check') {
             await fs.writeFile(path.join(out, 'facts.json'), JSON.stringify({ triangles: 1000, bones: 55, shapes: 52, clips: ['idle', 'walk', 'run'], mouthPoses: 710, mouthPokes: 0, wrong: [], face: { jawWidth: 1.04 } }));

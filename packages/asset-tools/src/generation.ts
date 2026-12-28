@@ -135,12 +135,8 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
 /** A person with a generated face, hair and body on the engine's own skeleton. The worker and Blender take turns; each frees its memory for the other. */
 async function makePerson(job: string, folder: string, glb: string, opts: ToolkitOptions, run: (kind: BlenderJob['kind'], job: Record<string, unknown>) => Promise<RunResult>): Promise<Person> {
   await worker(['person.py', 'forms', job], opts);
-  for (const part of ['body', 'hair']) {
-    const thin = path.join(folder, part, 'job.json');
-    if (part === 'hair' && !(await fs.stat(thin).catch(() => null))) continue; // bald
-    opts.onProgress?.(`Thinning the generated ${part} and giving it a texture layout${part === 'body' ? ' and bones' : ''}`);
-    await run('tw_person', { step: 'thin', part: thin });
-  }
+  opts.onProgress?.('Thinning the generated body and giving it a texture layout and bones');
+  await run('tw_person', { step: 'thin', part: path.join(folder, 'body', 'job.json') });
   await worker(['person.py', 'paint', job], opts);
   opts.onProgress?.('Writing the finished character with its clips');
   await run('tw_person', { step: 'finish', stored: path.join(folder, 'stored'), glb });
