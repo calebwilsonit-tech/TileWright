@@ -1,3 +1,4 @@
+import { startEditorMcp } from './mcp';
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -434,6 +435,13 @@ function createWindow(): BrowserWindow {
     }
     for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
   });
+
+  if (process.argv.includes('--enable-mcp')) {
+    void startEditorMcp(win.webContents).catch((e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e);
+      if (!win.isDestroyed()) dialog.showErrorBox('Could not start Tilewright MCP', message);
+    });
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {

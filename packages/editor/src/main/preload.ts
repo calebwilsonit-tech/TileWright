@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../shared/mcp';
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>;
@@ -75,6 +76,12 @@ const door = {
   settings: {
     get: () => invoke<Record<string, unknown>>('settings:get'),
     set: (s: Record<string, unknown>) => invoke<void>('settings:set', s),
+  },
+  mcp: {
+    ready: () => ipcRenderer.send('mcp:ready'),
+    result: (id: string, out: unknown) => ipcRenderer.send('mcp:result', id, out),
+    onRequest: (fn: (call: BridgeCall) => void) => { ipcRenderer.on('mcp:request', (_e, call: BridgeCall) => fn(call)); },
+    onCancel: (fn: (id: string) => void) => { ipcRenderer.on('mcp:cancel', (_e, id: string) => fn(id)); },
   },
   assistant: {
     status: () => invoke('assistant:status'),

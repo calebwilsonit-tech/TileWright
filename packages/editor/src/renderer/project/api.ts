@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../../shared/mcp';
 import type { ExportJob, ExportResult, PreviewJob } from '@tilewright/exporter';
 
 export interface AssistantStatus {
@@ -79,6 +80,12 @@ export interface TilewrightApi {
   settings: {
     get(): Promise<Record<string, unknown>>;
     set(s: Record<string, unknown>): Promise<void>;
+  };
+  mcp: {
+    ready(): void;
+    result(id: string, out: unknown): void;
+    onRequest(fn: (call: BridgeCall) => void): void;
+    onCancel(fn: (id: string) => void): void;
   };
   assistant: {
     status(): Promise<AssistantStatus>;
