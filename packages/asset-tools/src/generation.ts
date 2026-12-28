@@ -1,0 +1,107 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { commitFiles, type Write } from './commit';
+import { allowedPath, projectDeny } from './guard';
+import { localHome, localStatus, worker } from './local';
+import type { BlenderJob, RunResult } from './run';
+import type { ToolkitOptions, AssetResult } from './toolkit';
+
+interface Request {
+  name: string;
+  kind: string;
+  method?: 'code' | 'local';
+  model?: string;
+  prompt?: string;
+  drawing?: string;
+  seed?: number;
+  height?: number;
+  triangles?: number;
+  use?: string;
+  lods?: number[];
+  texture?: number;
+}
+
+interface Reduction {
+  before: number;
+  budget: number;
+  lods: { triangles: number; meanErrorPercent: number; outlineMatchMean: number; file: string }[];
+}
+
+type Blender = (job: BlenderJob, opts: ToolkitOptions) => Promise<RunResult>;
+
+/** Always stage new files away from the project. A failed or cancelled job publishes nothing. */
+export async function generate(request: Request, opts: ToolkitOptions, blender: Blender): Promise<AssetResult> {
+  const { name, kind, method, prompt, seed, height, triangles, use, texture } = request;
+  const dir = opts.modelsDir ?? 'assets/models';
+  const local = method === 'local';
+  const character = kind === 'character';
+  const lods = request.lods ?? (method === 'code' ? [1] : [1, 0.4, 0.12]);
+  if (lods[0] !== 1 || lods.some((k, i) => i > 0 && k >= lods[i - 1]!)) throw new Error('LOD ratios must start with 1 and decrease, e.g. [1, 0.4, 0.12].');
+  if (method && !prompt && !request.drawing) throw new Error('Give a prompt, a project drawing, or both.');
+  if (method === 'code' && !character && (kind !== 'prop' || (prompt && !/\b(vase|bottle|pot|planter|vessel)\b/i.test(prompt)))) {
+    throw new Error('Code supports humanoids and turned props (vase, bottle, pot, planter or a drawing profile). For other forms use Local or run_model_script.');
+  }
+  const check = async (file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
+  const drawing = request.drawing ? await check(request.drawing) : undefined;
+  if (drawing && !/\.(png|jpe?g|webp)$/i.test(drawing)) throw new Error('Give a PNG, JPEG or WebP drawing in the project.');
+  const destination = async (file: string) => {
+    const to = await check(path.join(dir, file));
+    if (await fs.lstat(to).catch(() => null)) throw new Error(file + ' already exists. Choose another output name.');
+    return to;
+  };
+  await destination(name + '.glb');
+  if (local) {
+    const status = await localStatus(opts);
+    if (!status.installed || !status.ready) throw new Error(status.text + '\nNo download started. Select Code to generate without local models.');
+  }
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generate-'));
+  const file = (part: string) => path.join(out, part);
+  const run = (kind: BlenderJob['kind'], job: Record<string, unknown>) => blender({ kind, job }, { ...opts, timeoutMs: opts.timeoutMs ?? 3600_000 });
+  try {
+    let source = request.model ?? file('form.glb');
+    const common = { name, kind, prompt, drawing, seed, height, outDir: out };
+    const reduce = async (model: string, label: string, levels: number[], budget?: number) => {
+      opts.onProgress?.('Reducing triangles and baking each level from the source…');
+      const python = local ? path.join(localHome(opts), 'venv/bin/python') : undefined;
+      const data = await run('slim_blender', { model, name: label, out, kind, use, triangles: budget, lods: levels, texture: texture ?? 1024, python });
+      return data.report as Reduction;
+    };
+    if (local) {
+      await fs.writeFile(file('job.json'), JSON.stringify({ ...common, out: source }));
+      await worker(['pipeline.py', file('job.json')], opts);
+      if (character) {
+        await reduce(source, 'body', [1], 44000);
+        source = file('rigged.glb');
+        opts.onProgress?.('Binding the generated body to the engine skeleton and expressive head…');
+        await run('tw_generate', { ...common, glb: source, scan: file('body-lod0.glb') });
+      }
+    } else if (method === 'code') {
+      opts.onProgress?.('Building the procedural model…');
+      await run('tw_generate', { ...common, glb: source });
+    }
+    const bake = !method || (local && !character) || triangles !== undefined || use !== undefined;
+    const levels = bake ? lods : lods.slice(1);
+    const report = levels.length ? await reduce(source, name, levels, triangles) : undefined;
+    const writes: Write[] = [];
+    const files: string[] = [];
+    for (let i = 0; i < lods.length; i++) {
+      const output = name + (i ? '-lod' + i : '') + '.glb';
+      const from = !bake && !i ? source : file(name + '-lod' + (bake ? i : i - 1) + '.glb');
+      writes.push({ from, to: await destination(output) });
+      files.push(path.join(dir, output).split(path.sep).join('/'));
+    }
+    if (report) {
+      const output = name + '-slim.json';
+      const clean = { ...report, model: path.basename(source), lods: report.lods.map((level, i) => ({ ...level, file: files[i + (bake ? 0 : 1)] })) };
+      writes.push({ to: await destination(output), text: JSON.stringify(clean, null, 2) });
+      files.push(path.join(dir, output).split(path.sep).join('/'));
+    }
+    opts.signal?.throwIfAborted();
+    const backup = (await commitFiles(opts.root, writes, name)).id;
+    const summary = report ? ' Source ' + report.before + ' triangles. Baked levels ' + report.lods.map(l => l.triangles).join(', ') + '.' : '';
+    return { files, images: [], backup, text: 'Made ' + files.join(', ') + '.' + summary };
+  } finally {
+    await fs.rm(out, { recursive: true, force: true });
+  }
+}

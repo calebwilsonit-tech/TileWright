@@ -79,7 +79,27 @@ const colours = z.number().int().min(2).max(24).optional().describe('How many co
 const part = z.record(z.string(), z.unknown());
 const weights = z.record(z.string(), z.number().min(0).max(1));
 
+export const ASSET_KINDS = ['character', 'creature', 'vehicle', 'weapon', 'prop', 'vegetation', 'building'] as const;
+const output = {
+  name: z.string().refine(isModelName).describe('New output name without extension, never overwrites.'),
+  kind: z.enum(ASSET_KINDS),
+  triangles: z.number().int().min(100).max(2_000_000).optional(),
+  use: z.enum(['hero', 'normal', 'background']).optional(),
+  lods: z.array(z.number().min(0.01).max(1)).min(1).max(3).optional().describe('Descending budget ratios starting at 1. Example [1, 0.4, 0.12].'),
+  texture: textureSize(1024),
+};
+
 export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
+  {
+    name: 'generate_asset', permission: 'write',
+    description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models. Code uses humanoid presets (human, elf, orc, alien, goblin), colours or turned vessel profiles. For exact drawn character sheets use make_character. Characters keep 55 bones, 52 shapes and idle/walk/run. Poll local_3d_status in the editor.',
+    schema: z.strictObject({ ...output, method: z.enum(['code', 'local']), prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
+  },
+  {
+    name: 'reduce_model', permission: 'write',
+    description: 'Reduce any project GLB into a new model plus optional LODs, rebaking textures and measuring errors. Budgets are targets. Poll local_3d_status in the editor.',
+    schema: z.strictObject({ ...output, model }),
+  },
   { name: 'local_3d_status', permission: 'read', description: 'Check the optional local models, GPU memory, RAM, disk and progress of the current editor job.', schema: z.strictObject({}) },
   { name: 'install_local_3d', permission: 'network', description: 'Request or resume the optional Linux 3D download (about 38 GB). Only the person can accept licences in the separate window. Poll local_3d_status.', schema: z.strictObject({}) },
   { name: 'cancel_3d_job', permission: 'write', description: 'Cancel this project’s current editor generation, reduction or install. Partial downloads can be resumed.', schema: z.strictObject({}) },

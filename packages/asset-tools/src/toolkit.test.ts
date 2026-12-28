@@ -30,7 +30,7 @@ const opts = (): ToolkitOptions => ({ root, run: fake });
 
 describe('the asset tool layer', () => {
   it('says what each tool needs permission for', () => {
-    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ local_3d_status: 'read', install_local_3d: 'network', cancel_3d_job: 'write', uninstall_local_3d: 'write', blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', make_humanoid: 'write', read_model_recipe: 'read', edit_model: 'write', character_guide: 'read', read_drawing: 'read', make_character: 'write', compare_drawing: 'read', save_style: 'write' });
+    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ generate_asset: 'write', reduce_model: 'write', local_3d_status: 'read', install_local_3d: 'network', cancel_3d_job: 'write', uninstall_local_3d: 'write', blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', make_humanoid: 'write', read_model_recipe: 'read', edit_model: 'write', character_guide: 'read', read_drawing: 'read', make_character: 'write', compare_drawing: 'read', save_style: 'write' });
   });
 
   it('keeps the model and its script in the project', async () => {

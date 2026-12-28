@@ -1,9 +1,20 @@
+import { ASSET_KINDS } from '@tilewright/asset-tools/specs';
 import { useEffect, useState } from 'react';
 import { store, useApp } from '../app/store';
 import { api } from '../project/api';
 
 export function LocalModels() {
   const project = useApp(s => s.project);
+  const models = useApp(s => s.models3d);
+  const [method, setMethod] = useState('code');
+  const [kind, setKind] = useState('character');
+  const [name, setName] = useState('');
+  const [model, setModel] = useState('');
+  const [drawing, setDrawing] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [preset, setPreset] = useState('');
+  const [budget, setBudget] = useState('');
+  const [tiers, setTiers] = useState(true);
   const [status, setStatus] = useState('');
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,6 +47,36 @@ export function LocalModels() {
   const installed = status.startsWith('Local 3D installed.');
   const partial = status.startsWith('Local 3D incomplete.');
   return <section style={{ display: 'grid', gap: 12 }}>
+    <strong>Create a model or reduce an existing one</strong>
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+      <label>Method <select value={method} onChange={e => setMethod(e.target.value)}>
+        <option value="code">Code</option><option value="local">Local models</option><option value="reduce">Reduce triangles</option>
+      </select></label>
+      <label>Asset type <select value={kind} onChange={e => setKind(e.target.value)}>
+        {ASSET_KINDS.map(k => <option key={k}>{k}</option>)}
+      </select></label>
+      <label>New file name <input value={name} onChange={e => setName(e.target.value)} placeholder="forest-keeper" />.glb</label>
+    </div>
+    {method === 'reduce' ? <label>Source model <select value={model} onChange={e => setModel(e.target.value)}>
+      <option value="">Choose a model…</option>{models.filter(m => /\.glb$/i.test(m)).map(m => <option key={m}>{m}</option>)}
+    </select></label> : <>
+      {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours. For props, try a vase, bottle, pot or planter. A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
+      {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
+      <textarea aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Describe the model, or leave blank to use just the drawing" />
+      <label>Project drawing <input style={{ width: '55%' }} value={drawing} onChange={e => setDrawing(e.target.value)} placeholder="art/sketch.png" /> With text, sets the style.</label>
+    </>}
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+      <label>Budget <select value={preset} onChange={e => setPreset(e.target.value)}>
+        <option value="">Automatic</option><option value="hero">Hero</option><option value="normal">Normal</option><option value="background">Background</option>
+      </select></label>
+      <label>Triangle target <input style={{ width: 105 }} type="number" min={100} value={budget} placeholder="Override" onChange={e => setBudget(e.target.value)} /></label>
+      <label><input type="checkbox" checked={tiers} onChange={e => setTiers(e.target.checked)} /> Bake LODs (40%, 12%)</label>
+    </div>
+    <button className="primary" disabled={busy || !name || (method === 'reduce' ? !model : (!prompt && !drawing)) || (method === 'local' && !installed)}
+      onClick={() => void run(method === 'reduce' ? 'reduce_model' : 'generate_asset', {
+        name, kind, use: preset || undefined, triangles: budget ? Number(budget) : undefined, lods: tiers ? [1, 0.4, 0.12] : [1],
+        ...(method === 'reduce' ? { model } : { method, prompt: prompt || undefined, drawing: drawing || undefined }),
+      })}>{method === 'reduce' ? 'Reduce into a new file' : 'Generate model'}</button>
     <strong>Optional local 3D models</strong>
     <div style={{ whiteSpace: 'pre-line' }}>{status || 'Checking this computer…'}</div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

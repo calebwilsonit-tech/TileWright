@@ -1,3 +1,4 @@
+import { generate } from './generation';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -362,6 +363,12 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
   if (!parsed.success) throw new Error(`The input for ${name} is not valid:\n${z.prettifyError(parsed.error)}`);
   const value = parsed.data as Record<string, unknown>;
   switch (name) {
+    case 'generate_asset':
+    case 'reduce_model': {
+      if (name === 'reduce_model') value.model = await existingModel(opts, value.model);
+      if (!opts.run) await executable(opts);
+      return generate(value as unknown as Parameters<typeof generate>[0], opts, blender);
+    }
     case 'local_3d_status':
       return result((await localStatus(opts)).text);
     case 'install_local_3d':
