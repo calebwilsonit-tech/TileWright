@@ -27,6 +27,9 @@ GPL-licensed and say so. A model you make is yours.
 | `run_model_script` | `run script.blender.py --name car` | **yes, every time** |
 | `render_model` | `render car.glb --angles front,left` | no |
 | `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
+| `make_character` | `call make_character '{"name":"ada","style":"cartoon"}'` | no: settings only |
+| `read_model_recipe` | `call read_model_recipe '{"model":"assets/models/ada.glb"}'` | no |
+| `edit_model` | `call edit_model '{"model":"assets/models/ada.glb","changes":{"outfit.top":"#aa2222"}}'` | no: settings only |
 | `check_model` | `check car.glb --max-triangles 50000` | no |
 
 ```sh
@@ -60,6 +63,45 @@ tilewright-assets face elder --settings elder.json
 Skin in the game is a normal PBR material. glTF has no way to say that light goes into skin, so the material carries the note
 `tw_subsurface` in its extras; the preview renderer uses it, the game does not yet.
 
+## Characters
+
+`make_character` builds a clothed, rigged character from settings, entirely from the engine's own code (no script, no downloaded
+meshes, textures, rigs or clips). It wears a head from the face recipe and adds the body, hands, clothes, hair and clips.
+
+| Style | What it is | Triangles | File |
+| --- | --- | --- | --- |
+| `realistic` | A measured adult in sculpted, painted clothes and strand-card hair | about 126,000 | 32 MB |
+| `stylised` | Animated-film proportions, smooth fitted forms, soft gradients | about 61,000 | 13 MB |
+| `cartoon` | Big head, short body, huge shoes, toon light and an ink line | about 54,000 | 11 MB |
+| `goblin` | A stooped, wiry creature with knotted joints and bare feet | about 50,000 | 13 MB |
+| `lowpoly` | Few, faceted polygons with one flat tone to a face | about 8,000 | 3 MB |
+
+Every style has the same things, which is what makes them interchangeable:
+
+- **Skeleton**: 55 bones: `hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `jaw`, `leftEye`, `rightEye`, and for `left`
+  and `right`: `Shoulder`, `UpperArm`, `LowerArm`, `Hand`, `ThumbMetacarpal`/`Proximal`/`Distal`,
+  `Index`/`Middle`/`Ring`/`Little` + `Proximal`/`Intermediate`/`Distal`, `UpperLeg`, `LowerLeg`, `Foot`, `Toes`.
+- **Clips**: `idle`, `walk`, `run`, in place. The result text gives the walking speed to move the character at.
+- **Face**: the 52 ARKit blendshapes under their usual names.
+
+Settings are style, seed, body proportions (height, head size, neck, torso, leg and arm length, shoulder and hip width, hand and
+foot size, girth), every face and skin setting of the face recipe, hair and outfit colours. A style is one entry of data in
+`packages/asset-tools/py/character/looks.py`; add one there and to `CHARACTER_STYLES` in `recipe.ts`.
+
+### Head and body
+
+A head is used through one call, `face.make(args)`, which returns meshes, the bones `neck`, `head`, `jaw`, `leftEye`,
+`rightEye`, and landmarks including `neckRing` (the loop at the bottom of the neck). `py/character/head_join.py` seats that
+ring on the body, moves the skeleton's head bones to the head's joints, and takes over the weights and face shapes. Any head
+made to that contract fits.
+
+### Recipes and editing
+
+A generated `ada.glb` has `ada.recipe.json` beside it: the tool, its input and the fields that may be changed (key, label,
+group, type, range and present value). Select the model in the editor and the Inspector shows those fields under **Change this
+generated model**; rebuilding writes `ada-v2.glb` beside the old file and points every object in the open scene at it, as one
+step that Undo takes back. Prefabs and other scenes are not repointed.
+
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky
@@ -75,5 +117,14 @@ parts and put each one's origin at its pivot; a car's wheels are `wheel_fl`, `wh
 
 A `gltf` 3D node scales a model shorter than 0.4 m or taller than 4 m to the height of a person, and centres it and stands it on
 the ground, unless **the model's own size** is on (`modelOwnSize`). Turn it on for a vehicle or anything built to real size.
+
+An imported model's clips are chosen with **Animation clip** in the Inspector (`mesh3d.modelClip`), or from a script with
+`me.animate('walk')`; changing the clip while the game runs cross-fades. Face shapes are set with the `face3d` component
+(`{ weights: { jawOpen: 0.5 }, autoBlink: true }`), from a script with `me.face({ mouthSmileLeft: 1 })`, or by face capture,
+which wins over the component for the shapes it sends. Capture and recorded motion drive the body of any skeleton with the
+usual bone names, whatever pose it was modelled in.
+
+Materials may carry what glTF cannot say, in their extras, and the engine draws it: `tw_shading: "toon"` with `tw_bands`,
+and `tw_outline` (metres) with `tw_ink`. `tw_subsurface` is kept but not drawn yet.
 
 Keep games and their models in the game's own folder, never in the engine repository.

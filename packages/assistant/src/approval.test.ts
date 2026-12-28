@@ -53,6 +53,8 @@ describe('what the assistant may do without asking', () => {
 
   it('treats a face made from settings like any other edit', () => {
     expect(approvalClass('make_face', { name: 'a' })).toBe('edit');
+    expect(approvalClass('make_character', { name: 'a' })).toBe('edit');
+    expect(approvalClass('edit_model', { model: 'a.glb', changes: {} })).toBe('edit');
     expect(TOOLS.find((t) => t.name === 'make_face')!.kind).toBe('act');
   });
 
