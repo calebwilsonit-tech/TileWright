@@ -207,7 +207,10 @@ def forms(at, job):
         step("Hair: onto the head", "hair", hair, "take", form / "hair-solid.glb", head)
     # what the painter is told of body and hair
     (body / "look.json").write_text(json.dumps({"materials": [*CLOTH, [look["tone"], 0.5], [hexa([int(look["tone"][i : i + 2], 16) * 0.85 for i in (1, 3, 5)]), 0.52]], "what": clothes(s)}))
-    ask = f"Turn this 3D render into a sharp high-resolution {medium} of a {s['noun']} with {s['hair']}, VIEW, close-up of the head. Keep the exact outline of the hair, its pose, size and position. The hair is made of thousands of fine separate clean strands, in the same natural matte colour, softly combed, no gel, no shine. Flat even studio light, no shadows, plain white background."
+    # words like "brown" leave the shade open, and the painter then takes a lighter one than the portrait has
+    light = np.mean([int(look["hairColor"][i : i + 2], 16) for i in (1, 3, 5)]) / 255
+    shade = next(name for most, name in ((0.09, "almost black"), (0.19, "very dark"), (0.32, "dark"), (0.55, "medium"), (2, "light")) if light < most)
+    ask = f"Turn this 3D render into a sharp high-resolution {medium} of a {s['noun']} with {s['hair']}, VIEW, close-up of the head. Keep the exact outline of the hair, its pose, size and position. The hair is made of thousands of fine separate clean strands, natural and matte, {shade} in shade, exactly as {'dark' if light < 0.32 else 'light'} as in the 3D render, softly combed, no gel, no shine. Flat even studio light, no shadows, plain white background."
     (hair / "look.json").write_text(json.dumps({"materials": [[look["hairColor"], 0.86]], "room": 1.75, "relief": 0.45, "trust": True, "ask": ask, "hair": look["hairColor"], "bare": bare}))
 
 
