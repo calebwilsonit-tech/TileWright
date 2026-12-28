@@ -271,11 +271,11 @@ def _cap(a):
 # --- putting them on --------------------------------------------------------------------------------------------------
 
 
-def add(model, q, where, follows="head", mirror=False, eyes=True):
+def add(model, q, where, follows="head", mirror=False):
     if "kind" not in q:
         fail(where, f"say its \"kind\": {', '.join(KINDS)}")
     follows = q.get("follows") or follows
-    on_face = follows in ("skin", "brow", "jaw")
+    on_face = follows in ("skin", "brow", "jaw", "upperLip", "lowerLip")
     a = Asked(model, q, where, on_face)
     parts = KINDS[q["kind"]](a)
     if q.get("turn") is not None:
@@ -290,11 +290,43 @@ def add(model, q, where, follows="head", mirror=False, eyes=True):
     line = q.get("line") is not False and q["kind"] != "wedge" or q.get("line") is True
     if where.startswith("brows") and q.get("line") is None:
         line = False
+    pen = (model.s.get("line") or {}).get("width") or 0
+    drawn = None
+    if a.draped and line and pen and q["kind"] in ("solid", "ball"):
+        # an outline made by a bigger shape behind would sink into what it lies on: this one gets its line drawn round it
+        v = parts[0].verts
+        small = float(np.ptp(v[:, :2], axis=0).min())  # a small thing gets a finer line, as anyone would draw it
+        line, drawn = False, _round(a, min(pen * 0.8 * a.k, small * 0.16) * model.s["adjust"]["lineWidth"])
     key = model.materials.key(colour, to=q.get("to"), line=line)
+    if drawn is not None:
+        parts = [*parts, drawn]
+        ink = model.materials.key((model.s.get("line") or {}).get("colour") or "ink", surface="ink", line=False)
     for p in parts:
         for side in ((1, -1) if both else (0,)):
             put = kit.mirrored(p) if side < 0 else p
-            _place(model, key, put, follows, side)
+            _place(model, ink if p is drawn else key, put, follows, side)
+
+
+def _round(a, wide):
+    """An ink line round a piece that lies on something."""
+    if a.q["kind"] == "ball":
+        t = np.arange(20) / 20 * 2 * math.pi
+        at = a.model.mm(np.array([*a.q["at"][:2], 0.0]))[:2]
+        p = at + np.stack([np.cos(t), np.sin(t)], axis=1) * np.asarray(a.q["size"], float)[:2] * a.k
+    else:
+        p = a.outline("outline")
+        p = p[:: max(1, len(p) // 48)]
+    ring = np.column_stack([p, a.model.height(p) + a.z + wide * 0.15])
+    run = np.roll(ring, -1, axis=0) - np.roll(ring, 1, axis=0)
+    run /= np.maximum(np.linalg.norm(run, axis=1, keepdims=True), 1e-9)
+    side = np.cross(run, (0, 0, 1.0))
+    side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
+    n, sides = len(ring), 5
+    turn = np.arange(sides) / sides * 2 * math.pi
+    verts = np.concatenate([ring[i] + np.outer(np.cos(turn), side[i]) * wide / 2 + np.outer(np.sin(turn), (0, 0, 1)) * wide / 2 for i in range(n)])
+    faces = [[i * sides + j, i * sides + (j + 1) % sides, ((i + 1) % n) * sides + (j + 1) % sides, ((i + 1) % n) * sides + j] for i in range(n) for j in range(sides)]
+    part = kit._outward(kit.Part("ink", verts, faces, [np.zeros((4, 2))] * len(faces), None))
+    return part
 
 
 def _place(model, key, part, follows, side):
@@ -309,6 +341,11 @@ def _place(model, key, part, follows, side):
     elif follows == "jaw":
         chin = np.array([[0.0, model.low + 0.12 * model.tall, model.deep * 0.7]])
         model.items.add(key, part, lambda face: v + model.skin(chin, face)[0] - chin[0])
+    elif follows in ("upperLip", "lowerLip"):
+        # all of it goes with the one place of the lip it is nearest to: a tooth does not stretch
+        c = v.mean(0)
+        _, at, _ = model.mouth.near(c[None])
+        model.items.add(key, part, lambda face: v + model.mouth.offsets(at, np.array([follows == "upperLip"]), face))
     elif follows == "brow":
         way = side if side else (1 if v[:, 0].mean() >= 0 else -1)
         model.items.add(key, part, lambda face: model.brow_move(v, way, face))

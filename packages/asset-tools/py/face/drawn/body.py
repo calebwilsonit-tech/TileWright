@@ -36,9 +36,7 @@ class Body:
         hip = self.low + 0.18 * (self.high - self.low)
         self.levels = [hip, self.low + 0.42 * (self.high - self.low), self.low + 0.66 * (self.high - self.low)]
         y = part.verts[:, 1]
-        w1, w2 = smoothstep(self.levels[0], self.levels[1], y), smoothstep(self.levels[1], self.levels[2], y)
         self.weights = lambda y: {"hips": 1 - smoothstep(self.levels[0], self.levels[1], y), "spine": smoothstep(self.levels[0], self.levels[1], y) * (1 - smoothstep(self.levels[1], self.levels[2], y)), "chest": smoothstep(self.levels[1], self.levels[2], y) * smoothstep(self.levels[0], self.levels[1], y)}
-        del w1, w2
         colour = t.get("colour") or fail("body.torso", "give its colour")
         model.items.add(model.materials.key(colour), part, weights=self.weights(y))
         self.neck = np.array([0.0, self.high - 2 * k, -4 * k])
@@ -58,8 +56,7 @@ class Body:
                 c = np.array([0, self.top, 0])[: len(q["at"])]
                 q["at"] = (q["at"] - c) * self.grow + c
                 q["size"] = None if q.get("size") is None else q["size"] * self.grow
-            pieces_model = _OnBody(model, self)
-            pieces.add(pieces_model, q, f"body.pieces[{i}]", "chest")
+            pieces.add(_OnBody(model, self), q, f"body.pieces[{i}]", "chest")
 
     def fit(self, p):
         """From the sheet to mm, with the slider for the body's size."""
@@ -95,20 +92,19 @@ class Body:
         self.model.joints[names[0]] = (line[0], line[len(line) // 2], line[-1])
         root = "chest" if "Arm" in names[0] else "hips"
 
-        def tube(a, b, w, more=0.0, name="limb", closed=True):
+        def tube(a, b, w, name="limb", cuff=False):
             """A stretch of the limb, with round ends."""
             keep = np.linspace(a, b, max(4, round(n * (b - a))))
             p = np.stack([np.interp(keep, t, path[:, i]) for i in range(3)], axis=1)
-            q = np.interp(keep, t, w) + more
-            if closed:
-                run0, run1 = p[0] - p[1], p[-1] - p[-2]
-                run0, run1 = run0 / np.linalg.norm(run0), run1 / np.linalg.norm(run1)
-                s = [0.9, 0.55] if not flat else [0.7]
-                pre = [(p[0] + run0 * q[0] / 2 * h, q[0] * np.sqrt(1 - h * h)) for h in s]
-                post = [(p[-1] + run1 * q[-1] / 2 * h, q[-1] * np.sqrt(1 - h * h)) for h in s[::-1]]
-                p = np.concatenate([[x[0] for x in pre], p, [x[0] for x in post]])
-                q = np.concatenate([[x[1] for x in pre], q, [x[1] for x in post]])
-                keep = np.concatenate([[a] * len(pre), keep, [b] * len(post)])
+            q = np.interp(keep, t, w)
+            run0, run1 = p[0] - p[1], p[-1] - p[-2]
+            run0, run1 = run0 / np.linalg.norm(run0), run1 / np.linalg.norm(run1)
+            s = [0.9, 0.55] if not flat else [0.7]
+            pre = [(p[0] + run0 * q[0] / 2 * h, q[0] * np.sqrt(1 - h * h)) for h in s]
+            post = [] if cuff else [(p[-1] + run1 * q[-1] / 2 * h, q[-1] * np.sqrt(1 - h * h)) for h in s[::-1]]
+            p = np.concatenate([[x[0] for x in pre], p] + ([[x[0] for x in post]] if post else []))
+            q = np.concatenate([[x[1] for x in pre], q, [x[1] for x in post]])
+            keep = np.concatenate([[a] * len(pre), keep, [b] * len(post)])
             sides = 6 if flat else 14
             part = kit.rope(p, q, q, name, None, sides=sides, flat=flat)
             along = np.concatenate([np.repeat(keep, sides), [keep[0], keep[-1]]])
@@ -122,13 +118,13 @@ class Body:
             m.items.add(key, part, weights=weights)
             m.items.add(key, kit.mirrored(part), weights={(b.replace("left", "right") if b.startswith("left") else b): v for b, v in weights.items()})
 
-        part, along = tube(0, 1, w)
+        part, along = tube(0, 1, w, cuff=bool(limb.get("cuff")))
         both(part, weigh(along), m.materials.key(colour))
         over = limb.get("over")
         if over:
             until = float(over.get("until", 0.5))
             ow = np.atleast_1d(np.asarray(over.get("wide", wide / k / self.grow * 1.25), float)) * k * self.grow * m.s["adjust"]["limbThickness"]
-            part, along = tube(0, until, np.interp(np.clip(t / until, 0, 1), np.linspace(0, 1, len(ow)), ow), name="sleeve")
+            part, along = tube(0, until, np.interp(np.clip(t / until, 0, 1), np.linspace(0, 1, len(ow)), ow), name="sleeve", cuff=True)
             both(part, weigh(along), m.materials.key(over.get("colour") or fail(where + ".over", "give its colour")))
         end = limb.get("end") or {}
         shape = end.get("kind", "mitten" if "Arm" in names[0] else "foot")

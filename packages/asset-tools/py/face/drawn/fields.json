@@ -142,7 +142,7 @@
     "name": ["text", "For you."],
     "colour": ["colour", "Its colour."],
     "to": ["colour", "Fades to this at its bottom, or at a strand's end."],
-    "follows": ["head|skin|jaw|brow|hips|spine|chest|neck|leftUpperArm|leftLowerArm|leftHand|leftUpperLeg|leftLowerLeg|leftFoot|rightUpperArm|rightLowerArm|rightHand|rightUpperLeg|rightLowerLeg|rightFoot", "What it moves with. skin: whatever the face does under it (noses, moustaches, beards, cheeks). Default head; brows follow the brow and noses the skin."],
+    "follows": ["head|skin|jaw|upperLip|lowerLip|brow|hips|spine|chest|neck|leftUpperArm|leftLowerArm|leftHand|leftUpperLeg|leftLowerLeg|leftFoot|rightUpperArm|rightLowerArm|rightHand|rightUpperLeg|rightLowerLeg|rightFoot", "What it moves with. skin: whatever the face does under it (noses, beards, cheeks). upperLip, lowerLip: one place of that lip (a fang, half a moustache). Default head; brows follow the brow and noses the skin."],
     "mirror": ["bool", "Also on the other side."],
     "facets": ["bool", "Flat faces on this piece alone."],
     "line": ["bool", "False: no ink outline round this piece."],
@@ -199,7 +199,8 @@
     "path": ["points", "Shoulder, elbow, wrist (or hip, knee, ankle), [x, y] or [x, y, z]; more points are allowed."],
     "wide": ["widths", "Its width along it."],
     "colour": ["colour", "Its colour."],
+    "cuff": ["bool", "True: its end is cut straight, like a sleeve, instead of round."],
     "over": ["object", "A sleeve or trouser leg over it: {\"until\": 0..1 along it, \"wide\": [...], \"colour\": name}."],
-    "end": ["object", "The hand or foot: {\"kind\": \"mitten|ball|fingers|foot|none\", \"size\": [half width, half height, half depth], \"colour\": name, \"fingers\": how many}."]
+    "end": ["object", "The hand or foot: {\"kind\": \"mitten|ball|fingers|foot|none\" (none: make it from pieces that follow leftHand or leftFoot), \"size\": [half width, half height, half depth], \"colour\": name, \"fingers\": how many}."]
   }
 }

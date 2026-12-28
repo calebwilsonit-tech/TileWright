@@ -3,6 +3,7 @@
 engine reads the same words (packages/runtime/src/render3d/looks3d.ts)."""
 
 import bpy
+import mathutils
 
 KEY = (0.42, -0.72, 0.56)  # where the toon light comes from
 
@@ -23,7 +24,8 @@ def _emission(tree, colour_from, colour):
     return glow
 
 
-def materials():
+def materials(force=None):
+    """`force`: draw everything in this one way, whatever it asks for."""
     for m in list(bpy.data.materials):
         skin = m.node_tree and m.node_tree.nodes.get("Principled BSDF")
         if not skin:
@@ -34,7 +36,7 @@ def materials():
             skin.inputs["Subsurface Weight"].default_value = depth
             skin.inputs["Subsurface Radius"].default_value = (1, 0.36, 0.19)
             skin.inputs["Subsurface Scale"].default_value = 0.0022
-        kind = m.get("tw_shading")
+        kind = force or m.get("tw_shading")
         if kind not in ("toon", "unlit"):
             continue
         tree = m.node_tree
@@ -109,3 +111,35 @@ def pose(objects, weights):
         keys = o.data.shape_keys
         for key in keys.key_blocks[1:] if keys else ():
             key.value = float(weights.get(key.name, weights.get(key.name.removesuffix("Left").removesuffix("Right"), 0.0)))
+
+
+def graphics_card(scene):
+    """Render on the graphics card when there is one that Cycles can use; says what it is."""
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI"):
+        try:
+            prefs.compute_device_type = kind
+        except TypeError:
+            continue
+        prefs.refresh_devices()
+        if any(d.type == kind for d in prefs.devices):
+            for d in prefs.devices:
+                d.use = d.type == kind
+            scene.cycles.device = "GPU"
+            return kind
+    return "CPU"
+
+
+def studio():
+    """Plain daylight for a model that asks for real light."""
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("studio")
+    scene.world = world
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.8, 0.84, 0.9, 1)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
+    light = bpy.data.lights.new("sun", "SUN")
+    light.energy, light.angle = 2.6, 0.2
+    o = bpy.data.objects.new("sun", light)
+    scene.collection.objects.link(o)
+    o.rotation_euler = mathutils.Vector(KEY).to_track_quat("Z", "Y").to_euler()

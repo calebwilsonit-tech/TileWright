@@ -14,7 +14,7 @@ import re
 import numpy as np
 
 from ..contract import ARKIT
-from ..kit import area, rgb
+from ..kit import area, inside, rgb
 from ..maths import Cubic, chord
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -198,7 +198,7 @@ class Reader:
                 missing = [i for i in ids if i not in regions]
                 if missing:
                     fail(where, f"the drawing has no region {missing[0]}" + ("" if self.drawing else " (no drawing was read: give one)"))
-                p = regions[ids[0]]["outline"] if len(ids) == 1 else _hull([q for i in ids for q in regions[i]["outline"]])
+                p = regions[ids[0]]["outline"] if len(ids) == 1 else _together([regions[i]["outline"] for i in ids])
                 p = self.pixels(where, p)
             elif "px" in value:
                 p = self.pixels(where, self.numbers(where, value["px"], (2,)))
@@ -226,7 +226,8 @@ class Reader:
         if plain:
             sharp = np.arange(len(p))
         out = smooth(p, sharp)
-        return self.drawn(out, unit), unit
+        # points given as "smooth": false are meant exactly: a tooth, a shard, a badge
+        return (out if plain else self.drawn(out, unit)), unit
 
     def drawn(self, p, unit=False):
         """An outline as this style's hand would draw it."""
@@ -261,16 +262,29 @@ def _simplest(p, n):
     return p[keep]
 
 
-def _hull(points):
-    p = sorted(set(map(tuple, points)))
-    def half(q):
-        out = []
-        for c in q:
-            while len(out) > 1 and (out[-1][0] - out[-2][0]) * (c[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (c[0] - out[-2][0]) <= 0:
-                out.pop()
-            out.append(c)
-        return out[:-1]
-    return np.array(half(p) + half(p[::-1]), float)
+def _together(outlines):
+    """One outline round several that touch each other."""
+    from . import trace
+
+    every = np.concatenate([np.asarray(o, float) for o in outlines])
+    lo, size = every.min(0), max(np.ptp(every, axis=0).max(), 1e-6)
+    n = 260
+    g = np.stack(np.meshgrid(np.arange(n), np.arange(n)), axis=-1).reshape(-1, 2) / (n - 20) * size + lo - 10 / (n - 20) * size
+    m = np.zeros(n * n, bool)
+    for o in outlines:
+        m |= inside(g, np.asarray(o, float))
+    m = m.reshape(n, n)
+    for _ in range(4):  # the ink between them goes too
+        closed = trace._grow(m, 4)
+        m = m | ~trace._grow(~closed, 4)
+        marks = trace.label(m.astype(int))
+        ids, count = np.unique(marks[m], return_counts=True)
+        if len(ids) == 1:
+            break
+    if len(ids) > 1:
+        fail("a list of regions", "they do not touch each other")
+    outside = trace.label(m.astype(int)) == trace.label(m.astype(int))[0, 0]
+    return trace.simplify(trace.boundary(~outside), 34) / (n - 20) * size + lo - 10 / (n - 20) * size
 
 
 # --- checking and reading -------------------------------------------------------------------------------------------------

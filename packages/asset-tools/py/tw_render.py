@@ -121,6 +121,7 @@ floor_mesh.materials.append(grey)
 
 camera_data = bpy.data.cameras.new("camera")
 camera_data.lens = 75
+camera_data.sensor_fit = "HORIZONTAL"
 camera = bpy.data.objects.new("camera", camera_data)
 scene.collection.objects.link(camera)
 scene.camera = camera
@@ -132,21 +133,7 @@ scene.cycles.samples = job.get("samples", 64)
 scene.cycles.use_denoising = True
 scene.render.use_persistent_data = True
 scene.view_settings.view_transform = "Khronos PBR Neutral"
-device = "CPU"
-prefs = bpy.context.preferences.addons["cycles"].preferences
-for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI"):
-    try:
-        prefs.compute_device_type = kind
-    except TypeError:
-        continue
-    prefs.refresh_devices()
-    cards = [d for d in prefs.devices if d.type == kind]
-    if cards:
-        for d in prefs.devices:
-            d.use = d.type == kind
-        scene.cycles.device = "GPU"
-        device = kind
-        break
+device = tw_look.graphics_card(scene)
 
 # a close-up frames a ball round one point (given in the model's own Y-up coordinates) instead of the whole model
 closeup = job.get("closeup")

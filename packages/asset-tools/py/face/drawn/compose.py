@@ -175,12 +175,12 @@ class Drawn(Model):
         pass
 
     # --- how the face moves its skin
-    def skin(self, p, face):
-        """Where points on or in the skin go in a pose."""
+    def skin(self, p, face, known=None):
+        """Where points on or in the skin go in a pose. `known`: (which of them, are they above the mouth?) for points that lie on its line."""
         m, k = self.mouth, self.k
         p = np.asarray(p, float)
         d = np.zeros_like(p)
-        front = smoothstep(-0.35, 0.15, p[:, 2] / self.deep)
+        front = smoothstep(-0.7, 0.55, p[:, 2] / self.deep)  # it fades slowly round the head, or the skin would crease
         jaw = self.jaw_share(p)
         side, ahead = face.jaw_shift
         d[:, 1] -= jaw * m.open * 0.82 * face.jaw
@@ -189,6 +189,8 @@ class Drawn(Model):
         d[:, 2] += jaw * ahead * m.half * 0.18
         # round the mouth it goes with the nearest lip
         far, s, upper = m.near(p)
+        if known is not None:
+            upper = np.where(known[0], known[1], upper)
         near = bell(np.maximum(far, 0), m.reach) * front
         if near.max() > 0.01:
             lip = m.offsets(s, upper, face)
@@ -219,11 +221,14 @@ class Drawn(Model):
         return p + d
 
     def jaw_share(self, p):
-        """How much of the skin goes down with the jaw: the chin all of it, nothing above the mouth."""
+        """How much of the skin goes down with the jaw: the chin all of it, nothing above the mouth's line."""
         m = self.mouth
-        low = m.at[1] - self.low
-        front = smoothstep(-0.55, 0.1, p[:, 2] / self.deep)
-        return smoothstep(0, 1, np.clip((m.at[1] + low * 0.12 - p[:, 1]) / max(low * 0.75, 1e-6), 0, 1)) * front
+        x = p[:, 0] - m.at[0]
+        # the line goes on level from the corners towards the ears
+        line = np.interp(x, m.path[:, 0] - m.at[0], m.path[:, 1])
+        low = np.maximum(line - self.low, 1e-6)
+        front = smoothstep(-0.95, 0.35, p[:, 2] / self.deep)
+        return smoothstep(0.0, 0.8, (line - p[:, 1]) / low) * front
 
     def brow_move(self, p, side, face):
         """Where a brow's points go: its two ends by themselves."""
@@ -343,6 +348,8 @@ class Mouth:
     def __init__(self, model, spec):
         self.model, self.spec = model, spec
         self.path = model.mm(spec["path"])
+        if len(self.path) > 2 and not model.facets:
+            self.path = kit.bend(self.path, 25)
         step = np.linalg.norm(np.diff(self.path, axis=0), axis=1)
         self.t = np.concatenate([[0], np.cumsum(step)]) / max(step.sum(), 1e-9) * 2 - 1
         self.half = np.ptp(self.path[:, 0]) / 2
@@ -398,7 +405,8 @@ class Mouth:
             opened = {"mouth": lambda s, top: self.edge(s, top, face)}
             for e in m.eyes_set:
                 opened[e.name] = (lambda e: lambda s, top: e.edge(s, top, face))(e)
-            return shell.place(lambda p: m.skin(p, face), opened)
+            mouth = shell.names.index("mouth")
+            return shell.place(lambda p, hole, top: m.skin(p, face, (hole == mouth, top)), opened)
         from ..contract import Part
 
         from ..rig import Pose
@@ -439,7 +447,7 @@ class Mouth:
             for up in (True, False):
                 def line(face, up=up):
                     p = self.edge(at, np.full(n, up), face)
-                    p[:, 2] += 0.25 * k + push * (1 - at**4)
+                    p[:, 2] += 0.45 * k + ink * 0.25 + push * (1 - at**4)
                     w = ink * (0.35 + 0.65 * np.clip(1 - np.abs(at) ** 3, 0, 1)) * (0.6 + 0.4 * min(face.lip_bulk()))
                     return kit.rope(p, w, w * 0.6, "ink", None, sides=5)
                 items.add(m.materials.key(spec["colour"], surface="ink", line=False), line(rest), lambda face, f=line: f(face).verts)
@@ -715,7 +723,8 @@ class Eye:
             still = layer.get("still")
             def place(face, q=q, i=i, still=still):
                 xy = q if still else q + self._gaze(face)
-                return press(np.column_stack([xy, near(xy) + 0.14 * i * k]), face)
+                shut = np.clip(np.mean(face.lids(self.side)), 0, 1)  # what is painted on a shut eye is inside it
+                return press(np.column_stack([xy, near(xy) + 0.14 * i * k - 0.5 * thick * smoothstep(0.75, 1, shut)]), face)
             m.items.add(m.materials.key(layer["colour"], to=layer.get("to"), surface="eye", line=False), kit.Part("eye", place(rest), tri, tex, None, m.facets), place)
         self._lines(thick * 0.4 + 0.3 * k)
 

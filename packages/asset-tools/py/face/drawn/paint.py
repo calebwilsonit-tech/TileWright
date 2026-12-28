@@ -111,7 +111,7 @@ def lay(colour, spec, ground, palette, strength, seed):
         """Lighter where n > 0, darker (or towards the colour) where it is below."""
         n = np.clip(n * amount, -1, 1)[:, None]
         low = (ink if ink is not None else colour * 0.45)
-        return np.where(n < 0, colour + (low - colour) * -n, colour + (1 - (1 - colour) * 0.55 - colour) * n * 0.8)
+        return np.where(n < 0, colour + (low - colour) * -n, colour * (1 + 0.5 * n) + 0.012 * n)
 
     along = np.array([math.cos(turn), math.sin(turn)])
     flat = ground.p[:, :2] if ground.p is not None else (ground.uv * 60)
@@ -187,7 +187,7 @@ class Materials:
             base = s["colour"](colour)
             wide = (pen.get("width") or 0) * m.k * thin if line and v.get("line", True) and surface not in BARE else 0.0
             pictures = {}
-            passes = [] if surface in BARE else [p for p in self.passes if not p.get("on") or colour in p["on"]]
+            passes = [] if surface in BARE or colour in BARE else [p for p in self.passes if not p.get("on") or colour in p["on"]]
             if skin and (passes or s.get("marks") or to):
                 pictures["colour"] = self._skin(base, passes)
             elif to or passes:

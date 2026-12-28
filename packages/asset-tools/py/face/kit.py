@@ -130,12 +130,17 @@ def halves(outline, count):
     ring = np.roll(fine, -top, axis=0)
     k = (low - top) % len(fine)
     other, own = ring[: k + 1], np.concatenate([ring[k:], ring[:1]])[::-1]  # anticlockwise from the top goes to -X first
-    def even(c):
-        length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
-        # steps are finer at both ends, where a rounded form closes
-        want = (1 - np.cos(np.linspace(0, math.pi, count))) / 2 * 0.5 + np.linspace(0, 1, count) * 0.5
-        return np.stack([np.interp(want * length[-1], length, c[:, i]) for i in (0, 1)], axis=1)
-    return even(own), even(other)
+    # steps are finer at both ends, where a rounded form closes
+    want = (1 - np.cos(np.linspace(0, math.pi, count))) / 2 * 0.5 + np.linspace(0, 1, count) * 0.5
+    run = lambda c, across: np.concatenate([[0], np.cumsum(np.hypot(np.diff(c[:, 0]) * across, np.diff(c[:, 1])))])  # noqa: E731
+    at = lambda where, along, c: np.stack([np.interp(where, along, c[:, i]) for i in (0, 1)], axis=1)  # noqa: E731
+    # no drawing is quite even: the two sides are paired by how far down they are, so that the slices stay level
+    level = [run(c, 0.12) for c in (own, other)]
+    level = [v / max(v[-1], 1e-9) for v in level]
+    arc = [run(c, 1.0) for c in (own, other)]
+    spots = [np.interp(want * r[-1], r, v) for r, v in zip(arc, level)]
+    both = (spots[0] + spots[1]) / 2
+    return at(both, level[0], own), at(both, level[1], other)
 
 
 def area(p):
@@ -169,12 +174,29 @@ class Shell:
             p = np.concatenate([edge(s, np.ones(41, bool)), edge(s, np.zeros(41, bool))])
             lo, hi = p[:, :2].min(0) - reach[name], p[:, :2].max(0) + reach[name]
             middle = (lo + hi) / 2
-            r = int(np.abs(flat[:, nc // 2, 1] - middle[1]).argmin())
-            across = np.where(front, flat[r, :, 0], 1e9)
+            mid_row = int(np.abs(flat[:, nc // 2, 1] - middle[1]).argmin())
+            across = np.where(front, flat[mid_row, :, 0], 1e9)
             c0, c1 = int(np.abs(across - lo[0]).argmin()), int(np.abs(across - hi[0]).argmin())
+            c1 = max(c1, c0 + 2)
             c = (c0 + c1) // 2
             r0, r1 = int(np.abs(flat[:, c, 1] - hi[1]).argmin()), int(np.abs(flat[:, c, 1] - lo[1]).argmin())
-            c1, r1 = max(c1, c0 + 2), max(r1, r0 + 2)
+            r1 = max(r1, r0 + 2)
+            # the block must hold the whole opening, with some room, at every one of its columns and rows
+            room = reach[name] * 0.35
+            for _ in range(12):
+                rows_, cols_ = flat[r0 : r1 + 1], np.arange(c0, c1 + 1)
+                top_edge, low_edge = flat[r0, cols_], flat[r1, cols_]
+                before = (c0, c1, r0, r1)
+                if r0 > 0 and (np.interp(p[:, 0], top_edge[:, 0], top_edge[:, 1]) < p[:, 1] + room).any():
+                    r0 -= 1
+                if r1 < nr - 1 and (np.interp(p[:, 0], low_edge[:, 0], low_edge[:, 1]) > p[:, 1] - room).any():
+                    r1 += 1
+                if front[c0 - 1] and (rows_[:, c0, 0] > p[:, 0].min() - room).any():
+                    c0 -= 1
+                if front[c1 + 1] and (rows_[:, c1, 0] < p[:, 0].max() + room).any():
+                    c1 += 1
+                if before == (c0, c1, r0, r1):
+                    break
             while gone[r0:r1, c0:c1].any():  # two openings may not share cells
                 r0 += 1
                 if r1 - r0 < 2:
@@ -223,7 +245,7 @@ class Shell:
         self.hole, self.ease, self.s, self.top, self.goal = np.array(hole), np.array(ease), np.array(along), np.array(upper), np.array(target)
         # even the layout out over the form; the outline of each opening stays
         cells = np.stack([np.interp(self.uv[:, 0], us, np.arange(nc)), np.interp(self.uv[:, 1], vs, np.arange(nr))], axis=1)
-        free = np.where(self.ease >= 1, 0.0, np.where((np.abs(self.uv[:, 0]) < 0.6) & (self.uv[:, 1] > vs[1]) & (self.uv[:, 1] < vs[-2]), 0.7, 0.0))
+        free = np.where(self.ease >= 1, 0.0, np.where((np.abs(self.uv[:, 0]) < 0.6) & (self.uv[:, 1] > vs[1]) & (self.uv[:, 1] < vs[-2]), 0.7 * (1 - self.ease) ** 0.6, 0.0))  # hardly at all beside an edge: it could cross it
         middle = np.abs(self.uv[:, 0]) < 1e-9
         cells = relax(cells, edges(self.faces), 8, 0.5, free)
         self.uv[free > 0] = np.stack([np.interp(cells[:, 0], np.arange(nc), us), np.interp(cells[:, 1], np.arange(nr), vs)], axis=1)[free > 0]
@@ -242,7 +264,14 @@ class Shell:
         """Which place on the opening's edge each vertex of the block's rim goes to."""
         count = len(rim)
         ends = edge(np.array([-1.0, 1.0]), np.array([True, True]))[:, :2]
-        right, left = (int(np.argmin(np.abs(rim[:, 0] - (rim[:, 0].min() if k == 0 else rim[:, 0].max())) * 6 + np.abs(rim[:, 1] - ends[k, 1]))) for k in (0, 1))
+        # each end of the opening goes to the vertex of the rim that lies straight out from it
+        before = (edge(np.array([-0.75, 0.75]), np.array([True, True])) + edge(np.array([-0.75, 0.75]), np.array([False, False])))[:, :2] / 2
+        out = ends - before
+        out = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+        away = rim[:, None] - ends
+        far = np.linalg.norm(away, axis=2)
+        angle = np.arccos(np.clip((away * out).sum(2) / np.maximum(far * np.linalg.norm(out, axis=1), 1e-9), -1, 1))
+        right, left = (int((angle[:, k] + 0.02 * far[:, k] / max(far[:, k].min(), 1e-9)).argmin()) for k in (0, 1))
         s, top = np.zeros(count), np.zeros(count, bool)
         for step in (1, -1):
             arc = [right]
@@ -259,8 +288,9 @@ class Shell:
         return s, top
 
     def place(self, skin, opened):
-        """Where the vertices are in a pose. `skin(p)`: how the face moves its skin. `opened`: {name: edge}, each opening's edge in this pose."""
-        p, under = skin(self.rest), skin(self.under)
+        """Where the vertices are in a pose. `skin(p, hole, top)`: how the face moves its skin; `hole` is the number of the opening a point
+        belongs to (-1 for none), `top` whether it is on that one's upper side. `opened`: {name: edge}, each opening's edge in this pose."""
+        p, under = skin(self.rest, self.hole, self.top), skin(self.under, self.hole, self.top)
         for h, name in enumerate(self.names):
             who = self.hole == h
             go = opened[name](self.s[who], self.top[who]) - under[who]

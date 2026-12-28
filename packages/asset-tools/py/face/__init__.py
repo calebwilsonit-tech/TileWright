@@ -23,4 +23,5 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
         character = build(args, blender.occlusion)
     made = blender.put(character, folder, armature, collection, eyes_at)
     made["skeleton"]["tw_face"] = json.dumps(character.made_from)
+    made["skeleton"]["tw_marks"] = json.dumps(made["landmarks"])
     return made
