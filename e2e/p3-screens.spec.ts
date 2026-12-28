@@ -21,6 +21,8 @@ test('Phase 3: Back works on the screens you made (the custom-screen bug)', asyn
   fs.rmSync(copy, { recursive: true, force: true });
   fs.cpSync(path.join(SAMPLES_DIR, 'ui-showcase'), copy, { recursive: true });
   await page.evaluate(() => window.__store!.closeProject());
+  // the app only takes a folder the person chose; in a test the picker answers with the projects folder the copy is in
+  await page.evaluate(() => window.tilewright.chooseFolder('Open Project'));
   await page.evaluate((d) => window.tilewright.recent.add(d, 'ui-showcase-copy'), copy);
   await page.evaluate((d) => window.__store!.openRecent(d), copy);
   await page.getByTestId('editor-shell').waitFor();

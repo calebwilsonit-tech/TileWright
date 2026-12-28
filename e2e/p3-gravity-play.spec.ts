@@ -17,6 +17,8 @@ async function openRoom(page: Page, workDir: string): Promise<void> {
   fs.rmSync(copy, { recursive: true, force: true });
   fs.cpSync(path.join(SAMPLES_DIR, 'gravity-room'), copy, { recursive: true });
   await page.evaluate(() => window.__store!.closeProject());
+  // the app only takes a folder the person chose; in a test the picker answers with the projects folder the copy is in
+  await page.evaluate(() => window.tilewright.chooseFolder('Open Project'));
   await page.evaluate((d) => window.tilewright.recent.add(d, 'gravity-room-copy'), copy);
   await page.evaluate((d) => window.__store!.openRecent(d), copy);
   await page.getByTestId('editor-shell').waitFor();
