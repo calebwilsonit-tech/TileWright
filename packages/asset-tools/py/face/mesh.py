@@ -15,7 +15,7 @@ from .sections import Head
 MAIN = 0.86  # the share of the texture's width the head itself has; ears, mouth and nostrils are in the strip beside it
 
 COLUMNS = [0, 2.6, 5.2, 7.8, 10.4, 13.1, 15.9, 18.8, 21.8, 24.9, 28.1, 31.4, 34.8, 38.4, 42.2, 46.2, 50.4, 55]
-AROUND = [0.45, 0.9, 1.4, 1.9, 2.4, 2.95, 3.5, 4.05, 4.6, 5.15, 5.7, 6.3, 7.0, 7.8, 8.7, 9.6, 10.6, 11.8]
+AROUND = [0.45, 0.9, 1.4, 1.9, 2.4, 2.95, 3.5, 4.0, 4.4, 4.8, 5.2, 5.6, 6.0, 6.4, 7.0, 7.8, 8.7, 9.6, 10.6, 11.8]
 CROWN = [0.35, 0.72, 1.1, 1.5, 1.9, 2.35, 2.8, 3.3, 3.8, 4.3, 4.8, 5.3, 5.8, 6.25, 6.65]
 UNDER = [27.4, 27.9, 28.4, 28.9, 29.4, 29.9, 30.5, 31.1, 31.7, 32.4, 33.2, 34.0, 35.0]
 
@@ -53,8 +53,13 @@ def build(f, lift=None):
     probe = np.linspace(rowv(6.6), rowv(27.4), 600)
     ys = head.at(np.full(600, us[zero + 10]), probe)[:, 1]
     top, bottom = float(ys[0]), float(ys[-1])
-    n = 53
-    face_v = np.interp(-np.linspace(top, bottom, n + 1)[1:-1], -ys, probe)
+    n = 57
+    # closer rows round the tip and the wings of the nose, and at the eyes
+    level = np.linspace(top, bottom, 2000)
+    crowd = 1 + 0.75 * bell(level + 41, 7) + 0.25 * bell(level, 12)
+    share = np.concatenate([[0], np.cumsum((crowd[1:] + crowd[:-1]) / 2)])
+    level = np.interp(np.linspace(0, share[-1], n + 1)[1:-1], share, level)
+    face_v = np.interp(-level, -ys, probe)
     vs = np.concatenate([[rowv(r) for r in CROWN], face_v, [rowv(r) for r in UNDER]])
     nr = len(vs)
     grid = np.arange(nr * nc).reshape(nr, nc)
@@ -145,7 +150,7 @@ def build(f, lift=None):
         # the skin's edge of the lid stands a little back from the wet one, so the edge itself can be seen
         skin_edge[:, 1] += np.where(is_top, 0.55, -0.5) * np.sin(math.pi * s) ** 0.6
         goal = clay.locate(skin_edge[:, :2] + eye[:2], "front")
-        steps = (0.17, 0.33, 0.48, 0.61, 0.725, 0.825, 0.91, 1.0)
+        steps = (0.15, 0.29, 0.42, 0.53, 0.63, 0.72, 0.8, 0.875, 0.94, 1.0)
         for k, t in enumerate(steps):
             uv = start * (1 - t) + goal * t
             ring = [m.add(mirrored(uv[i : i + 1], side)[0], region="lid", side=side, ring=k, t=t, s=float(s[i]), top=bool(is_top[i])) for i in range(len(s))]
@@ -161,7 +166,7 @@ def build(f, lift=None):
                 q[:, 1] += np.where(is_top, 1, -1) * back * np.sin(math.pi * s) ** 0.5
                 d = np.linalg.norm(q, axis=1, keepdims=True)
                 q = np.where(d < 13.6, q / d * (12.12 + out), q - (0, 0, back * 0.8))
-            ring = [m.add(m.uv[v], region="lid", side=side, ring=8 + k, t=1.0, s=float(s[i]), top=bool(is_top[i]), wet=min(1.0, k / 2)) for i, v in enumerate(loop[: len(s)])]
+            ring = [m.add(m.uv[v], region="lid", side=side, ring=10 + k, t=1.0, s=float(s[i]), top=bool(is_top[i]), wet=min(1.0, k / 2)) for i, v in enumerate(loop[: len(s)])]
             for i, v in enumerate(ring):
                 inside[v] = (q[i] + eye) * (side, 1, 1)
             stitch(loop, ring)
@@ -210,7 +215,7 @@ def build(f, lift=None):
     open_ = np.clip(1 - a**4, 0, 1)
     way = np.where(is_top, 1.0, -1.0)
     # the wet side of the lips, over the gums to the back of the mouth
-    lining = ((1.6, 0.25, 1.0, 0.1), (3.6, 1.6, 1.0, 0.2), (5.6, 5.5, 1.02, 0.32), (7.4, 11.0, 1.05, 0.45), (13, 17.0, 1.08, 0.6), (26, 19.0, 1.02, 0.78), (42, 15.0, 0.85, 0.92), (52, 7.0, 0.5, 1.0))
+    lining = ((1.6, 0.25, 0.99, 0.1), (3.6, 1.6, 0.975, 0.2), (5.6, 5.5, 0.965, 0.32), (7.4, 11.0, 0.96, 0.45), (13, 17.0, 1.0, 0.6), (26, 19.0, 1.0, 0.78), (42, 15.0, 0.85, 0.92), (52, 7.0, 0.5, 1.0))
     for k, (back, rise, wide, deep) in enumerate(lining):
         q = line.copy()
         q[:, 0] *= wide
@@ -312,6 +317,8 @@ def build(f, lift=None):
         pos[v] = p
     for v, p in inside.items():
         pos[v] = p
+    shell = np.array([t["region"] == "ear" and t["ring"] > 3 for t in m.tag])
+    pos = relax(pos, pairs, 2, 0.45, shell.astype(float))
     pos = clay.finish(pos, region, m.tag, uv)
 
     # --- texture coordinates
