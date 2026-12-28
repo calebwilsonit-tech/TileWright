@@ -24,38 +24,65 @@ def mix(a, b, t):
 
 
 class Form:
-    """A closed form from a table of level slices, top to bottom. Each row: (height, half width, front, back, where it is widest, squareness,
-    how much higher its back edge is). Squareness 2 is an ellipse, 3 boxier, 1.6 nearer a diamond. `u` runs round it from -1 to 1 with 0
-    in front, `v` from 0 at the top to 1 at the bottom. `straight` joins the rows with straight lines instead of smooth ones."""
+    """A closed form from level slices, top to bottom. Each row: (height, half width, front, back, where it is widest front to back,
+    squareness, how much higher its back edge is, middle across, how much higher its +X side is). Squareness 2 is an ellipse, 3 boxier.
+    `u` runs round it from -1 to 1 with 0 in front, `v` from 0 at the top to 1 at the bottom. `straight` joins the rows with straight lines
+    instead of smooth ones. `bumps`: functions of (x, y) saying how far the front is pushed out there."""
 
-    def __init__(self, rows, straight=False):
-        self.rows = np.array(rows, float)
-        size = np.concatenate([self.rows[:, :1], self.rows[:, 1:2], self.rows[:, 2:4]], axis=1)
-        t = chord(size, 1.0 if straight else 0.7)
-        self.t, self.straight = t / t[-1], straight
+    def __init__(self, rows, straight=False, bumps=()):
+        rows = np.array(rows, float)
+        self.rows = np.pad(rows, ((0, 0), (0, 9 - rows.shape[1])))
+        size = np.concatenate([self.rows[:, :1], self.rows[:, 1:2], self.rows[:, 2:4] * 0.5], axis=1)
+        t = chord(size, 1.0)
+        self.t, self.straight, self.bumps = t / t[-1], straight, list(bumps)
         self.line = None if straight else Cubic(self.t, self.rows)
+
+    @classmethod
+    def outlined(cls, front, side=None, depth=0.9, mid=0.0, square=2.0, count=26, straight=False, bumps=()):
+        """The form whose outline from the front is `front` (closed, (x, y) points) and from the side is `side` (closed, (z, y) points). Without
+        a side view its depth is `depth` times its width, a little rounder than its front."""
+        left, right = halves(front, count)
+        half = np.maximum((left[:, 0] - right[:, 0]) / 2, 0)
+        y = (left[:, 1] + right[:, 1]) / 2
+        if side is not None:
+            fore, aft = halves(side, 200)
+            look = lambda c, e: np.interp(-y, -np.maximum.accumulate(c[::-1, 1])[::-1], c[:, 0])  # noqa: E731, ARG005
+            front_z, back_z = look(fore, 1), look(aft, -1)
+        else:
+            top = max(half.max(), 1e-6)
+            tall = np.sqrt(np.clip(1 - ((y - y.mean()) / max(np.ptp(y) / 2, 1e-6)) ** 2, 0, 1))
+            deep = depth * top * (0.65 * half / top + 0.35 * tall)
+            deep[[0, -1]] = depth * half[[0, -1]]
+            front_z, back_z = mid + deep, mid - deep
+        rows = np.stack([y, half, front_z, back_z, (front_z + back_z) / 2, np.full(count, float(square)), 0 * y, (left[:, 0] + right[:, 0]) / 2, (left[:, 1] - right[:, 1]) / 2], axis=1)
+        return cls(rows, straight, bumps)
 
     def slice(self, v):
         v = np.clip(np.asarray(v, float), 0, 1)
-        return np.stack([np.interp(v, self.t, self.rows[:, k]) for k in range(7)], axis=-1) if self.straight else self.line(v)
+        return np.stack([np.interp(v, self.t, self.rows[:, k]) for k in range(9)], axis=-1) if self.straight else self.line(v)
 
     def at(self, u, v):
-        y, half, front, back, mid, square, lift = np.moveaxis(self.slice(v), -1, 0)
+        y, half, front, back, mid, square, lift, across, tilt = np.moveaxis(self.slice(v), -1, 0)
         a = np.asarray(u, float) * math.pi
         power = 2 / np.maximum(square, 1.05)
         x, z = np.sin(a), np.cos(a)
         x, z = np.sign(x) * np.abs(x) ** power, np.sign(z) * np.abs(z) ** power
-        return np.stack([np.maximum(half, 0) * x, y + lift * (1 - z) / 2, mid + np.where(z > 0, front - mid, mid - back) * z], axis=-1)
+        p = np.stack([across + np.maximum(half, 0) * x, y + lift * (1 - z) / 2 + tilt * x, mid + np.where(z > 0, front - mid, mid - back) * z], axis=-1)
+        if self.bumps:
+            ahead = smoothstep(0.0, 0.35, z)
+            flat = p.reshape(-1, 3)
+            p[..., 2] += ahead * sum(b(flat[:, :2]) for b in self.bumps).reshape(ahead.shape)
+        return p
 
     def locate(self, xy):
         """(u, v) of points on the front given by (x, y)."""
         if not hasattr(self, "_grid"):
-            g = np.stack(np.meshgrid(np.linspace(-0.49, 0.49, 199), np.linspace(0.02, 0.985, 260)), axis=-1).reshape(-1, 2)
+            g = np.stack(np.meshgrid(np.linspace(-0.49, 0.49, 71), np.linspace(0.015, 0.985, 90)), axis=-1).reshape(-1, 2)
             self._grid = g, self.at(g[:, 0], g[:, 1])[:, :2]
         grid, flat = self._grid
-        xy = np.asarray(xy, float)
-        out = np.array([grid[((flat - p) ** 2).sum(1).argmin()] for p in xy])
-        for _ in range(6):
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        out = np.concatenate([grid[((flat[None, :, 0] - q[:, None, 0]) ** 2 + (flat[None, :, 1] - q[:, None, 1]) ** 2).argmin(1)] for q in np.array_split(xy, max(1, len(xy) // 64))])
+        for _ in range(9):
             e = 1e-4
             here = self.at(out[:, 0], out[:, 1])[:, :2]
             du, dv = (self.at(out[:, 0] + e, out[:, 1])[:, :2] - here) / e, (self.at(out[:, 0], out[:, 1] + e)[:, :2] - here) / e
@@ -63,16 +90,57 @@ class Form:
             r = xy - here
             det = np.where(np.abs(det) < 1e-3, np.inf, det)
             step = np.stack([(r[:, 0] * dv[:, 1] - r[:, 1] * dv[:, 0]) / det, (du[:, 0] * r[:, 1] - du[:, 1] * r[:, 0]) / det], axis=1)
-            out = out + np.clip(step, -0.01, 0.01)
+            out = out + np.clip(step, -0.012, 0.012)
+            out[:, 0] = np.clip(out[:, 0], -0.5, 0.5)
         return out
 
     def on(self, xy, out=0.0):
-        """Points on the front above (x, y), `out` further forward."""
+        """Points on the front above (x, y), `out` further forward. Beyond the outline it is the height of the edge."""
+        xy = np.asarray(xy, float).reshape(-1, 2)
         uv = self.locate(xy)
         p = self.at(uv[:, 0], uv[:, 1])
-        p[:, :2] = np.asarray(xy, float)
+        p[:, :2] = xy
         p[:, 2] += out
         return p
+
+    def solid(self, cols, rows, name, material, box=(0, 0, 1, 1), flat=False):
+        """The form as a mesh of its own."""
+        v = (np.arange(1, rows) / rows)
+        u = np.arange(cols) / cols * 2 - 1
+        rings = [self.at(u, np.full(cols, x)) for x in v]
+        part = _tube(rings, name, material, box, (True, True), flat)
+        part.verts[-2], part.verts[-1] = self.at(0.0, 0.0), self.at(0.0, 1.0)
+        for v0, v1 in ((-2, 0.0), (-1, 1.0)):
+            part.verts[v0, [0, 2]] = self.at(np.array([0.0, 1.0]), np.full(2, v1))[:, [0, 2]].mean(0)
+        return _outward(part)
+
+
+def halves(outline, count):
+    """A closed outline as two lines of `count` even steps from its top to its bottom: the +X one and the other."""
+    p = np.asarray(outline, float)
+    if area(p) < 0:
+        p = p[::-1]
+    cx = (p[:, 0].max() + p[:, 0].min()) / 2
+    reach = np.ptp(p[:, 1])
+    # the top and bottom nearest the middle, so that a flat top is split in its middle
+    p = np.concatenate([p, p[:1]])
+    fine = np.concatenate([a + (b - a) * np.linspace(0, 1, max(2, int(np.linalg.norm(b - a) / reach * 160)) + 1)[:-1, None] for a, b in zip(p[:-1], p[1:])])
+    near = np.abs(fine[:, 0] - cx) / max(np.ptp(p[:, 0]), 1e-9) * reach * 0.02
+    top, low = int((fine[:, 1] - near).argmax()), int((fine[:, 1] + near).argmin())
+    ring = np.roll(fine, -top, axis=0)
+    k = (low - top) % len(fine)
+    other, own = ring[: k + 1], np.concatenate([ring[k:], ring[:1]])[::-1]  # anticlockwise from the top goes to -X first
+    def even(c):
+        length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
+        # steps are finer at both ends, where a rounded form closes
+        want = (1 - np.cos(np.linspace(0, math.pi, count))) / 2 * 0.5 + np.linspace(0, 1, count) * 0.5
+        return np.stack([np.interp(want * length[-1], length, c[:, i]) for i in (0, 1)], axis=1)
+    return even(own), even(other)
+
+
+def area(p):
+    q = np.roll(p, -1, axis=0)
+    return float((p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]).sum() / 2)
 
 
 class Shell:
@@ -359,6 +427,159 @@ def turned(yaw, pitch):
     """The matrix that turns something looking forward to `yaw` (towards +X) and `pitch` (up), in radians."""
     cy, sy, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
     return np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]) @ np.array([[1, 0, 0], [0, cp, sp], [0, -sp, cp]])
+
+
+# --- a solid from any outline ------------------------------------------------------------------------------------------
+
+
+def inside(points, outline):
+    x, y = points[:, 0][:, None], points[:, 1][:, None]
+    a, b = outline, np.roll(outline, -1, axis=0)
+    cross = ((a[:, 1] > y) != (b[:, 1] > y)) & (x < (b[:, 0] - a[:, 0]) * (y - a[:, 1]) / np.where(b[:, 1] == a[:, 1], 1e-12, b[:, 1] - a[:, 1]) + a[:, 0])
+    return cross.sum(1) % 2 == 1
+
+
+def _delaunay(points):
+    """Triangles of a flat set of points (Bowyer and Watson's way)."""
+    c, r = points.mean(0), np.ptp(points, axis=0).max() * 20 + 1
+    p = np.concatenate([points, c + r * np.array([(-1.7, -1), (1.7, -1), (0, 1.9)])])
+    n = len(points)
+    tri, circle = np.array([[n, n + 1, n + 2]]), None
+
+    def round_(t):
+        a, b, d = p[t[:, 0]], p[t[:, 1]], p[t[:, 2]]
+        b, d = b - a, d - a
+        k = 2 * (b[:, 0] * d[:, 1] - b[:, 1] * d[:, 0])
+        k = np.where(np.abs(k) < 1e-12, 1e-12, k)
+        bb, dd = (b**2).sum(1), (d**2).sum(1)
+        o = np.stack([(d[:, 1] * bb - b[:, 1] * dd) / k, (b[:, 0] * dd - d[:, 0] * bb) / k], axis=1)
+        return np.column_stack([a + o, (o**2).sum(1)])
+
+    circle = round_(tri)
+    for i in range(n):
+        bad = ((circle[:, :2] - p[i]) ** 2).sum(1) < circle[:, 2] * (1 + 1e-12)
+        sides = np.concatenate([tri[bad][:, k] for k in ([0, 1], [1, 2], [2, 0])])
+        keys = {}
+        for a, b in sides.tolist():
+            if (b, a) in keys:
+                del keys[(b, a)]
+            else:
+                keys[(a, b)] = True
+        fresh = np.array([[a, b, i] for a, b in keys])
+        tri, circle = np.concatenate([tri[~bad], fresh]), np.concatenate([circle[~bad], round_(fresh)])
+    return tri[(tri < n).all(1)]
+
+
+def sheet(outline, step):
+    """A flat mesh filling a closed outline: (points, triangles, how many of the points are the outline). `step`: the size of its cells."""
+    p = np.asarray(outline, float)
+    if area(p) < 0:
+        p = p[::-1]
+    lo, hi = p.min(0), p.max(0)
+    rng = np.random.default_rng(3)
+    rows = np.arange(lo[1] + step / 2, hi[1], step * 0.866)
+    g = np.array([(x + (step / 2 if k % 2 else 0), y) for k, y in enumerate(rows) for x in np.arange(lo[0] + step / 2, hi[0], step)]).reshape(-1, 2)
+    if len(g):
+        g = g[inside(g, p)]
+    if len(g):
+        a, ab = p, np.roll(p, -1, axis=0) - p
+        t = np.clip(((g[:, None] - a) * ab).sum(2) / np.maximum((ab**2).sum(1), 1e-12), 0, 1)
+        g = g[np.linalg.norm(g[:, None] - (a + ab * t[..., None]), axis=2).min(1) > step * 0.45]
+    g = g + (rng.random(g.shape) - 0.5) * step * 0.04
+    pts = np.concatenate([p, g])
+    tri = _delaunay(pts + (rng.random(pts.shape) - 0.5) * step * 1e-4)
+    tri = tri[inside(pts[tri].mean(1), p)]
+    a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
+    size = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    tri = np.where(size[:, None] < 0, tri[:, ::-1], tri)[np.abs(size) > step * step * 1e-5]
+    # an edge straight across a thin place would leave it no thickness: give each such edge a point of its own to swell by
+    n, extra, out = len(p), {}, []
+    for f in tri.tolist():
+        ring = []
+        for i in range(3):
+            a, b = f[i], f[(i + 1) % 3]
+            ring.append(a)
+            if a < n and b < n and (a - b) % n not in (1, n - 1):
+                key = (min(a, b), max(a, b))
+                if key not in extra:
+                    extra[key] = len(pts) + len(extra)
+                ring.append(extra[key])
+        if len(ring) == 3:
+            out.append(ring)
+        else:  # fan from an added point, so that no piece is flat
+            k = next(i for i, v in enumerate(ring) if v >= len(pts))
+            ring = ring[k:] + ring[:k]
+            out += [[ring[0], ring[i], ring[i + 1]] for i in range(1, len(ring) - 1)]
+    if extra:
+        pts = np.concatenate([pts, [(pts[a] + pts[b]) / 2 for a, b in extra]])
+    return pts, np.array(out), n
+
+
+def swell(points, tris, rim):
+    """How high a blown-up skin over a flat mesh stands, 0 at its rim to 1: over a circle it is half a ball."""
+    pairs = edges(tris.tolist())
+    a, b = pairs[:, 0], pairs[:, 1]
+    d2 = ((points[a] - points[b]) ** 2).sum(1)
+    count = np.maximum(np.bincount(a, minlength=len(points)), 1)
+    free = np.arange(len(points)) >= rim
+    if not free.any():
+        return np.zeros(len(points))
+    m = np.zeros((len(points), len(points)))
+    m[a, b] = 1.0 / count[a]
+    m[~free] = 0
+    source = np.where(free, np.bincount(a, weights=d2, minlength=len(points)) / count, 0)
+    h = np.linalg.solve(np.eye(len(points)) - m, source)
+    return np.sqrt(np.maximum(h, 0) / max(h.max(), 1e-12))
+
+
+def cushion(outline, thick, name, material, plump=1.0, step=None, back=1.0, flat=False, surface=None):
+    """A solid with this outline, blown up like a cushion: `thick` through its middle. `plump` 1 is round, 0 a plate with a rounded edge.
+    `back`: how much of the swelling its back has. `surface(xy)`: the height its middle plane follows; without one it is level."""
+    outline = np.asarray(outline, float)
+    step = step or max(np.ptp(outline, axis=0).max() / 12, 0.5)
+    # short enough edges, or the mesh inside would cut across the outline
+    outline = np.concatenate([a + (b - a) * np.linspace(0, 1, max(1, math.ceil(np.linalg.norm(b - a) / step)) + 1)[:-1, None] for a, b in zip(outline, np.roll(outline, -1, axis=0))])
+    pts, tris, rim = sheet(outline, step)
+    h = swell(pts, tris, rim)
+    if plump < 1:
+        h = np.maximum(h ** (0.25 + 0.75 * plump), 0)
+    under = np.zeros(len(pts)) if surface is None else surface(pts)
+    n = len(pts)
+    front = np.column_stack([pts, under + h * thick / 2])
+    rear = np.column_stack([pts, under - h * thick / 2 * back])[rim:]
+    other = np.concatenate([np.arange(rim), np.arange(rim, n) + n - rim])
+    lo, size = pts.min(0), max(np.ptp(pts, axis=0).max(), 1e-9)
+    t = (pts - lo) / size
+    faces = [list(map(int, f)) for f in tris] + [[int(other[v]) for v in f[::-1]] for f in tris]
+    tex = [t[f] for f in tris] + [t[f[::-1]] for f in tris]
+    return Part(name, np.concatenate([front, rear]), faces, tex, material, flat)
+
+
+def cap(form, edge, thick, name, material, cols=48, rows=10, flat=False, tips=None):
+    """A layer `thick` over the top of a form: hair, a hood, a helmet, moss. `edge(u)`: the place (v) it reaches down to at each `u` round the
+    form. `tips`: a function of u giving how far its edge is pulled out into points, or None."""
+    u = np.arange(cols) / cols * 2 - 1
+    stop = np.array([float(edge(x)) for x in u])
+    outer, inner = [], []
+    for k in range(1, rows + 1):
+        t = k / rows
+        v = stop * t
+        p = form.at(u, v)
+        e = 1e-3
+        n = np.cross(form.at(u, v + e) - p, form.at(u + e, v) - p)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        n *= np.where((n * (p - form.at(np.zeros(1), np.full(1, 0.5))[0] * (1, 1, 0))).sum(1, keepdims=True) < 0, -1, 1)
+        swellings = thick * (1 - 0.75 * smoothstep(0.75, 1.0, t))
+        out = p + n * swellings
+        if tips is not None:
+            out = out + (0, -1, 0) * (np.array([tips(x) for x in u]) * smoothstep(0.55, 1, t) ** 1.5)[:, None]
+        outer.append(out)
+        inner.append(p - n * 0.6)
+    rings = outer + [inner[-1] + (outer[-1] - inner[-1]) * 0.2 - 0] + inner[-2:-4:-1]
+    part = _tube(rings, name, material, (0, 0, 1, 1), (True, True), flat)
+    crown = form.at(0.0, 0.0)
+    part.verts[-2] = crown + (0, thick, 0)
+    return _outward(part)
 
 
 # --- pictures ----------------------------------------------------------------------------------------------------------

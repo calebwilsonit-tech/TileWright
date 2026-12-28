@@ -41,7 +41,7 @@ def _material(name, look, folder):
     b = tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (*look.colour, 1)
     b.inputs["Roughness"].default_value = look.rough
-    b.inputs["Metallic"].default_value = 0
+    b.inputs["Metallic"].default_value = look.metal
     b.inputs["IOR"].default_value = look.ior
     if look.coat:
         b.inputs["Coat Weight"].default_value = look.coat
