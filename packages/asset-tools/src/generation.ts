@@ -97,6 +97,7 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
       writes.push({ to: await destination(output), text: JSON.stringify(clean, null, 2) });
       files.push(path.join(dir, output).split(path.sep).join('/'));
     }
+    if (lods.length > 1) await markLevels(writes[0]!.from!, lods.length - 1);
     opts.signal?.throwIfAborted();
     const backup = (await commitFiles(opts.root, writes, name)).id;
     const summary = report ? ' Source ' + report.before + ' triangles. Baked levels ' + report.lods.map(l => l.triangles).join(', ') + '.' : '';
@@ -104,4 +105,20 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
   } finally {
     await fs.rm(out, { recursive: true, force: true });
   }
+}
+
+/** Mark the base scene so loading plain GLBs never triggers speculative requests for missing files. */
+export async function markLevels(file: string, count: number): Promise<void> {
+  const bytes = await fs.readFile(file);
+  if (bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.toString('ascii', 16, 20) !== 'JSON') throw new Error('Expected a binary glTF model.');
+  const end = 20 + bytes.readUInt32LE(12);
+  const json = JSON.parse(bytes.toString('utf8', 20, end));
+  const scene = json.scenes[json.scene ?? 0];
+  scene.extras = { ...scene.extras, tw_lods: count };
+  const chunk = Buffer.from(JSON.stringify(json));
+  const pad = Buffer.alloc((4 - chunk.length % 4) % 4, 32);
+  const output = Buffer.concat([bytes.subarray(0, 20), chunk, pad, bytes.subarray(end)]);
+  output.writeUInt32LE(output.length, 8);
+  output.writeUInt32LE(chunk.length + pad.length, 12);
+  await fs.writeFile(file, output);
 }

@@ -237,6 +237,7 @@ async function boot(): Promise<void> {
     Object.assign(host3d.style, { position: 'absolute', inset: '0' });
     stage.appendChild(host3d);
     renderer3d = new Renderer3D({
+      bakedModelLods: compatOf(project).bakedModelLods,
       antialias: true,
       lookupSprite: (name) => sprites.get(name),
       loadAssetBytes: async (relPath) => assetFs.readBinary(joinPath(root, ...relPath.split('/'))).catch(() => null),

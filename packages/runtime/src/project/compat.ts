@@ -65,6 +65,11 @@ export const COMPAT_FLAGS = {
     help: 'Only the starting value of the tick box in Export: what you choose there is kept. Off for games made before the card existed, so they export as they always did.',
     since: 5,
   },
+  bakedModelLods: {
+    label: 'Use baked distance models for imported 3D assets',
+    help: 'On uses the texture-preserving levels made by Reduce triangles and keeps the original when no level is available. Off uses the legacy vertex merger.',
+    since: 5,
+  },
   raycast3DCollidersOnly: {
     label: 'Untagged 3D script rays only hit colliders by default',
     help: 'Off: script rays can also hit visible meshes without colliders. On: scripts must ask for a tag or set includeVisuals to hit those meshes. A script can always set includeVisuals to false to skip them.',

@@ -1,3 +1,4 @@
+import { bakedLevels, followPose } from './baked-lods';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -158,6 +159,7 @@ const DEG2RAD = Math.PI / 180;
 const _camDir = new THREE.Vector3();
 
 export interface Renderer3DOptions {
+  bakedModelLods?: boolean;
   antialias?: boolean;
   /** Optional loader returning raw bytes for a relative asset path (e.g. "assets/models/hero.glb"). */
   loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
@@ -207,6 +209,7 @@ interface EntityNode3D {
   lightSig: string;
   labelSig: string;
   modelLoading?: string;
+  follow?: Partial<Record<LodTier, () => void>>;
 }
 
 interface MapChunk3D {
@@ -528,6 +531,7 @@ export class Renderer3D {
   private readonly stlLoader = new STLLoader();
   private readonly plyLoader = new PLYLoader();
   private readonly occlusionCuller = new SoftwareOcclusionCuller();
+  private readonly bakedModelLods: boolean;
   private readonly loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
   private spriteLookup?: SpriteLookupFn;
   private viewportAspect = 16 / 9;
@@ -590,6 +594,7 @@ export class Renderer3D {
   private readonly pendingPoses = new Map<number, { pose: HumanoidPoseData; body: boolean; face: boolean; rootMotion: boolean }>();
 
   constructor(options: Renderer3DOptions = {}) {
+    this.bakedModelLods = options.bakedModelLods === true;
     this.loadAssetBytes = options.loadAssetBytes;
     this.spriteLookup = options.lookupSprite;
     this.renderer = new THREE.WebGLRenderer({
@@ -1397,7 +1402,7 @@ export class Renderer3D {
       }
 
       const pending = this.pendingPoses.get(e.id);
-      if (pending && node.avatar && node.activeTier === 'high') {
+      if (pending && node.avatar && (node.follow || node.activeTier === 'high')) {
         node.avatar.applyPose(pending.pose, pending);
       }
     }
@@ -1743,6 +1748,8 @@ export class Renderer3D {
     node.lodLow = undefined;
     node.visual = undefined;
     node.animator = undefined;
+    node.follow = undefined;
+    node.modelLoading = undefined;
   }
 
   private loadGltfIntoNode(
@@ -1769,9 +1776,10 @@ export class Renderer3D {
 
     const ext = assetPath.toLowerCase().split('.').pop() ?? '';
     const onLoaded = (loaded: DirtGltf & { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
-      if (this.disposed || node.modelLoading !== assetPath) return;
+      if (this.disposed || node.modelLoading !== assetPath || node.visual !== placeholder) return;
       this.clearVisual(node);
       const rootObj = loaded.scene;
+      const levels = this.bakedModelLods ? bakedLevels(assetPath, rootObj.userData.tw_lods) : [];
       applyLooks3D(rootObj); // toon light, ink lines and so on, where the model's materials ask for them
       rootObj.traverse((o) => {
         o.userData = { entityId };
@@ -1790,7 +1798,7 @@ export class Renderer3D {
       rootObj.traverse((o) => {
         o.userData.entityId = entityId;
       });
-      if (highQ < 0.98) {
+      if (!this.bakedModelLods && highQ < 0.98) {
         rootObj.traverse((o) => {
           const m = o as THREE.Mesh;
           if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && m.geometry && countGeometryTriangles(m.geometry) > 16) {
@@ -1804,15 +1812,51 @@ export class Renderer3D {
       const adapter = new GltfHumanoidAdapter(rootObj, undefined, ownSize);
       node.avatar = adapter;
 
-      const medClone = simplifyObject3D(rootObj, medQ).group;
-      const lowClone = simplifyObject3D(rootObj, lowQ).group;
+      const medClone = this.bakedModelLods ? undefined : simplifyObject3D(rootObj, medQ).group;
+      const lowClone = this.bakedModelLods ? undefined : simplifyObject3D(rootObj, lowQ).group;
       for (const grp of [medClone, lowClone]) {
-        grp.traverse((o) => {
+        grp?.traverse((o) => {
           o.userData = { entityId };
         });
       }
 
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
+      if (levels.length && this.loadAssetBytes) {
+        node.follow = {};
+        const read = this.loadAssetBytes;
+        const current = () => !this.disposed && node.avatar === adapter;
+        // Decode sequentially. The base is already visible, and stays available if any sibling is missing.
+        void (async () => {
+          for (const [i, file] of levels.entries()) {
+            if (!current()) return;
+            try {
+              const bytes = await read(file);
+              if (!bytes || !current()) continue;
+              const gltf = await this.gltfLoader.parseAsync(new Uint8Array(bytes).buffer, '');
+              const group = gltf.scene;
+              if (!current()) { disposeObject3D(group); return; }
+              shareGlbImages(gltf, bytes, this.glbImages);
+              applyLooks3D(group);
+              group.position.copy(rootObj.position);
+              group.scale.copy(rootObj.scale);
+              group.traverse(o => {
+                o.userData.entityId = entityId;
+                const m = o as THREE.Mesh;
+                if (!m.isMesh || isInkLine3D(m)) return;
+                m.castShadow = m.receiveShadow = true;
+                if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
+              });
+              const tier = i ? 'low' : 'medium';
+              node.follow![tier] = followPose(rootObj, group);
+              node.tierTris[tier] = countObjectTriangles(group);
+              if (i) node.lodLow = group;
+              else node.lodMedium = group;
+              group.visible = false;
+              node.group.add(group);
+            } catch { /* An unreadable level falls back to the nearest available one. */ }
+          }
+        })();
+      }
 
       if (loaded.animations.length > 0) {
         node.animator = new ModelAnimator(rootObj, loaded.animations);
@@ -2357,6 +2401,7 @@ export class Renderer3D {
         else if (dist >= medDist && node.lodMedium) tier = 'medium';
       }
 
+      node.follow?.[tier]?.();
       node.activeTier = tier;
       if (node.lodHigh) node.lodHigh.visible = tier === 'high';
       if (node.lodMedium) node.lodMedium.visible = tier === 'medium';

@@ -95,6 +95,7 @@ export class Viewport3DController {
 
   constructor() {
     this.renderer3d = new Renderer3D({
+      bakedModelLods: store.state.project?.project.compat?.bakedModelLods === true,
       antialias: true,
       lookupSprite: (name: string) => studio.assets.get(name),
       loadAssetBytes: async (relPath: string) => {
