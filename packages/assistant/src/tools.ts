@@ -334,6 +334,12 @@ export const TOOLS: ToolSpec[] = [
     schema: z.object({}),
   },
   {
+    name: 'get_3d_look',
+    kind: 'read',
+    description: 'How the open scene looks in 3D: the environment settings (sky, sun, shadows, exposure, tone mapping, ambient occlusion, fog, bloom, rain, terrain, water) and, for every 3D object, its shape and material. Call it before make_realistic.',
+    schema: z.object({}),
+  },
+  {
     name: 'list_templates',
     kind: 'read',
     description: 'The starting points a new project can be made from (empty, action adventure, tactics, builder, roguelike, point and click, and others) with what each switches on. Templates only matter when making a project; they cannot be applied to an open one.',
@@ -621,6 +627,39 @@ export const TOOLS: ToolSpec[] = [
     kind: 'act',
     description: 'Switch plugins on or off for the game (ids from list_plugins). Plugins a plugin needs are switched on with it. Turn on what the game needs: for example "turns" and "controls" for a tactics game, "controls" and "sim" for a town builder.',
     schema: z.object({ enable: z.array(z.string()).max(20).optional(), disable: z.array(z.string()).max(20).optional() }),
+  },
+  {
+    name: 'make_realistic',
+    kind: 'act',
+    description: 'Make the open 3D scene look realistic: the same as the "Make it realistic" button (soft shadows, ACES tone mapping, ambient occlusion, volumetric fog, bloom, and water reflections and terrain detail when the scene has them), in one go. "environment" then adjusts any setting of get_3d_look on top (sunIntensity, exposure, skyColor...). "objects" gives built-in shapes a procedural surface (sand, rock, rust, dirt), light through thin things (subsurface: leaves, cloth, skin) or a rim light, and sets roughness and metalness. Use realistic values: most things are not metal (metalness 0) and not mirrors (roughness above 0.3). Recipes by what a thing is: stone = surface rock, surfaceBump 1.1, roughness 0.95; old painted metal = surface rust, surfaceWear 0.4, metalness 0.45, roughness 0.35, rimStrength 0.35; bare metal = metalness 1, roughness 0.15; cloth and leaves = subsurface 1.6 with a brighter subsurfaceColor; fire and lamps = emissive with emissiveIntensity 3 to 5. A mood needs a low warm or cool sun (sunColor, sunIntensity 3 to 4, sunX/sunY/sunZ), ambientIntensity about 0.35 and matching sky, horizon and fog colours. Colours are numbers (0xRRGGBB). Leave preset out or true unless the person only wants the adjustments.',
+    schema: z.object({
+      preset: z.boolean().optional(),
+      environment: z.record(z.string(), z.unknown()).optional(),
+      objects: z
+        .array(
+          z.object({
+            target,
+            surface: z.enum(['none', 'sand', 'rock', 'rust', 'dirt']).optional(),
+            roughness: z.number().min(0).max(1).optional(),
+            metalness: z.number().min(0).max(1).optional(),
+            subsurface: z.number().min(0).max(3).optional(),
+            rimStrength: z.number().min(0).max(3).optional(),
+            surfaceScale: z.number().min(0.05).max(10).optional(),
+            surfaceColor: z.number().min(0).max(1).optional(),
+            surfaceBump: z.number().min(0).max(2).optional(),
+            surfaceRoughness: z.number().min(0).max(1).optional(),
+            surfaceWear: z.number().min(0).max(1).optional(),
+            subsurfaceColor: z.number().int().min(0).max(0xffffff).optional(),
+            rimColor: z.number().int().min(0).max(0xffffff).optional(),
+            rimPower: z.number().min(0.5).max(10).optional(),
+            emissive: z.number().int().min(0).max(0xffffff).optional(),
+            emissiveIntensity: z.number().min(0).max(5).optional(),
+            beam: z.number().min(0).max(5).optional().describe('For a spot light: how visible its beam is in the fog.'),
+          }),
+        )
+        .max(100)
+        .optional(),
+    }),
   },
   {
     name: 'write_table',

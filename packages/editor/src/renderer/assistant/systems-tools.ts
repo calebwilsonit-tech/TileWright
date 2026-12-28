@@ -1,4 +1,4 @@
-import { GENERATOR_NAMES, TableSchema, UiScreenSchema, generate, roleOfScreen, newGeneratorSpec, type TableData, type VariableData } from '@tilewright/runtime';
+import { GENERATOR_NAMES, C3D, Environment3DSchema, defaultEnvironment3D, realisticEnvironment3D, type Environment3D, type Mesh3D, type Light3D, TableSchema, UiScreenSchema, generate, roleOfScreen, newGeneratorSpec, type TableData, type VariableData } from '@tilewright/runtime';
 import { listPacks, packContents } from '@tilewright/behaviors';
 import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import { store } from '../app/store';
@@ -14,6 +14,71 @@ function outline(node: { type: string; name: string; children?: unknown }, depth
   return [`${'  '.repeat(depth)}${node.type} "${node.name}"`, ...kids.flatMap((k) => outline(k, depth + 1))];
 }
 
+type Look = { target: string; beam?: number } & Partial<Mesh3D['material']>;
+
+const isGroup = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** `patch` on top of `base`; a group of settings (bloom, fog...) keeps the ones the patch does not name. */
+const merge = (base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> => ({
+  ...base,
+  ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, isGroup(v) && isGroup(base[k]) ? merge(base[k], v) : v])),
+});
+
+/** The "Make it realistic" button, plus adjustments to the environment and to objects' materials. */
+export function makeRealistic(input: Record<string, unknown>): Proposal {
+  const doc = requireEditing();
+  const preset = input.preset !== false;
+  const extra = (input.environment as Record<string, unknown> | undefined) ?? {};
+  const unknown = Object.keys(extra).filter((k) => !(k in Environment3DSchema.shape));
+  if (unknown.length > 0) fail(`There is no environment setting "${unknown.join('", "')}". The settings are: ${Object.keys(Environment3DSchema.shape).join(', ')}.`);
+  const now = defaultEnvironment3D(doc.env3d);
+  const parsed = Environment3DSchema.safeParse(merge({ ...now, ...(preset ? realisticEnvironment3D(now) : {}) }, extra));
+  if (!parsed.success) fail(`Those environment settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  const env = parsed.data as Environment3D;
+  const looks = ((input.objects as Look[] | undefined) ?? []).map(({ target, beam, ...material }) => {
+    const found = doc.getEntity(target) ?? doc.entities.find((x) => x.name === target);
+    if (!found) fail(`There is no object "${target}". get_3d_look lists them.`);
+    if (Object.keys(material).length > 0 && !found!.components[C3D.Mesh3D]) fail(`"${target}" has no 3D shape or model. get_3d_look lists them.`);
+    if (beam !== undefined && !found!.components[C3D.Light3D]) fail(`"${target}" is not a light.`);
+    return { id: found!.id, name: found!.name, material, beam };
+  });
+  if (!preset && Object.keys(extra).length === 0 && looks.length === 0) fail('Nothing to change.');
+  const label = 'Make the scene realistic';
+  return {
+    tool: 'make_realistic',
+    title: label,
+    lines: [
+      ...(preset ? ['Turn on soft shadows, ambient occlusion, volumetric fog, bloom and ACES tone mapping'] : []),
+      ...Object.entries(extra).map(([k, v]) => `Set ${k} to ${JSON.stringify(v)}`),
+      ...looks.map((l) => `${l.name}: ${Object.entries({ ...l.material, ...(l.beam !== undefined ? { beam: l.beam } : {}) }).map(([k, v]) => `${k} ${v}`).join(', ')}`),
+    ],
+    async apply() {
+      const depth = () => (doc.history.undoLabel === label ? 1 : 0);
+      let steps = 0;
+      const envBefore = JSON.stringify(doc.env3d);
+      doc.setEnv3D(env, label);
+      if (JSON.stringify(doc.env3d) !== envBefore) steps += depth();
+      for (const l of looks) {
+        const before = JSON.stringify(doc.getEntity(l.id));
+        doc.updateEntities([l.id], label, (x) => {
+          const mesh = x.components[C3D.Mesh3D] as Mesh3D | undefined;
+          if (mesh) Object.assign(mesh.material, l.material);
+          if (l.beam !== undefined) (x.components[C3D.Light3D] as Light3D).beam = l.beam;
+        });
+        if (JSON.stringify(doc.getEntity(l.id)) !== before) steps += depth();
+      }
+      this.undo = async () => {
+        if (store.doc !== doc) return false;
+        for (let i = 0; i < steps; i++) {
+          if (doc.history.undoLabel !== label) return false;
+          doc.undo();
+        }
+        return true;
+      };
+      return steps === 0 ? 'The scene already looked like that; nothing changed.' : 'Done. The change shows in the 3D view.';
+    },
+  };
+}
+
 /** Reading tools about plugins, templates, tables and interface screens. Null when the name is not one of them. */
 export async function runSystemsRead(name: string, input: Record<string, unknown>): Promise<ToolOutput | null> {
   switch (name) {
@@ -26,6 +91,16 @@ export async function runSystemsRead(name: string, input: Record<string, unknown
           listPacks().map((x) => ({ id: x.id, name: x.name, on: on.has(x.id), needs: x.requires, description: x.description, adds: packContents(x.id)?.behaviors ?? [] })),
         ),
       );
+    }
+    case 'get_3d_look': {
+      const doc = store.doc;
+      if (!doc) return fail('No scene is open.');
+      const objects = doc.entities.flatMap((x) => {
+        const mesh = x.components[C3D.Mesh3D] as Mesh3D | undefined;
+        const light = x.components[C3D.Light3D] as Light3D | undefined;
+        return mesh || light ? [{ id: x.id, name: x.name, ...(mesh ? { shape: mesh.shape, material: mesh.material } : {}), ...(light ? { light } : {}) }] : [];
+      });
+      return text(json({ environment: defaultEnvironment3D(doc.env3d), objects: objects.slice(0, 200), ...(objects.length > 200 ? { omitted: objects.length - 200 } : {}) }, 0));
     }
     case 'list_templates':
       return text(json(listTemplates().map((t) => ({ id: t.id, name: t.name, description: t.description, plugins: t.build('x').project.plugins }))));
@@ -185,6 +260,8 @@ function writeUiScreen(input: Record<string, unknown>): Proposal {
 /** Action tools for plugins, tables, variables, procedural maps and interface screens. Null when the name is not one of them. */
 export function prepareSystemsAction(name: string, input: Record<string, unknown>): Proposal | null {
   switch (name) {
+    case 'make_realistic':
+      return makeRealistic(input);
     case 'set_plugins':
       return setPacks(input);
     case 'write_table':
