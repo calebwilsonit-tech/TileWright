@@ -3,7 +3,7 @@
 
 import numpy as np
 
-from .maths import Cubic, bell, chord, smoothstep
+from ..maths import Cubic, bell, chord, smoothstep
 
 EYE = np.array([31.6, 0.0, 0.0])  # the left eyeball's centre
 EYE_RADIUS = 12.0

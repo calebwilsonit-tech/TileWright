@@ -8,7 +8,7 @@ survey, and standard cephalometric norms): see REFERENCE for the ones the finish
 
 import numpy as np
 
-from .maths import Cubic, chord, smoothstep
+from ..maths import Cubic, chord, smoothstep
 
 # adult men, mean and standard deviation in mm: what the finished neutral head is measured by (see measure.py)
 REFERENCE = {

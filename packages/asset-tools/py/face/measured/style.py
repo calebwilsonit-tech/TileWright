@@ -8,7 +8,7 @@ Close round each eye the map only scales, turns nothing and squashes nothing, so
 
 import numpy as np
 
-from .maths import smoothstep
+from ..maths import smoothstep
 from .sculpt import Clay
 
 FRONT = 10.0  # the plane of the face: a bigger skull grows back from here
