@@ -110,6 +110,16 @@ tilewright-assets call make_face '{"name":"grub","kind":"goblin"}'
 a range and a step for each, ready to be shown as sliders; `py/face/drawn/adjust.json` is the same for characters. The editor has no
 slider panel for them yet. Heads are real size: turn on **the model's own size** in the game.
 
+### What is checked before a head is saved
+
+A game adds face shapes up, so a mouth that looks right in one shape can be wrong in two. Every head and character is tested in 710 poses: each
+of the 52 shapes at half and full, and every mouth, cheek and jaw shape with the jaw closed, half open and open and the tongue in, half out and
+out. If the tongue or a tooth goes through a lip or the skin in any of them, the model is not saved, and the error names the worst pose and what to
+change. The tongue and the teeth are fitted to each head's own lips first (`py/face/tongue.py`), so this is rare. Because shapes add up in
+straight lines, `tongueOut` also opens the jaw by itself, by a quarter to two thirds.
+
+To run the same test on every head that ships: `python -m face.mouths` in `packages/asset-tools/py`.
+
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky

@@ -81,7 +81,9 @@ moustache the `upperLip`, a hat the `head`, a glove `leftHand` (its mirror image
 and their `z` is how far off it they are.
 
 **mouth**: it is always a real opening, with whatever `lips`, `teeth`, `tongue` and `ink` the style has. `open` is how far it can open, `act` how
-much it exaggerates.
+much it exaggerates. The builder lays the tongue on the lower lip and keeps the teeth behind the lips for every face shape, alone and added up, and
+opens the jaw as far as the tongue needs. A mouth in which that cannot be done is refused with the pose that failed: open it further, make the
+teeth shorter or the lips thinner, or leave the tongue out.
 
 **marks** paint the skin of the head: blush, freckles, stripes, a mask, war paint.
 
