@@ -120,3 +120,14 @@ it('routes the CLI code method to a drawing sheet and protects pre-existing outp
   expect(io.err).toHaveBeenCalledWith(expect.stringContaining('already exists'));
   expect(run).toHaveBeenCalledOnce();
 });
+
+it('reports when a rig or surface cannot be reduced to the requested target', async () => {
+  const opts = options();
+  opts.run = async ({ kind, job }) => {
+    if (kind === 'tw_generate') await fs.writeFile(String(job.glb), 'source');
+    else await fs.writeFile(path.join(String(job.out), 'rig-lod0.glb'), 'reduced');
+    return { report: { before: 5000, budget: 1000, lods: [{ triangles: 1150 }] }, log: '' };
+  };
+  const result = await runAssetTool('generate_asset', { name: 'rig', method: 'code', kind: 'character', prompt: 'an elf', triangles: 1000 }, opts);
+  expect(result.text).toContain('Baked levels 1150. LOD 0 exceeds its target of 1000 triangles.');
+});

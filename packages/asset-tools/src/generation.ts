@@ -104,7 +104,11 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
     opts.signal?.throwIfAborted();
     const backup = (await commitFiles(opts.root, writes, name)).id;
     const summary = report ? ' Source ' + report.before + ' triangles. Baked levels ' + report.lods.map(l => l.triangles).join(', ') + '.' : '';
-    return { files, images: [], backup, text: 'Made ' + files.join(', ') + '.' + summary };
+    const warnings = report?.lods.flatMap((level, index) => {
+      const target = Math.round(report.budget * levels[index]!);
+      return level.triangles > target ? ['LOD ' + (index + (bake ? 0 : 1)) + ' exceeds its target of ' + target + ' triangles.'] : [];
+    }) ?? [];
+    return { files, images: [], backup, text: ['Made ' + files.join(', ') + '.' + summary, ...warnings].join(' ') };
   } finally {
     await fs.rm(out, { recursive: true, force: true });
   }
