@@ -2,8 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { commitFiles, type Write } from './commit';
+import { allowedPath, checkReferences, projectDeny } from './guard';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
-import { resolveIn } from './paths';
 import { runBlender, type BlenderJob, type RunResult } from './run';
 import { assetToolSpec } from './specs';
 import { formatReport, type ModelReport } from './report';
@@ -16,6 +17,8 @@ import { formatReport, type ModelReport } from './report';
 export interface ToolkitOptions {
   /** The folder the tools work in (a project). Nothing outside it is read or written. */
   root: string;
+  /** Files kept from AIs, beside what project.json says (the editor's unsaved settings, say). */
+  deny?: readonly string[];
   /** Where models go, inside the root. */
   modelsDir?: string;
   /** Where preview pictures go. Default: a new temporary folder. */
@@ -37,6 +40,8 @@ export interface AssetResult {
   /** Files written, as paths inside the root. */
   files: string[];
   report?: ModelReport;
+  /** Undoes the files a model script wrote (`restoreBackup`). */
+  backup?: string;
 }
 
 const result = (text: string, more: Partial<AssetResult> = {}): AssetResult => ({ text, images: [], files: [], ...more });
@@ -56,41 +61,89 @@ async function blender(job: BlenderJob, opts: ToolkitOptions): Promise<RunResult
   return runBlender(job, { executable: await executable(opts), env: opts.env, signal: opts.signal, timeoutMs: opts.timeoutMs });
 }
 
+const denied = async (opts: ToolkitOptions): Promise<string[]> => [...(opts.deny ?? []), ...(await projectDeny(opts.root))];
+
+const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => true, () => false);
+
 async function existingModel(opts: ToolkitOptions, file: unknown): Promise<string> {
-  const full = await resolveIn(opts.root, String(file));
+  const deny = await denied(opts);
+  const full = await allowedPath(opts.root, String(file), deny);
   if (!/\.(glb|gltf)$/i.test(full)) throw new Error('Give a .glb or .gltf file.');
   if (!(await fs.stat(full).then((s) => s.isFile(), () => false))) throw new Error(`There is no file "${String(file)}".`);
+  await checkReferences(opts.root, full, deny);
   return full;
+}
+
+export interface ScriptPlan {
+  /** The model and its script: always written. */
+  files: { path: string; exists: boolean }[];
+  /** Lighter versions already there, which the script may write again ("<name>-something.glb"). */
+  others: string[];
+}
+
+const extraFile = (name: string): RegExp => new RegExp(`^${name}-[A-Za-z0-9_-]{1,40}\\.glb$`);
+
+/**
+ * What running a modelling script would write, for showing to the person before they agree, and checked the same way when it
+ * runs. Throws when a destination is outside the project or kept from AIs.
+ */
+export async function planModelScript(name: string, opts: ToolkitOptions): Promise<ScriptPlan> {
+  const dir = opts.modelsDir ?? 'assets/models';
+  const deny = await denied(opts);
+  const files = [];
+  for (const file of [`${name}.glb`, `${name}.blender.py`]) {
+    const rel = path.join(dir, file);
+    const full = await allowedPath(opts.root, rel, deny);
+    files.push({ path: rel.split(path.sep).join('/'), exists: await exists(full) });
+  }
+  const extra = extraFile(name);
+  const there = await fs.readdir(path.join(opts.root, dir)).catch(() => []);
+  return { files, others: there.filter((f) => extra.test(f)).sort().map((f) => path.join(dir, f).split(path.sep).join('/')) };
+}
+
+/**
+ * Python believes a "coding:" comment in the first two lines, so with another encoding what runs is not what was shown.
+ * Model scripts are written and read as UTF-8 only.
+ */
+function refuseOtherEncodings(script: string): void {
+  for (const line of script.split(/\r\n?|\n/).slice(0, 2)) {
+    const coding = /^[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)/.exec(line)?.[1];
+    if (coding && !/^utf-?8$/i.test(coding)) throw new Error(`The script declares the encoding "${coding}". Only UTF-8 scripts can be run, so that what you read is what runs.`);
+  }
 }
 
 async function runModelScript(input: { name: string; script: string; args?: Record<string, unknown>; maxTriangles?: number; replace?: boolean }, opts: ToolkitOptions): Promise<AssetResult> {
   const dir = opts.modelsDir ?? 'assets/models';
-  const glb = await resolveIn(opts.root, path.join(dir, `${input.name}.glb`));
-  const script = await resolveIn(opts.root, path.join(dir, `${input.name}.blender.py`));
-  if (!input.replace && (await fs.stat(glb).then(() => true, () => false))) throw new Error(`There is already a model called "${input.name}". Say "replace" to make it again.`);
-  await fs.mkdir(path.dirname(glb), { recursive: true });
+  refuseOtherEncodings(input.script);
+  const plan = await planModelScript(input.name, opts);
+  const taken = plan.files.filter((f) => f.exists).map((f) => f.path);
+  if (!input.replace && taken.length) throw new Error(`There is already a model called "${input.name}" (${taken.join(', ')}). Say "replace" to make it again.`);
+  const deny = await denied(opts);
+  const glb = await allowedPath(opts.root, path.join(dir, `${input.name}.glb`), deny);
+  const script = await allowedPath(opts.root, path.join(dir, `${input.name}.blender.py`), deny);
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-model-'));
   try {
     const made = path.join(out, `${input.name}.glb`);
     const run = await blender({ kind: 'tw_model', source: input.script, job: { glb: made, outDir: out, args: input.args ?? {}, maxTriangles: input.maxTriangles } }, opts);
     // lighter versions and the like: whatever else the script wrote as "<name>-something.glb" is kept beside the model
-    const extra = new RegExp(`^${input.name}-[A-Za-z0-9_-]{1,40}\\.glb$`);
-    const extras: { from: string; to: string }[] = [];
+    const extra = extraFile(input.name);
+    const writes: Write[] = [{ to: glb, from: made }, { to: script, text: input.script }];
+    const beside: string[] = [];
     for (const file of (await fs.readdir(out)).filter((f) => extra.test(f)).sort().slice(0, 8)) {
-      const to = await resolveIn(opts.root, path.join(dir, file));
-      if (!input.replace && (await fs.stat(to).then(() => true, () => false))) throw new Error(`There is already a file "${file}". Say "replace" to make it again.`);
-      extras.push({ from: path.join(out, file), to });
+      const to = await allowedPath(opts.root, path.join(dir, file), deny);
+      if (!input.replace && (await exists(to))) throw new Error(`There is already a file "${file}". Say "replace" to make it again.`);
+      writes.push({ to, from: path.join(out, file) });
+      beside.push(relative(opts.root, to));
     }
-    await fs.copyFile(made, glb);
-    for (const e of extras) await fs.copyFile(e.from, e.to);
-    await fs.writeFile(script, input.script);
+    const committed = await commitFiles(opts.root, writes, input.name);
     const report = run.report as ModelReport;
     const printed = run.log.split('\n').filter((l) => l.startsWith('TW:')).join('\n');
-    const beside = extras.map((e) => relative(opts.root, e.to));
     const also = beside.length ? `Also kept: ${beside.join(', ')}.` : '';
-    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, also, formatReport(report), printed].filter(Boolean).join('\n'), {
+    const kept = committed.replaced.length ? `The files it replaced are kept in .tilewright/asset-backups/${committed.id}.` : '';
+    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, also, kept, formatReport(report), printed].filter(Boolean).join('\n'), {
       files: [relative(opts.root, glb), relative(opts.root, script), ...beside],
       report,
+      backup: committed.id,
     });
   } finally {
     await fs.rm(out, { recursive: true, force: true });

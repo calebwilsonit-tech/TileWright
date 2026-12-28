@@ -7,6 +7,9 @@ export class PathProblem extends Error {}
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)$/i;
 
+/** A name Windows gives to a device, not to a file, with or without an extension ("CON", "com1.txt"). */
+export const isDeviceName = (name: string): boolean => RESERVED.test(name.split('.')[0]!);
+
 /**
  * A relative path inside a project, tidied: slashes forward, no `.` parts. Refuses everything that is not plainly a path to
  * a file or folder below the project: an empty name, `..`, absolute paths, drive letters, network paths, device names, streams.
@@ -29,7 +32,7 @@ export function cleanRelative(rel: string): string {
     if (part.includes(':')) throw new PathProblem(`"${part}" has a colon in it (a drive or a hidden stream), which is not allowed.`);
     if (/[<>"|?*]/.test(part)) throw new PathProblem(`"${part}" has a character that cannot be in a file name.`);
     if (/[. ]$/.test(part)) throw new PathProblem(`"${part}" ends with a dot or a space, which Windows treats as something else.`);
-    if (RESERVED.test(part.split('.')[0]!)) throw new PathProblem(`"${part}" is a reserved name (a device on Windows).`);
+    if (isDeviceName(part)) throw new PathProblem(`"${part}" is a reserved name (a device on Windows).`);
     if (/~\d/.test(part) && /^[^.]{1,8}~\d(\.|$)/.test(part)) throw new PathProblem(`"${part}" looks like a short Windows name; use the full name.`);
     parts.push(part);
   }

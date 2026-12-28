@@ -1353,6 +1353,20 @@ button.small {
 .assistant .state.bad {
   color: var(--bad);
 }
+.assistant .script-view pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  background: rgb(0 0 0 / 25%);
+  border-radius: 4px;
+  padding: 6px;
+  user-select: text;
+}
+.assistant .script-view code {
+  overflow-wrap: anywhere;
+}
 .assistant .diff pre {
   margin: 4px 0;
   max-height: 220px;

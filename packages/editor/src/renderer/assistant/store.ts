@@ -19,7 +19,7 @@ export type ChatItem =
   | { kind: 'user'; id: string; text: string; mode: Mode; images?: { name: string; url: string }[] }
   | { kind: 'assistant'; id: string; text: string; thinking: string }
   | { kind: 'tool'; id: string; name: string; status: 'running' | 'done' | 'error'; detail: string }
-  | { kind: 'proposal'; id: string; tool: string; title: string; lines: string[]; diff?: Proposal['diff']; status: ProposalStatus; message: string; undoable: boolean; images?: { name: string; url: string }[]; plan?: { steps: string[]; risks: string[] }; auto?: boolean }
+  | { kind: 'proposal'; id: string; tool: string; title: string; lines: string[]; diff?: Proposal['diff']; script?: Proposal['script']; status: ProposalStatus; message: string; undoable: boolean; images?: { name: string; url: string }[]; plan?: { steps: string[]; risks: string[] }; auto?: boolean }
   | { kind: 'run'; id: string; changes: number; rolledBack: boolean; message: string }
   | { kind: 'notice'; id: string; level: 'info' | 'warn'; text: string };
 
@@ -477,7 +477,7 @@ class AssistantStore {
           return;
         }
       }
-      this.push({ kind: 'proposal', id: call.callId, tool: call.name, title: proposal.title, lines: proposal.lines, diff: proposal.diff, status: 'pending', message: '', undoable: false, auto: true, ...(proposal.images ? { images: looks(proposal) } : {}) });
+      this.push({ kind: 'proposal', id: call.callId, tool: call.name, title: proposal.title, lines: proposal.lines, diff: proposal.diff, script: proposal.script, status: 'pending', message: '', undoable: false, auto: true, ...(proposal.images ? { images: looks(proposal) } : {}) });
       try {
         const message = await proposal.apply();
         this.changesThisRun++;
@@ -495,7 +495,7 @@ class AssistantStore {
       }
       return;
     }
-    this.push({ kind: 'proposal', id: call.callId, tool: call.name, title: proposal.title, lines: proposal.lines, diff: proposal.diff, status: 'pending', message: '', undoable: false, ...(proposal.images ? { images: looks(proposal) } : {}), ...(proposal.plan ? { plan: proposal.plan } : {}) });
+    this.push({ kind: 'proposal', id: call.callId, tool: call.name, title: proposal.title, lines: proposal.lines, diff: proposal.diff, script: proposal.script, status: 'pending', message: '', undoable: false, ...(proposal.images ? { images: looks(proposal) } : {}), ...(proposal.plan ? { plan: proposal.plan } : {}) });
     const approved = await new Promise<boolean>((resolve) => {
       this.proposals.set(call.callId, { proposal, decide: resolve });
       this.order.push(call.callId);

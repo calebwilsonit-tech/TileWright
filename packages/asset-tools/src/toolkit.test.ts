@@ -54,6 +54,7 @@ describe('the asset tool layer', () => {
     expect(res.files).toEqual(['assets/models/car.glb', 'assets/models/car.blender.py', 'assets/models/car-lod1.glb', 'assets/models/car-lod2.glb']);
     expect((await fs.readdir(path.join(root, 'assets/models'))).sort()).toEqual(['car-lod1.glb', 'car-lod2.glb', 'car.blender.py', 'car.glb']);
     await fs.rm(path.join(root, 'assets/models/car.glb'));
+    await fs.rm(path.join(root, 'assets/models/car.blender.py'));
     await expect(runAssetTool('run_model_script', { name: 'car', script: 'x' }, { root, run })).rejects.toThrow(/car-lod1/);
   });
 
@@ -75,7 +76,7 @@ describe('the asset tool layer', () => {
   });
 
   it('renders the usual four angles unless told otherwise', async () => {
-    await fs.writeFile(path.join(root, 'a.glb'), 'glb');
+    await fs.writeFile(path.join(root, 'a.glb'), '{}');
     const res = await runAssetTool('render_model', { model: 'a.glb' }, { ...opts(), previewDir: path.join(root, 'p') });
     expect(res.images.map((i) => i.name)).toEqual(['front-left', 'left', 'rear-left', 'front']);
   });
