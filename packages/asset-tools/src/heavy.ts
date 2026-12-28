@@ -16,7 +16,7 @@ export function bounded(command: string, args: string[], env: Env, local = false
     return [command, args];
   }
   const cap = memoryLimit();
-  if (cap < (local ? 10 : 2)) throw new Error('Too little available RAM. Close other programs and try again.');
+  if (cap < (local ? 11 : 2)) throw new Error('Too little available RAM. Close other programs and try again.');
   const runtime = env.XDG_RUNTIME_DIR;
   const lock = path.join(runtime || os.homedir(), '.tilewright-3d.lock');
   const run = ['-F', lock, command, ...args];

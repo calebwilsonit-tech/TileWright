@@ -5,7 +5,7 @@ import sys
 from comfy import Comfy, Graph
 
 
-def solid(src, out, cells=768, thin=0.0):
+def solid(src, out, cells):
     with Comfy() as c:
         g = Graph()
         mesh = g.Get3DComponents(model_3d=g.Load3DAdvanced(model_file=c.give(src, "3d/"), viewport_state={}, width=512, height=512))
@@ -25,4 +25,13 @@ if __name__ == "__main__":
 
         src = tempfile.mkdtemp() + "/plugged.glb"
         raw.plug(sys.argv[1], src)
-    print(solid(src, sys.argv[2], *(int(x) for x in sys.argv[3:] if x != "plug")))
+    cells = next((int(x) for x in sys.argv[3:] if x != "plug"), 768)
+    while True:
+        try:
+            print(solid(src, sys.argv[2], cells))
+            break
+        except SystemExit as e:  # other programs hold a part of the graphics memory
+            if "out of memory" not in str(e) or cells <= 512:
+                raise
+            cells = cells * 3 // 4
+            print(f"solid: the graphics card is full, again with {cells} cells across", flush=True)

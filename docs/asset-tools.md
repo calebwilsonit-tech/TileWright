@@ -70,10 +70,12 @@ Acknowledge DINO Materials in research publications that use them.
 The [download manifest](../packages/asset-tools/py/gen3d/manifest.json) pins the bootstrap wheel, ComfyUI archive,
 model revisions, file sizes and SHA-256 values. The installer checks hashes, uses a private uv-managed Python
 and hashed binary wheels, and loads only safetensors weights. BiRefNet includes publisher Python code.
-ComfyUI runs as a separate program bound to loopback with external API and custom nodes disabled. Inference
-is offline. Linux workers share a file lock. The systemd memory limit leaves 3 GiB available at launch and
-caps each job at 20 GiB. A job that starts with less free RAM may use swap for the rest, up to 21 GiB together: a
-character needs about 19 GiB for moments. Have 13 GiB free, or it will not start. A job may be stopped if it needs more memory.
+ComfyUI runs as a separate program bound to loopback with external API and custom nodes disabled, except one small
+step of ours that saves memory (`comfy_views.py`). Inference is offline. Linux workers share a file lock, so heavy jobs
+run one at a time, each in a systemd unit of its own. The unit leaves 3 GiB of the free RAM alone and is capped at
+14 GiB of RAM and 4 GiB of swap. A character needs about 14 GiB of the two together for moments. Have 14 GiB free, or it
+will not start. A job that asks for more than its cap is stopped, and nothing else on the computer with it. Close programs
+that use much graphics memory too.
 
 Cancel from the panel or press Ctrl+C in the terminal. Repeating installation rechecks completed downloads,
 resumes partial files where the server supports ranges, and asks for the licences again. Uninstall removes
