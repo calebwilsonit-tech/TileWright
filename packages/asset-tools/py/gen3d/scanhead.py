@@ -1,7 +1,7 @@
 """A generated head to a finished moving one, in steps that are kept on disk so any of them can be done again alone.
 
     python scanhead.py folder scan  head.glb          where its face is, in the engine's own millimetres
-    python scanhead.py folder fit                     the engine's sliders, turned until its head is this one
+    python scanhead.py folder fit   bald.png          the engine's sliders, turned until its head is this one
     python scanhead.py folder carry                   every moving part taken onto the generated surface, and checked
     python scanhead.py folder paint front.png [side=picture.png …]    skin from the pictures, small forms from the scan
 
@@ -54,13 +54,38 @@ def scan(at, model):
     print(f"scan: {len(v)} corners became {len(ours)} clean points, one unit is {1 / k:.0f} mm, points trusted {w.mean():.2f}")
 
 
-def turn(at):
+def opening(p):
+    """How far the lids stand apart, in millimetres of a face with 64 of them between its eyes. `p`: the 478 points, in a picture or on a mesh."""
+    apart = np.linalg.norm(p[marks.LEFT_EYE].mean(0) - p[marks.RIGHT_EYE].mean(0)) / 64
+    return float(np.mean([np.linalg.norm(p[a] - p[b]) for a, b in ((386, 374), (159, 145), (385, 380), (158, 153))]) / apart)
+
+
+def lids(f, got, picture):
+    """A generated head has blank or dark eyes, and its lids are misread by millimetres: a calm face would stare. The picture it was made
+    from shows how far they are open."""
+    seen = marks.find(np.asarray(Image.open(picture).convert("RGB")))
+    if seen is None:
+        return f, got
+    want, spec = opening(seen), fit.TABLE["face"]["eyeOpen"]
+    was = now = opening(got[0])
+    for _ in range(4):
+        if abs(now - want) < 0.15:
+            break
+        f = {**f, "eyeOpen": round(float(np.clip(f["eyeOpen"] * want / now, spec["min"], spec["max"])), 4)}
+        got = fit.look_at(f)
+        now = opening(got[0])
+    print(f"fit: lids {was:.1f} mm apart, {want:.1f} in the picture, now {now:.1f}")
+    return f, got
+
+
+def turn(at, picture):
     d = np.load(at / "scan.npz")
     v = d["v"]
     keep = v[v[:, 1] > -200]
     pick = keep[np.random.default_rng(1).choice(len(keep), min(len(keep), 400000), replace=False)]
     start = fit.resolve(json.loads((at / "subject.json").read_text())["kind"])[0]
     f, place, got = fit.turn_sliders(d["p"], d["w"], pick, start, rounds=5, workers=min(10, os.cpu_count() or 4))
+    f, got = lids(f, got, picture)
     V, P = place(v), place(d["p"])
     np.savez(at / "placed.npz", v=V.astype("f4"), p=P, ours=got[0], ourw=got[1], middle=place(np.zeros((1, 3)))[0], x=place(np.eye(3)), n=d["n"] @ (place(np.eye(3)) - place(np.zeros((1, 3)))) / np.linalg.norm(place(np.eye(3)) - place(np.zeros((1, 3))), axis=1).mean())
     (at / "face.json").write_text(json.dumps(f, indent=1))

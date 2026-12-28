@@ -174,7 +174,7 @@ def forms(at, job):
     step("Head: fine form with Direct3D-V3", "generate", form / "head.glb", "--front", cuts / "head.png", "--relief-front", cuts / "head-clay.png", "--coarse", form / "head-coarse.glb", "--fine", "1024", "--seed", seed)
     step("Head: colour onto the fine form", "raw", "tint", form / "head.glb", form / "head-coarse.glb", form / "head-colour.glb")
     step("Head: finding the face", "scanhead", head, "scan", form / "head-colour.glb")
-    step("Head: turning the face sliders to it", "scanhead", head, "fit")
+    step("Head: turning the face sliders to it", "scanhead", head, "fit", pic / "bald.png")
     step("Head: eyes, teeth, tongue and 52 face shapes onto it, and 710 mouth poses tested", "scanhead", head, "carry")
     photo(cuts / "head.png", at / "photos/head")
     step("Head: painting the front", "scanhead", head, "paint", at / "photos/head/front.png")
