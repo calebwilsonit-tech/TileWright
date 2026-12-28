@@ -9,7 +9,7 @@ nuclear or espionage uses, or development or use of guns or illegal weapons. If 
 include the agreement and distribute under its terms. Acknowledge DINO Materials in research publications using them.
 See https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md for updates.
 
-Apache-2.0 • Black Forest Labs FLUX.2 klein 4B and Valeo NAF
-MIT • TencentARC Pixal3D, Microsoft TRELLIS.2, DreamTech Direct3D-V3 1.1, ZhengPeng7 BiRefNet and xatlas
+Apache-2.0 • Black Forest Labs FLUX.2 klein 4B, Valeo NAF, Google MediaPipe and OpenCV
+MIT • TencentARC Pixal3D, Microsoft TRELLIS.2, DreamTech Direct3D-V3 1.1, ZhengPeng7 BiRefNet, xatlas and ModernGL
 GPL-3.0 • ComfyUI, separately installed and run via its loopback API
 The software packages retain their respective licences in the Python environment.

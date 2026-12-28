@@ -33,8 +33,9 @@ class Mesh:
         return len(self.uv) - 1
 
 
-def build(f, lift=None):
-    """Everything about the head's skin: positions, faces, texture coordinates and what each vertex is."""
+def build(f, layout=None):
+    """Everything about the head's skin: positions, faces, texture coordinates and what each vertex is. `layout`: the info["layout"] of
+    another head, to get exactly its vertices and faces in this one's shape."""
     head = Head(f)
     clay = sculpt.Clay(f, head)
     lids, lips = Lids(f), Lips(f)
@@ -95,6 +96,9 @@ def build(f, lift=None):
     nose_top, nose_low = clay.nostril_rows(us, vs, zero)
     nostril_block = (zero + 1, zero + 5, nose_top, nose_low)
     ear_block = clay.ear_block(us, vs, base, zero)
+    lid_ends = {}
+    if layout:
+        eye_block, mouth_block, nostril_block, ear_block, lip_row, lid_ends = (layout[k] for k in ("eye", "mouth", "nostril", "ear", "lips", "lid ends"))
 
     flip = lambda b: (2 * zero - b[1], 2 * zero - b[0], b[2], b[3])  # noqa: E731
     sided = [("eye", eye_block), ("nostril", nostril_block)] + ([("ear", ear_block)] if ear_block else [])
@@ -143,7 +147,7 @@ def build(f, lift=None):
         ids0 = loop
         start = np.array([m.uv[i] for i in loop]) * (side, 1)
         p0 = head.at(start[:, 0], start[:, 1]) - eye
-        s, is_top = lid_spacing(p0, lids)
+        s, is_top, lid_ends[side] = lid_spacing(p0, lids, lid_ends.get(side))
         y = lids.y_of(s, is_top)
         x = lids.x_of(s)
         skin_edge = lids.edge(x, y, LID)
@@ -359,6 +363,7 @@ def build(f, lift=None):
                     t[c] = (strip + corners[c][0] * wide, y0 + corners[c][1] * tall)
         texcoords.append(t)
     info = {"head": head, "clay": clay, "lids": lids, "lips": lips, "eye": eye, "grid": grid, "uv": uv, "region": region, "bottom": [int(v) for v in grid[-1]], "zero": zero}
+    info["layout"] = {"eye": eye_block, "mouth": mouth_block, "nostril": nostril_block, "ear": ear_block, "lips": lip_row, "lid ends": lid_ends}
     return pos, m.faces, texcoords, m.tag, info
 
 
@@ -367,8 +372,8 @@ def shape_root(flat):
     return flat / d if d > 0 else flat
 
 
-def lid_spacing(p0, lids):
-    """Which point of the lid's edge each vertex of the block's rim runs to: by its share of the way round."""
+def lid_spacing(p0, lids, ends=None):
+    """Which point of the lid's edge each vertex of the block's rim runs to: by its share of the way round. `ends`: which two run to the corners."""
     count = len(p0)
     x0, x1 = lids.xs[0], lids.xs[-1]
     inner = int(np.argmin(p0[:, 0] * 10 + np.abs(p0[:, 1] - lids.up[0])))
@@ -376,6 +381,7 @@ def lid_spacing(p0, lids):
     inner = int(np.where(left, np.abs(p0[:, 1] - lids.up[0]), 99).argmin())
     right = p0[:, 0] > p0[:, 0].max() - 1.5
     outer = int(np.where(right, np.abs(p0[:, 1] - lids.up[-1]), 99).argmin())
+    inner, outer = ends or (inner, outer)
     s, top = np.zeros(count), np.zeros(count, bool)
     # the rim runs the same way for both eyes once mirrored or not: walk both ways from the inner corner
     for step in (1, -1):
@@ -394,4 +400,4 @@ def lid_spacing(p0, lids):
             if i not in (inner, outer):
                 top[i] = up
     top[inner] = top[outer] = True
-    return s, top
+    return s, top, (inner, outer)

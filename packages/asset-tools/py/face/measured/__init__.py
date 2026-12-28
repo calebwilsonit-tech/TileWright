@@ -12,10 +12,11 @@ from .style import Style
 from ..tongue import Lip, fit
 
 
-def assemble(f, look, lap=lambda what: None):
+def assemble(f, look, lap=lambda what: None, test=True, layout=None):
     """`f`, `look`: every face and skin setting (see settings.resolve). Positions `pos` and `eyes` are the anatomy, which the pictures are
-    painted by; `parts` are the finished, styled ones."""
-    pos, faces, tex, tags, info = mesh.build(f)
+    painted by; `parts` are the finished, styled ones. Without `test` the
+    mouth is not yet fitted to its lips and nothing is checked: that is for whoever goes on shaping them. `layout`: see mesh.build."""
+    pos, faces, tex, tags, info = mesh.build(f, layout)
     lap("shape")
     moves, jaw = shapes.skin_shapes(pos, faces, tags, info)
     region = info["region"]
@@ -62,6 +63,9 @@ def assemble(f, look, lap=lambda what: None):
             opening = p.shapes.get("jawOpen")
             p.shapes = {n: style.moved(rest, d, opening if n == "mouthClose" else None) for n, d in p.shapes.items()}
         p.verts = styled
+    centre = style.eyeball(info["eye"])
+    if not test:
+        return {"tags": tags, "info": info, "region": region, "parts": everything_made, "style": style, "centre": centre}
     # last, on the finished head: the tongue and the teeth are fitted to the lips this style has
     get = lambda key: np.array([float(t.get(key) or 0) for t in tags])  # noqa: E731
     line, along = np.nonzero((region == "lip") & (get("ring") == 6))[0], get("s")
@@ -69,7 +73,6 @@ def assemble(f, look, lap=lambda what: None):
     upper_edge = get("top")[line] > 0
     fitted = fit(everything_made, Lip(head, line[~upper_edge], line[upper_edge], rooted=True), around=18)
     lap("tongue and teeth")
-    centre = style.eyeball(info["eye"])
     found = checks.measure(head, {s: (centre * (s, 1, 1), style.eye_scale) for s in (1, -1)}, everything_made, tags, region)
     mouth = inside.check(everything_made)
     found = {**mouth, **fitted, **found, "wrong": found["wrong"] + mouth["wrong"]}

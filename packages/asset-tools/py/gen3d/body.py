@@ -1,0 +1,570 @@
+"""A generated body under a finished head, in steps kept on disk.
+
+    python body.py folder place  body-solid.glb headfolder     sized and seated by its own face, its own head cut off inside the collar, joints found
+    (then Blender: tw_person.py, "thin")                       fewer, even faces; texture layout; weights
+    python body.py folder paint  look.json front=… left=… …    colours from the pictures, small forms from the scan
+    python body.py folder join   headfolder out pixels [hair]  one character, ready for tw_person.py, "finish"
+"""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+import fit
+import gl
+import joints
+import marks
+import raw
+import skin
+
+enc = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.clip(c, 1e-9, 1) ** (1 / 2.4) - 0.055)  # noqa: E731
+
+
+def edges_of(t):
+    return np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
+
+
+def spread(x, e, n, rounds):
+    count = np.maximum(np.bincount(e.ravel(), minlength=n), 1)
+    for _ in range(rounds):
+        x = 0.5 * x + 0.5 * (np.bincount(e[:, 0], x[e[:, 1]], n) + np.bincount(e[:, 1], x[e[:, 0]], n)) / count
+    return x
+
+
+def place(at, model, headfolder):
+    v, t, c = raw.load(model, True)
+    c = np.clip(c, 0, 1)
+    head = np.load(Path(headfolder) / "placed.npz")
+    trust = np.load(Path(headfolder) / "scan.npz")["w"]
+    lo, hi = v.min(0), v.max(0)
+    tall = hi[1] - lo[1]
+    m = gl.Mesh(v, t, colour=enc(c))
+    # its face, looked for in the top of it, then close up
+    top = v[v[:, 1] > hi[1] - 0.14 * tall]
+    q = (top.min(0) + top.max(0)) / 2
+    frame = {"centre": q, "distance": 0.10 * tall / np.tan(np.radians(8.5)), "fov": 17.0}
+    p, w = marks.on_mesh(m, frame, angles=(0, -25, 25), colours=True)
+    s = fit.STEADY
+    go, k, turn = fit.similarity(p[s], head["p"][s], (w * trust)[s] + 1e-4)
+    tilt = np.degrees(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1, 1)))
+    # only sized and shifted, never tilted: the body stands as it stood
+    a, b, x = p[s], head["p"][s], (w * trust)[s] + 1e-4
+    shift = (x @ b - k * (x @ a)) / x.sum()
+    V = v * k + shift
+    print(f"body: {tall * k / 10:.0f} cm tall with this head, its own face was turned {tilt:.1f} degrees against ours")
+    floor = V[:, 1].min()
+    # --- its own head goes: from the crown down, as long as it is skin or hair and not cloth
+    e = edges_of(t)
+    y = V[:, 1]
+    neck = (y < -118) & (y > -140) & (np.abs(V[:, 0]) < 25) & (V[:, 2] > V[(y < -118) & (y > -140) & (np.abs(V[:, 0]) < 40), 2].max() - 25)
+    hair = y > y.max() - 12
+    own = np.stack([np.median(enc(c[neck]), 0), np.median(enc(c[hair]), 0)])
+    from scipy.cluster.vq import kmeans2
+
+    low = np.nonzero((y < -230) & (y > -420) & (np.abs(V[:, 0]) < 200))[0]
+    cloth = kmeans2(enc(c[low[:: max(1, len(low) // 20000)]]), 5, seed=1, minit="++")[0]
+    soft = np.stack([spread(enc(c[:, j]), e, len(v), 4) for j in range(3)], 1)
+    like = np.linalg.norm(soft[:, None] - own[None], axis=2).min(1) < np.linalg.norm(soft[:, None] - cloth[None], axis=2).min(1)
+    may = (y > -75) | (like & (y > -260))
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    ok = may[e].all(1)
+    _, lab = connected_components(sp.csr_matrix((np.ones(ok.sum()), (e[ok, 0], e[ok, 1])), (len(v),) * 2), directed=False)
+    gone = (lab == lab[np.argmax(y)]).astype(float)
+    gone = spread(gone, e, len(v), 14) > 0.5
+    stay = ~gone[t].all(1)
+    used = np.unique(t[stay])
+    back = np.full(len(v), -1)
+    back[used] = np.arange(len(used))
+    V2, T2, C2 = V[used], back[t[stay]], c[used]
+    _, lab = connected_components(sp.csr_matrix((np.ones(len(T2) * 2), (np.r_[T2[:, 0], T2[:, 1]], np.r_[T2[:, 1], T2[:, 2]])), (len(V2),) * 2), directed=False)
+    big = np.bincount(lab).argmax()
+    keep = lab[T2[:, 0]] == big
+    T2 = T2[keep]
+    edge = np.sort(np.concatenate([T2[:, [0, 1]], T2[:, [1, 2]], T2[:, [2, 0]]]), 1)
+    _, first, n = np.unique(edge, axis=0, return_index=True, return_counts=True)
+    rim = V2[np.unique(edge[first[n == 1]])]
+    print(f"body: head cut off, the opening runs from {rim[:, 1].min():.0f} to {rim[:, 1].max():.0f} mm (0 is between the eyes), {len(T2)} triangles left")
+    # --- joints
+    F = V - (0, floor, 0)
+    mm = gl.Mesh(F, t, colour=enc(c))
+    from marks import shaded
+
+    found = joints.find(mm, F, shaded)
+    import scanhead
+
+    bones = scanhead.bones(Path(headfolder))
+    hb = {n: (np.array(a, float) - (0, floor, 0), np.array(b_, float) - (0, floor, 0), p_) for n, (a, b_, p_) in bones.items()}
+    sk = joints.skeleton(found, hb)
+    cam = gl.camera(0, 0, **gl.frame(F, 12.0, 1.03))
+    b_ = mm.draw(cam, (1400, 1400))
+    Image.fromarray(joints.draw_bones(shaded(b_, cam), sk, cam)).crop((350, 0, 1050, 1400)).save(at / "joints.png")
+    np.savez(at / "whole.npz", v=(V - (0, floor, 0)).astype("f4"), t=t.astype("i4"), c=c.astype("f4"), head=np.nonzero(gone[t].any(1))[0])
+    own_neck = gone & (y < -85)
+    np.savez(at / "scan.npz", neck=V[own_neck].astype("f4"), v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift)
+    outer(at, V2 - (0, floor, 0), T2)
+    (at / "job.json").write_text(json.dumps({"scan": str((at / "scan.ply").resolve()), "bones": {n: [list(map(float, a)), list(map(float, b_)), p_] for n, (a, b_, p_) in sk.items()}, "out": str((at / "low.npz").resolve()), "triangles": 46000}, indent=1))
+
+
+TURN = {"front": 0, "left": 90, "back": 180, "right": 270}
+
+
+def mend(atlas, colour, deep=5, reach=6.0):
+    """The rims of the layout's pieces, where no picture was sure, take the colour of the surface next to them in space, across the seam."""
+    import cv2
+    from scipy.spatial import cKDTree
+
+    core = cv2.erode(atlas.mask.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * deep + 1,) * 2)) > 0
+    rim = atlas.mask & ~core
+    here = np.zeros_like(core)
+    here[::2, ::2] = core[::2, ::2]
+    dist, i = cKDTree(atlas.pos[here]).query(atlas.pos[rim], k=3, distance_upper_bound=reach, workers=-1)
+    ok = np.isfinite(dist).all(1)
+    w = 1 / (dist[ok] + 0.2) ** 2
+    out, new = colour.copy(), colour[rim]
+    new[ok] = (colour[here][i[ok]] * (w / w.sum(1, keepdims=True))[..., None]).sum(1)
+    out[rim] = new
+    print(f"paint: {rim.sum() / atlas.mask.sum() * 100:.0f}% of the picture is rim, {ok.mean() * 100:.0f}% of that mended")
+    return out
+
+
+def low_mesh(at):
+    a = np.load(at / "low.npz")
+    cut = np.cumsum(a["count"])[:-1]
+    return a["verts"], np.split(a["faces"], cut), np.split(a["tex"], cut), {k[7:]: a[k].astype(float) for k in a.files if k.startswith("weight:")}
+
+
+def paint(at, look, *pictures):
+    import cv2
+    from scipy.spatial import cKDTree
+
+    import paint as pt
+
+    look = json.loads(Path(look).read_text())
+    size = 4096
+    d = np.load(at / "scan.npz")
+    floor, k, shift = float(d["floor"]), float(d["k"]), d["shift"] - (0, float(d["floor"]), 0)
+    v, faces, tex, _ = low_mesh(at)
+    atlas = pt.Atlas(v, faces, tex, size)
+    print(f"paint: {atlas.mask.mean() * 100:.0f}% of the picture is used, {len(faces)} faces")
+    V, t, C = d["v"].astype(float) - (0, floor, 0), d["t"], d["c"].astype(float)
+    if not look.get("trust"):
+        C = specks(V, C)
+    ys, xs = np.nonzero(atlas.mask)
+    tree = cKDTree(V)
+    dist, i = tree.query(atlas.pos[ys, xs], k=4, workers=-1)
+    w = 1 / (dist + 0.3) ** 2
+    base = np.zeros((size, size, 3), np.float32)
+    base[ys, xs] = (C[i] * (w / w.sum(1, keepdims=True))[..., None]).sum(1)
+    base = np.clip(base, 0.002, 1)
+    a = np.load(at / "whole.npz")
+    whole = gl.Mesh(a["v"].astype(float), a["t"], colour=pt.enc(a["c"].astype(float)))
+    hat = gl.Mesh(a["v"].astype(float), a["t"][a["head"]], colour=pt.enc(a["c"].astype(float)))
+    base_seen = None if look.get("trust") else pt.enc(base)
+    seen, proof = [], []
+    for spec in pictures:
+        side, path = spec.split("=")
+        n = 2048
+        if side in SIDES:  # painted over a picture of this very mesh: nothing to line up
+            cam = side_camera(side, atlas.verts, look)
+            pic = np.asarray(Image.open(path).convert("RGB").resize((n, int(n * 1.5)), Image.LANCZOS))
+            seen.append(agree(pt.sample(atlas, pic, cam, [hat], ~paper(pic, 25 if look.get("trust") else 5), edge=8, power=3.0), base_seen, atlas))
+            if side in OVER:  # only for what the level views miss
+                seen[-1] = (seen[-1][0], seen[-1][1] * 0.3)
+            continue
+        cam = gl.camera(TURN[side], 0, shift, 1.1 * 0.5 / np.tan(np.radians(10)) * k, 20.0, 1.0)
+        pic = np.asarray(Image.open(path).convert("RGBA").resize((n, n), Image.LANCZOS))
+        b = whole.draw(cam, (n, n))
+        light = marks.shaded(b, cam)
+        # sized and shifted so that both stand in the same box, then
+        box = lambda m: np.array([np.nonzero(m.any(0))[0][[0, -1]], np.nonzero(m.any(1))[0][[0, -1]]], float)  # noqa: E731
+        q, r = box(pic[..., 3] > 128), box(b["mask"])
+        if q[1, 1] > q[1, 0] and "room" not in look:  # a part was made from this very picture: it already lies right
+            grow_ = (r[:, 1] - r[:, 0]) / (q[:, 1] - q[:, 0])
+            fit_ = np.array([[grow_[0], 0, r[0, 0] - grow_[0] * q[0, 0]], [0, grow_[1], r[1, 0] - grow_[1] * q[1, 0]]])
+            pic = cv2.warpAffine(pic, fit_, (n, n), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT)
+        # the picture is bent the last few pixels onto the form, by what both show
+        grey = lambda im, m: np.where(m, cv2.cvtColor(im, cv2.COLOR_RGB2GRAY), 255).astype(np.uint8)  # noqa: E731
+        have, want = pic[..., 3] > 128, b["mask"]
+        clahe = cv2.createCLAHE(3.0, (16, 16))
+        flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM).calc(clahe.apply(grey(light, want)), clahe.apply(grey(pic[..., :3], have)), None)
+        flow = cv2.GaussianBlur(cv2.medianBlur(np.clip(flow, -24, 24), 5), (0, 0), 14)
+        yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+        bent = cv2.remap(pic, xx + flow[..., 0], yy + flow[..., 1], cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+        print(f"paint: {side}: outlines agree {(have & want).sum() / (have | want).sum():.3f} before, {((bent[..., 3] > 128) & want).sum() / ((bent[..., 3] > 128) | want).sum():.3f} after bending by {np.percentile(np.linalg.norm(flow[want], axis=1), 90):.1f} of {n} pixels")
+        seen.append(agree(pt.sample(atlas, bent[..., :3], cam, [hat], bent[..., 3] > 250, edge=10, power=3.0), base_seen, atlas))
+        proof.append(np.concatenate([light, bent[..., :3]], 0)[::4, ::4])
+    if proof:
+        Image.fromarray(np.concatenate(proof, 1)).save(at / "match.png")
+    if look.get("trust"):  # the pictures know better than the scan, brightness included
+        colour = pt.blend(atlas, seen[len(proof):] + seen[:len(proof)], base, match=False)[0]
+    else:
+        colour = pt.unlight(pt.blend(atlas, seen, base)[0], base, atlas, 0.35) if seen else base
+    colour = mend(atlas, colour)
+    if len(d["rim"]):
+        colour = hem(atlas, colour, d["rim"] - (0, floor, 0), ys, xs)
+    near = pt.scan_normals(atlas, V, None, gl.normals(V, t), 9.0)
+    n = pt.tangent_normals(atlas, near)
+    n = n * np.array([look.get("relief", 1.0)] * 2 + [1.0])
+    n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
+    # thread, stitching and creases too fine for the scan come from the picture
+    h = pt.detail_height(colour, atlas, 0.8, 6.0, 0.12)
+    gy, gx = np.gradient(cv2.GaussianBlur(h.astype(np.float32), (0, 0), 0.8))
+    m = cv2.erode(atlas.mask.astype(np.uint8), np.ones((5, 5), np.uint8))[..., None]
+    n = pt.add_normals(n, np.stack([-gx * 2.2, -gy * 2.2, np.ones_like(gx)], 2) * np.array([1, 1, 1]) * m + np.array([0, 0, 1.0]) * (1 - m))
+    # how shiny: by the colour each thing has, as asked for in the look
+    soft = pt.enc(cv2.GaussianBlur(colour.astype(np.float32), (0, 0), 6))
+    pal = look.get("materials", [])
+    rough = np.full((size, size), 0.85, np.float32)
+    if pal:
+        ref = np.array([[int(h_[j : j + 2], 16) / 255 for j in (1, 3, 5)] for h_, _ in pal])
+        kind = lambda x: np.concatenate([x / (x.sum(1, keepdims=True) + 0.05) * 2.0, x.mean(1, keepdims=True) * 0.5], 1)  # noqa: E731  what colour it is, more than how bright
+        q = kind(soft[ys, xs])
+        rough[ys, xs] = np.array([r for _, r in pal])[np.linalg.norm(q[:, None] - kind(ref)[None], axis=2).argmin(1)]
+        rough = cv2.GaussianBlur(rough, (0, 0), 5)
+    y = colour @ np.array([0.2126, 0.7152, 0.0722])
+    rough = np.clip(rough - 0.10 * np.clip(h / 0.12, -1, 1), 0.25, 1)
+    tris = atlas.tris
+    ao = gl.sky(v, tris, v, gl.normals(v, tris), 160.0)
+    aom = gl.Mesh(v, tris, None, atlas.uv, np.repeat(ao[:, None], 3, 1)).draw(None, (size, size))["col"][..., 0]
+    orm = np.stack([0.2 + 0.8 * aom, rough, np.zeros_like(rough)], 2)
+    del y
+    out = {"colour": pt.grow(pt.enc(colour).astype(np.float32), atlas.mask), "normal": np.where(atlas.mask[..., None], n * 0.5 + 0.5, (0.5, 0.5, 1)).astype(np.float32), "surface": pt.grow(orm.astype(np.float32), atlas.mask)}
+    if "a" in d.files:  # where it ends, it ends in single hairs
+        import hair
+
+        q = np.zeros((size, size), np.float32)
+        blur = lambda x: cv2.GaussianBlur(x.astype(np.float32), (0, 0), 5)  # noqa: E731
+        tone = blur(pt.enc(colour) * atlas.mask[..., None]) / np.maximum(blur(atlas.mask), 1e-3)[..., None]
+        # and where the pictures show skin there is none: how far from the hair's own colour (0) to the skin's (1)
+        ref, bare = (np.array([int(look[k_][j : j + 2], 16) / 255 for j in (1, 3, 5)], np.float32) for k_ in ("hair", "bare"))
+        apart = bare - ref
+        toward = (tone - ref) @ apart / max(float(apart @ apart), 1e-4)
+        bare = pt.smooth(0.37, 0.59, toward) * pt.smooth(0.1, 0.25, np.linalg.norm(apart))
+        if "free" in d.files:  # what stands well off the head is hair, whatever colour the pictures left in its shade
+            loose = np.zeros((size, size), np.float32)
+            loose[ys, xs] = pt.smooth(5, 9, (d["free"][i] * (w / w.sum(1, keepdims=True))).sum(1))
+            bare = bare * (1 - loose)
+        # that border is read off a picture and is ragged; made wide and soft, it ends in single hairs below
+        bare = cv2.GaussianBlur((bare * atlas.mask).astype(np.float32), (0, 0), size / 200) / np.maximum(cv2.GaussianBlur(atlas.mask.astype(np.float32), (0, 0), size / 200), 1e-3)
+        # skin that shone through between the hairs takes the hair's own tint
+        own = float(ref[0] - ref[2])
+        solid = toward[ys, xs] < 0.3
+        ref = np.median(out["colour"][ys[solid], xs[solid]], 0) if solid.sum() > 99 else ref
+        red = pt.smooth(own - 0.03, own + 0.05, tone[..., 0] - tone[..., 2])[..., None]
+        out["colour"] = out["colour"] * (1 - red) + red * (out["colour"].mean(2, keepdims=True) * 0.75) * (ref / ref.mean())
+        q[ys, xs] = hair.ends(atlas.pos[ys, xs], (d["a"][i] * (w / w.sum(1, keepdims=True))).sum(1) * (1 - bare[ys, xs]))
+        lost = hair.crumbs(atlas.pos[ys, xs], q[ys, xs])
+        q[ys[lost], xs[lost]] = 0
+        out["alpha"] = np.repeat(pt.grow(np.repeat(q[..., None], 3, 2), atlas.mask)[..., :1], 3, 2)
+    np.savez(at / "pictures.npz", **{a: b_.astype(np.float16) for a, b_ in out.items()})
+    Image.fromarray((np.clip(np.concatenate([out[a][::-4, ::4] for a in out], 1), 0, 1) * 255).astype(np.uint8)).save(at / "atlas.png")
+    show(at / "painted.png", atlas, out["colour"])
+    if not any(p.split("=")[0] in SIDES for p in pictures):
+        what = look.get("what", "the same clothed figure")
+        jobs = []
+        for name, (_, _, says) in SIDES.items():
+            if name in OVER and "room" not in look:
+                continue
+            cam = side_camera(name, atlas.verts, look)
+            b, q = atlas.mesh.draw(cam, (2048, 3072)), hat.draw(cam, (2048, 3072))
+            uv = b["uv"] * size - 0.5
+            b["col"] = cv2.remap(out["colour"], uv[..., 0].astype(np.float32), uv[..., 1].astype(np.float32), cv2.INTER_LINEAR)
+            far = lambda x: np.where(x["mask"], np.linalg.norm(x["pos"] - cam["eye"], axis=2), 1e9)  # noqa: B023, E731
+            use = far(q) < far(b)
+            b = {k_: np.where(use[..., None] if b[k_].ndim == 3 else use, q[k_], b[k_]) for k_ in ("pos", "nrm", "mask", "col")}
+            im = np.where(b["mask"][..., None], np.clip(b["col"] * (0.5 + 0.5 * gl.clay(b, cam, colour=(0.8,) * 3) / 255.0), 0, 1), 1.0)
+            Image.fromarray((im * 255).astype(np.uint8)).resize((1024, 1536), Image.LANCZOS).save(at / f"{name}-render.png")
+            jobs.append({"out": str(at / f"{name}.png"), "like": [str(at / f"{name}-render.png")], "size": [1024, 1536], "seed": 1,
+                         "prompt": look["ask"].replace("VIEW", says) if "ask" in look else f"Turn this 3D render into a sharp high-resolution photograph of {what}, {says}. Keep the exact outline, pose, size and position of everything. Repair smears and patches into clean cloth with real weave, seams, stitching and folds, in the same colours. Flat even studio light, no shadows, plain white background."})
+        (at / "jobs.json").write_text(json.dumps(jobs, indent=1))
+
+
+SIDES = {"half-left": (50, 5, "three-quarter view from the front left"), "half-right": (-50, 5, "three-quarter view from the front right"), "side-left": (92, 5, "side view, facing the left edge of the picture"), "side-right": (-92, 5, "side view, facing the right edge of the picture"),
+         "back-left": (140, 5, "three-quarter view from behind"), "back-right": (-140, 5, "three-quarter view from behind")}
+
+
+def paper(pic, wide=5):
+    """The white round the figure, as far as it reaches in from the edge of the picture."""
+    import cv2
+
+    im = cv2.copyMakeBorder((pic.min(2) > 232).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
+    cv2.floodFill(im, None, (0, 0), 2)
+    return cv2.dilate((im[1:-1, 1:-1] == 2).astype(np.uint8), np.ones((wide, wide), np.uint8)) > 0
+
+
+def specks(v, c, reach=20.0):
+    """Bright scraps on the scan's thin edges (its white ground, or what lay behind) take the colour round them. Dark ones may be buttons."""
+    from scipy.spatial import cKDTree
+
+    e = enc(np.clip(c, 0, 1))
+    key = np.unique(np.floor(v / 3.0).astype(np.int64), axis=0, return_index=True)[1]
+    k, i = cKDTree(v[key]).query(v[key], k=140, distance_upper_bound=reach, workers=-1)
+    i = np.where(np.isfinite(k), i, np.arange(len(key))[:, None])
+    mid = np.median(e[key][i], axis=1)
+    _, j = cKDTree(v[key]).query(v, workers=-1)
+    over = e.mean(1) - mid[j].mean(1)
+    w = np.clip((over - 0.10) / 0.10, 0, 1)[:, None]
+    print(f"paint: {(w > 0.5).mean() * 100:.1f}% of the scan were bright scraps")
+    e = e * (1 - w) + mid[j] * w
+    return np.where(e <= 0.04045, e / 12.92, ((e + 0.055) / 1.055) ** 2.4)
+
+
+def hem(atlas, colour, rim, ys, xs):
+    """Where the head was cut off, skin colour is left on the edge of the cloth: it takes the colour of the cloth next to it."""
+    from scipy.spatial import cKDTree
+
+    import paint as pt
+
+    p = atlas.pos[ys, xs]
+    d, _ = cKDTree(rim).query(p, workers=-1, distance_upper_bound=45)
+    near, by = d < 27, (d >= 27) & (d < 44)
+    if not near.any() or not by.any():
+        return colour
+    c = colour[ys, xs]
+    pick = np.nonzero(by)[0][::7]
+    _, i = cKDTree(p[pick]).query(p[near], k=60, workers=-1)
+    cloth = np.median(c[pick][i], axis=1)
+    e, ec = pt.enc(np.clip(c[near], 0, 1)), pt.enc(np.clip(cloth, 0, 1))
+    off = np.linalg.norm(e / (e.sum(1, keepdims=True) + 0.1) - ec / (ec.sum(1, keepdims=True) + 0.1), axis=1) * 2 + np.clip(e.mean(1) - ec.mean(1) - 0.05, 0, 1)
+    w = pt.smooth(0.03, 0.08, off)[:, None]
+    c[near] = c[near] * (1 - w) + cloth * w
+    out = colour.copy()
+    out[ys, xs] = c
+    print(f"paint: {near.sum()} dots at the cut edge, {(w > 0.5).mean() * 100:.0f}% of them took the colour of the cloth beside them")
+    return out
+
+
+OVER = {"over-back": (180, 58, "seen from behind and high above, looking down on the crown"), "over-front": (0, 52, "seen from the front and high above, looking down on the top of the hair")}
+SIDES.update(OVER)
+
+
+def side_camera(name, v, look={}):
+    turn, up, _ = SIDES[name]
+    lo, hi = v.min(0), v.max(0)
+    if "room" in look:  # a part of something: the rest hangs below it
+        tall = (hi[1] - lo[1]) * look["room"]
+        return gl.camera(turn, up, np.array([0, hi[1] + 0.05 * tall - tall / 2, (lo[2] + hi[2]) / 2]), tall / 2 / np.tan(np.radians(9)), 18.0, 2 / 3)
+    tall = (hi[1] - lo[1]) * 1.17  # with the head
+    return gl.camera(turn, up, np.array([0, lo[1] + tall / 2, (lo[2] + hi[2]) / 2]), tall / 2 / 0.94 / np.tan(np.radians(9)), 18.0, 2 / 3)
+
+
+def agree(got, base, atlas):
+    """A picture has no say where it shows something else than the form has there (a shirt where the form has the jacket's edge)."""
+    if base is None:
+        return got
+    import paint as pt
+
+    c, w = got
+    m = w > 0.2
+    if m.sum() > 500:
+        e = pt.enc(np.clip(pt.gaussian_filter(c * w[..., None], 5) / np.maximum(pt.gaussian_filter(w, 5), 1e-4)[..., None], 0, 1))
+        shift = np.median((base - e)[m][:: max(1, m.sum() // 200000)], 0)
+        off = np.linalg.norm(e + shift - base, axis=2)
+        w = w * pt.smooth(0.42, 0.24, off)
+    return c, w
+
+
+def show(path, atlas, colour, angles=(0, 45, 90, 180)):
+    import cv2
+
+    row, size = [], atlas.size
+    for a in angles:
+        cam = gl.camera(a, 4, **gl.frame(atlas.verts, 20.0, 0.98))
+        b = atlas.mesh.draw(cam, (1800, 1800))
+        uv = b["uv"] * size - 0.5
+        c = cv2.remap(colour.astype(np.float32), uv[..., 0].astype(np.float32), uv[..., 1].astype(np.float32), cv2.INTER_LINEAR)
+        b["col"] = c
+        row.append(np.asarray(Image.fromarray(marks.shaded(b, cam)).resize((900, 900), Image.LANCZOS))[:, 180:-180])
+    Image.fromarray(np.concatenate(row, 1)).save(path)
+
+
+def neck_to(at, part, own, neck_weight, rim):
+    """Our neck takes the shape of the body's own neck, widens to meet the cloth all round, and goes down inside it.
+    Everything is read as smooth curves around the neck's middle line, so a ragged cut edge never shows in the skin."""
+    from scipy.ndimage import gaussian_filter, gaussian_filter1d
+    from scipy.spatial import cKDTree
+
+    from face.maths import smoothstep
+
+    v = part.verts.copy()
+    N = 72
+    turn = (np.arange(N) + 0.5) / N * 2 * np.pi - np.pi
+    # the middle line: from our own neck's middle under the jaw to the middle of the opening
+    low = v[:, 1].min()
+    ring = v[v[:, 1] < low + 3]
+    neck = v[(neck_weight > 0.9) & (np.abs(v[:, 1] + 150) < 12)]
+    hole = np.array([(rim[:, 0].min() + rim[:, 0].max()) / 2, (rim[:, 2].min() + rim[:, 2].max()) / 2])
+    up = np.array([(neck[:, k].min() + neck[:, k].max()) / 2 for k in (0, 2)]) if len(neck) > 20 else hole
+    y0, y1 = -150.0, float((rim[:, 1].min() + rim[:, 1].max()) / 2) - 40
+    mid = lambda y: up + (hole - up) * np.clip((y0 - y) / (y0 - y1), 0, 1)[:, None]  # noqa: E731
+    polar = lambda p: (np.arctan2(*(p[:, [0, 2]] - mid(p[:, 1])).T), np.hypot(*(p[:, [0, 2]] - mid(p[:, 1])).T))  # noqa: E731
+
+    def curve(a, x, smooth):
+        """Values at angles to one smooth closed curve."""
+        d = np.abs((turn[:, None] - a[None] + np.pi) % (2 * np.pi) - np.pi)
+        wide = np.maximum(np.sort(d, 1)[:, min(6, len(a) - 1)], np.radians(6))[:, None]
+        got = np.array([np.median(x[row <= w]) for row, w in zip(d, wide)])
+        got = gaussian_filter1d(got, smooth, mode="wrap")
+        return lambda q: np.interp(q, np.r_[turn - 2 * np.pi, turn, turn + 2 * np.pi], np.tile(got, 3))
+
+    ra, rr = polar(rim)
+    ok = rr > 25  # crumbs of the cut inside the opening are not its edge
+    print(f"join: the opening is seen on {len(np.unique((ra[ok] // 0.1745)))} of 36 sides")
+    edge, wide = curve(ra[ok], rim[ok, 1], 2.5), curve(ra[ok], rr[ok], 2.5)
+    # the body's own neck as a smooth height field
+    oa, or_ = polar(own)
+    high = np.arange(own[:, 1].min(), -80, 4.0)
+    A, H = np.meshgrid(turn, high)
+    key = lambda a_, y_: np.stack([np.cos(a_) * 60, np.sin(a_) * 60, y_], 1)  # noqa: E731
+    d, i = cKDTree(key(oa, own[:, 1])).query(key(A.ravel(), np.maximum(H.ravel(), edge(A.ravel()) + 4)), k=16)
+    field = gaussian_filter(np.median(or_[i], 1).reshape(A.shape), (1.5, 2.0), mode=("nearest", "wrap"))
+    from scipy.interpolate import RegularGridInterpolator
+
+    around = np.r_[turn[-1] - 2 * np.pi, turn, turn[0] + 2 * np.pi]
+    shape = RegularGridInterpolator((high, around), np.concatenate([field[:, -1:], field, field[:, :1]], 1), bounds_error=False, fill_value=None)
+    # long enough to end inside the cloth everywhere
+    a, _ = polar(v)
+    t = np.clip((-125.0 - v[:, 1]) / (-125.0 - low), 0, 1)
+    v[:, 1] += t**1.5 * np.minimum(edge(a) - 26 - low, 0)
+    v[:, 1] = np.minimum(v[:, 1], np.where(t >= 0.999, edge(a) - 20, 1e9))
+    a, r = polar(v)
+    top = edge(a)
+    want = shape(np.stack([np.clip(v[:, 1], high[0], high[-1]), a], 1)) - 0.8
+    # nearing the cloth the skin spreads to it, and stays just under it below
+    under = top - v[:, 1]
+    meet = smoothstep(-24, 3, under)
+    want = want + np.clip(wide(a) - 2.0 - want, 0, 40) * meet
+    t = neck_weight * smoothstep(-84, -112, v[:, 1])
+    new = r * (1 - t) + want * t
+    m = mid(v[:, 1])
+    v[:, 0], v[:, 2] = m[:, 0] + np.sin(a) * new, m[:, 1] + np.cos(a) * new
+    del ring
+    print(f"join: neck moved {np.abs(new - r)[t > 0.5].mean():.1f} mm on average to the body's own, worst {np.abs(new - r).max():.1f}")
+    return v
+
+
+def toned(colour, hexa, where=None, much=0.85):
+    """A skin picture brought to the skin colour asked for: broad tone only, every freckle and vein stays. `where`: 0..1, what is skin."""
+    e = colour.astype(np.float32)
+    asked = np.array([int(hexa[j : j + 2], 16) / 255 for j in (1, 3, 5)])
+    warm = asked[0] - asked[2]
+    is_skin = e.mean(2) > 0.455 * asked.mean()
+    if warm > 0.1:
+        is_skin &= e[..., 0] > e[..., 2] + 0.19 * warm
+    pick = is_skin if where is None else is_skin & (where > 0.5)
+    lin = lambda x: np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)  # noqa: E731
+    if pick.sum() < 99:
+        return colour
+    want = lin(asked)
+    have = np.median(lin(e[pick][::17]), 0)
+    gain = np.clip((want / have) ** much, 0.6, 1.8)
+    print(f"tone: skin {enc(have).round(2)} -> {hexa}, by {gain.round(2)}")
+    new = enc(np.clip(lin(e) * gain, 0, 1)).astype(np.float32)
+    return new if where is None else e + (new - e) * (where * is_skin)[..., None]
+
+
+def join(at, headfolder, out, pixels="4096", hairfolder=None):
+    from face import store
+    from face.contract import Look, Part
+
+    tall, pixels = 1800.0, int(pixels)
+    parts, looks, about = store.load(Path(headfolder) / "stored")
+    d = np.load(at / "scan.npz")
+    floor = float(d["floor"])
+    face = parts[0]
+    whole_face = Part("face", face.verts.copy(), face.faces, face.tex, "skin")
+    nw = face.weights.get("neck", np.zeros(len(face.verts)))
+    face.verts = neck_to(at, face, d["neck"].astype(float), nw, d["rim"])
+    v, faces, tex, weights = low_mesh(at)
+    pics = np.load(at / "pictures.npz")
+    body = Part("body", v + (0, floor, 0), faces, tex, "body")
+    # four bones a corner at most, as games hold them
+    names = list(weights)
+    w = np.stack([weights[n] for n in names], 1)
+    w[w < np.sort(w, 1)[:, -4:-3]] = 0
+    w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
+    body.weights = {n: w[:, j] for j, n in enumerate(names)}
+    tone = json.loads((Path(headfolder) / "look.json").read_text()).get("tone")
+    if tone:  # face and hands to one skin colour
+        import cv2
+
+        import paint as pt
+
+        looks["skin"].pictures["colour"] = toned(looks["skin"].pictures["colour"], tone)
+        A = pt.Atlas(v, faces, tex, 1024)
+        hand = sum(weights[n] for n in weights if any(k in n for k in ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")))
+        from scipy.spatial import cKDTree
+
+        ys, xs = np.nonzero(A.mask)
+        m = np.zeros((1024, 1024), np.float32)
+        m[ys, xs] = np.clip(hand[cKDTree(v).query(A.pos[ys, xs])[1]] * 2 - 0.4, 0, 1)
+        m = cv2.resize(cv2.dilate(m, np.ones((5, 5))), pics["colour"].shape[:2])
+        # cloth that shone onto a hand, or was painted into its palm: warm skin is never blue
+        skin_ = pics["colour"].astype(np.float32)
+        warm = int(tone[1:3], 16) - int(tone[5:7], 16) > 25  # not an alien's
+        blue = (np.clip((skin_[..., 2] - skin_[..., 0] + 0.10) / 0.08, 0, 1) * m * warm)[..., None]
+        lum, sure = skin_.mean(2, keepdims=True), (m > 0.9) & (blue[..., 0] == 0)
+        ref = np.median(skin_[sure], 0) if sure.any() else np.array([int(tone[j : j + 2], 16) / 255 for j in (1, 3, 5)], np.float32)
+        skin_ = skin_ * (1 - blue) + blue * ref * np.clip(lum / ref.mean(), 0.75, 1.15)
+        # shade between the fingers that a picture held as brown: the lamp's work, taken most of the way out. Green or grey cloth is not touched
+        bare = m[..., None] * np.clip((skin_[..., :1] - skin_[..., 1:2] - 0.02) / 0.05, 0, 1) * 0.7
+        lum = skin_.mean(2, keepdims=True)
+        skin_ = skin_ * (1 - bare) + bare * ref * np.clip(lum / ref.mean(), 0.2, 1.8) ** 0.4
+        pics = {k_: skin_ if k_ == "colour" else pics[k_] for k_ in pics.files}
+        looks["body"] = Look(two_sided=True, ior=1.45, pictures={k_: toned(pics[k_].astype(np.float32), tone, m) if k_ == "colour" else pics[k_].astype(np.float32) for k_ in pics}, name="body")
+    if hairfolder:
+        import hair
+
+        more, their = hair.parts(Path(hairfolder), whole_face)
+        parts += more
+        looks.update(their)
+    parts.append(body)
+    looks["body"] = looks.get("body") or Look(two_sided=True, ior=1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in pics.files}, name="body")
+    half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4  # noqa: E731
+    for name, k_ in [(n, k_) for n, q in looks.items() if q.pictures for k_ in q.pictures]:  # shine and shade need no more than 2048, nor does hair
+        x = looks[name].pictures[k_]
+        most = min(pixels, 2048) if k_ == "surface" or name == "hair volume" else pixels
+        while x is not None and len(x) > most:
+            x = looks[name].pictures[k_] = half(np.asarray(x, np.float32))
+    job = json.loads((at / "job.json").read_text())
+    size = tall / (max(p.verts[:, 1].max() for p in parts) - floor)
+    bones = {n: (np.array(a) * size, np.array(b) * size, p) for n, (a, b, p) in job["bones"].items()}
+    for p in parts:
+        p.verts = (p.verts - (0, floor, 0)) * size
+        p.shapes = {k_: s * size for k_, s in p.shapes.items()}
+    marks_ = {k_: (np.array(m, float) - (0, floor, 0)) * size for k_, m in about["marks"].items()}
+    store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion={"flare": 9.0})
+    print(f"join: {sum(p.triangles() for p in parts)} triangles, {len(bones)} bones, {tall / 10:.0f} cm")
+
+
+def outer(at, v, t, solid=None, before=None):
+    """What the thinning gets: the outside only."""
+    stay = skin.seen_only(v if before is None else before, t, solid=solid, slack=0.5 if solid else 1.2, rings=4 if solid else 8)
+    used = np.unique(t[stay])
+    new = np.full(len(v), -1)
+    new[used] = np.arange(len(used))
+    write_ply(at / "scan.ply", v[used], new[t[stay]])
+    print(f"scan: {(~stay).mean() * 100:.0f}% of its triangles lie hidden inside and are left out")
+    return used, new[t[stay]]
+
+
+def write_ply(path, v, t):
+    with open(path, "wb") as f:
+        f.write(f"ply\nformat binary_little_endian 1.0\nelement vertex {len(v)}\nproperty float x\nproperty float y\nproperty float z\nelement face {len(t)}\nproperty list uchar int vertex_indices\nend_header\n".encode())
+        f.write(np.asarray(v, "<f4").tobytes())
+        a = np.empty(len(t), [("n", "u1"), ("i", "<i4", 3)])
+        a["n"], a["i"] = 3, t
+        f.write(a.tobytes())
+
+
+if __name__ == "__main__":
+    start, at = time.time(), Path(sys.argv[1])
+    at.mkdir(parents=True, exist_ok=True)
+    globals()[sys.argv[2]](at, *sys.argv[3:])
+    print(f"{sys.argv[2]}: {time.time() - start:.0f} s")

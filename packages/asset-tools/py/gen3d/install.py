@@ -73,10 +73,11 @@ def install(root):
     python = root / "venv/bin/python"
     if not python.exists():
         subprocess.run([uv, "venv", "--managed-python", "--python", "3.12.16", root / "venv"], check=True, env=env)
-    subprocess.run([uv, "pip", "install", "--python", python, "--require-hashes", "--only-binary", ":all:",
+    # the list is complete; MediaPipe would only add a second copy of OpenCV
+    subprocess.run([uv, "pip", "install", "--python", python, "--no-deps", "--require-hashes", "--only-binary", ":all:",
                     "--extra-index-url", "https://download.pytorch.org/whl/cu130", "--index-strategy", "unsafe-best-match",
                     "-r", HERE / "requirements.txt"], check=True, env=env)
-    subprocess.run([python, "-I", "-c", "import torch; from diffusers import Flux2KleinPipeline; assert torch.cuda.is_available(), 'CUDA unavailable'"], check=True)
+    subprocess.run([python, "-I", "-c", "import cv2, mediapipe, moderngl, torch; from diffusers import Flux2KleinPipeline; assert torch.cuda.is_available(), 'CUDA unavailable'"], check=True)
     print("Unpacking the separate ComfyUI server")
     with tarfile.open(root / "comfy.tar.gz") as archive:
         folder = root / archive.getnames()[0].split("/")[0]

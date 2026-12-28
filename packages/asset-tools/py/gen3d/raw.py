@@ -76,7 +76,7 @@ def tint(fine, coarse, out):
 
     v, t, _ = load(fine, True)
     q, _, c = load(coarse, True)
-    d, i = cKDTree(q).query(v, k=4, workers=16)
+    d, i = cKDTree(q).query(v, k=4, workers=-1)
     w = 1 / (d + 1e-5) ** 2
     save(out, v, t, (c[i] * (w / w.sum(1, keepdims=True))[..., None]).sum(1))
 
