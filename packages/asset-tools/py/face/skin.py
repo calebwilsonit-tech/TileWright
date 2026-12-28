@@ -13,8 +13,8 @@ from .maths import bell, cells, fbm, noise, smoothstep, to_polyline
 from .parts import GUM_BOX, IRIS_SHARE, TONGUE_BOX
 
 SKIN = {
-    "tone": "#d9ac92", "redness": 0.8, "freckles": 0.12, "stubble": 0.45, "pores": 1.0, "roughness": 0.5, "lipColor": "#ad6e64", "hairColor": "#3a281c",
-    "scalp": 1.0, "hairCount": 0, "hairLength": 13.0, "browDensity": 1.0, "lashLength": 1.0, "eyeColor": "#5f7473", "toothColor": "#d9cdb4",
+    "tone": "#d9ac92", "redness": 0.8, "freckles": 0.12, "stubble": 0.45, "pores": 1.0, "roughness": 0.54, "lipColor": "#ad6e64", "hairColor": "#3a281c",
+    "scalp": 1.0, "hairCount": 0, "hairLength": 13.0, "browDensity": 1.0, "lashLength": 1.0, "eyeColor": "#5f7473", "toothColor": "#ebe2ce",
 }
 
 
@@ -173,6 +173,7 @@ def _texels(texels, info, spec, seed):
     front = smoothstep(-70, -20, z)
     # --- colour comes from blood, fat and melanin: warm where vessels are near, sallow over bone, cool where hair grows below
     blood = 0.95 * near((0, -39, 38), (13, 9, 14)) + 0.7 * near((16, -41, 26), (7, 7, 9)) + 0.8 * near((38, -30, 12), (17, 14, 26)) + 0.35 * near((0, -102, 22), (15, 11, 16))
+    blood -= 0.25 * near((30, -14, 12), (13, 6, 12))
     blood += 0.9 * smoothstep(74, 80, np.abs(x)) + 0.35 * near((0, -12, 25), (7, 14, 14)) + 0.3 * near((30, -13, 12), (13, 5, 10))
     blood += 0.35 * smoothstep(-128, -170, y) * front
     blood = blood + 0.32 * fbm(p / 11.0, seed + 1, 3) + 0.18 * fbm(p / 3.0, seed + 2, 3)
@@ -182,7 +183,7 @@ def _texels(texels, info, spec, seed):
     skin *= 1 + sallow[:, None] * np.array([0.05, 0.045, -0.02])
     # thin skin round the eyes is darker and a little violet
     socket = near((eye[0] - 5, -10.5, 12), (12, 5.5, 10)) * 0.8 + near((eye[0] - 14.5, 1, 9), (6, 8, 9)) * 0.75 + near((eye[0], 9.5, 12), (16, 6, 10)) * 0.65
-    skin *= np.exp(-socket[:, None] * np.array([0.22, 0.34, 0.24]))
+    skin *= np.exp(-socket[:, None] * np.array([0.17, 0.25, 0.18]))
     skin *= np.exp((0.10 * fbm(p / 24.0, seed + 3, 3) + 0.07 * fbm(p / 1.7, seed + 4, 2))[:, None] * np.array([0.8, 1.0, 1.05]))
     # freckles and a few moles
     f1, _ = cells(p / 3.1, seed + 5)
@@ -232,7 +233,7 @@ def _texels(texels, info, spec, seed):
 
     # --- relief
     pores = spec["pores"]
-    oily = near((0, -30, 34), (17, 20, 24)) + 0.6 * near((26, -26, 14), (16, 13, 16)) + 0.45 * near((0, 40, 22), (34, 22, 20)) + 0.4 * near((0, -102, 22), (16, 12, 14))
+    oily = near((0, -30, 34), (17, 20, 24)) + 0.25 * near((26, -26, 14), (16, 13, 16)) + 0.45 * near((0, 40, 22), (34, 22, 20)) + 0.4 * near((0, -102, 22), (16, 12, 14))
     c1, c2 = cells(p / 0.95, seed + 15)
     pits = smoothstep(0.40, 0.0, c1) * smoothstep(-0.35, 0.5, noise(p / 1.6, seed + 16))
     nets = smoothstep(0.16, 0.0, c2 - c1)  # the fine diamond net all skin has

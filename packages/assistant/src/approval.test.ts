@@ -51,6 +51,11 @@ describe('what the assistant may do without asking', () => {
     expect(TOOLS.filter((t) => ['render_model', 'check_model', 'blender_status'].includes(t.name)).map((t) => t.kind)).toEqual(['read', 'read', 'read']);
   });
 
+  it('treats a face made from settings like any other edit', () => {
+    expect(approvalClass('make_face', { name: 'a' })).toBe('edit');
+    expect(TOOLS.find((t) => t.name === 'make_face')!.kind).toBe('act');
+  });
+
   it('knows every tool that deletes, changes plugins or uses the network by name (a new tool with such a name must be classified)', () => {
     const risky = TOOLS.filter((t) => t.kind === 'act' && /delete|remove|plugin|generate_image|network|fetch|download|install|script_run|run_/i.test(t.name)).map((t) => t.name);
     for (const name of risky) {

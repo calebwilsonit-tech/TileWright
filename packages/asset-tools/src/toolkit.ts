@@ -86,6 +86,37 @@ async function runModelScript(input: { name: string; script: string; args?: Reco
   }
 }
 
+interface FaceInput {
+  name: string;
+  face?: Record<string, unknown>;
+  skin?: Record<string, unknown>;
+  textureSize?: number;
+  seed?: number;
+  maxTriangles?: number;
+  replace?: boolean;
+}
+
+/** A face from the engine's own recipe: only numbers and colours go in, so unlike a script there is nothing to ask about. */
+async function makeFace({ name, maxTriangles, replace, ...recipe }: FaceInput, opts: ToolkitOptions): Promise<AssetResult> {
+  const dir = opts.modelsDir ?? 'assets/models';
+  const glb = await resolveIn(opts.root, path.join(dir, `${name}.glb`));
+  const settings = await resolveIn(opts.root, path.join(dir, `${name}.face.json`));
+  if (!replace && (await fs.stat(glb).then(() => true, () => false))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
+  await fs.mkdir(path.dirname(glb), { recursive: true });
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-face-'));
+  try {
+    const made = path.join(out, `${name}.glb`);
+    const run = await blender({ kind: 'tw_face', job: { glb: made, outDir: out, args: recipe, maxTriangles } }, opts);
+    await fs.copyFile(made, glb);
+    await fs.writeFile(settings, `${JSON.stringify(recipe, null, 2)}\n`);
+    const report = run.report as ModelReport;
+    const files = [relative(opts.root, glb), relative(opts.root, settings)];
+    return result([`Made ${files[0]} (its settings are ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
+  } finally {
+    await fs.rm(out, { recursive: true, force: true });
+  }
+}
+
 /** Run one tool. The input is checked against the tool's schema first. */
 export async function runAssetTool(name: string, input: unknown, opts: ToolkitOptions): Promise<AssetResult> {
   const spec = assetToolSpec(name);
@@ -104,6 +135,8 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     }
     case 'run_model_script':
       return runModelScript(value as Parameters<typeof runModelScript>[0], opts);
+    case 'make_face':
+      return makeFace(value as unknown as FaceInput, opts);
     case 'check_model': {
       const model = await existingModel(opts, value.model);
       const run = await blender({ kind: 'tw_check', job: { model, maxTriangles: value.maxTriangles } }, opts);

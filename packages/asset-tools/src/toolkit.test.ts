@@ -22,14 +22,14 @@ const report = { objects: [], materials: [], totals: { triangles: 12 }, warnings
 /** Stands in for Blender: writes what the job asked for. */
 const fake: NonNullable<ToolkitOptions['run']> = async (job) => {
   jobs.push(job);
-  if (job.kind === 'tw_model') await fs.writeFile(job.job.glb as string, 'glb');
+  if (job.kind === 'tw_model' || job.kind === 'tw_face') await fs.writeFile(job.job.glb as string, 'glb');
   return { report: job.kind === 'tw_render' ? { device: 'CPU' } : report, log: 'noise\nTW: built body' };
 };
 const opts = (): ToolkitOptions => ({ root, run: fake });
 
 describe('the asset tool layer', () => {
   it('says what each tool needs permission for', () => {
-    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read' });
+    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write' });
   });
 
   it('keeps the model and its script in the project', async () => {
@@ -41,6 +41,27 @@ describe('the asset tool layer', () => {
     expect(res.text).not.toContain('noise');
     await expect(runAssetTool('run_model_script', { name: 'barrel', script: 'x' }, opts())).rejects.toThrow(/already a model/);
     await expect(runAssetTool('run_model_script', { name: 'barrel', script: 'x', replace: true }, opts())).resolves.toBeTruthy();
+  });
+
+  it('makes a face from settings alone and keeps them beside it', async () => {
+    const res = await runAssetTool('make_face', { name: 'ada', face: { jawWidth: 0.9 }, skin: { tone: '#a06a4c' }, seed: 3 }, opts());
+    expect(res.files).toEqual(['assets/models/ada.glb', 'assets/models/ada.face.json']);
+    expect(JSON.parse(await fs.readFile(path.join(root, 'assets/models/ada.face.json'), 'utf8'))).toEqual({ face: { jawWidth: 0.9 }, skin: { tone: '#a06a4c' }, seed: 3 });
+    expect(jobs[0]).toMatchObject({ kind: 'tw_face', job: { args: { face: { jawWidth: 0.9 } } } });
+    expect(jobs[0]!.source).toBeUndefined();
+    await expect(runAssetTool('make_face', { name: 'ada' }, opts())).rejects.toThrow(/already a model/);
+    await expect(runAssetTool('make_face', { name: 'b', face: { jawwidth: 1 } }, opts())).rejects.toThrow(/not valid/);
+    await expect(runAssetTool('make_face', { name: 'b', face: { jawWidth: 9 } }, opts())).rejects.toThrow(/not valid/);
+    await expect(runAssetTool('make_face', { name: 'b', skin: { tone: 'red' } }, opts())).rejects.toThrow(/not valid/);
+  });
+
+  it('offers exactly the settings the recipe has', async () => {
+    const py = await fs.readFile(new URL('../py/face/settings.py', import.meta.url), 'utf8');
+    const skinPy = (await fs.readFile(new URL('../py/face/skin.py', import.meta.url), 'utf8')).match(/^SKIN = \{[\s\S]*?^\}/m)![0];
+    const keys = (text: string): string[] => [...text.matchAll(/"(\w+)":/g)].map((m) => m[1]!).sort();
+    const shape = ASSET_TOOL_SPECS.find((t) => t.name === 'make_face')!.schema.shape as unknown as Record<string, { unwrap(): { shape: object } }>;
+    expect(Object.keys(shape.face!.unwrap().shape).sort()).toEqual(keys(py.match(/^FACE = \{[\s\S]*?^\}/m)![0]));
+    expect(Object.keys(shape.skin!.unwrap().shape).sort()).toEqual(keys(skinPy));
   });
 
   it('refuses names and paths that leave the project', async () => {
@@ -104,6 +125,14 @@ describe('the command line', () => {
     expect((await call(['run', 'crate.blender.py'], async () => true)).code).toBe(0);
     expect((await call(['run', 'crate.blender.py', '--replace', '--allow-run'], null)).out).toContain('assets/models/crate.glb');
     expect(jobs).toHaveLength(2);
+  });
+
+  it('makes a face from a settings file without asking: it runs no script of anybody\'s', async () => {
+    await fs.writeFile(path.join(root, 'old.json'), '{"face":{"folds":2}}');
+    const r = await call(['face', 'elder', '--settings', 'old.json'], null);
+    expect(r.err).toBe('');
+    expect(r.out).toContain('assets/models/elder.glb');
+    expect(jobs[0]!.job.args).toEqual({ face: { folds: 2 } });
   });
 
   it('lists the tools for outside AIs', async () => {

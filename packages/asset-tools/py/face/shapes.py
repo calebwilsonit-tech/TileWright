@@ -259,7 +259,7 @@ def skin_shapes(pos, faces, tags, info):
         smile = corner(8.0, 7.0, -5.4, 1.3, 0.10, 2.3)
         smile[:, 1] += np.where(top, 1.0, 0.5) * over * (1 - mine) * smoothstep(0, 5, np.abs(off[:, 1]))  # the red of the lips draws thin
         smile[:, 2] -= 0.8 * over
-        out[f"mouthSmile{name}"] = lips(smile, 0.8) + vec(cheek, (side * 1.4, 4.2, 0.6)) + n * (cheek * 3.8 - crease * 2.4)[:, None] + lid_moves(k, side, 0.0, 0.16)
+        out[f"mouthSmile{name}"] = lips(smile, 0.8) + vec(cheek, (side * 1.4, 4.8, 0.6)) + n * (cheek * 4.6 - crease * 3.2)[:, None] + lid_moves(k, side, 0.0, 0.16)
         out[f"mouthFrown{name}"] = lips(corner(1.2, -6.8, -1.8, 2.4), 1.1) + n * (-1.0 * k.along([(27, -73, 13), (29.5, -79, 10.6), (30.5, -87, 7)], side, 2.6))[:, None] + vec(k.near((0, -101, 24), (16, 10, 16)) * half, (0, 1.0, 0.4))
         out[f"mouthDimple{name}"] = lips(corner(4.2, 0.6, -4.6, 2.6)) + n * (-1.4 * k.near((side * 31, -70, 11), (5, 6, 9)) * ~k.lips)[:, None]
         out[f"mouthStretch{name}"] = lips(corner(7.4, -3.4, -4.4, 1.4, 0.14)) + vec(k.near((side * 30, -112, -12), (14, 20, 24)), (side * 1.0, -1.6, 0))
