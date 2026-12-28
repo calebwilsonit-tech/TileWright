@@ -43,8 +43,16 @@ describe('what the assistant may do without asking', () => {
     expect(whyAsked('edit')).toBe('');
   });
 
+  it('always asks before running a script or downloading Blender', () => {
+    expect(approvalClass('run_model_script', { name: 'a', script: 'x' })).toBe('code');
+    expect(approvalClass('install_blender', {})).toBe('network');
+    expect(mayRunUnasked('code')).toBe(false);
+    expect(whyAsked('code')).toMatch(/script/);
+    expect(TOOLS.filter((t) => ['render_model', 'check_model', 'blender_status'].includes(t.name)).map((t) => t.kind)).toEqual(['read', 'read', 'read']);
+  });
+
   it('knows every tool that deletes, changes plugins or uses the network by name (a new tool with such a name must be classified)', () => {
-    const risky = TOOLS.filter((t) => t.kind === 'act' && /delete|remove|plugin|generate_image|network|fetch|download/i.test(t.name)).map((t) => t.name);
+    const risky = TOOLS.filter((t) => t.kind === 'act' && /delete|remove|plugin|generate_image|network|fetch|download|install|script_run|run_/i.test(t.name)).map((t) => t.name);
     for (const name of risky) {
       const cls = approvalClass(name, { remove: true, ids: ['x'] });
       expect(cls, `${name} is neither classified nor an edit with a remove option`).not.toBe('edit');

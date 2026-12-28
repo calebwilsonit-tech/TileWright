@@ -4,6 +4,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PathProblem, resolveInsideAny } from '@tilewright/assistant/src/sandbox';
+import { registerAssetTools } from './assets';
 import { registerAssistant } from './assistant';
 import { registerExport } from './export';
 import { registerSamples } from './samples';
@@ -72,6 +73,7 @@ function registerIpc(): void {
   const plugins = registerPlugins({ allow, settings: async () => readJsonFile<Record<string, unknown>>(userFile('settings.json'), {}), storeDir: process.env.TILEWRIGHT_PLUGINS ?? path.join(app.getPath('userData'), 'plugins'), testMode: TEST_DIR !== undefined });
   registerPreview({ resolveInside, distDir: path.join(here, '..'), testMode: TEST_DIR !== undefined });
   registerAssistant({ pluginPermissions: plugins.permissionsOf });
+  registerAssetTools({ resolveInside });
   registerUpdater({ testMode: TEST_DIR !== undefined });
   // the library folder may always be used by the editor
   allow(libraryDir());

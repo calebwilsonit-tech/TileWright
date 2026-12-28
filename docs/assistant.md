@@ -40,7 +40,7 @@ It can change (always as a card): place, change and delete objects; paint map ce
 
 **Games of any kind.** It also knows the plugins, the genre starters and the data tables: it can list the plugins and switch them on or off (`set_plugins`), list the templates, read and write data tables (a wave list, a building menu, loot), set a scene's starting variables, make a dungeon, cave, island or town from a seed (`generate_map`), and read and write interface screens (`write_ui_screen`). Ask for "a tiny tactics battle", "a town builder where huts cost 20 gold" or "a roguelike dungeon from seed 7" and it switches on the plugins the genre needs, places and sets up the units, fills the tables and starts the battle with an event row, then checks the result. Tested with the API mocked in four genres by `e2e/p2-assistant.spec.ts`.
 
-Story changes are single steps of the same history as everything else (Ctrl+Z, **Undo this**). It cannot run commands, read files outside the project, change anything while the game is running, or add sound files.
+Story changes are single steps of the same history as everything else (Ctrl+Z, **Undo this**). It cannot run commands, read files outside the project, change anything while the game is running, or add sound files. The one exception to the first: it can write a modelling script for Blender ([3D asset tools](asset-tools.md)), which runs only after you have seen it and allowed it.
 
 ## Project notes
 

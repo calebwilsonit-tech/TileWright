@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
+    "@tilewright/asset-tools": "*",
     "zod": "^4.6.7"
   }
 }
