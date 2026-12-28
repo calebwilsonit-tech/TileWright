@@ -106,6 +106,8 @@ test('Phase 2: the three levels of logic - quick actions, wires through nodes, a
   await clickEntity(page, button);
   await page.getByTestId('qa-open-graph-clickable.clicked').click();
   await expect(page.getByTestId('graph-panel')).toBeVisible();
+  // (in the usual low bottom dock the toolbar once took the whole panel, leaving the boxes no height at all)
+  expect((await page.getByTestId('graph-canvas').boundingBox())!.height).toBeGreaterThan(200);
   await expect(page.getByTestId('graph-select')).toHaveValue(/g\d/);
   const nodeCount = await page.evaluate(() => window.__store!.doc!.graphs[0]!.nodes.length);
   expect(nodeCount).toBe(3);
