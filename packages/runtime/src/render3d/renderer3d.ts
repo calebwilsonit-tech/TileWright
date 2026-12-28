@@ -38,7 +38,6 @@ import {
 } from './types';
 import { ModelAnimator } from './model-animator';
 import { ModelFace, setMorphs } from './model-face';
-import { applyModelLook } from './model-look';
 import type { VehicleState3D } from './physics-api3d';
 import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
 import {
@@ -1779,7 +1778,6 @@ export class Renderer3D {
       });
 
       const fullTris = countObjectTriangles(rootObj);
-      applyModelLook(rootObj);
       rootObj.traverse((o) => {
         o.userData.entityId = entityId;
       });

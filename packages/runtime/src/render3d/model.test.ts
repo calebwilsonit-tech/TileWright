@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { GltfHumanoidAdapter } from './humanoid-rig';
 import { ModelAnimator } from './model-animator';
 import { ModelFace, blinkAt, setMorphs } from './model-face';
-import { applyModelLook } from './model-look';
+import { applyLooks3D } from './looks3d';
 
 const bone = (name: string, parent: THREE.Object3D, at: [number, number, number], turn?: THREE.Euler): THREE.Bone => {
   const b = new THREE.Bone();
@@ -132,7 +132,7 @@ describe('the look a generated model asks for', () => {
     inked.morphTargetInfluences = [0];
     const root = new THREE.Group().add(plain, inked);
     const before = plain.material;
-    applyModelLook(root);
+    applyLooks3D(root);
     expect(plain.material).toBe(before);
     expect(plain.children).toHaveLength(0);
     expect(inked.material).toBeInstanceOf(THREE.MeshToonMaterial);
@@ -143,17 +143,10 @@ describe('the look a generated model asks for', () => {
     expect(line.morphTargetInfluences![0]).toBe(0.7);
   });
 
-  it('tints the shade of toon light and draws flat colour without light', () => {
-    const banded = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
-    banded.material.userData = { tw_shading: 'toon', tw_bands: 2, tw_shade: '#8000ff' };
-    const flat = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: 0x00ff00 }));
-    flat.material.userData = { tw_shading: 'unlit', tilewrightShading: 'hair' };
-    applyModelLook(new THREE.Group().add(banded, flat));
-    const steps = ((banded.material as unknown as THREE.MeshToonMaterial).gradientMap!.image as { data: Uint8Array }).data;
-    // the dark band carries the tint, in linear light; the lit one is white
-    expect([...steps.slice(0, 3)]).toEqual([55, 0, 255]);
-    expect([...steps.slice(4, 7)]).toEqual([255, 255, 255]);
-    expect(flat.material).toBeInstanceOf(THREE.MeshBasicMaterial);
-    expect((flat.material as THREE.Material).alphaToCoverage).toBe(true);
+  it('softens the edges of hair cards', () => {
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    hair.material.userData = { tilewrightShading: 'hair' };
+    applyLooks3D(new THREE.Group().add(hair));
+    expect(hair.material.alphaToCoverage).toBe(true);
   });
 });

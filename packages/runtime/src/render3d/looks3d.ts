@@ -8,6 +8,7 @@ import { applyMaterialRealism3D } from './realism3d';
  * - `tw_shading`: "toon" (light in steps) or "unlit" (the plain colour); `tw_bands` how many steps, `tw_shade` the darkest one's tint (#hex)
  * - `tw_outline`: an ink line round the shape, in metres; `tw_ink` its colour (#hex)
  * - `tw_subsurface`: how much light goes into it, 0 to 1
+ * - `tilewrightShading`: "hair" for cards of hair, whose edges are then soft
  *
  * Any GLB may use them, whoever made it.
  */
@@ -83,7 +84,11 @@ function inkMaterial(width: number, colour: THREE.Color): THREE.Material {
   mat.name = INK;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uInk = { value: width };
-    shader.vertexShader = `uniform float uInk;\n${shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed += normalize( normal ) * uInk;')}`;
+    // Grown along the normals, then set back from the camera along its own line of sight: that leaves the picture of the line where it is,
+    // and keeps it from showing through in creases (nostrils, the corners of a mouth, ears) where the shell crosses the skin.
+    shader.vertexShader = `uniform float uInk;\n${shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed += normalize( normal ) * uInk;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n\tmvPosition.xyz *= 1.0 + uInk * 2.5 / max( length( mvPosition.xyz ), 0.001 );\n\tgl_Position = projectionMatrix * mvPosition;')}`;
   };
   mat.customProgramCacheKey = () => 'tw-ink-line';
   return mat;
@@ -105,6 +110,7 @@ function outlined(mesh: THREE.Mesh, ink: THREE.Material): THREE.Mesh {
   hull.userData = { ...mesh.userData };
   hull.castShadow = hull.receiveShadow = false;
   hull.frustumCulled = mesh.frustumCulled;
+  hull.raycast = () => undefined; // a click means the shape under it
   return hull;
 }
 
@@ -139,9 +145,10 @@ export function applyLooks3D(root: THREE.Object3D): number {
     if (!mesh.isMesh) return;
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const x = (list[0]?.userData ?? {}) as Record<string, unknown>;
-    if (!list.some((m) => m && Object.keys(m.userData).some((k) => k.startsWith('tw_')))) return;
+    if (!list.some((m) => m && Object.keys(m.userData).some((k) => k.startsWith('tw_') || k === 'tilewrightShading'))) return;
     changed++;
     mesh.material = Array.isArray(mesh.material) ? list.map(look) : look(list[0]!);
+    for (const m of [mesh.material].flat()) if ((m.userData as Record<string, unknown>).tilewrightShading === 'hair') m.alphaToCoverage = true;
     const width = amount(x.tw_outline, 1);
     if (!width) return;
     const colour = hex(x.tw_ink, '#000000');
