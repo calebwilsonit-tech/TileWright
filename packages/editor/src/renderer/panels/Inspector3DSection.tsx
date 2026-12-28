@@ -63,6 +63,7 @@ import {
   type ToneMapping3D,
   type Transform3D,
 } from '@tilewright/runtime';
+import { AssetRecipeSection } from './AssetRecipeSection';
 import { store, useApp } from '../app/store';
 import { studio, useStudio } from '../studio/store';
 import { CheckField, NumberField, SelectField, TextField, hexToNumber, numberToHex } from './fields';
@@ -307,6 +308,7 @@ export function Inspector3DSection({
                   options={[{ value: '', label: '(none — import below)' }, ...models3d.map((m) => ({ value: m, label: m.split('/').pop() || m }))]}
                   onChange={(v) => edit('Select 3D model', (x) => (ensureMesh(x).modelAsset = v))}
                 />
+                {mesh.modelAsset && <AssetRecipeSection entity={entity} model={mesh.modelAsset} clip={mesh.modelClip ?? ''} edit={edit} />}
                 <label className="field check" title="For buildings and scenery: use the model exactly as it was made. Off: a very large or small model is scaled to a person, centred and stood on the ground.">
                   <input type="checkbox" checked={mesh.modelOwnSize === true} onChange={(e) => edit('Change model size', (x) => (ensureMesh(x).modelOwnSize = e.target.checked || undefined))} />
                   <span>Keep the model's own size and origin</span>

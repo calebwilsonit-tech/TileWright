@@ -13,7 +13,7 @@ import { ToolProblem, fail, type Proposal } from './tool-core';
 
 const projectDir = (): string => store.state.project?.dir ?? fail('No project is open.');
 
-async function run(name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[] }> {
+async function run(name: string, input: unknown): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files?: string[] }> {
   const dir = projectDir();
   try {
     return await api().assets.run(dir, name, input);
@@ -81,6 +81,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
     };
     return made;
   }
+  if (name === 'make_character' || name === 'edit_model') return characterCard(name, input);
   if (name !== 'run_model_script') return null;
   const model = String(input.name);
   const script = String(input.script);
@@ -101,6 +102,41 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
         return `${made.text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
       }
       return made.text;
+    },
+  };
+  return card;
+}
+
+/** A character made or changed from settings alone: no script, so the card just says what it will be. */
+function characterCard(name: 'make_character' | 'edit_model', input: Record<string, unknown>): Proposal {
+  const making = name === 'make_character';
+  const flat = (value: unknown, key: string): string[] =>
+    value && typeof value === 'object' ? Object.entries(value).flatMap(([k, v]) => flat(v, key ? `${key}.${k}` : k)) : value === undefined ? [] : [`${key} ${String(value)}`];
+  const asked = making ? Object.fromEntries(Object.entries(input).filter(([k]) => k !== 'name' && k !== 'replace')) : input.changes;
+  const settings = flat(asked, '');
+  const card: Proposal = {
+    tool: name,
+    title: making ? `Make the character "${String(input.name)}"` : `Rebuild ${String(input.model)} with changes`,
+    lines: [
+      making ? `Builds a rigged character in Blender and writes assets/models/${String(input.name)}.glb.` : 'Makes a new version beside the old file, which is kept.',
+      settings.length ? `Settings: ${settings.join(', ')}.` : 'The default realistic adult.',
+    ],
+    async apply() {
+      const stop = api().assets.onProgress((line) => store.notify('info', line));
+      try {
+        const made = await run(name, input);
+        await store.loadMocapAssets();
+        const glb = made.files?.find((f) => f.endsWith('.glb'));
+        if (!glb) return made.text;
+        try {
+          card.images = (await run('render_model', { model: glb, angles: ['front', 'front-left'], width: 640, height: 960 })).images;
+        } catch (e) {
+          return `${made.text}\nIt could not be rendered: ${e instanceof Error ? e.message : String(e)}`;
+        }
+        return made.text;
+      } finally {
+        stop();
+      }
     },
   };
   return card;
