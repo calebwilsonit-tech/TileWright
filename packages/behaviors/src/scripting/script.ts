@@ -1,6 +1,9 @@
 import {
   C,
   C3D,
+  DIRT3D,
+  makeDirt3D,
+  type Dirt3D,
   applyImpulse3D,
   camera3dState,
   facingOfGridDir,
@@ -252,6 +255,16 @@ class EntityView implements ScriptEntity {
   setColor3d(hex: number): void {
     const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
     if (m) m.material.color = hex;
+  }
+  get dirt(): number {
+    return this.entity.get<Dirt3D>(DIRT3D)?.amount ?? 0;
+  }
+  set dirt(v: number) {
+    if (!Number.isFinite(v)) return;
+    const amount = Math.min(1, Math.max(0, v));
+    const d = this.entity.get<Dirt3D>(DIRT3D);
+    if (d) d.amount = amount;
+    else this.entity.set(DIRT3D, makeDirt3D({ amount }));
   }
   /** Used for errors: which script this is. */
   get script(): string {

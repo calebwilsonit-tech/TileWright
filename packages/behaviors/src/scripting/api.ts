@@ -84,6 +84,8 @@ export interface ScriptEntity {
   sz: number;
   /** Change this 3D object's PBR albedo colour (0xRRGGBB). */
   setColor3d(hex: number): void;
+  /** How dirty this 3D object is, 0 (clean) to 1 (caked). Shows on models that have a dirt mask. Assigning it gives the object the Dirt part if it has none. */
+  dirt: number;
 }
 
 /** The game, as a script sees it. */

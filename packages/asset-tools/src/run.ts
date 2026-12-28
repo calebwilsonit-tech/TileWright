@@ -64,7 +64,8 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
   try {
     // copied out, because Blender cannot read files inside the editor's packaged archive
     const from = await scriptsDir(env);
-    for (const name of ['tw_common.py', `${job.kind}.py`]) await fs.writeFile(path.join(work, name), await fs.readFile(path.join(from, name)));
+    // (tw_dirt is a helper model scripts may import: see docs/dirt.md)
+    for (const name of ['tw_common.py', `${job.kind}.py`, ...(job.kind === 'tw_model' ? ['tw_dirt.py'] : [])]) await fs.writeFile(path.join(work, name), await fs.readFile(path.join(from, name)));
     const report = path.join(work, 'report.json');
     const data: Record<string, unknown> = { ...job.job, report };
     if (job.source !== undefined) {

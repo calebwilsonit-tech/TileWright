@@ -10,3 +10,5 @@ export * from './realism3d';
 export * from './sprite3d';
 export * from './sprite-to-3d';
 export * from './renderer3d';
+export * from './dirt3d';
+export * from './dirt-material3d';

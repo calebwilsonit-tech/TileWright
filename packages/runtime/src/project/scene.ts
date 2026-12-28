@@ -197,6 +197,7 @@ export function loadScene(sim: Simulation, scene: SceneData, opts: LoadOptions =
   sim.runtime.plugin = {};
   sim.runtime.gravity = scene.gravity ?? '-z';
   sim.runtime.gravityTurn = scene.gravityTurn;
+  sim.runtime.scratch.set('env3d', scene.env3d); // (what the ground, the water and the weather are: see render3d/dirt3d.ts)
   sim.runtime.scratch.set('sceneGravity', sim.runtime.gravity); // (a save keeps gravity only when it has been turned from this)
   sim.runtime.blockRules = { enabled: scene.blocks?.runtime ?? false, limit: scene.blocks?.limit ?? 200 };
   sim.runtime.blockEdits = 0;

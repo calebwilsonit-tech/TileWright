@@ -37,4 +37,55 @@ print("TW: hello")
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 300_000);
+
+  it('bakes a seeded dirt mask into the GLB a script exports', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-dirt-'));
+    try {
+      const script = (seed: number) => `
+import bpy, tw_dirt
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.6))
+box = bpy.context.object
+box.name = "body"
+paint = bpy.data.materials.new("paint")
+paint.use_nodes = True
+box.data.materials.append(paint)
+bpy.ops.mesh.primitive_cylinder_add(radius=0.3, depth=0.2, location=(0.6, 0, 0.3), rotation=(0, 1.5708, 0))
+wheel = bpy.context.object
+wheel.name = "wheel_fl"
+rubber = bpy.data.materials.new("rubber")
+rubber.use_nodes = True
+wheel.data.materials.append(rubber)
+masks = tw_dirt.bake([box, wheel], seed=${seed}, size=128)
+print("TW: masked", len(masks))
+`;
+      const build = async (seed: number) => {
+        const made = await runAssetTool('run_model_script', { name: 'car', script: script(seed), replace: true }, { root });
+        expect(made.text).toContain('TW: masked 2');
+        const glb = await fs.readFile(path.join(root, 'assets/models/car.glb'));
+        const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8')) as {
+          materials: { name: string; extras?: { tilewrightDirt?: { mask: number } } }[];
+          textures: { source: number }[];
+          images: { bufferView: number; mimeType: string }[];
+          bufferViews: { byteOffset: number; byteLength: number }[];
+        };
+        const bin = 20 + glb.readUInt32LE(12) + 8;
+        return json.materials.map((m) => {
+          const image = json.images[json.textures[m.extras!.tilewrightDirt!.mask]!.source]!;
+          expect(image.mimeType).toBe('image/png');
+          const view = json.bufferViews[image.bufferView]!;
+          const png = glb.subarray(bin + view.byteOffset, bin + view.byteOffset + view.byteLength);
+          expect(png.subarray(1, 4).toString()).toBe('PNG');
+          return { name: m.name, png: png.toString('base64') };
+        });
+      };
+      const first = await build(3);
+      expect(first.map((m) => m.name).sort()).toEqual(['paint', 'rubber']);
+      // the same seed gives the same splashes, another seed gives others
+      expect(await build(3)).toEqual(first);
+      const other = await build(4);
+      expect(other.find((m) => m.name === 'paint')!.png).not.toBe(first.find((m) => m.name === 'paint')!.png);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 300_000);
 });

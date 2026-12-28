@@ -1,0 +1,248 @@
+import { expect, test, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { launchEditor, shot } from './helpers';
+
+/** Dynamic dirt (docs/dirt.md) in the real app: a model with a dirt mask in the Desert Rally, which has sand to drive on. */
+
+const launch3D = () => launchEditor(undefined, {}, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
+
+function png(size: number, pixel: (x: number, y: number) => [number, number, number]): Buffer {
+  const raw = Buffer.alloc(size * (1 + size * 3));
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) raw.set(pixel(x, y), y * (1 + size * 3) + 1 + x * 3);
+  const chunk = (kind: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(kind), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0);
+  head.writeUInt32BE(size, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A white box, 2 by 1.8 by 3 metres, standing on its origin, whose material has a dirt mask: dust everywhere, mud in blotches. */
+function dirtBox(): Buffer {
+  const [w, h, d] = [1, 1.8, 1.5];
+  const faces: [number[], number[][]][] = [
+    [[0, 0, 1], [[-w, 0, d], [w, 0, d], [w, h, d], [-w, h, d]]],
+    [[0, 0, -1], [[w, 0, -d], [-w, 0, -d], [-w, h, -d], [w, h, -d]]],
+    [[1, 0, 0], [[w, 0, d], [w, 0, -d], [w, h, -d], [w, h, d]]],
+    [[-1, 0, 0], [[-w, 0, -d], [-w, 0, d], [-w, h, d], [-w, h, -d]]],
+    [[0, 1, 0], [[-w, h, d], [w, h, d], [w, h, -d], [-w, h, -d]]],
+    [[0, -1, 0], [[-w, 0, -d], [w, 0, -d], [w, 0, d], [-w, 0, d]]],
+  ];
+  const position = new Float32Array(faces.flatMap(([, p]) => p.flat()));
+  const normal = new Float32Array(faces.flatMap(([n]) => [n, n, n, n].flat()));
+  const uv = new Float32Array(faces.flatMap(() => [0, 1, 1, 1, 1, 0, 0, 0]));
+  const index = new Uint16Array(faces.flatMap((_, f) => [0, 1, 2, 0, 2, 3].map((i) => i + f * 4)));
+  const mask = png(64, (x, y) => [255, (Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? 220 : 60, 128]);
+  const parts: Buffer[] = [...[position, normal, uv, index].map((a) => Buffer.from(a.buffer)), mask];
+  const views: { buffer: number; byteOffset: number; byteLength: number }[] = [];
+  let binary = Buffer.alloc(0);
+  for (const part of parts) {
+    views.push({ buffer: 0, byteOffset: binary.length, byteLength: part.length });
+    binary = Buffer.concat([binary, part, Buffer.alloc((4 - (part.length % 4)) % 4)]);
+  }
+  const json = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'body' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
+    materials: [{ name: 'paint', pbrMetallicRoughness: { baseColorFactor: [0.8, 0.82, 0.85, 1], metallicFactor: 0, roughnessFactor: 0.7 }, extras: { tilewrightDirt: { version: 1, mask: 0 } } }],
+    textures: [{ source: 0 }],
+    images: [{ bufferView: 4, mimeType: 'image/png' }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-w, 0, -d], max: [w, h, d] },
+      { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' },
+      { bufferView: 2, componentType: 5126, count: 24, type: 'VEC2' },
+      { bufferView: 3, componentType: 5123, count: 36, type: 'SCALAR' },
+    ],
+    bufferViews: views,
+    buffers: [{ byteLength: binary.length }],
+  };
+  let text = JSON.stringify(json);
+  text += ' '.repeat((4 - (text.length % 4)) % 4);
+  const head = Buffer.alloc(20);
+  head.writeUInt32LE(0x46546c67, 0);
+  head.writeUInt32LE(2, 4);
+  head.writeUInt32LE(28 + text.length + binary.length, 8);
+  head.writeUInt32LE(text.length, 12);
+  head.writeUInt32LE(0x4e4f534a, 16);
+  const binHead = Buffer.alloc(8);
+  binHead.writeUInt32LE(binary.length, 0);
+  binHead.writeUInt32LE(0x004e4942, 4);
+  return Buffer.concat([head, Buffer.from(text), binHead, binary]);
+}
+
+const SCRIPT = `export default defineScript({
+  name: 'Mudder',
+  update(me, game) {
+    if (typeof game.vars.setDirt === 'number' && game.vars.setDirt >= 0) {
+      me.dirt = game.vars.setDirt;
+      game.vars.setDirt = -1;
+    }
+    if (game.vars.storm !== game.vars.stormWas) {
+      game.vars.stormWas = game.vars.storm;
+      game.look3d(game.vars.storm ? { rain: { enabled: true } } : null);
+    }
+    game.vars.readDirt = me.dirt;
+  },
+});
+`;
+
+/** The middle of the screen, where the chase camera holds the back of the car: drawn now and read back at once, from inside the page. */
+const install = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__grab = (box: [number, number, number, number]): number[] => {
+      const view = (window as unknown as { __viewport3d: { renderer3d: { syncWorld(world: unknown, dt: number, game: boolean): void; render(): void; canvas: HTMLCanvasElement } } }).__viewport3d.renderer3d;
+      view.syncWorld(window.__play!.sim.world, 0, true);
+      view.render();
+      const c = document.createElement('canvas');
+      c.width = c.height = 48;
+      const g = c.getContext('2d')!;
+      g.drawImage(view.canvas, box[0] * view.canvas.width, box[1] * view.canvas.height, box[2] * view.canvas.width, box[3] * view.canvas.height, 0, 0, 48, 48);
+      return [...g.getImageData(0, 0, 48, 48).data];
+    };
+  });
+
+const CAR_BACK: [number, number, number, number] = [0.47, 0.47, 0.06, 0.09];
+const grab = (page: Page): Promise<number[]> => page.evaluate((box) => (window as unknown as { __grab(b: number[]): number[] }).__grab(box), CAR_BACK);
+
+/** How different two grabs are: the mean difference of their colour values, 0 to 255. */
+const differ = (a: number[], b: number[]): number => a.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : Math.abs(v - b[i]!)), 0) / (a.length * 0.75);
+/** How bright, on average: the light car gets darker as dust and mud cover it. */
+const bright = (a: number[]): number => a.reduce((n, v, i) => n + (i % 4 === 3 ? 0 : v), 0) / (a.length * 0.75);
+
+const value = (page: Page): Promise<number> => page.evaluate(() => (window.__play!.sim.world.withTag('player')[0]!.get('dirt3d') as { amount: number }).amount);
+const setVar = (page: Page, name: string, v: number): Promise<void> => page.evaluate(([n, x]) => void (window.__play!.sim.runtime.vars[n as string] = x as number), [name, v] as const);
+
+test('dirt: added in the Inspector, gathered by driving, set by a script, washed by rain, kept by a save', async () => {
+  test.setTimeout(240_000);
+  const { app, page, workDir, errors } = await launch3D();
+  await page.getByTestId('btn-new-project').click();
+  await page.getByTestId('project-name-input').fill('Dirt');
+  await page.getByTestId('template-desert-rally').locator('..').click();
+  await page.getByTestId('btn-create-project').click();
+  await page.getByTestId('editor-shell').waitFor();
+  await page.waitForFunction(() => '__viewport3d' in window && Boolean(window.__store?.doc));
+  const models = path.join(workDir, 'Dirt', 'assets', 'models');
+  fs.mkdirSync(models, { recursive: true });
+  fs.writeFileSync(path.join(models, 'dirt-box.glb'), dirtBox());
+
+  // ---- the buggy becomes the model with a mask; the look is kept plain, so that only dirt changes the picture ----
+  await page.evaluate(() => {
+    const doc = window.__store!.doc!;
+    doc.removeEntities(doc.entities.filter((e) => (e.components.transform3d as { parent?: string } | undefined)?.parent === 'e1').map((e) => e.id));
+    doc.updateEntities(['e1'], 'Use the model', (e) => Object.assign(e.components.mesh3d as object, { shape: 'gltf', modelAsset: 'assets/models/dirt-box.glb', modelOwnSize: true }));
+    const env = doc.env3d!;
+    doc.setEnv3D({ water: { ...env.water!, enabled: false }, fogEnabled: false, volumetricFog: { ...env.volumetricFog!, enabled: false }, ambientOcclusion: { ...env.ambientOcclusion!, enabled: false }, postProcess: { ...env.postProcess!, enabled: false } });
+    window.__store!.set({ selection: ['e1'] });
+  });
+
+  // ---- the Inspector: add the Dirt part, set how far to drive ----
+  await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
+  await page.getByRole('button', { name: '+ Add 3D Component' }).click();
+  await page.getByRole('button', { name: /Dirt \(gets dusty/ }).click();
+  await expect(page.getByTestId('insp-dirt3d')).toBeVisible();
+  await expect(page.getByTestId('missing-dirt3d')).toHaveCount(0); // it is a part of the engine, not of a plugin
+  await expect(page.getByTestId('insp-dirt-amount')).toHaveValue('0');
+  const full = page.getByTestId('insp-dirt-full');
+  await full.fill('40');
+  await full.press('Enter');
+  await expect.poll(() => page.evaluate(() => (window.__store!.doc!.entities.find((e) => e.id === 'e1')!.components.dirt3d as { fullAfter: number }).fullAfter)).toBe(40);
+  await page.screenshot({ path: shot('dirt-inspector.png') });
+
+  // ---- a script that reads and sets the value ----
+  await page.getByTestId('btn-ws-code').click();
+  await page.getByTestId('script-new-name').fill('Mudder');
+  await page.getByTestId('script-template').selectOption('empty');
+  await page.getByTestId('script-new').click();
+  await expect(page.getByTestId('code-editor').locator('.monaco-editor')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('code-editor').locator('.monaco-editor').click();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate((t) => (window as any).__monaco.editor.getEditors()[0].getModel().setValue(t), SCRIPT);
+  // the script API's types know `dirt`
+  await expect(page.getByTestId('script-problems')).toContainText('No problems in your scripts', { timeout: 30_000 });
+  await expect(page.getByTestId('code-editor').locator('.squiggly-error')).toHaveCount(0);
+  await expect.poll(() => fs.existsSync(path.join(workDir, 'Dirt', 'assets', 'scripts', 'Mudder.script.ts'))).toBe(true);
+  await page.getByTestId('btn-ws-world').click();
+  await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
+  await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
+  await page.getByTestId('add-behavior').selectOption('script_Mudder');
+  await page.getByTestId('add-behavior-ok').click();
+  await page.keyboard.press('Control+s');
+
+  // ---- play: clean, and identical on screen whether or not the car has the part ----
+  await page.getByTestId('btn-play').click();
+  await page.getByTestId('btn-stop').waitFor();
+  await page.waitForFunction(() => window.__play !== undefined);
+  await install(page);
+  await page.waitForTimeout(3000); // the model and its mask load, the car lands, the camera settles
+  expect(await value(page)).toBe(0);
+  const same = await page.evaluate((box) => {
+    const grabbed = (window as unknown as { __grab(b: number[]): number[] }).__grab;
+    const car = window.__play!.sim.world.withTag('player')[0]!;
+    const part = car.get<{ amount: number }>('dirt3d')!;
+    const at0 = grabbed(box);
+    car.components.delete('dirt3d');
+    const without = grabbed(box);
+    car.set('dirt3d', part);
+    part.amount = 1;
+    const at1 = grabbed(box);
+    part.amount = 0;
+    const back = grabbed(box);
+    return { at0, without, at1, back };
+  }, CAR_BACK);
+  expect(differ(same.at0, same.without)).toBe(0);
+  expect(differ(same.back, same.without)).toBe(0);
+  expect(differ(same.at1, same.without)).toBeGreaterThan(25);
+  await page.screenshot({ path: shot('dirt-clean.png') });
+
+  // ---- drive: the value rises, the car on screen darkens ----
+  const clean = await grab(page);
+  await page.keyboard.down('w');
+  await expect.poll(() => value(page), { timeout: 60_000 }).toBeGreaterThan(0.5);
+  await page.keyboard.up('w');
+  await page.waitForTimeout(2500);
+  const driven = await grab(page);
+  expect(bright(clean) - bright(driven)).toBeGreaterThan(15);
+  await page.screenshot({ path: shot('dirt-driven.png') });
+
+  // ---- the script reads it and sets it ----
+  await expect.poll(async () => Math.abs((await page.evaluate(() => window.__play!.sim.runtime.vars.readDirt as number)) - (await value(page)))).toBeLessThan(0.001);
+  await setVar(page, 'setDirt', 0);
+  await expect.poll(() => value(page)).toBe(0);
+  const washed = await grab(page);
+  await setVar(page, 'setDirt', 0.9);
+  await expect.poll(() => value(page)).toBeCloseTo(0.9, 3);
+  const caked = await grab(page);
+  expect(bright(washed) - bright(caked)).toBeGreaterThan(20);
+
+  // ---- a saved game keeps it ----
+  await page.evaluate(() => window.__play!.session.saveTo('slot1'));
+  await setVar(page, 'setDirt', 0.1);
+  await expect.poll(() => value(page)).toBeCloseTo(0.1, 3);
+  await page.evaluate(() => window.__play!.session.loadFrom('slot1'));
+  await expect.poll(() => value(page), { timeout: 20_000 }).toBeCloseTo(0.9, 3);
+
+  // ---- rain (turned on by the script) washes it ----
+  await setVar(page, 'storm', 1);
+  await expect.poll(() => value(page), { timeout: 60_000 }).toBeLessThan(0.6);
+  await setVar(page, 'storm', 0);
+  await page.waitForTimeout(500);
+  const after = await value(page);
+  await page.waitForTimeout(700);
+  expect(await value(page)).toBeCloseTo(after, 5);
+  expect(bright(await grab(page))).toBeGreaterThan(bright(caked) + 4);
+
+  expect(errors).toEqual([]);
+  await app.close();
+});

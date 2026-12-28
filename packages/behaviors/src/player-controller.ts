@@ -1,6 +1,7 @@
 import {
   C,
   animationSystem,
+  dirtSystem3D,
   DOWN,
   facingOfScreenDir,
   gravityFrame,
@@ -128,5 +129,6 @@ export function addStandardSystems(sim: Simulation, physics: (ctx: SimContext) =
   sim.addSystem('event-nodes', eventNodeSystem, 'gameplay');
   sim.addSystem('footsteps', footstepSystem, 'gameplay');
   sim.addSystem('physics', physics, 'gameplay');
+  sim.addSystem('dirt', dirtSystem3D, 'gameplay');
   sim.addSystem('animation', animationSystem, 'gameplay');
 }

@@ -48,6 +48,11 @@ Files a script writes into `TW_OUT_DIR` as `<name>-lod1.glb`, `<name>-lod2.glb` 
 same node names in each. The engine does not switch between them yet: it makes its own distance versions by merging nearby
 vertices, which smears texture coordinates on a textured model.
 
+## Dirt masks
+
+A script can `import tw_dirt` to say where dust and mud should land on the model, for the engine to blend in while the game runs:
+see [dynamic dirt](dirt.md).
+
 ## Permission
 
 A modelling script is a program: it can do anything your account can, so it is treated like the assistant's other risky

@@ -83,6 +83,7 @@ import {
   mirrorBoxY,
   setBeams3D,
 } from './realism3d';
+import { DirtPainter3D, type DirtGltf } from './dirt-material3d';
 
 /** Changes a running game made to the look of its 3D scene (thicker fog, a darker sky). Shared like the camera; the scene itself is not touched. */
 export const sceneLook3d = {
@@ -510,6 +511,7 @@ export class Renderer3D {
   private readonly sceneIdToEntityId = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly gltfLoader = new GLTFLoader();
+  private readonly dirt = new DirtPainter3D();
   /** Pictures already loaded from models, so models that carry the same one share a single copy on the graphics card. */
   private readonly glbImages = new Map<string, THREE.Texture['source']>();
   private readonly fbxLoader = new FBXLoader();
@@ -1308,6 +1310,7 @@ export class Renderer3D {
 
   private removeNode(id: number, node: EntityNode3D): void {
     node.group.parent?.remove(node.group);
+    this.dirt.remove(id);
     this.clearVisual(node);
     node.particles?.dispose();
     node.sprite3d?.dispose();
@@ -1447,6 +1450,7 @@ export class Renderer3D {
       this.caustics.uCausticTime.value = this.elapsed;
       applyCaustics3D(this.scene, this.caustics);
     }
+    this.dirt.sync(world, this.sceneIdToEntityId); // (after anything else that changes materials)
     for (const node of this.nodes.values()) {
       node.visual?.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
@@ -1741,7 +1745,7 @@ export class Renderer3D {
     node.modelLoading = assetPath;
 
     const ext = assetPath.toLowerCase().split('.').pop() ?? '';
-    const onLoaded = (loaded: { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
+    const onLoaded = (loaded: DirtGltf & { scene: THREE.Group; animations: THREE.AnimationClip[] }): void => {
       if (this.disposed || node.modelLoading !== assetPath) return;
       this.clearVisual(node);
       const rootObj = loaded.scene;
@@ -1755,6 +1759,8 @@ export class Renderer3D {
           if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
         }
       });
+
+      this.dirt.add(entityId, loaded, rootObj);
 
       const fullTris = countObjectTriangles(rootObj);
       if (highQ < 0.98) {

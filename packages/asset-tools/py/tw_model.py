@@ -16,4 +16,6 @@ runpy.run_path(job["script"], init_globals={"TW_ARGS": job.get("args") or {}, "T
 if not any(o.type == "MESH" for o in bpy.context.scene.objects):
     raise SystemExit("The script made no meshes.")
 bpy.ops.export_scene.gltf(filepath=job["glb"], export_format="GLB", export_apply=True, export_yup=True, export_cameras=False, export_lights=False)
+if "tw_dirt" in sys.modules and sys.modules["tw_dirt"].PENDING:
+    sys.modules["tw_dirt"].embed(job["glb"], sys.modules["tw_dirt"].PENDING)
 tw_common.write_json(job["report"], tw_common.model_report(job["glb"], job.get("maxTriangles")))
