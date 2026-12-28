@@ -11,6 +11,7 @@ export function LocalModels() {
   const [name, setName] = useState('');
   const [model, setModel] = useState('');
   const [drawing, setDrawing] = useState('');
+  const [sheet, setSheet] = useState('');
   const [prompt, setPrompt] = useState('');
   const [preset, setPreset] = useState('');
   const [budget, setBudget] = useState('');
@@ -44,6 +45,16 @@ export function LocalModels() {
       await refresh();
     }
   };
+  const written = method === 'code' && kind === 'character' && !!sheet.trim();
+  const make = () => {
+    try {
+      const shared = { name, kind, use: preset || undefined, triangles: budget ? Number(budget) : undefined, lods: tiers ? [1, 0.4, 0.12] : [1] };
+      if (method === 'reduce') void run('reduce_model', { ...shared, model });
+      else void run('generate_asset', { ...shared, method, sheet: written ? JSON.parse(sheet) : undefined, prompt: prompt || undefined, drawing: drawing || undefined });
+    } catch {
+      setMessage('The character sheet needs valid JSON.');
+    }
+  };
   const installed = status.startsWith('Local 3D installed.');
   const partial = status.startsWith('Local 3D incomplete.');
   return <section style={{ display: 'grid', gap: 12 }}>
@@ -62,7 +73,11 @@ export function LocalModels() {
     </select></label> : <>
       {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours. For props, try a vase, bottle, pot or planter. A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
       {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
-      <textarea aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Describe the model, or leave blank to use just the drawing" />
+      {method === 'code' && kind === 'character' && <details>
+        <summary>Use a custom drawn character sheet</summary>
+        <textarea aria-label="Character sheet JSON" style={{ width: '100%' }} rows={5} value={sheet} onChange={e => setSheet(e.target.value)} placeholder="Paste a character_guide sheet with a body. The sheet takes precedence over the description." />
+      </details>}
+      <textarea disabled={written} aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Describe the model, or leave blank to use just the drawing" />
       <label>Project drawing <input style={{ width: '55%' }} value={drawing} onChange={e => setDrawing(e.target.value)} placeholder="art/sketch.png" /> With text, sets the style.</label>
     </>}
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -72,17 +87,14 @@ export function LocalModels() {
       <label>Triangle target <input style={{ width: 105 }} type="number" min={100} value={budget} placeholder="Override" onChange={e => setBudget(e.target.value)} /></label>
       <label><input type="checkbox" checked={tiers} onChange={e => setTiers(e.target.checked)} /> Bake LODs (40%, 12%)</label>
     </div>
-    <button className="primary" disabled={busy || !name || (method === 'reduce' ? !model : (!prompt && !drawing)) || (method === 'local' && !installed)}
-      onClick={() => void run(method === 'reduce' ? 'reduce_model' : 'generate_asset', {
-        name, kind, use: preset || undefined, triangles: budget ? Number(budget) : undefined, lods: tiers ? [1, 0.4, 0.12] : [1],
-        ...(method === 'reduce' ? { model } : { method, prompt: prompt || undefined, drawing: drawing || undefined }),
-      })}>{method === 'reduce' ? 'Reduce into a new file' : 'Generate model'}</button>
+    <button className="primary" disabled={busy || !name || (method === 'reduce' ? !model : (!prompt && !drawing && !written)) || (method === 'local' && !installed)}
+      onClick={make}>{method === 'reduce' ? 'Reduce into a new file' : 'Generate model'}</button>
     <strong>Optional local 3D models</strong>
     <div style={{ whiteSpace: 'pre-line' }}>{status || 'Checking this computer…'}</div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       {!installed && <button className="primary" disabled={busy || !status} onClick={() => void run('install_local_3d')}>{partial ? 'Resume installation' : 'Review licences and install'}</button>}
       {(partial || installed) && <button disabled={busy} onClick={() => void run('uninstall_local_3d')}>Uninstall local models</button>}
-      <button disabled={busy} onClick={() => void run('install_blender')}>Install Blender (390 MB)</button>
+      {!status.includes('Blender ready.') && <button disabled={busy} onClick={() => void run('install_blender')}>Install Blender (390 MB)</button>}
       <button onClick={() => void refresh()}>Refresh status</button>
       {(busy || status.includes('Running •')) && <button onClick={() => void (busy ? api().assets.cancel() : invoke('cancel_3d_job'))}>Cancel job</button>}
     </div>

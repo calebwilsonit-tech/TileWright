@@ -36,6 +36,7 @@ export interface RunOptions {
   env?: Env;
   timeoutMs?: number;
   signal?: AbortSignal;
+  onProgress?: (line: string) => void;
 }
 
 export interface RunResult {
@@ -91,7 +92,11 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
       const [command, argv] = bounded(opts.executable, args, env);
       const child = spawn(command, argv, { cwd: work, env: blenderEnv(env, path.join(work, 'user')) as NodeJS.ProcessEnv, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const keep = (chunk: Buffer): void => {
-        log = (log + chunk.toString('utf8')).slice(-LOG_LIMIT);
+        const text = chunk.toString('utf8');
+        log = (log + text).slice(-LOG_LIMIT);
+        if (job.kind === 'slim_blender') {
+          for (const line of text.split('\n')) if (line.startsWith('SLIM ')) opts.onProgress?.(line.slice(5, 250));
+        }
       };
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);

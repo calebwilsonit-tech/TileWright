@@ -3,10 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { allowedPath, projectDeny } from './guard';
 
-const projectPath = async (opts: ToolkitOptions, file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
 import { CHARACTER_FIELDS, changeRecipe, nextVersion, readRecipe, recipeFile, getValue, type Recipe } from './recipe';
 import type { BlenderJob, RunResult } from './run';
 import type { AssetResult, ToolkitOptions } from './toolkit';
+
+const projectPath = async (opts: ToolkitOptions, file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
 
 /** The work of make_humanoid, read_model_recipe and edit_model. */
 

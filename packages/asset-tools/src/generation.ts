@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { commitFiles, type Write } from './commit';
 import { allowedPath, projectDeny } from './guard';
-import { localHome, localStatus, worker } from './local';
+import { localHome, worker } from './local';
 import type { BlenderJob, RunResult } from './run';
 import type { ToolkitOptions, AssetResult } from './toolkit';
 
@@ -13,6 +13,7 @@ interface Request {
   method?: 'code' | 'local';
   model?: string;
   prompt?: string;
+  sheet?: Record<string, unknown>;
   drawing?: string;
   seed?: number;
   height?: number;
@@ -38,23 +39,23 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
   const character = kind === 'character';
   const lods = request.lods ?? (method === 'code' ? [1] : [1, 0.4, 0.12]);
   if (lods[0] !== 1 || lods.some((k, i) => i > 0 && k >= lods[i - 1]!)) throw new Error('LOD ratios must start with 1 and decrease, e.g. [1, 0.4, 0.12].');
-  if (method && !prompt && !request.drawing) throw new Error('Give a prompt, a project drawing, or both.');
+  if (request.sheet && (method !== 'code' || !character || !request.sheet.body)) {
+    throw new Error('Give a full character sheet with a body for the Code method.');
+  }
+  if (method && !prompt && !request.drawing && !request.sheet) throw new Error('Give a prompt, a project drawing, or both.');
   if (method === 'code' && !character && (kind !== 'prop' || (prompt && !/\b(vase|bottle|pot|planter|vessel)\b/i.test(prompt)))) {
     throw new Error('Code supports humanoids and turned props (vase, bottle, pot, planter or a drawing profile). For other forms use Local or run_model_script.');
   }
   const check = async (file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
   const drawing = request.drawing ? await check(request.drawing) : undefined;
   if (drawing && !/\.(png|jpe?g|webp)$/i.test(drawing)) throw new Error('Give a PNG, JPEG or WebP drawing in the project.');
+  if (drawing && !(await fs.stat(drawing).catch(() => null))?.isFile()) throw new Error('Drawing file missing.');
   const destination = async (file: string) => {
     const to = await check(path.join(dir, file));
     if (await fs.lstat(to).catch(() => null)) throw new Error(file + ' already exists. Choose another output name.');
     return to;
   };
-  await destination(name + '.glb');
-  if (local) {
-    const status = await localStatus(opts);
-    if (!status.installed || !status.ready) throw new Error(status.text + '\nNo download started. Select Code to generate without local models.');
-  }
+  for (const [index] of lods.entries()) await destination(name + (index ? '-lod' + index : '') + '.glb');
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generate-'));
   const file = (part: string) => path.join(out, part);
   const run = (kind: BlenderJob['kind'], job: Record<string, unknown>) => blender({ kind, job }, { ...opts, timeoutMs: opts.timeoutMs ?? 3600_000 });
@@ -78,7 +79,9 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
       }
     } else if (method === 'code') {
       opts.onProgress?.('Building the procedural model…');
-      await run('tw_generate', { ...common, glb: source });
+      if (request.sheet) {
+        await run('tw_face', { glb: source, outDir: out, drawing, args: { sheet: request.sheet, textureSize: texture ?? 1024 } });
+      } else await run('tw_generate', { ...common, glb: source });
     }
     const bake = !method || (local && !character) || triangles !== undefined || use !== undefined;
     const levels = bake ? lods : lods.slice(1);
@@ -93,7 +96,7 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
     }
     if (report) {
       const output = name + '-slim.json';
-      const clean = { ...report, model: path.basename(source), lods: report.lods.map((level, i) => ({ ...level, file: files[i + (bake ? 0 : 1)] })) };
+      const clean = { ...report, model: request.model ? path.basename(source) : name + '.glb', lods: report.lods.map((level, i) => ({ ...level, level: i + (bake ? 0 : 1), file: files[i + (bake ? 0 : 1)] })) };
       writes.push({ to: await destination(output), text: JSON.stringify(clean, null, 2) });
       files.push(path.join(dir, output).split(path.sep).join('/'));
     }

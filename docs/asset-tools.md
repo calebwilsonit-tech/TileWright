@@ -2,7 +2,59 @@
 
 The engine can drive Blender to make 3D models: run a modelling script, export a GLB, render preview pictures and measure the
 mesh. The built-in assistant has these as tools, and `tilewright-assets` gives outside AIs (and people) the same ones from a
-terminal. Both go through one tool layer, `packages/asset-tools`. There is no MCP server yet.
+terminal. Both go through one tool layer, `packages/asset-tools`. The [live MCP server](MCP.md) exposes the same tools to external clients.
+
+## Generate in the editor
+
+Open a 3D project, choose **Models… → Create or optimize 3D**, and install Blender if needed.
+Choose **Code** for the built-in human, elf, orc, goblin and alien presets, a full drawn character sheet,
+or a turned prop. Words such as “blue elf” select a preset and colour. A drawing on a plain background supplies
+a palette and proportions, or a rotational profile for a prop. A supplied sheet takes precedence over the prompt.
+The [character guide](../packages/asset-tools/py/face/drawn/guide.md) covers more complex drawings.
+For a different procedural object use a reviewed Blender script.
+
+Choose **Local models** for general text generation. You can also give just a PNG, JPEG or WebP from the project,
+or use it with text as a style reference. Local generation uses one front view. It first draws the object with
+FLUX.2 klein 4B, removes the background with BiRefNet, creates the coloured shape with Pixal3D and refines
+it with Direct3D-V3 1.1 at 512 and 1024. The worker closes the surface, transfers colour and levels the result.
+A **character** means an adult humanoid. The worker asks for an A pose, fits the generated body to the engine's
+animated skeleton by transferring weights, and uses a procedural expressive head. Check the collar, hands and
+walk in the editor. A free-form face or pose is not guaranteed to match a drawing. Creatures and other assets
+are static. Only generated output goes into the game.
+
+### Optional installation
+
+The panel checks the first NVIDIA GPU, system RAM and free space. Plan for about 38 GB of downloads, 55 GiB free
+space, 24 GiB RAM and 8 GiB VRAM. Linux x86-64 requires a CUDA 13 capable driver, Python 3.12 or newer, flock,
+a systemd user session and cgroup v2. Local generation on Windows still needs a native dependency lock,
+process launcher and memory limits. The Code recipes use the regular Blender installation.
+
+**Review licences and install** opens a separate editor window. Only a person can accept the terms there or in
+an interactive CLI terminal. Passing `--allow-download` only approves the Blender download. The installer places
+the notices and licences alongside its private files in `~/.local/share/tilewright/tools/local-3d`.
+Read the [DINOv3 agreement](../packages/asset-tools/py/gen3d/DINOv3-LICENSE.md), including the prohibited
+uses and trade controls. Redistribution of DINO Materials or derivatives requires the agreement and its terms.
+Acknowledge DINO Materials in research publications that use them.
+
+The [download manifest](../packages/asset-tools/py/gen3d/manifest.json) pins the bootstrap wheel, ComfyUI archive,
+model revisions, file sizes and SHA-256 values. The installer checks hashes, uses a private uv-managed Python
+and hashed binary wheels, and loads only safetensors weights. BiRefNet includes publisher Python code.
+ComfyUI runs as a separate program bound to loopback with external API and custom nodes disabled. Inference
+is offline. Linux workers share a file lock. The systemd memory limit leaves 3 GiB available at launch and
+caps each job at 20 GiB with at most 1 GiB swap. A job may be stopped if it needs more memory.
+
+Cancel from the panel or press Ctrl+C in the terminal. Repeating installation rechecks completed downloads,
+resumes partial files where the server supports ranges, and asks for the licences again. Uninstall removes
+the private installation and partial downloads. Project files stay in place.
+
+```sh
+tilewright-assets local status
+tilewright-assets local install
+tilewright-assets generate ranger --method code --kind character --prompt "green elf"
+tilewright-assets generate jar --method local --kind prop --prompt "blue porcelain jar" --drawing art/style.png
+tilewright-assets reduce assets/models/jar.glb --name jar-small --kind prop --triangles 4000 --lods 1,0.4,0.12
+tilewright-assets local uninstall
+```
 
 ## Blender
 
@@ -172,9 +224,19 @@ step that Undo takes back. Prefabs and other scenes are not repointed.
 
 ## Levels of detail
 
-Files a script writes into `TW_OUT_DIR` as `<name>-lod1.glb`, `<name>-lod2.glb` and so on are kept beside the model. Keep the
-same node names in each. The engine does not switch between them yet: it makes its own distance versions by merging nearby
-vertices, which smears texture coordinates on a textured model.
+**Reduce triangles** and `reduce_model` work independently of the model download. Give a project GLB and a new
+output name. Pick hero, normal or background for a character, creature, vehicle, weapon, prop, vegetation or
+building. A triangle count overrides the preset. Budgets are targets. Preserving shapes and joints can cost more.
+Choose one through three decreasing ratios starting with 1. Every level is made directly from the source.
+The reducer preserves face loops, interpolates weights and shape keys, thins leaf cards separately and rebakes
+textures onto new UVs for collapsed surfaces. It uses xatlas for local generations and Blender UV tools otherwise.
+The `-slim.json` report gives actual counts, surface error and silhouette overlap over 14 directions.
+
+The base GLB declares how many siblings to load in its scene extras (`tw_lods` is 1 or 2). Keep
+`<name>-lod1.glb` and `<name>-lod2.glb` beside it. A script can write compatible files in `TW_OUT_DIR`.
+Use matching node and bone names. New projects use these at the Inspector's distance thresholds and keep
+the nearest available level if one is missing. Old projects keep the original vertex merger until you enable
+**Use baked distance models** in Compatibility.
 
 ## Dirt masks
 

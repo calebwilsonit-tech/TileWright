@@ -63,7 +63,7 @@ async function executable(opts: ToolkitOptions): Promise<string> {
 
 async function blender(job: BlenderJob, opts: ToolkitOptions): Promise<RunResult> {
   if (opts.run) return opts.run(job, 'blender');
-  return runBlender(job, { executable: await executable(opts), env: opts.env, signal: opts.signal, timeoutMs: opts.timeoutMs });
+  return runBlender(job, { executable: await executable(opts), env: opts.env, signal: opts.signal, timeoutMs: opts.timeoutMs, onProgress: opts.onProgress });
 }
 
 const denied = async (opts: ToolkitOptions): Promise<string[]> => [...(opts.deny ?? []), ...(await projectDeny(opts.root))];
@@ -340,7 +340,7 @@ async function readDrawing({ drawing, colours }: { drawing: string; colours?: nu
 
 async function compareDrawing(input: { model: string; drawing?: string; colours?: number; frame?: unknown; view?: unknown; expression?: unknown }, opts: ToolkitOptions): Promise<AssetResult> {
   const model = await existingModel(opts, input.model);
-  const from = ((await madeFrom(recipeFile(model), 'make_character')) ?? {}) as { sheet?: { frame?: unknown }; drawing?: string; colours?: number };
+  const from = ((await madeFrom(await projectPath(opts, recipeFile(String(input.model))), 'make_character')) ?? {}) as { sheet?: { frame?: unknown }; drawing?: string; colours?: number };
   const drawing = input.drawing ?? from.drawing;
   const frame = input.frame ?? from.sheet?.frame;
   if (!drawing) throw new Error('Say which drawing: this model was not made from one.');
@@ -366,11 +366,17 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
     case 'generate_asset':
     case 'reduce_model': {
       if (name === 'reduce_model') value.model = await existingModel(opts, value.model);
+      if (value.method === 'local') {
+        const status = await localStatus(opts);
+        if (!status.installed || !status.ready) throw new Error(status.text + '\nNo download started. Select Code to generate without local models.');
+      }
       if (!opts.run) await executable(opts);
       return generate(value as unknown as Parameters<typeof generate>[0], opts, blender);
     }
-    case 'local_3d_status':
-      return result((await localStatus(opts)).text);
+    case 'local_3d_status': {
+      const status = await localStatus(opts);
+      return result(status.text + ((await blenderStatus(opts.env)).installed || opts.run ? '\nBlender ready.' : '\nInstall Blender for generation and reduction.'));
+    }
     case 'install_local_3d':
     case 'uninstall_local_3d':
       return result(await manageLocal(name === 'install_local_3d' ? 'install' : 'uninstall', opts));

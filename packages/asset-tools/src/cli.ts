@@ -14,6 +14,8 @@ import { planModelScript, runAssetTool, type ToolkitOptions } from './toolkit';
 export const HELP = `tilewright-assets: make, check and look at 3D models with the engine's Blender.
 
   local status|install|uninstall       optional Linux generator, Ctrl+C to cancel, install again to resume
+  generate <name> --method code|local --kind KIND [--prompt TEXT] [--drawing PATH] [--sheet sheet.json]
+  reduce <source.glb> --name NAME --kind KIND [--use hero|normal|background] [--triangles N] [--lods 1,0.4,0.12]
   status                               is Blender installed?
   install [--allow-download]           download it (about 390 MB, checksum verified)
   run <script.py> [--name N] [--replace] [--arg key=value ...] [--max-triangles N]
@@ -93,6 +95,12 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         out: { type: 'string' },
         json: { type: 'boolean' },
         settings: { type: 'string' },
+        method: { type: 'string' },
+        kind: { type: 'string' },
+        prompt: { type: 'string' },
+        use: { type: 'string' },
+        triangles: { type: 'string' },
+        lods: { type: 'string' },
         sheet: { type: 'string' },
         style: { type: 'string' },
         example: { type: 'string' },
@@ -129,11 +137,16 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       return target;
     };
 
-    const json = async (file: string | undefined): Promise<Record<string, unknown> | undefined> => (file ? (JSON.parse(await readFile(path.resolve(io.cwd, file), 'utf8')) as Record<string, unknown>) : undefined);
+    const json = async (file: string | undefined): Promise<Record<string, unknown> | undefined> => (file ? (JSON.parse(await readFile(await allowedPath(root, path.resolve(io.cwd, file), await projectDeny(root)), 'utf8')) as Record<string, unknown>) : undefined);
 
     let name: string;
     let input: Record<string, unknown>;
-    if (command === 'local') {
+    if (command === 'generate' || command === 'reduce') {
+      const common = { kind: values.kind, use: values.use, triangles: values.triangles && Number(values.triangles), lods: values.lods?.split(',').map(Number) };
+      [name, input] = command === 'generate'
+        ? ['generate_asset', { ...common, name: need('a model name'), method: values.method, prompt: values.prompt, drawing: values.drawing, sheet: await json(values.sheet) }]
+        : ['reduce_model', { ...common, name: values.name, model: need('the source GLB') }];
+    } else if (command === 'local') {
       if (!['status', 'install', 'uninstall'].includes(target ?? '')) throw new Error('Use local status, install or uninstall.');
       [name, input] = [target === 'status' ? 'local_3d_status' : target + '_local_3d', {}];
     } else if (command === 'status') [name, input] = ['blender_status', {}];

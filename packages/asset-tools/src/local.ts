@@ -4,14 +4,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import manifest from '../py/gen3d/manifest.json';
+import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
 import { bounded } from './heavy';
 import { blenderEnv, copyOut, killTree, scriptsDir } from './run';
 import type { ToolkitOptions } from './toolkit';
 
 const GiB = 2 ** 30;
 const licenses = ['NOTICE.txt', 'DINOv3-LICENSE.md', 'MIT.txt', 'Apache-2.0.txt', 'GPL-3.0.txt'];
-const version = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+async function version(opts: ToolkitOptions) {
+  const dir = path.join(await scriptsDir(opts.env ?? process.env), 'gen3d');
+  const hash = createHash('sha256').update(JSON.stringify(manifest));
+  for (const file of [...licenses, 'requirements.txt']) hash.update(await fs.readFile(path.join(dir, file)));
+  return hash.digest('hex');
+}
 
 export interface LocalOptions {
   /** Trusted host hooks. These are never fields in a tool call. */
@@ -24,8 +29,12 @@ export interface LocalOptions {
 export const localHome = (opts: ToolkitOptions): string => opts.local?.home ?? path.join(os.homedir(), '.local/share/tilewright/tools/local-3d');
 
 export async function hardware(home: string) {
-  const supported = process.platform === 'linux' && process.arch === 'x64';
-  const vram = supported ? await promisify(execFile)('nvidia-smi', ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 }).then(({ stdout }) => Number.parseInt(stdout, 10) || 0, () => 0) : 0;
+  const linux = process.platform === 'linux' && process.arch === 'x64';
+  const supported = linux && !!process.env.XDG_RUNTIME_DIR &&
+    !!(await fs.stat(path.join(process.env.XDG_RUNTIME_DIR, 'systemd/private')).catch(() => null)) &&
+    !!(await fs.stat('/sys/fs/cgroup/cgroup.controllers').catch(() => null)) &&
+    await promisify(execFile)('python3', ['-I', '-c', 'import sys; sys.exit(sys.version_info < (3, 12))'], { timeout: 5000 }).then(() => true, () => false);
+  const vram = linux ? await promisify(execFile)('nvidia-smi', ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 }).then(({ stdout }) => Number.parseInt(stdout, 10) || 0, () => 0) : 0;
   let dir = home;
   while (!(await fs.stat(dir).catch(() => null)) && path.dirname(dir) !== dir) dir = path.dirname(dir);
   const space = await fs.statfs(dir);
@@ -37,10 +46,11 @@ export async function localStatus(opts: ToolkitOptions) {
   const hw = await (opts.local?.hardware?.() ?? hardware(home));
   const size = (file: string) => fs.stat(path.join(home, file)).then(s => s.size, () => 0);
   const partial = !!(await size('NOTICE.txt'));
-  const sizes = await Promise.all(manifest.map(async item => Math.min(item.size, (await size(item.path)) || (await size(item.path + '.part')))));
-  const installed = (await fs.readFile(path.join(home, 'ready'), 'utf8').catch(() => '')) === version &&
+  const sizes = await Promise.all(manifest.map(item => size(item.path)));
+  const downloaded = await Promise.all(manifest.map(async (item, i) => Math.min(item.size, sizes[i] || (await size(item.path + '.part')))));
+  const installed = (await fs.readFile(path.join(home, 'ready'), 'utf8').catch(() => '')) === await version(opts) &&
     !!(await size('venv/bin/python')) && !!(await size('ComfyUI/main.py')) && (opts.local?.worker || manifest.every((item, i) => sizes[i] === item.size));
-  const need = Math.ceil(55 - sizes.reduce((sum, n) => sum + n, 0) / GiB);
+  const need = Math.ceil(55 - downloaded.reduce((sum, n) => sum + n, 0) / GiB);
   const issues = [
     !hw.supported && 'Needs Linux x86-64 with systemd, Python 3.12+ and NVIDIA CUDA 13. Windows needs a native worker and memory limiter. Use Code.',
     hw.gpu < 7.8 && 'Needs 8 GiB NVIDIA VRAM.',
@@ -73,7 +83,10 @@ export async function worker(args: string[], opts: ToolkitOptions): Promise<void
       opts.signal?.addEventListener('abort', abort, { once: true });
       if (opts.signal?.aborted) abort();
       child.stdout.on('data', (data: Buffer) => opts.onProgress?.(data.toString().trim().slice(-500)));
-      child.stderr.on('data', (data: Buffer) => { log = (log + data.toString()).slice(-2400); });
+      child.stderr.on('data', (data: Buffer) => {
+        log = (log + data.toString()).slice(-2400);
+        if (args[0] === 'install.py' && /Downloading|Installed/.test(data.toString())) opts.onProgress?.(data.toString().trim().slice(-160));
+      });
       child.on('error', reject);
       child.on('close', code => {
         clearTimeout(timer);
@@ -94,7 +107,14 @@ export async function manageLocal(action: 'install' | 'uninstall', opts: Toolkit
   if (action === 'uninstall') {
     if (!status.partial) return 'No managed local installation.';
     if (!(await opts.local?.ask?.(action, 'Remove the managed local models, software and caches? Generated project files are kept.'))) throw new Error('Removal requires confirmation.');
-    await fs.rm(home, { recursive: true, force: true });
+    opts.signal?.throwIfAborted();
+    const runtime = (opts.env ?? process.env).XDG_RUNTIME_DIR;
+    if (process.platform === 'linux' && !opts.local?.worker) {
+      const lock = path.join(runtime || os.homedir(), '.tilewright-3d.lock');
+      await promisify(execFile)('flock', ['-n', lock, 'rm', '-rf', '--', home]).catch(() => {
+        throw new Error('Could not remove the installation. Stop any 3D worker first.');
+      });
+    } else await fs.rm(home, { recursive: true, force: true });
     return 'Local 3D uninstalled.';
   }
   if (status.installed) return status.text;
@@ -102,9 +122,13 @@ export async function manageLocal(action: 'install' | 'uninstall', opts: Toolkit
   const dir = path.join(await scriptsDir(opts.env ?? process.env), 'gen3d');
   const terms = await Promise.all(licenses.map(file => fs.readFile(path.join(dir, file), 'utf8')));
   if (!(await opts.local?.ask?.(action, terms.join('\n\n')))) throw new Error('The person must accept the licences in the editor or an interactive terminal. No download started.');
+  opts.signal?.throwIfAborted();
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  if ((await fs.lstat(home)).isSymbolicLink()) throw new Error('Refusing to install into a symbolic link.');
+  await fs.rm(path.join(home, 'ready'), { force: true });
   for (const [i, file] of licenses.entries()) await fs.writeFile(path.join(home, file), terms[i]!);
   await worker(['install.py', home], opts);
-  await fs.writeFile(path.join(home, 'ready'), version);
+  opts.signal?.throwIfAborted();
+  await fs.writeFile(path.join(home, 'ready'), await version(opts));
   return 'Local 3D installed.';
 }

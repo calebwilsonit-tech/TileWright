@@ -534,10 +534,13 @@ def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
+    scene.cycles.device = "CPU"
     for kind in ("OPTIX", "CUDA"):
         try:
             prefs.compute_device_type = kind
             prefs.get_devices()
+            if not any(d.type == kind for d in prefs.devices):
+                continue
             for d in prefs.devices:
                 d.use = d.type == kind
             scene.cycles.device = "GPU"
@@ -918,6 +921,8 @@ def clips_in_order(path):
     import struct
 
     raw = open(path, "rb").read(20)
+    if raw[:4] != b"glTF":
+        return
     head = json.loads(open(path, "rb").read(20 + struct.unpack("<I", raw[12:16])[0])[20:])
     want = [a.get("name") for a in head.get("animations", [])]
     for o in bpy.data.objects:
@@ -946,7 +951,7 @@ def main(job):
     kind, use = job.get("kind", "prop"), job.get("use", "normal")
     budget = job.get("triangles") or PRESETS[kind][use]
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=job["model"])
+    bpy.ops.import_scene.gltf(filepath=job["model"], disable_bone_shape=True)
     for o in list(bpy.data.objects):
         if o.name.startswith("Icosphere") and not o.users_collection[0].name.startswith("Scene"):
             bpy.data.objects.remove(o)
@@ -1028,10 +1033,10 @@ def main(job):
         rigs = [x for x in bpy.data.objects if x.type == "ARMATURE"]
         for r in rigs:
             r.data.pose_position = "REST"
-        for o, n in fresh:
+        for part_index, (o, n) in enumerate(fresh):
             unfold([n], 6 / size)
             old_mats = [m for m in o.data.materials if m]
-            bake([(o, n)], old_mats, size, out, f"{name}-{o.name}-lod{level}".replace(" ", "-"), float(np.linalg.norm(o.dimensions)), set(everything), far)
+            bake([(o, n)], old_mats, size, out, f"{name}-part{part_index}-lod{level}", float(np.linalg.norm(o.dimensions)), set(everything), far)
             lap(f"level {level}: {o.name} baked at {size}")
         for r in rigs:
             r.data.pose_position = "POSE"

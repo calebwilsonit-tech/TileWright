@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import sliders from '../py/face/drawn/adjust.json';
-import table from '../py/face/measured/settings.json';
+import sliders from '../py/face/drawn/adjust.json' with { type: 'json' };
+import table from '../py/face/measured/settings.json' with { type: 'json' };
 
 /**
  * Recipes: how a generated model was made, kept beside it so it can be changed and made again. No Node here: the editor's

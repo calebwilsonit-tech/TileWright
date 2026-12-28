@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHARACTER_SPECS } from './character-specs';
-import sliders from '../py/face/drawn/adjust.json';
-import measured from '../py/face/measured/settings.json';
+import sliders from '../py/face/drawn/adjust.json' with { type: 'json' };
+import measured from '../py/face/measured/settings.json' with { type: 'json' };
 
 import { isDeviceName } from '../../assistant/src/path-rules';
 
@@ -92,8 +92,10 @@ const output = {
 export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
   {
     name: 'generate_asset', permission: 'write',
-    description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models. Code uses humanoid presets (human, elf, orc, alien, goblin), colours or turned vessel profiles. For exact drawn character sheets use make_character. Characters keep 55 bones, 52 shapes and idle/walk/run. Poll local_3d_status in the editor.',
-    schema: z.strictObject({ ...output, method: z.enum(['code', 'local']), prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
+    description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models. Code uses humanoid presets (human, elf, orc, alien, goblin), colours or turned vessel profiles. For the drawn code method supply a full sheet from character_guide. Characters keep 55 bones, 52 shapes and idle/walk/run. Poll local_3d_status in the editor.',
+    schema: z.strictObject({ ...output, method: z.enum(['code', 'local']),
+      sheet: part.optional().describe('Optional full drawn character sheet including body. Code method only.'),
+      prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
   },
   {
     name: 'reduce_model', permission: 'write',

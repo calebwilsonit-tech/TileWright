@@ -4,6 +4,22 @@ A local AI client can use the tools in Tilewright’s assistant against the open
 
 Start Tilewright with `--enable-mcp`, then open your project. You can add the flag to a desktop shortcut. Tilewright opens the Assistant panel when the client proposes a change. Use **Apply** or **Reject** there. Scene changes can be undone with **Undo this** on their proposal card or the usual editor Undo command. File edits have an undo on their proposal card.
 
+## Generate and optimize models
+
+Use a live editor session. Start with `local_3d_status` and `blender_status`. Request `install_blender` if needed.
+The optional `install_local_3d` takes no arguments. A person must also accept the licences in the editor's
+separate window. There is no consent parameter. A rejected or missing installation leaves Code available.
+
+- Call `generate_asset` with `{"method":"code","kind":"character","name":"keeper","prompt":"green elf"}`.
+- For free-form generation use `{"method":"local","kind":"prop","name":"jar","drawing":"art/jar.png"}`.
+  Add a prompt to use the drawing as a style reference.
+- Call `reduce_model` with `{"model":"assets/models/jar.glb","name":"jar-small","kind":"prop","use":"background","lods":[1,0.4,0.12]}`.
+
+Installation, generation and reduction return after the request is queued. Poll `local_3d_status` for the
+running step, final paths or failure. Use `cancel_3d_job` to stop the project's job. To resume a download,
+request installation again. `uninstall_local_3d` asks the person before removing managed files.
+See [asset tools](asset-tools.md) for hardware, license restrictions and supported shapes.
+
 ## Installed app
 
 Find `resources/tilewright-mcp.cjs` beside the installed editor executable. The script runs under Node.js 20 or later. It also runs under the installed editor executable with `ELECTRON_RUN_AS_NODE=1`.
