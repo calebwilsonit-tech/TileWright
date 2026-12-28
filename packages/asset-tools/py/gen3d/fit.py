@@ -101,6 +101,19 @@ def similarity(a, b, w=None):
     return lambda p: (np.asarray(p, float) - ca) @ r.T * k + cb, k, r
 
 
+def deepen(p, start, by, normals=None):
+    """What lies behind `start` (along z) stretched or pressed by one factor, with a soft beginning."""
+    p, soft = np.array(p, float), 10.0
+    x = (start - p[..., 2]) / soft
+    p[..., 2] += (1 - by) * soft * np.logaddexp(0, x)
+    if normals is None:
+        return p
+    slope = 1 - (1 - by) / (1 + np.exp(-x))
+    n = np.array(normals, float)
+    n[..., 2] /= np.maximum(slope, 0.05)
+    return p, n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+
+
 STEADY = [1, 4, 5, 6, 168, 197, 195, 33, 133, 362, 263, 61, 291, 0, 17, 152, 10, 234, 454, 127, 356, 132, 361, 172, 397, 105, 334, 107, 336, 98, 327, 2]
 
 
@@ -120,17 +133,14 @@ def turn_sliders(target, trust, cloud, start=None, rounds=4, workers=8, say=prin
         p, t, skin, n = got
         w = np.sqrt(np.clip(trust * t, 0, 1)) * weight
         marks_ = ((p - place(target)) * w[:, None])
-        d, i = tree.query(skin, distance_upper_bound=30)
-        q = tree.data[np.minimum(i, len(tree.data) - 1)]
-        away = np.where(np.isfinite(d), ((q - skin) * n).sum(1), 0)
-        return marks_, away
+        return marks_, far(skin, n, tree)
 
     thin = cloud[:: max(1, len(cloud) // 80000)]
 
     def worth(got):
         place = similarity(target[STEADY], got[0][STEADY], (trust * got[1])[STEADY] + 1e-3)[0]
         m, away = measure(got, place, cKDTree(place(thin)))
-        return float((m**2).sum() + 0.02 * (np.clip(away, -12, 12) ** 2).sum() * 5000 / len(away))
+        return float((m**2).sum() + 0.02 * (away**2).sum() * 5000 / len(away))
 
     best = None
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
@@ -141,8 +151,8 @@ def turn_sliders(target, trust, cloud, start=None, rounds=4, workers=8, say=prin
             place, k, _ = similarity(target[STEADY], got[0][STEADY], w[STEADY] + 1e-3)
             tree = cKDTree(place(cloud))
             marks_, away = measure(got, place, tree)
-            loss = float((marks_**2).sum() + 0.02 * (np.clip(away, -12, 12) ** 2).sum() * 5000 / len(away))
-            say(f"fit: round {step}: points {np.sqrt((marks_**2).sum() / (weight**2).sum()):.2f} mm, surface {np.sqrt(np.mean(np.clip(away, -12, 12)**2)):.2f} mm, scale {k:.4f}")
+            loss = float((marks_**2).sum() + 0.02 * (away**2).sum() * 5000 / len(away))
+            say(f"fit: round {step}: points {np.sqrt((marks_**2).sum() / (weight**2).sum()):.2f} mm, surface {np.sqrt(np.mean(away**2)):.2f} mm, scale {k:.4f}")
             if best is None or loss < best[0]:
                 best = (loss, dict(f), place, got)
             else:
@@ -173,17 +183,23 @@ def turn_sliders(target, trust, cloud, start=None, rounds=4, workers=8, say=prin
         w = trust * got[1]
         place, k, _ = similarity(target[STEADY], got[0][STEADY], w[STEADY] + 1e-3)
         marks_, away = measure(got, place, cKDTree(place(cloud)))
-        loss = float((marks_**2).sum() + 0.02 * (np.clip(away, -12, 12) ** 2).sum() * 5000 / len(away))
+        loss = float((marks_**2).sum() + 0.02 * (away**2).sum() * 5000 / len(away))
         if loss < best[0]:
             best = (loss, dict(f), place, got)
     return {k: round(float(v), 4) for k, v in best[1].items()}, best[2], best[3]
 
 
+def far(skin, n, tree, reach=90.0, plain=12.0):
+    """How far the generated surface is along the normal, signed. Beyond `plain` it counts for less and less, but never for nothing."""
+    d, i = tree.query(skin, distance_upper_bound=reach)
+    q = tree.data[np.minimum(i, len(tree.data) - 1)]
+    x = np.where(np.isfinite(d), ((q - skin) * n).sum(1), 0)
+    return np.sign(x) * plain * np.log1p(np.abs(x) / plain)
+
+
 def bands(skin, n, tree, high=14, round_=18):
     """How far the surface is from the generated one, averaged in patches, signed; the same patches whatever the mesh's layout is."""
-    d, i = tree.query(skin, distance_upper_bound=30)
-    q = tree.data[np.minimum(i, len(tree.data) - 1)]
-    away = np.clip(np.where(np.isfinite(d), ((q - skin) * n).sum(1), 0), -12, 12)
+    away = far(skin, n, tree)
     a = ((np.degrees(np.arctan2(skin[:, 0], skin[:, 2] + 78)) + 180) / 360 * round_).astype(int) % round_
     b = np.clip(((skin[:, 1] + 175) / 300 * high).astype(int), 0, high - 1)
     key = a * high + b
@@ -195,7 +211,8 @@ def bands(skin, n, tree, high=14, round_=18):
 
 def closest(points, normals, tree, target, target_n, reach):
     """The nearest place on the generated surface that faces the same way: (place, how much to trust it)."""
-    d, i = tree.query(points, k=12, distance_upper_bound=reach, workers=-1)
+    d, i = tree.query(points, k=12, distance_upper_bound=np.max(reach), workers=-1)
+    d = np.where(d < np.broadcast_to(reach, len(d))[:, None], d, np.inf)
     i = np.minimum(i, len(target) - 1)
     same = (target_n[i] * normals[:, None]).sum(2)
     d = np.where(same > 0.35, d, np.inf)
@@ -208,9 +225,9 @@ def closest(points, normals, tree, target, target_n, reach):
     return np.where(ok[:, None], on, points), np.where(ok, np.clip(same[row, j], 0, 1), 0)
 
 
-def wrap(p, faces, data, firm, firm_at, tree, target, target_n, schedule=((30, 14), (12, 9), (5, 6), (2, 4), (0.8, 3), (0.35, 2.5)), marks=None):
+def wrap(p, faces, data, firm, firm_at, tree, target, target_n, schedule=((30, 14), (12, 9), (5, 6), (2, 4), (0.8, 3), (0.35, 2.5)), marks=None, wide=None):
     """Move mesh `p` onto the surface. `data`: 0..1, how much each vertex wants to lie on it. `firm`: how strongly a vertex must be at `firm_at`.
-    `schedule`: (how stiff, how far to look) for each round. `marks`: (barycentric matrix, wanted places, weights)."""
+    `schedule`: (how stiff, how far to look) for each round; `wide`: how far each vertex may look while the mesh is still stiff. `marks`: (barycentric matrix, wanted places, weights)."""
     pairs = edges(faces)
     pairs = pairs[pairs[:, 0] < pairs[:, 1]]
     n = len(p)
@@ -224,7 +241,7 @@ def wrap(p, faces, data, firm, firm_at, tree, target, target_n, schedule=((30, 1
     for stiff, reach in schedule:
         for _ in range(3):
             nq = vertex_normals(q, tris)
-            goal, trust = closest(q, nq, tree, target, target_n, reach)
+            goal, trust = closest(q, nq, tree, target, target_n, reach if wide is None else np.maximum(reach, wide * min(1.0, stiff / 5)))
             w = data * trust
             A = sp.diags(w + firm + 1e-4) + stiff * L + 2.0 * stiff * B
             b = (w[:, None] * (goal - p)) + firm[:, None] * (firm_at - p)
@@ -327,7 +344,7 @@ def carry(made, spots, target, target_n, say=print):
 
     wm[LIPS_OUT + LIPS_IN] *= 6
     wm[LEFT_EYE + RIGHT_EYE] = 0  # the eyes have their own
-    q = wrap(p, faces, data, firm, at, tree, target, target_n, marks=(M, spots["theirs"], wm))
+    q = wrap(p, faces, data, firm, at, tree, target, target_n, marks=(M, spots["theirs"], wm), wide=45 * smoothstep(-45, -95, p[:, 2]))
 
     # --- one map of space for everything that is not on the surface
     loose = np.isin(region, ("skin", "muzzle", "lip", "lid", "mouth"))

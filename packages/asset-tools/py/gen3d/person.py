@@ -1,8 +1,8 @@
 """A person from words or a drawing: the generated head on the engine's own moving one, its hair, and a body, each step in a process of
 its own so that all graphics memory and RAM is free again for the next.
 
-    python person.py forms job.json       pictures, 3D forms, the head finished and painted; body and hair ready to be thinned
-      (Blender: tw_person.py "thin", for body/job.json and, when there is hair, hair/job.json)
+    python person.py forms job.json       pictures, 3D forms, the head finished and painted; the body ready to be thinned
+      (Blender: tw_person.py "thin", for body/job.json)
     python person.py paint job.json       body and hair painted, and everything put together
       (Blender: tw_person.py "finish")
     python person.py check job.json       the finished file read back: 52 face shapes, 55 bones, 710 mouth poses
@@ -60,7 +60,7 @@ def subject(prompt, drawing=False):
         "kind": kind, "noun": person, "bald": bald, "drawn": drawn, "who": who, "text": text or who, "worn": worn[0] if worn else "",
         "hair": hair or "hair", "photograph": "3D character render" if drawn else "photograph",
         "skin": "Clean skin in the character's own style" if drawn else "Real human skin with pores, fine lines, subtle redness" if kind == "realistic" else f"Real {kind} skin with pores and fine lines in its own colour",
-        "scalp": "closely shaved head with a trace of short stubble" if noun == "man" and kind == "realistic" else "smooth shaved head",
+        "scalp": "closely shaved head with a trace of short stubble" if bald and noun == "man" and kind == "realistic" else "smooth bald head of bare skin without any stubble",
     }
 
 
@@ -91,6 +91,10 @@ def pictures(at, job, s):
         {"out": "front-clay", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": figure},
         {"out": "back-clay", "like": [p / "back.png"], "size": body, "seed": seed, "prompt": figure},
     ]
+    if not s["bald"]:
+        import strands
+
+        jobs.append({"out": "hair-green", "like": [p / "portrait.png"], "size": head, "seed": seed, "prompt": strands.GREEN})
     draw("Drawing the person with FLUX", p, [{**j, "out": str(p / f"{j['out']}.png"), "like": [str(x) for x in j["like"]]} for j in jobs])
 
 
@@ -143,13 +147,13 @@ def looks_of(portrait, matte, s):
     look["hairColor"] = hexa(crown * (0.36 + 0.63 * crown.mean() / 255) * (1.1, 0.97, 0.86))
     look |= {"stubble": 0.35 if s["noun"] == "man" else 0, "hairCount": 0}
     if s["noun"] == "man":
-        look["scalp"] = 1
+        look["scalp"] = int(s["bald"])
     from face.measured.settings import TABLE
 
     look = {**TABLE["styles"][s["kind"]]["skin"], **look}
     if s["bald"] and s["noun"] != "man":
         look["scalp"] = 0
-    return look, hexa(brow)
+    return look
 
 
 # --- the stages -------------------------------------------------------------------------------------------------------
@@ -162,12 +166,14 @@ def forms(at, job):
         d.mkdir(parents=True, exist_ok=True)
     pictures(at, job, s)
     step("Separating the backgrounds", "matte", *[x for n in ("portrait", "bald", "front", "back") for x in (pic / f"{n}.png", pic / f"{n}-cut.png")])
-    look, bare = looks_of(pic / "portrait.png", pic / "portrait-cut.png", s)
+    look = looks_of(pic / "portrait.png", pic / "portrait-cut.png", s)
     (head / "subject.json").write_text(json.dumps(s, indent=1))
     (head / "look.json").write_text(json.dumps(look, indent=1))
     bust = 0.88  # the shoulders below it would only take detail from the face
     for name, picture, matte, to in (("head", "bald", "bald", bust), ("head-clay", "bald-clay", "bald", bust), ("hair", "portrait", "portrait", bust), ("front", "front", "front", 1), ("back", "back", "back", 1), ("front-clay", "front-clay", "front", 1), ("back-clay", "back-clay", "back", 1)):
         cut(pic / f"{picture}.png", pic / f"{matte}-cut.png", cuts / f"{name}.png", to)
+    if not s["bald"]:
+        cut(pic / "hair-green.png", pic / "portrait-cut.png", cuts / "hair-green.png", bust)
 
     # the head first: when no face can be made of it, nothing else is worth making
     step("Head: rough form with Pixal3D", "generate", form / "head.glb", "--front", cuts / "head.png", "--seed", seed, "--colour", "--fine", "0")
@@ -201,17 +207,17 @@ def forms(at, job):
     step("Body: colour onto the fine form", "raw", "tint", form / "body4.glb", form / "body4-coarse.glb", form / "body-colour.glb")
     step("Body: closing the surface", "solid", form / "body-colour.glb", form / "body-solid.glb", "1024")
     step("Body: under the head, joints found", "body", body, "place", form / "body-solid.glb", head)
-    if not s["bald"]:
-        step("Hair: form with Pixal3D", "generate", form / "hair.glb", "--front", cuts / "hair.png", "--seed", seed, "--colour", "--fine", "0")
-        step("Hair: closing the surface", "solid", form / "hair-coarse.glb", form / "hair-solid.glb", "1024", "plug")
-        step("Hair: onto the head", "hair", hair, "take", form / "hair-solid.glb", head)
     # what the painter is told of body and hair
     (body / "look.json").write_text(json.dumps({"materials": [*CLOTH, [look["tone"], 0.5], [hexa([int(look["tone"][i : i + 2], 16) * 0.85 for i in (1, 3, 5)]), 0.52]], "what": clothes(s)}))
     # words like "brown" leave the shade open, and the painter then takes a lighter one than the portrait has
     light = np.mean([int(look["hairColor"][i : i + 2], 16) for i in (1, 3, 5)]) / 255
     shade = next(name for most, name in ((0.09, "almost black"), (0.19, "very dark"), (0.32, "dark"), (0.55, "medium"), (2, "light")) if light < most)
-    ask = f"Turn this 3D render into a sharp high-resolution {medium} of a {s['noun']} with {s['hair']}, VIEW, close-up of the head. Keep the exact outline of the hair, its pose, size and position. The hair is made of thousands of fine separate clean strands, natural and matte, {shade} in shade, exactly as {'dark' if light < 0.32 else 'light'} as in the 3D render, softly combed, no gel, no shine. Flat even studio light, no shadows, plain white background."
-    (hair / "look.json").write_text(json.dumps({"materials": [[look["hairColor"], 0.86]], "room": 1.75, "relief": 0.45, "trust": True, "ask": ask, "hair": look["hairColor"], "bare": bare}))
+    ask = f"Turn this 3D render into a sharp high-resolution {medium} of a {s['noun']} with {s['hair']}, VIEW, close-up of the head. Keep the exact outline of the hair, its pose, size and position. The hair is made of thousands of fine separate clean strands, natural and matte, {shade} in shade, exactly as {'dark' if light < 0.32 else 'light'} as in the 3D render, in the same cut, with the same waves, curls and direction as in the 3D render, no gel, no shine. Flat even studio light, no shadows, plain white background."
+    (hair / "look.json").write_text(json.dumps({"ask": ask}))
+    if not s["bald"]:
+        step("Hair: form with Pixal3D", "generate", form / "hair.glb", "--front", cuts / "hair.png", "--seed", seed, "--colour", "--fine", "0")
+        step("Hair: closing the surface", "solid", form / "hair-coarse.glb", form / "hair-solid.glb", "1024", "plug")
+        step("Hair: seen from all sides", "strands", hair, "see", form / "hair-solid.glb")
 
 
 def photo(cutout, folder, **more):
@@ -224,19 +230,19 @@ def photo(cutout, folder, **more):
 
 def paint(at, job):
     body, hair, head, cuts, shots = at / "body", at / "hair", at / "head", at / "cuts", at / "photos"
-    grown = (hair / "low.npz").exists()
+    hairy = (hair / "jobs.json").exists()
     # the 3D model saw the figure's four sides in squares of one size
     photo(cuts / "front.png", shots / "body", **{k: cuts / f"{k}.png" for k in ("left", "back", "right")})
-    known = {body: [f"front={shots / 'body/front.png'}", f"back={shots / 'body/back.png'}"]}
-    if grown:
-        photo(cuts / "hair.png", shots / "hair")
-        known[hair] = [f"front={shots / 'hair/front.png'}"]
-    for part, seen in known.items():
-        step(f"Painting the {part.name}", "body", part, "paint", part / "look.json", *seen)
-    draw("Painting the other sides of body and hair", at / "sides", [j for part in known for j in json.loads((part / "jobs.json").read_text())])
-    for part, seen in known.items():
-        made = [Path(j["out"]) for j in json.loads((part / "jobs.json").read_text())]
-        step(f"Painting the {part.name} all round", "body", part, "paint", part / "look.json", *seen, *[f"{f.stem}={f}" for f in made])
+    known = [f"front={shots / 'body/front.png'}", f"back={shots / 'body/back.png'}"]
+    step("Painting the body", "body", body, "paint", body / "look.json", *known)
+    jobs = json.loads((body / "jobs.json").read_text())
+    draw("Painting the other sides of body and hair", at / "sides", jobs + (json.loads((hair / "jobs.json").read_text()) if hairy else []))
+    step("Painting the body all round", "body", body, "paint", body / "look.json", *known, *[f"{Path(j['out']).stem}={j['out']}" for j in jobs])
+    if hairy:
+        for k in ("hair", "hair-green"):
+            photo(cuts / f"{k}.png", shots / k)
+        step("Hair: strand by strand", "strands", hair, "grow", head, shots / "hair/front.png", shots / "hair-green/front.png")
+    grown = (hair / "cards.npz").exists()
     step("Putting head, hair and body together", "body", body, "join", head, at / "stored", job.get("texture") or 4096, *([hair] if grown else []))
 
 

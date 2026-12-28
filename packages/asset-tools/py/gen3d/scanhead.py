@@ -50,8 +50,27 @@ def scan(at, model):
     ours = (q - middle) / k
     keep = (ours[:, 1] > -235) & (np.abs(ours[:, 0]) < 130)
     ours, n, c = ours[keep], n[keep], c[keep]
-    np.savez(at / "scan.npz", v=ours.astype("f4"), n=n.astype("f4"), c=c.astype("f4"), p=(p - middle) / k, w=w, middle=middle, k=k)
+    p = (p - middle) / k
+    # one picture from the front says little of how deep a head is: behind the face it takes the proportions its kind has
+    like = fit.head(fit.resolve(json.loads((at / "subject.json").read_text())["kind"])[0])["skin"]
+    of = long(like, -119.0)
+    want, got = of[2] / of[1], long(ours, p[152][1])
+    start = (p[33][2] + p[263][2]) / 2 - 8
+    by = float(np.clip((want * got[1] - (got[0] - start)) / max(got[2] - (got[0] - start), 1), 0.6, 1.15)) if got[2] > 60 else 1.0
+    print(f"scan: {got[2] / got[1]:.2f} as deep as high, this kind has {want:.2f}: what lies behind the face is made {by:.2f} times as deep")
+    ours, n = fit.deepen(ours, start, by, n)
+    p = fit.deepen(p, start, by)
+    np.savez(at / "scan.npz", v=ours.astype("f4"), n=n.astype("f4"), c=c.astype("f4"), p=p, w=w, middle=middle, k=k, deepen=(start, by))
     print(f"scan: {len(v)} corners became {len(ours)} clean points, one unit is {1 / k:.0f} mm, points trusted {w.mean():.2f}")
+
+
+def long(v, chin):
+    """Of a head that looks along +z: (where its nose ends, how high it is from the chin to the crown, how deep from the nose to the back)."""
+    near = np.abs(v[:, 0]) < 25
+    high = v[near, 1].max() - chin
+    back = near & (v[:, 1] > chin + 0.35 * high)
+    nose = v[near & (v[:, 1] > chin), 2].max()
+    return nose, high, nose - v[back, 2].min()
 
 
 def opening(p):

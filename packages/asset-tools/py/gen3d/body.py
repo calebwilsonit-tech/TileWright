@@ -91,6 +91,18 @@ def place(at, model, headfolder):
     edge = np.sort(np.concatenate([T2[:, [0, 1]], T2[:, [1, 2]], T2[:, [2, 0]]]), 1)
     _, first, n = np.unique(edge, axis=0, return_index=True, return_counts=True)
     rim = V2[np.unique(edge[first[n == 1]])]
+    # the opening goes round our neck: the body moves, not the neck
+    import scanhead
+
+    ours = scanhead.parts_of(Path(headfolder))[0].verts
+    ends = []
+    for y, side in ((rim[:, 1].max() - 6, -1), (rim[:, 1].min() + 6, 1)):
+        a_, b_ = (q[(np.abs(q[:, 0]) < 30) & (np.abs(q[:, 1] - y) < 9), 2] * side for q in (ours, rim))
+        if len(a_) and len(b_):
+            ends.append((a_.max() - np.percentile(b_, 90)) * side)
+    back_ = np.array([0, 0, np.clip(np.mean(ends), -25, 25) if ends else 0.0])
+    V, V2, rim, shift = V + back_, V2 + back_, rim + back_, shift + back_
+    print(f"body: moved {back_[2]:.0f} mm forward, so that its opening goes round our neck")
     print(f"body: head cut off, the opening runs from {rim[:, 1].min():.0f} to {rim[:, 1].max():.0f} mm (0 is between the eyes), {len(T2)} triangles left")
     # --- joints
     F = V - (0, floor, 0)
@@ -98,8 +110,6 @@ def place(at, model, headfolder):
     from marks import shaded
 
     found = joints.find(mm, F, shaded)
-    import scanhead
-
     bones = scanhead.bones(Path(headfolder))
     hb = {n: (np.array(a, float) - (0, floor, 0), np.array(b_, float) - (0, floor, 0), p_) for n, (a, b_, p_) in bones.items()}
     sk = joints.skeleton(found, hb)
@@ -107,8 +117,7 @@ def place(at, model, headfolder):
     b_ = mm.draw(cam, (1400, 1400))
     Image.fromarray(joints.draw_bones(shaded(b_, cam), sk, cam)).crop((350, 0, 1050, 1400)).save(at / "joints.png")
     np.savez(at / "whole.npz", v=(V - (0, floor, 0)).astype("f4"), t=t.astype("i4"), c=c.astype("f4"), head=np.nonzero(gone[t].any(1))[0])
-    own_neck = gone & (y < -85)
-    np.savez(at / "scan.npz", neck=V[own_neck].astype("f4"), v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift)
+    np.savez(at / "scan.npz", v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift)
     outer(at, V2 - (0, floor, 0), T2)
     (at / "job.json").write_text(json.dumps({"scan": str((at / "scan.ply").resolve()), "bones": {n: [list(map(float, a)), list(map(float, b_)), p_] for n, (a, b_, p_) in sk.items()}, "out": str((at / "low.npz").resolve()), "triangles": 46000}, indent=1))
 
@@ -386,68 +395,59 @@ def show(path, atlas, colour, angles=(0, 45, 90, 180)):
     Image.fromarray(np.concatenate(row, 1)).save(path)
 
 
-def neck_to(at, part, own, neck_weight, rim):
-    """Our neck takes the shape of the body's own neck, widens to meet the cloth all round, and goes down inside it.
-    Everything is read as smooth curves around the neck's middle line, so a ragged cut edge never shows in the skin."""
-    from scipy.ndimage import gaussian_filter, gaussian_filter1d
-    from scipy.spatial import cKDTree
+def neck_to(part, neck_weight, rim):
+    """Our neck keeps its own shape and only its last five centimetres ease towards the edge of the cloth, all round, and go down inside it.
+    The edge is read as smooth curves around the neck's middle line, so a ragged cut never shows in the skin."""
+    from scipy.ndimage import gaussian_filter1d
 
-    from face.maths import smoothstep
+    from face.maths import edges, relax, smoothstep
 
     v = part.verts.copy()
     N = 72
     turn = (np.arange(N) + 0.5) / N * 2 * np.pi - np.pi
-    # the middle line: from our own neck's middle under the jaw to the middle of the opening
     low = v[:, 1].min()
-    ring = v[v[:, 1] < low + 3]
-    neck = v[(neck_weight > 0.9) & (np.abs(v[:, 1] + 150) < 12)]
+    # the middle line: of our own neck, slice by slice, down to the middle of the opening
     hole = np.array([(rim[:, 0].min() + rim[:, 0].max()) / 2, (rim[:, 2].min() + rim[:, 2].max()) / 2])
-    up = np.array([(neck[:, k].min() + neck[:, k].max()) / 2 for k in (0, 2)]) if len(neck) > 20 else hole
-    y0, y1 = -150.0, float((rim[:, 1].min() + rim[:, 1].max()) / 2) - 40
-    mid = lambda y: up + (hole - up) * np.clip((y0 - y) / (y0 - y1), 0, 1)[:, None]  # noqa: E731
-    polar = lambda p: (np.arctan2(*(p[:, [0, 2]] - mid(p[:, 1])).T), np.hypot(*(p[:, [0, 2]] - mid(p[:, 1])).T))  # noqa: E731
+    high = np.arange(low + 8, -128, 8.0)
+    slices = [v[(neck_weight > 0.5) & (np.abs(v[:, 1] - y) < 8)][:, [0, 2]] for y in high]
+    line = np.array([(q.min(0) + q.max(0)) / 2 if len(q) > 8 else hole for q in slices])
+    line = gaussian_filter1d(line, 1.5, axis=0, mode="nearest")
+    mid = lambda y: np.stack([np.interp(y, high, line[:, j]) for j in (0, 1)], 1)  # noqa: E731
 
-    def curve(a, x, smooth):
+    def polar(p):
+        q = p[:, [0, 2]] - mid(p[:, 1])
+        return np.arctan2(q[:, 0], q[:, 1]), np.hypot(q[:, 0], q[:, 1])
+
+    def curve(a, x, smooth, pick=np.median):
         """Values at angles to one smooth closed curve."""
         d = np.abs((turn[:, None] - a[None] + np.pi) % (2 * np.pi) - np.pi)
         wide = np.maximum(np.sort(d, 1)[:, min(6, len(a) - 1)], np.radians(6))[:, None]
-        got = np.array([np.median(x[row <= w]) for row, w in zip(d, wide)])
-        got = gaussian_filter1d(got, smooth, mode="wrap")
+        got = gaussian_filter1d(np.array([pick(x[row <= w]) for row, w in zip(d, wide)]), smooth, mode="wrap")
         return lambda q: np.interp(q, np.r_[turn - 2 * np.pi, turn, turn + 2 * np.pi], np.tile(got, 3))
 
     ra, rr = polar(rim)
     ok = rr > 25  # crumbs of the cut inside the opening are not its edge
     print(f"join: the opening is seen on {len(np.unique((ra[ok] // 0.1745)))} of 36 sides")
     edge, wide = curve(ra[ok], rim[ok, 1], 2.5), curve(ra[ok], rr[ok], 2.5)
-    # the body's own neck as a smooth height field
-    oa, or_ = polar(own)
-    high = np.arange(own[:, 1].min(), -80, 4.0)
-    A, H = np.meshgrid(turn, high)
-    key = lambda a_, y_: np.stack([np.cos(a_) * 60, np.sin(a_) * 60, y_], 1)  # noqa: E731
-    d, i = cKDTree(key(oa, own[:, 1])).query(key(A.ravel(), np.maximum(H.ravel(), edge(A.ravel()) + 4)), k=16)
-    field = gaussian_filter(np.median(or_[i], 1).reshape(A.shape), (1.5, 2.0), mode=("nearest", "wrap"))
-    from scipy.interpolate import RegularGridInterpolator
-
-    around = np.r_[turn[-1] - 2 * np.pi, turn, turn[0] + 2 * np.pi]
-    shape = RegularGridInterpolator((high, around), np.concatenate([field[:, -1:], field, field[:, :1]], 1), bounds_error=False, fill_value=None)
     # long enough to end inside the cloth everywhere
     a, _ = polar(v)
     t = np.clip((-125.0 - v[:, 1]) / (-125.0 - low), 0, 1)
     v[:, 1] += t**1.5 * np.minimum(edge(a) - 26 - low, 0)
     v[:, 1] = np.minimum(v[:, 1], np.where(t >= 0.999, edge(a) - 20, 1e9))
+    # how far the skin is from the cloth where the cloth begins, all round
     a, r = polar(v)
-    top = edge(a)
-    want = shape(np.stack([np.clip(v[:, 1], high[0], high[-1]), a], 1)) - 0.8
-    # nearing the cloth the skin spreads to it, and stays just under it below
-    under = top - v[:, 1]
-    meet = smoothstep(-24, 3, under)
-    want = want + np.clip(wide(a) - 2.0 - want, 0, 40) * meet
-    t = neck_weight * smoothstep(-84, -112, v[:, 1])
-    new = r * (1 - t) + want * t
+    under = edge(a) - v[:, 1]
+    mine = np.maximum(neck_weight, smoothstep(-95, -130, v[:, 2]) * smoothstep(20, -10, v[:, 1]))
+    there = (np.abs(under) < 9) & (mine > 0.6)
+    reach = curve(a[there], r[there], 2.5)
+    off = np.clip(wide(a) - 2.0 - reach(a), -30, 30)
+    new = r + off * smoothstep(-50, -2, under) * mine
+    # inside the cloth it stays inside
+    new = np.where(under > 0, np.minimum(new, np.maximum(wide(a) - 2.0 - 0.06 * under, 20)), new)
     m = mid(v[:, 1])
-    v[:, 0], v[:, 2] = m[:, 0] + np.sin(a) * new, m[:, 1] + np.cos(a) * new
-    del ring
-    print(f"join: neck moved {np.abs(new - r)[t > 0.5].mean():.1f} mm on average to the body's own, worst {np.abs(new - r).max():.1f}")
+    move = np.stack([m[:, 0] + np.sin(a) * new, v[:, 1], m[:, 1] + np.cos(a) * new], 1) - v
+    v += relax(move, edges(part.faces), 25, 0.5)  # neighbours move alike: no crease where the cloth begins
+    print(f"join: between neck and cloth there were {off[there].min():.0f} .. {off[there].max():.0f} mm to go")
     return v
 
 
@@ -482,7 +482,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     face = parts[0]
     whole_face = Part("face", face.verts.copy(), face.faces, face.tex, "skin")
     nw = face.weights.get("neck", np.zeros(len(face.verts)))
-    face.verts = neck_to(at, face, d["neck"].astype(float), nw, d["rim"])
+    face.verts = neck_to(face, nw, d["rim"])
     v, faces, tex, weights = low_mesh(at)
     pics = np.load(at / "pictures.npz")
     body = Part("body", v + (0, floor, 0), faces, tex, "body")
@@ -521,17 +521,19 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         pics = {k_: skin_ if k_ == "colour" else pics[k_] for k_ in pics.files}
         looks["body"] = Look(two_sided=True, ior=1.45, pictures={k_: toned(pics[k_].astype(np.float32), tone, m) if k_ == "colour" else pics[k_].astype(np.float32) for k_ in pics}, name="body")
     if hairfolder:
-        import hair
+        import strands
 
-        more, their = hair.parts(Path(hairfolder), whole_face)
+        more, their = strands.parts(Path(hairfolder))
+        strands.clear(more[0], body)
+        looks["skin"].pictures["colour"] = strands.roots(Path(hairfolder), looks["skin"].pictures["colour"].astype(np.float32), whole_face)
         parts += more
         looks.update(their)
     parts.append(body)
     looks["body"] = looks.get("body") or Look(two_sided=True, ior=1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in pics.files}, name="body")
     half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4  # noqa: E731
-    for name, k_ in [(n, k_) for n, q in looks.items() if q.pictures for k_ in q.pictures]:  # shine and shade need no more than 2048, nor does hair
+    for name, k_ in [(n, k_) for n, q in looks.items() if q.pictures for k_ in q.pictures]:  # shine and shade need no more than 2048
         x = looks[name].pictures[k_]
-        most = min(pixels, 2048) if k_ == "surface" or name == "hair volume" else pixels
+        most = min(pixels, 2048) if k_ == "surface" else pixels
         while x is not None and len(x) > most:
             x = looks[name].pictures[k_] = half(np.asarray(x, np.float32))
     job = json.loads((at / "job.json").read_text())
