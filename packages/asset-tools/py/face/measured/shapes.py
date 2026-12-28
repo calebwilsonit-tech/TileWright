@@ -7,19 +7,10 @@ import math
 import numpy as np
 
 from . import parts as made
+from ..contract import ARKIT
 from .lips import EYE_RADIUS, LID, MOUTH, globe
-from .maths import bell, edges, relax, smoothstep, to_polyline, triangles, vertex_normals
+from ..maths import bell, edges, relax, smoothstep, to_polyline, triangles, vertex_normals
 from .sections import settle
-
-SIDED = (
-    "browDown", "browOuterUp", "cheekSquint", "eyeBlink", "eyeLookDown", "eyeLookIn", "eyeLookOut", "eyeLookUp", "eyeSquint", "eyeWide",
-    "mouthDimple", "mouthFrown", "mouthLowerDown", "mouthPress", "mouthSmile", "mouthStretch", "mouthUpperUp", "noseSneer",
-)
-SINGLE = (
-    "browInnerUp", "cheekPuff", "jawForward", "jawLeft", "jawOpen", "jawRight", "mouthClose", "mouthFunnel", "mouthLeft", "mouthPucker",
-    "mouthRight", "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "tongueOut",
-)
-ARKIT = tuple(sorted([f"{n}{s}" for n in SIDED for s in ("Left", "Right")] + list(SINGLE)))
 
 JAW_PIVOT = np.array([0.0, -17.0, -68.0])  # the jaw joints, just in front of the ears
 JAW_ANGLE = math.radians(19)

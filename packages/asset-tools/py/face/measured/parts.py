@@ -7,22 +7,9 @@ import math
 
 import numpy as np
 
+from ..contract import Part
 from .lips import CORNEA_CENTRE, EYE_RADIUS, IRIS, MOUTH, globe
-from .maths import Cubic, bell, chord, smoothstep
-
-
-class Part:
-    def __init__(self, name, verts, faces, tex, material):
-        self.name, self.material = name, material
-        self.verts = np.asarray(verts, float)
-        self.faces = [list(map(int, f)) for f in faces]
-        self.tex = [np.asarray(t, float) for t in tex]
-        self.shapes = {}  # blend shape name -> (verts, 3) offsets
-        self.weights = {}  # bone name -> per vertex
-        self.normals = None
-
-    def triangles(self):
-        return sum(len(f) - 2 for f in self.faces)
+from ..maths import Cubic, bell, chord, smoothstep
 
 
 def join(name, parts):

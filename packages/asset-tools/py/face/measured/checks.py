@@ -3,8 +3,8 @@
 
 import numpy as np
 
-from .maths import triangles, vertex_normals
-from .shapes import ARKIT
+from ..maths import triangles, vertex_normals
+from ..contract import ARKIT
 
 
 def _gap(p, who, s, top, groups):

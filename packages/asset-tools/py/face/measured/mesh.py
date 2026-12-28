@@ -9,7 +9,7 @@ import numpy as np
 
 from . import sculpt
 from .lips import EYE, LID, MOUTH, Lids, Lips
-from .maths import Cubic, bell, chord, edges, relax, smoothstep
+from ..maths import Cubic, bell, chord, edges, relax, smoothstep
 from .sections import Head
 
 MAIN = 0.86  # the share of the texture's width the head itself has; ears, mouth and nostrils are in the strip beside it

@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 from .lips import EYE, LID
-from .maths import Cubic, bell, chord, curve, fbm, smoothstep, to_polyline
+from ..maths import Cubic, bell, chord, curve, fbm, smoothstep, to_polyline
 from .sections import settle
 
 

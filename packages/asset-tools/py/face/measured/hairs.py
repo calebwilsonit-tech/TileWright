@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .maths import noise, smoothstep, triangles, vertex_normals
+from ..maths import noise, smoothstep, triangles, vertex_normals
 from .parts import Part
 from .skin import BROW_HALF, brow_line
 

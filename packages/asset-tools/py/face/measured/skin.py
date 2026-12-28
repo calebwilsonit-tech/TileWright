@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .lips import MOUTH
-from .maths import bell, cells, curve, fbm, noise, smoothstep, to_polyline
+from ..maths import bell, cells, curve, fbm, noise, smoothstep, to_polyline
 from .parts import GUM_BOX, IRIS_SHARE, TONGUE_BOX
 
 def rgb(hex_):
