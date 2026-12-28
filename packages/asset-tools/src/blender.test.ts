@@ -76,15 +76,31 @@ print("TW: hello")
     }
   }, 60_000);
 
-  it('still makes the very same goblin', async () => {
-    // Blender's own Python has the NumPy the recipe needs
+  /** Runs a module of the recipe with Blender's own Python, which has the NumPy it needs. */
+  const recipe = async (...args: string[]): Promise<string> => {
     const { executable } = await blenderStatus();
     const home = path.dirname(executable!);
     const windows = process.platform === 'win32';
     const versions = (await fs.readdir(home)).filter((d) => /^\d+\.\d+$/.test(d));
     const bin = path.join(home, versions[0] ?? '', 'python', 'bin');
     const python = (await fs.readdir(bin)).find((f) => (windows ? f === 'python.exe' : /^python3\.\d+$/.test(f)));
-    const { stdout } = await promisify(execFile)(path.join(bin, python!), ['-m', 'face.measured.lock'], { cwd: fileURLToPath(new URL('../py', import.meta.url)), env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
-    expect(stdout).toContain('the same');
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1' };
+    return (await promisify(execFile)(path.join(bin, python!), ['-m', ...args], { cwd: fileURLToPath(new URL('../py', import.meta.url)), env })).stdout;
+  };
+
+  it('keeps the tongue and the teeth behind the lips, in every pose of every head it ships', async () => {
+    const out = await recipe('face.mouths');
+    expect(out).toContain('the test notices what is wrong: yes');
+    // the measured presets, the examples and the drawn styles; a poke would have ended it with an error
+    const heads = [...out.matchAll(/^MOUTH (.+): (\d+) of (\d+) poses poke through/gm)];
+    expect(heads.length).toBeGreaterThan(15);
+    for (const [, name, pokes, poses] of heads) {
+      expect(Number(poses), name).toBeGreaterThan(500);
+      expect(Number(pokes), name).toBe(0);
+    }
+  }, 300_000);
+
+  it('still makes the very same goblin', async () => {
+    expect(await recipe('face.measured.lock')).toContain('the same');
   }, 300_000);
 });

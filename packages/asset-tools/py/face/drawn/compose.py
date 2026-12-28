@@ -405,7 +405,9 @@ class Mouth:
         # a drawn mouth opens far for its width: its corners stay nearly where they are, or the skin beside them would crease
         arch = np.sqrt(np.clip(1 - np.abs(np.asarray(s, float)) ** 2.6, 0, 1))
         y = y + 0.27 * face.jaw * (1 - arch) * self.open
-        return np.stack([x * self.half * act, y, z * self.half * act], axis=-1)
+        # a lively style may stretch a mouth as far as it likes, but a pucker that closed it from the sides would leave no way through
+        narrow = np.asarray(x) * np.sign(np.asarray(s, float)) < 0
+        return np.stack([x * self.half * np.where(narrow, min(act, 1.0), act), y, z * self.half * act], axis=-1)
 
     def near(self, p):
         """(how far, at which s, above?) of points from the closed mouth."""

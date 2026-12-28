@@ -203,6 +203,10 @@ def skin_shapes(pos, faces, tags, info):
             with_ = (carry * np.where((k.region == "muzzle") & ~k.lips, smoothstep(0.05, 0.75, k.t), 0))[:, None]
             out = out * (1 - with_) + move * with_
             out = np.where(k.lips[:, None], out, relax(out, k.pairs, 12, 0.5, np.where(k.region == "skin", smoothstep(-30, 0, z), np.where(k.region == "muzzle", smoothstep(1.0, 0.4, k.t), 0))))
+            # the lining draws in behind a corner that is pulled out, or it would show through it
+            inward = np.where(k.mouth, 0.4 + 0.6 * smoothstep(0.0, 0.12, k.deep), np.where(k.region == "lip", 0.4 * smoothstep(0.0, 0.4, k.t), 0)) * smoothstep(0.8, 1.0, a) * np.linalg.norm(out, axis=1)
+            out[:, 0] -= 0.45 * inward * np.sign(s)
+            out[:, 2] -= 0.35 * inward
         return relax(out, k.pairs, 5, 0.5, ease)
 
     ease = np.where(k.region == "muzzle", 0.9, np.where(k.region == "lip", 0.8 * smoothstep(0.55, 0.1, k.t), 0.0))
@@ -281,7 +285,7 @@ def skin_shapes(pos, faces, tags, info):
         over = smoothstep(-0.22, 0.22, side * s)  # one half of the mouth, softly
         half = smoothstep(-6, 6, side * x)
         cheek = k.near((side * 37, -33, 10), (15, 14, 24)) * skin_only
-        crease = k.along(fold, side, 3.0) * skin_only
+        crease = k.along(fold, side, 4.0) * skin_only
 
         def corner(dx, dy, dz, power=1.5, thin=0.0, climb=None):
             w = mine**power
@@ -292,10 +296,10 @@ def skin_shapes(pos, faces, tags, info):
         smile = corner(8.0, 7.0, -5.4, 1.3, 0.10, 2.3)
         smile[:, 1] += np.where(top, 1.0, 0.5) * over * (1 - mine) * smoothstep(0, 5, np.abs(off[:, 1]))  # the red of the lips draws thin
         smile[:, 2] -= 0.8 * over
-        out[f"mouthSmile{name}"] = lips(smile, 0.8, 0.9) + vec(cheek, (side * 1.4, 4.8, 0.6)) + n * (cheek * 4.6 - crease * 3.2)[:, None] + lid_moves(k, side, 0.0, 0.16)
-        out[f"mouthFrown{name}"] = lips(corner(1.2, -6.8, -1.8, 2.4), 1.1, 0.9) + n * (-1.0 * k.along([(27, -73, 13), (29.5, -79, 10.6), (30.5, -87, 7)], side, 2.6))[:, None] + vec(k.near((0, -101, 24), (16, 10, 16)) * half, (0, 1.0, 0.4))
-        out[f"mouthDimple{name}"] = lips(corner(4.2, 0.6, -4.6, 2.6), 1.0, 0.9) + n * (-1.4 * k.near((side * 31, -70, 11), (5, 6, 9)) * ~k.lips)[:, None]
-        out[f"mouthStretch{name}"] = lips(corner(7.4, -3.4, -4.4, 1.4, 0.14), 1.0, 0.9) + vec(k.near((side * 30, -112, -12), (14, 20, 24)), (side * 1.0, -1.6, 0))
+        out[f"mouthSmile{name}"] = lips(smile, 0.8, 1.0) + vec(cheek, (side * 1.4, 4.8, 0.6)) + n * (cheek * 4.6 - crease * 2.5)[:, None] + lid_moves(k, side, 0.0, 0.16)
+        out[f"mouthFrown{name}"] = lips(corner(1.2, -6.8, -1.8, 2.4), 1.1, 1.0) + n * (-1.0 * k.along([(27, -73, 13), (29.5, -79, 10.6), (30.5, -87, 7)], side, 2.6))[:, None] + vec(k.near((0, -101, 24), (16, 10, 16)) * half, (0, 1.0, 0.4))
+        out[f"mouthDimple{name}"] = lips(corner(4.2, 0.6, -4.6, 2.6), 1.0, 1.0) + n * (-1.4 * k.near((side * 31, -70, 11), (5, 6, 9)) * ~k.lips)[:, None]
+        out[f"mouthStretch{name}"] = lips(corner(7.4, -3.4, -4.4, 1.4, 0.14), 1.0, 1.0) + vec(k.near((side * 30, -112, -12), (14, 20, 24)), (side * 1.0, -1.6, 0))
         press = k.zero()
         press[:, 1] = -off[:, 1] * 0.36 * over * round_
         press[:, 2] = -1.9 * over * round_

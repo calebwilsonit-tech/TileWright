@@ -12,7 +12,7 @@ The way is measured on the meshes themselves, by looking straight down and up fr
 import numpy as np
 
 from .contract import ARKIT
-from .inside import Mouth, pierce
+from .inside import Mouth, pierce, poses
 from .maths import smoothstep, triangles
 
 STEPS = tuple(i / 7 for i in range(7))
@@ -26,7 +26,7 @@ def blade(centre, half, length, thick, name="tongue", rows=12, cols=12):
     rings, along = [], np.linspace(0, 1, rows)
     for t in along:
         a = 2 * np.pi * np.arange(cols) / cols
-        w = half * np.interp(t, [0, 0.35, 0.7, 0.86, 0.95, 1], [0.8, 1, 0.95, 0.8, 0.55, 0.2])
+        w = half * np.interp(t, [0, 0.35, 0.7, 0.86, 0.95, 1], [0.45, 0.75, 0.95, 0.85, 0.6, 0.25])
         h = thick * np.interp(t, [0, 0.35, 0.7, 0.86, 0.95, 1], [1, 1, 0.8, 0.62, 0.42, 0.16])
         x = w * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** 0.8
         groove = 0.16 * h * np.exp(-((x / (0.22 * half)) ** 2)) * (np.sin(a) > 0) * smoothstep(1, 0.8, t)
@@ -80,12 +80,20 @@ class Fit:
         self._teeth()
         if self.home is not None:
             before = self.home.verts.copy(), {n: d.copy() for n, d in self.home.shapes.items()}
-            for much in (0.21, 0.17, 0.13):  # of what the teeth part: a mouth that opens little gets a thinner tongue
+            # a mouth with little room gets a thinner, slimmer tongue; one with awkward lips a tongue that lies less close on them
+            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.56, 1.8), (0.18, 0.5, 1.8), (0.15, 0.45, 1.8), (0.12, 0.4, 2.2)):
                 self.home.verts, self.home.shapes = before[0].copy(), {n: d.copy() for n, d in before[1].items()}
                 self._part_lips(LEAST)
-                if self._tongue(much) <= 0:
+                self.clear = 0.35 * self.k * clear
+                if self._tongue(much, broad) <= 0 and not self._pokes():
                     break
         return {"tongueOpensJaw": round(self.share, 2)}
+
+    def _pokes(self):
+        """The real test, for the tongue alone: does it go through anything on its way out?"""
+        mouth = Mouth(self.parts)
+        mouth.teeth = mouth.teeth[:0]
+        return any(mouth.poking(w) for w in poses().values() if w.get("tongueOut"))
 
     # --- the jaw
     def _part_lips(self, share):
@@ -145,8 +153,8 @@ class Fit:
         return float(max(deep, np.maximum(z[near] - p[i, 2][near] + self.clear, 0).max(initial=0.0)))
 
     # --- the tongue
-    def _tongue(self, much):
-        """Lay it, no thicker than `much` of what the teeth part. Returns how much room is missing under the upper lip."""
+    def _tongue(self, much, broad):
+        """Lay it, no thicker than `much` of what the teeth part and no wider than `broad` of the mouth. Returns how much room is missing under the upper lip."""
         k, lip, home = self.k, self.lip, self.home
         v0 = home.verts[self.index].copy()
         base = {n: d[self.index].copy() for n, d in home.shapes.items() if n != "tongueOut"}
@@ -181,17 +189,22 @@ class Fit:
         rest[:, 2] -= (max(at[-1] - (start - 1.2 * k), 0) * rise)[row]
         z = by(np.mean, rest[:, 2])
         half = np.ptp(v0[:, 0]) / 2
-        slim = min(1.0, 0.5 * wide / half)
+        slim = min(1.0, broad * wide / half)
         slim_at = 1 + (slim - 1) * smoothstep(0.05, 0.5, along)[row]
         if not lip.rooted:  # a drawn mouth narrows further than a real one: its tongue is slim from the start
             rest[:, 0] = middle + (rest[:, 0] - middle) * slim_at
             slim_at = np.ones(len(v0))
 
-        # --- out: straight on over the teeth and the lip, its tip as far in front of them as it is wide
-        reach = front - z[-1] + max(0.55 * slim * half, 7 * k)
-        out = np.column_stack([(v0[:, 0] - middle) * (slim_at - 1), (-over * rise)[row], smoothstep(0.05, 0.8, along)[row] * reach])
+        # --- out: straight on over the teeth and the lip, its tip as far in front of them as it is wide, and round
+        reach = front - z[-1] + max(0.75 * slim * half, 8 * k)
+        on = smoothstep(0.05, 0.8, along) * reach
+        side = by(lambda x: np.abs(x - middle).max(), rest[:, 0])
+        end = 1.15 * slim * half
+        width = slim * half * np.sqrt(np.clip(1 - np.clip(1 - ((z + on)[-1] + 0.02 * end - z - on) / end, 0, 1) ** 2.4, 0, 1))
+        width = np.where(smoothstep(0.05, 0.5, along) < 1, side * by(np.mean, slim_at), np.maximum(width, 0.3 * k))
+        out = np.column_stack([(rest[:, 0] - middle) * (width / np.maximum(side, 1e-6) - 1)[row], (-over * rise)[row], on[row]])
         hold = (smoothstep(0.0, 0.6, along) if lip.rooted else np.ones(count))[row][:, None]
-        x = middle + (v0[:, 0] - middle) * slim
+        x = rest[:, 0] + out[:, 0]
         self._part_lips(float(np.clip((thick + 4 * self.clear + max(guard - self._upper(), 0)) / between_teeth, LEAST, MOST)))
         rides = {}
         for n in MOUTHS + ["jawOpen"]:
@@ -254,16 +267,20 @@ class Fit:
             need[along < 0.4] = -np.inf
             return need
 
+        lies = smoothstep(0.1, 0.6, along)[row]  # the root stays where it is
         first_rides, first_out = {n: d.copy() for n, d in rides.items()}, out.copy()
         while True:
             # with the jaw as it is: how high it goes on its way. With the jaw wide open: how far the jaw takes it down
             for _ in range(2):
-                for f in (1.0, 0.75, 0.5):
-                    out[:, 1] += self._soft(missing({"tongueOut": f}) / f)[row]
+                # lowered, then lifted until it just lies on what is under it
+                drop = 0.8 * thick + 0.12 * opening
+                out[:, 1] -= drop * lies
+                need = np.max([missing({"tongueOut": f}) / f for f in (1.0, 0.75, 0.5)], axis=0)
+                out[:, 1] += self._soft(np.where(np.isfinite(need), need, 0), np.isfinite(need))[row] * lies
                 sink = 0.5 * thick + 0.25 * opening
-                rides["jawOpen"][:, 1] -= sink * hold[:, 0]
+                rides["jawOpen"][:, 1] -= sink * lies
                 need = np.max([missing({"tongueOut": f, "jawOpen": 1.0}) / (1 + f * self.share) for f in (1.0, 0.75, 0.5)], axis=0)
-                rides["jawOpen"][:, 1] += self._soft(np.where(np.isfinite(need), need, 0.0 * sink), np.isfinite(need))[row] * hold[:, 0]
+                rides["jawOpen"][:, 1] += self._soft(np.where(np.isfinite(need), need, 0), np.isfinite(need))[row] * lies
             for f in (1.0, 0.75, 0.5):
                 out[:, 1] += self._soft(missing({"tongueOut": f}) / f)[row]
             for shapes in TOGETHER:
