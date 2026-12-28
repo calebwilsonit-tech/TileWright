@@ -1,3 +1,4 @@
+import { ASSET_TOOL_SPECS } from '@tilewright/asset-tools/specs';
 import { z } from 'zod';
 
 /**
@@ -860,6 +861,9 @@ export const TOOLS: ToolSpec[] = [
     }),
   },
 ];
+
+// 3D models: the same tools outside AIs run from the command line (packages/asset-tools). Kept last, so the prefix above stays cached.
+TOOLS.push(...ASSET_TOOL_SPECS.map((t): ToolSpec => ({ name: t.name, kind: t.permission === 'read' ? 'read' : 'act', description: t.description, schema: t.schema })));
 
 export function getTool(name: string): ToolSpec | undefined {
   return TOOLS.find((t) => t.name === name);

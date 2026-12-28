@@ -256,6 +256,7 @@ class AssistantStore {
   }
 
   async cancel(): Promise<void> {
+    void api().assets.cancel();
     await api().assistant.cancel();
   }
 

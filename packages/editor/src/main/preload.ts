@@ -116,6 +116,15 @@ const door = {
       return () => ipcRenderer.removeListener('export:progress', l);
     },
   },
+  assets: {
+    run: (projectDir: string, name: string, input: unknown) => invoke<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[] }>('assets:run', projectDir, name, input),
+    cancel: () => invoke<void>('assets:cancel'),
+    onProgress: (fn: (line: string) => void) => {
+      const l = (_e: unknown, line: string): void => fn(line);
+      ipcRenderer.on('assets:progress', l);
+      return () => ipcRenderer.removeListener('assets:progress', l);
+    },
+  },
   preview: {
     open: (job: unknown) => invoke<{ windows: number }>('preview:open', job),
   },
