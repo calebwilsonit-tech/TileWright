@@ -95,7 +95,7 @@ def turn(at, picture):
 def carry(at):
     from face.measured import assemble
 
-    f, look = fit.resolve(None, json.loads((at / "face.json").read_text()))
+    f, look = fit.resolve(None, json.loads((at / "face.json").read_text()), json.loads((at / "look.json").read_text()))  # its hair is generated too: hairCount 0
     made = assemble(f, look)
     made = {"parts": made["parts"], "tags": made["tags"], "region": made["region"], "centre": made["centre"], "style": SimpleNamespace(eye_scale=made["style"].eye_scale), "info": made["info"]}
     d, s = np.load(at / "placed.npz"), np.load(at / "scan.npz")

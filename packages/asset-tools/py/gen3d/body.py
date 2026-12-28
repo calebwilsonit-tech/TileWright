@@ -62,7 +62,9 @@ def place(at, model, headfolder):
     y = V[:, 1]
     neck = (y < -118) & (y > -140) & (np.abs(V[:, 0]) < 25) & (V[:, 2] > V[(y < -118) & (y > -140) & (np.abs(V[:, 0]) < 40), 2].max() - 25)
     hair = y > y.max() - 12
-    own = np.stack([np.median(enc(c[neck]), 0), np.median(enc(c[hair]), 0)])
+    x = np.abs(V[:, 0])
+    cheek = (y < -15) & (y > -55) & (x > 22) & (x < 48) & (V[:, 2] > -60)  # the neck's upper part may lie in the beard's or the jaw's shade
+    own = np.stack([np.median(enc(c[q]), 0) for q in (neck, hair, cheek)])
     from scipy.cluster.vq import kmeans2
 
     low = np.nonzero((y < -230) & (y > -420) & (np.abs(V[:, 0]) < 200))[0]

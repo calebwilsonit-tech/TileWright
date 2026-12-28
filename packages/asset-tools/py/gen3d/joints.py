@@ -79,6 +79,9 @@ def find(mesh, verts, picture=None, size=1280, say=print):
             size_ = np.linalg.norm(h[12] - h[0])
             if not 110 < size_ < 260 or np.linalg.norm(h[0] - wrist) > 90:
                 continue
+            palm = h[9] - h[0]
+            if np.linalg.norm(palm) < 0.33 * size_ or palm @ along < 0.7 * np.linalg.norm(palm):  # a hand bent back on its arm was misread
+                continue
             say(f"joints: {side} hand seen from {turn} degrees, {size_:.0f} mm long")
             at[side + "Hand"] = h[0]
             for finger, ids in FINGERS.items():
