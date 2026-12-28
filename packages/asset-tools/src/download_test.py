@@ -1,13 +1,17 @@
 """Exercise the real installer with an in-memory publisher. No GPU, network or third-party Python modules."""
 import hashlib
 import io
+import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py/gen3d"))
 from install import fetch
+import pipeline
 
 
 class Publisher(io.BytesIO):
@@ -18,6 +22,25 @@ class Publisher(io.BytesIO):
 
 
 class Downloads(unittest.TestCase):
+    def test_drawing_and_style_reference(self):
+        # Keep the real orchestrator, substituting only the expensive model calls.
+        with tempfile.TemporaryDirectory() as temp, patch.object(pipeline, 'step') as step:
+            old = os.getcwd()
+            try:
+                os.chdir(temp)
+                for text in (None, 'a potter'):
+                    step.reset_mock()
+                    pipeline.make({'kind': 'character', 'prompt': text, 'drawing': 'reference.png', 'out': 'out.glb'})
+                    jobs = json.loads(Path('picture.json').read_text())
+                    self.assertEqual(jobs[0]['like'], ['reference.png'])
+                    self.assertIn("style and colour" if text else "Recreate exactly", jobs[0]['prompt'])
+                    self.assertIn("A pose", jobs[0]['prompt'])
+                    self.assertEqual([call.args[1] for call in step.call_args_list],
+                                     ['picture', 'matte', 'generate', 'generate', 'solid', 'raw', 'level'])
+                    self.assertEqual(step.call_args.args[-3:], ('out.glb', '1.8', 'standing'))
+            finally:
+                os.chdir(old)
+
     def test_resume_verify_restart(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

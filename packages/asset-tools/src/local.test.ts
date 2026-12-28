@@ -90,3 +90,33 @@ it('cancels before committing and never lets an interrupted worker publish model
   await expect(runAssetTool('generate_asset', { name: 'cup', method: 'local', kind: 'prop', drawing: 'reference.png' }, { ...opts, run: vi.fn(), signal: stop.signal })).rejects.toThrow('Interrupted');
   expect(await fs.readdir(root)).not.toContain('assets');
 });
+
+it('exercises install, status and removal through the CLI with a fake terminal', async () => {
+  const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: vi.fn(async () => true), toolkit: options() };
+  expect(await cli(['local', 'install'], io)).toBe(0);
+  expect(io.err).toHaveBeenCalledWith(expect.stringContaining('DINOv3 License'));
+  expect(await cli(['local', 'status'], io)).toBe(0);
+  expect(io.out).toHaveBeenCalledWith(expect.stringContaining('Local 3D installed.'));
+  expect(await cli(['local', 'uninstall'], io)).toBe(0);
+  expect(io.confirm).toHaveBeenCalledTimes(2);
+  expect(await fs.readdir(root)).toEqual([]);
+});
+
+it('routes the CLI code method to a drawing sheet and protects pre-existing outputs', async () => {
+  const opts = options();
+  const sheet = { what: 'an owl', body: { torso: { front: { ellipse: [0, -25, 20, 22] } } } };
+  await fs.writeFile(path.join(root, 'owl.json'), JSON.stringify(sheet));
+  const run = vi.fn<NonNullable<ToolkitOptions['run']>>(async ({ kind, job }) => {
+    expect(kind).toBe('tw_face');
+    expect(job.args).toMatchObject({ sheet });
+    await fs.writeFile(String(job.glb), 'fake owl');
+    return { report: {}, log: '' };
+  });
+  const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: { ...opts, run } };
+  const args = ['generate', 'owl', '--kind', 'character', '--method', 'code', '--sheet', 'owl.json'];
+  expect(await cli(args, io)).toBe(0);
+  expect(await fs.readFile(path.join(root, 'assets/models/owl.glb'), 'utf8')).toBe('fake owl');
+  expect(await cli(args, io)).toBe(1);
+  expect(io.err).toHaveBeenCalledWith(expect.stringContaining('already exists'));
+  expect(run).toHaveBeenCalledOnce();
+});
