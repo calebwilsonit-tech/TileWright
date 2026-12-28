@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveIn } from './paths';
+import { allowedPath, projectDeny } from './guard';
+
+const projectPath = async (opts: ToolkitOptions, file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
 import { CHARACTER_FIELDS, changeRecipe, nextVersion, readRecipe, recipeFile, getValue, type Recipe } from './recipe';
 import type { BlenderJob, RunResult } from './run';
 import type { AssetResult, ToolkitOptions } from './toolkit';
@@ -25,8 +27,8 @@ const relative = (root: string, file: string): string => path.relative(root, fil
 
 async function makeCharacter(input: Record<string, unknown>, dir: string, opts: ToolkitOptions, blender: Blender): Promise<AssetResult> {
   const { name, replace, ...settings } = input as { name: string; replace?: boolean } & Record<string, unknown>;
-  const glb = await resolveIn(opts.root, path.join(dir, `${name}.glb`));
-  const recipePath = await resolveIn(opts.root, path.join(dir, `${name}.recipe.json`));
+  const glb = await projectPath(opts, path.join(dir, `${name}.glb`));
+  const recipePath = await projectPath(opts, path.join(dir, `${name}.recipe.json`));
   if (!replace && (await exists(glb))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
   await fs.mkdir(path.dirname(glb), { recursive: true });
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-character-'));
@@ -49,8 +51,8 @@ async function makeCharacter(input: Record<string, unknown>, dir: string, opts: 
 }
 
 async function recipeOf(opts: ToolkitOptions, model: string): Promise<{ recipe: Recipe; file: string }> {
-  const file = await resolveIn(opts.root, model);
-  const text = await fs.readFile(await resolveIn(opts.root, recipeFile(model)), 'utf8').catch(() => null);
+  const file = await projectPath(opts, model);
+  const text = await fs.readFile(await projectPath(opts, recipeFile(model)), 'utf8').catch(() => null);
   if (text === null) throw new Error(`"${model}" has no recipe beside it, so it cannot be made again. Only generated models can.`);
   return { recipe: readRecipe(text), file };
 }

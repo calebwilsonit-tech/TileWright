@@ -80,6 +80,10 @@ const part = z.record(z.string(), z.unknown());
 const weights = z.record(z.string(), z.number().min(0).max(1));
 
 export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
+  { name: 'local_3d_status', permission: 'read', description: 'Check the optional local models, GPU memory, RAM, disk and progress of the current editor job.', schema: z.strictObject({}) },
+  { name: 'install_local_3d', permission: 'network', description: 'Request or resume the optional Linux 3D download (about 38 GB). Only the person can accept licences in the separate window. Poll local_3d_status.', schema: z.strictObject({}) },
+  { name: 'cancel_3d_job', permission: 'write', description: 'Cancel this project’s current editor generation, reduction or install. Partial downloads can be resumed.', schema: z.strictObject({}) },
+  { name: 'uninstall_local_3d', permission: 'write', description: 'Ask the person to remove the managed local models and software. Keeps generated assets.', schema: z.strictObject({}) },
   {
     name: 'blender_status',
     permission: 'read',

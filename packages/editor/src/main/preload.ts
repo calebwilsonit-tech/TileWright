@@ -127,7 +127,7 @@ const door = {
     },
   },
   assets: {
-    run: (projectDir: string, name: string, input: unknown, deny?: readonly string[]) => invoke<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[]; backup?: string }>('assets:run', projectDir, name, input, deny),
+    run: (projectDir: string, name: string, input: unknown, deny?: readonly string[], background?: boolean) => invoke<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[]; backup?: string }>('assets:run', projectDir, name, input, deny, background),
     plan: (projectDir: string, name: string, deny?: readonly string[]) => invoke<{ files: { path: string; exists: boolean }[]; others: string[] }>('assets:plan', projectDir, name, deny),
     undo: (projectDir: string, backup: string) => invoke<string[]>('assets:undo', projectDir, backup),
     cancel: () => invoke<void>('assets:cancel'),

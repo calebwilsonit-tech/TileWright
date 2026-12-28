@@ -22,7 +22,7 @@ const report = { objects: [], materials: [], totals: { triangles: 12 }, warnings
 /** Stands in for Blender: writes what the job asked for. */
 const fake: NonNullable<ToolkitOptions['run']> = async (job) => {
   jobs.push(job);
-  if (job.kind === 'tw_model' || job.kind === 'tw_face') if (job.job.glb) await fs.writeFile(job.job.glb as string, 'glb');
+  if (job.kind === 'tw_model' || job.kind === 'tw_face') if (job.job.glb) await fs.writeFile(job.job.glb as string, '{}');
   if (job.kind === 'tw_drawing') return { report: { silhouette: 0.9, places: [], regions: [] }, log: '' };
   return { report: job.kind === 'tw_render' ? { device: 'CPU' } : report, log: 'noise\nTW: built body' };
 };
@@ -30,7 +30,7 @@ const opts = (): ToolkitOptions => ({ root, run: fake });
 
 describe('the asset tool layer', () => {
   it('says what each tool needs permission for', () => {
-    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', make_humanoid: 'write', read_model_recipe: 'read', edit_model: 'write', character_guide: 'read', read_drawing: 'read', make_character: 'write', compare_drawing: 'read', save_style: 'write' });
+    expect(Object.fromEntries(ASSET_TOOL_SPECS.map((t) => [t.name, t.permission]))).toEqual({ local_3d_status: 'read', install_local_3d: 'network', cancel_3d_job: 'write', uninstall_local_3d: 'write', blender_status: 'read', install_blender: 'network', run_model_script: 'code', render_model: 'read', check_model: 'read', make_face: 'write', make_humanoid: 'write', read_model_recipe: 'read', edit_model: 'write', character_guide: 'read', read_drawing: 'read', make_character: 'write', compare_drawing: 'read', save_style: 'write' });
   });
 
   it('keeps the model and its script in the project', async () => {
@@ -132,7 +132,7 @@ describe('the asset tool layer', () => {
     expect(jobs[1]).toMatchObject({ kind: 'tw_drawing', job: { frame, colours: 9, drawing: path.join(root, 'keeper.png') } });
     expect(res.images.map((i) => i.name)).toEqual(['compare']);
     expect(res.text).toContain('"silhouette":0.9');
-    await fs.writeFile(path.join(root, 'other.glb'), 'glb');
+    await fs.writeFile(path.join(root, 'other.glb'), '{}');
     await expect(runAssetTool('compare_drawing', { model: 'other.glb' }, opts())).rejects.toThrow(/which drawing/);
   });
 
@@ -145,7 +145,7 @@ describe('the asset tool layer', () => {
   });
 
   it('names a picture for every pose at every angle', async () => {
-    await fs.writeFile(path.join(root, 'a.glb'), 'glb');
+    await fs.writeFile(path.join(root, 'a.glb'), '{}');
     const res = await runAssetTool('render_model', { model: 'a.glb', angles: ['front', 'left'], poses: { open: { jawOpen: 1 }, shut: { eyeBlink: 1 } } }, { ...opts(), previewDir: path.join(root, 'p') });
     expect(res.images.map((i) => i.name)).toEqual(['front-open', 'front-shut', 'left-open', 'left-shut']);
     await expect(runAssetTool('render_model', { model: 'a.glb', poses: { '../x': {} } }, opts())).rejects.toThrow(/not valid/);

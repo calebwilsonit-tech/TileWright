@@ -25,6 +25,7 @@ export const whyAsked = (cls: ApprovalClass): string => (cls === 'edit' ? '' : W
 /** Does a call ask for something to be taken away, whatever the tool is called? */
 function removes(name: string, input: Record<string, unknown>): boolean {
   switch (name) {
+    case 'uninstall_local_3d':
     case 'delete_objects':
     case 'delete_3d_node':
     case 'delete_project_file':

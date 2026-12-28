@@ -13,6 +13,7 @@ import { planModelScript, runAssetTool, type ToolkitOptions } from './toolkit';
 
 export const HELP = `tilewright-assets: make, check and look at 3D models with the engine's Blender.
 
+  local status|install|uninstall       optional Linux generator, Ctrl+C to cancel, install again to resume
   status                               is Blender installed?
   install [--allow-download]           download it (about 390 MB, checksum verified)
   run <script.py> [--name N] [--replace] [--arg key=value ...] [--max-triangles N]
@@ -132,7 +133,10 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
 
     let name: string;
     let input: Record<string, unknown>;
-    if (command === 'status') [name, input] = ['blender_status', {}];
+    if (command === 'local') {
+      if (!['status', 'install', 'uninstall'].includes(target ?? '')) throw new Error('Use local status, install or uninstall.');
+      [name, input] = [target === 'status' ? 'local_3d_status' : target + '_local_3d', {}];
+    } else if (command === 'status') [name, input] = ['blender_status', {}];
     else if (command === 'install') [name, input] = ['install_blender', {}];
     else if (command === 'run') {
       const file = path.resolve(io.cwd, need('the script'));
@@ -179,7 +183,13 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         if (!(await io.confirm(`Run this script (${source.split('\n').length} lines)? It can do anything your account can. [y/N] `))) throw new Error('Not run.');
       }
     }
-    if (spec?.permission === 'network' && !values['allow-download'] && !(await blenderStatus(opts.env)).installed) {
+    if (name === 'install_local_3d' || name === 'uninstall_local_3d') {
+      opts.local = { ...opts.local, ask: async (action, terms) => {
+        if (!io.confirm) throw new Error('Only a person in an interactive terminal or the editor may confirm local model licences or removal.');
+        io.err(terms);
+        return io.confirm(action === 'install' ? 'Do you accept all licences including DINOv3 and want to install? [y/N] ' : 'Remove local 3D? [y/N] ');
+      } };
+    } else if (spec?.permission === 'network' && !values['allow-download'] && !(await blenderStatus(opts.env)).installed) {
       if (!io.confirm) throw new Error('Downloading Blender needs the person\'s permission, and there is no terminal to ask in. Pass --allow-download only if they have allowed it.');
       if (!(await io.confirm('Download Blender (about 390 MB) from download.blender.org? [y/N] '))) throw new Error('Not downloaded.');
     }
@@ -211,5 +221,7 @@ export async function main(): Promise<void> {
         }
       }
     : null;
-  process.exitCode = await cli(process.argv.slice(2), { out: (l) => console.log(l), err: (l) => console.error(l), confirm, cwd: process.cwd() });
+  const stop = new AbortController();
+  process.once('SIGINT', () => stop.abort());
+  process.exitCode = await cli(process.argv.slice(2), { toolkit: { signal: stop.signal }, out: (l) => console.log(l), err: (l) => console.error(l), confirm, cwd: process.cwd() });
 }

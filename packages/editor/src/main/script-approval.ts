@@ -65,7 +65,7 @@ export function approvalPage(request: ScriptRequest, root: string, plan: ScriptP
 }
 
 /** Show the page over the editor and wait. Closing the window, Escape or anything but "Run it" is a no. */
-export async function askInWindow(parent: BrowserWindow, html: string): Promise<boolean> {
+export async function askInWindow(parent: BrowserWindow, html: string, title = 'Run a modelling script?'): Promise<boolean> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-approve-'));
   const file = path.join(dir, 'approve.html');
   await fs.writeFile(file, html);
@@ -77,7 +77,7 @@ export async function askInWindow(parent: BrowserWindow, html: string): Promise<
     height: 720,
     minWidth: 520,
     minHeight: 420,
-    title: 'Run a modelling script?',
+    title,
     backgroundColor: '#1d1f26',
     autoHideMenuBar: true,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },

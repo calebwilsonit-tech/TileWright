@@ -75,6 +75,18 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
     if (!still()) throw new ToolProblem('This was proposed for another project than the one open now, so nothing was written.');
   };
   if (store.state.mode === 'play') fail('The game is running. Ask the user to stop it (Stop button) first.');
+  if (['install_local_3d', 'uninstall_local_3d', 'cancel_3d_job', 'generate_asset', 'reduce_model'].includes(name)) {
+    return {
+      tool: name,
+      title: name.replaceAll('_', ' '),
+      lines: [name === 'install_local_3d' ? 'About 38 GB. Review licences in the separate confirmation window.' : JSON.stringify(input)],
+      async apply() {
+        sameProject();
+        const background = ['generate_asset', 'install_local_3d', 'reduce_model'].includes(name);
+        return (await api().assets.run(dir, name, input, deny(), background)).text;
+      },
+    };
+  }
   if (name === 'install_blender') {
     return {
       tool: name,

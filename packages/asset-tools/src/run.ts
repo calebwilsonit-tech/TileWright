@@ -1,3 +1,4 @@
+import { bounded } from './heavy';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -48,7 +49,7 @@ export interface RunResult {
 const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face', 'tw_dirt.py'], tw_character: ['character', 'face'] };
 
 /** Copy a file or a folder out by reading it: a packaged editor's archive can be read, but not copied from. */
-async function copyOut(from: string, to: string): Promise<void> {
+export async function copyOut(from: string, to: string): Promise<void> {
   if (!(await fs.stat(from)).isDirectory()) return fs.writeFile(to, await fs.readFile(from));
   await fs.mkdir(to, { recursive: true });
   await Promise.all((await fs.readdir(from)).filter((name) => name !== '__pycache__').map((name) => copyOut(path.join(from, name), path.join(to, name))));
@@ -56,7 +57,7 @@ async function copyOut(from: string, to: string): Promise<void> {
 
 const LOG_LIMIT = 16_000;
 
-function killTree(pid: number): void {
+export function killTree(pid: number): void {
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(pid), '/T', '/F'], () => undefined);
   else {
     try {
@@ -87,7 +88,8 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
     let log = '';
     const code = await new Promise<number>((resolve, reject) => {
       const args = ['--background', '--factory-startup', '--disable-autoexec', '--offline-mode', '--python-exit-code', '1', '--python', path.join(work, `${job.kind}.py`), '--', jobFile];
-      const child = spawn(opts.executable, args, { cwd: work, env: blenderEnv(env, path.join(work, 'user')) as NodeJS.ProcessEnv, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const [command, argv] = bounded(opts.executable, args, env);
+      const child = spawn(command, argv, { cwd: work, env: blenderEnv(env, path.join(work, 'user')) as NodeJS.ProcessEnv, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const keep = (chunk: Buffer): void => {
         log = (log + chunk.toString('utf8')).slice(-LOG_LIMIT);
       };

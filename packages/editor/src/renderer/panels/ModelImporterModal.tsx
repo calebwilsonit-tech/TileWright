@@ -1,3 +1,4 @@
+import { LocalModels } from './LocalModels';
 import { useEffect, useState } from 'react';
 import { AVATAR_PRESETS, C3D, makeMesh3D, type HumanoidAppearance } from '@tilewright/runtime';
 import { api } from '../project/api';
@@ -78,7 +79,7 @@ const AI_MODEL_MAKERS: MakerCard[] = [
  */
 export function ModelImporterModal() {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'import' | 'ai' | 'presets'>('import');
+  const [tab, setTab] = useState<'create' | 'import' | 'ai' | 'presets'>('import');
   const [url, setUrl] = useState('');
   const [attachMocap, setAttachMocap] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -217,6 +218,7 @@ export function ModelImporterModal() {
         </div>
 
         <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid #2a3444', flexWrap: 'wrap' }}>
+          <button className={tab === 'create' ? 'primary' : ''} onClick={() => setTab('create')}>Create or optimize 3D</button>
           <button className={tab === 'import' ? 'primary' : ''} onClick={() => setTab('import')}>
             📥 Paste URL / Drop File
           </button>
@@ -245,6 +247,7 @@ export function ModelImporterModal() {
             </div>
           )}
 
+          {tab === 'create' && <LocalModels />}
           {tab === 'import' && (
             <>
               {/* Online URL Downloader */}

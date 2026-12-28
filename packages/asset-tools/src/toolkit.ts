@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { characterTool } from './character-tools';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
-import { resolveIn } from './paths';
+import { localStatus, manageLocal, type LocalOptions } from './local';
 import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
 import { CHARACTER_SLIDERS, DEFAULT_ANGLES, assetToolSpec } from './specs';
 import { faceFields, readRecipe, recipeFile, sheetFields, type RecipeField } from './recipe';
@@ -33,6 +33,7 @@ export interface ToolkitOptions {
   /** Tests give their own. */
   run?: (job: BlenderJob, executable: string) => Promise<RunResult>;
   install?: InstallOptions;
+  local?: LocalOptions;
 }
 
 export interface AssetResult {
@@ -65,6 +66,8 @@ async function blender(job: BlenderJob, opts: ToolkitOptions): Promise<RunResult
 }
 
 const denied = async (opts: ToolkitOptions): Promise<string[]> => [...(opts.deny ?? []), ...(await projectDeny(opts.root))];
+
+const projectPath = async (opts: ToolkitOptions, file: string) => allowedPath(opts.root, file, await denied(opts));
 
 const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => true, () => false);
 
@@ -180,8 +183,8 @@ async function madeFrom(file: string, tool: string): Promise<Json | null> {
 async function fromRecipe(input: RecipeModel, tool: 'make_face' | 'make_character', prepare: (before: Json | null) => Promise<{ job: Json; keep: Json; fields: RecipeField[] }>, opts: ToolkitOptions): Promise<AssetResult> {
   const { name, maxTriangles, replace } = input;
   const dir = opts.modelsDir ?? 'assets/models';
-  const glb = await resolveIn(opts.root, path.join(dir, `${name}.glb`));
-  const beside = await resolveIn(opts.root, path.join(dir, `${name}.recipe.json`));
+  const glb = await projectPath(opts, path.join(dir, `${name}.glb`));
+  const beside = await projectPath(opts, path.join(dir, `${name}.recipe.json`));
   if (!replace && (await isFile(glb))) throw new Error(`There is already a model called "${name}". Say "replace" to make it again.`);
   const { job, keep, fields } = await prepare(await madeFrom(beside, tool));
   await fs.mkdir(path.dirname(glb), { recursive: true });
@@ -209,12 +212,12 @@ const STYLE_FILE = /^(.+)\.style\.json$/;
 
 /** The styles the project has saved, by name. */
 async function projectStyles(opts: ToolkitOptions): Promise<Record<string, Json>> {
-  const dir = await resolveIn(opts.root, STYLES_DIR);
+  const dir = await projectPath(opts, STYLES_DIR);
   const out: Record<string, Json> = {};
   for (const file of (await fs.readdir(dir).catch(() => [] as string[])).sort()) {
     const name = STYLE_FILE.exec(file)?.[1];
     if (!name) continue;
-    out[name] = await readJson(path.join(dir, file)).catch(() => {
+    out[name] = await readJson(await projectPath(opts, path.join(STYLES_DIR, file))).catch(() => {
       throw new Error(`${STYLES_DIR}/${file} is not readable JSON.`);
     });
   }
@@ -222,7 +225,7 @@ async function projectStyles(opts: ToolkitOptions): Promise<Record<string, Json>
 }
 
 async function existingDrawing(opts: ToolkitOptions, file: unknown): Promise<string> {
-  const full = await resolveIn(opts.root, String(file));
+  const full = await projectPath(opts, String(file));
   if (!/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(full)) throw new Error('Give a PNG, JPEG, WebP, BMP or TIFF picture.');
   if (!(await isFile(full))) throw new Error(`There is no file "${String(file)}".`);
   return full;
@@ -253,7 +256,7 @@ async function makeCharacter({ name, maxTriangles, replace, ...given }: Characte
 }
 
 async function saveStyle({ name, style, replace }: { name: string; style: Json; replace?: boolean }, opts: ToolkitOptions): Promise<AssetResult> {
-  const file = await resolveIn(opts.root, path.join(STYLES_DIR, `${name}.style.json`));
+  const file = await projectPath(opts, path.join(STYLES_DIR, `${name}.style.json`));
   if (!replace && (await isFile(file))) throw new Error(`There is already a style called "${name}". Say "replace" to write it again.`);
   // the recipe itself reads it, so that a mistake is found now and not by the next character
   await blender({ kind: 'tw_face', job: { onlyRead: true, args: { sheet: {}, style, styles: await projectStyles(opts) } } }, opts);
@@ -359,6 +362,13 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
   if (!parsed.success) throw new Error(`The input for ${name} is not valid:\n${z.prettifyError(parsed.error)}`);
   const value = parsed.data as Record<string, unknown>;
   switch (name) {
+    case 'local_3d_status':
+      return result((await localStatus(opts)).text);
+    case 'install_local_3d':
+    case 'uninstall_local_3d':
+      return result(await manageLocal(name === 'install_local_3d' ? 'install' : 'uninstall', opts));
+    case 'cancel_3d_job':
+      return result('No editor job here. In the CLI use Ctrl+C in the running terminal.');
     case 'blender_status': {
       const s = await blenderStatus(opts.env);
       return result(s.installed ? `Blender ${s.version} is installed: ${s.executable}` : `Blender ${s.version} is not installed. It would go in ${s.home}.`);

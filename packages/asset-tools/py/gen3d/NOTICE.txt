@@ -1,0 +1,15 @@
+Tilewright optional local 3D tools • Linux x86-64 • about 38 GB of downloads
+Allow 55 GiB of free disk space, 24 GiB of RAM and an NVIDIA GPU with 8 GiB of memory and CUDA 13 support.
+This installs a private Python runtime and packages, including executable BiRefNet code and a separate ComfyUI program.
+No generated assets or weights ship with Tilewright.
+
+DINOv3 by Meta (ViT-L and ViT-H+) is subject to the DINOv3 License below.
+Observe trade controls, privacy and applicable law. No reverse engineering, ITAR activities, prohibited military or warfare,
+nuclear or espionage uses, or development or use of guns or illegal weapons. If distributing DINO Materials or derivatives,
+include the agreement and distribute under its terms. Acknowledge DINO Materials in research publications using them.
+See https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md for updates.
+
+Apache-2.0 • Black Forest Labs FLUX.2 klein 4B and Valeo NAF
+MIT • TencentARC Pixal3D, Microsoft TRELLIS.2, DreamTech Direct3D-V3 1.1, ZhengPeng7 BiRefNet and xatlas
+GPL-3.0 • ComfyUI, separately installed and run via its loopback API
+The software packages retain their respective licences in the Python environment.

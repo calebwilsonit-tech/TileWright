@@ -1,0 +1,110 @@
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import manifest from '../py/gen3d/manifest.json';
+import { bounded } from './heavy';
+import { blenderEnv, copyOut, killTree, scriptsDir } from './run';
+import type { ToolkitOptions } from './toolkit';
+
+const GiB = 2 ** 30;
+const licenses = ['NOTICE.txt', 'DINOv3-LICENSE.md', 'MIT.txt', 'Apache-2.0.txt', 'GPL-3.0.txt'];
+const version = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+
+export interface LocalOptions {
+  /** Trusted host hooks. These are never fields in a tool call. */
+  ask?: (action: 'install' | 'uninstall', text: string) => Promise<boolean>;
+  home?: string;
+  hardware?: () => Promise<{ ram: number; gpu: number; disk: number; supported: boolean }>;
+  worker?: (args: string[], opts: ToolkitOptions) => Promise<void>;
+}
+
+export const localHome = (opts: ToolkitOptions): string => opts.local?.home ?? path.join(os.homedir(), '.local/share/tilewright/tools/local-3d');
+
+export async function hardware(home: string) {
+  const supported = process.platform === 'linux' && process.arch === 'x64';
+  const vram = supported ? await promisify(execFile)('nvidia-smi', ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 }).then(({ stdout }) => Number.parseInt(stdout, 10) || 0, () => 0) : 0;
+  let dir = home;
+  while (!(await fs.stat(dir).catch(() => null)) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  const space = await fs.statfs(dir);
+  return { ram: os.totalmem() / GiB, gpu: vram / 1024, disk: space.bavail * space.bsize / GiB, supported };
+}
+
+export async function localStatus(opts: ToolkitOptions) {
+  const home = localHome(opts);
+  const hw = await (opts.local?.hardware?.() ?? hardware(home));
+  const size = (file: string) => fs.stat(path.join(home, file)).then(s => s.size, () => 0);
+  const partial = !!(await size('NOTICE.txt'));
+  const sizes = await Promise.all(manifest.map(async item => Math.min(item.size, (await size(item.path)) || (await size(item.path + '.part')))));
+  const installed = (await fs.readFile(path.join(home, 'ready'), 'utf8').catch(() => '')) === version &&
+    !!(await size('venv/bin/python')) && !!(await size('ComfyUI/main.py')) && (opts.local?.worker || manifest.every((item, i) => sizes[i] === item.size));
+  const need = Math.ceil(55 - sizes.reduce((sum, n) => sum + n, 0) / GiB);
+  const issues = [
+    !hw.supported && 'Needs Linux x86-64 with systemd, Python 3.12+ and NVIDIA CUDA 13. Windows needs a native worker and memory limiter. Use Code.',
+    hw.gpu < 7.8 && 'Needs 8 GiB NVIDIA VRAM.',
+    hw.ram < 23 && 'Needs 24 GiB RAM.',
+    hw.disk < (installed ? 8 : need) && 'Needs ' + (installed ? 8 : need) + ' GiB free disk.',
+  ].filter(Boolean);
+  const text = [
+    installed ? 'Local 3D installed.' : partial ? 'Local 3D incomplete. Resume installation.' : 'Local 3D not installed. Use Code or install_local_3d.',
+    'About 38 GB download • ' + hw.gpu.toFixed(1) + ' GiB VRAM • ' + hw.ram.toFixed(1) + ' GiB RAM • ' + Math.floor(hw.disk) + ' GiB free disk',
+    ...issues,
+  ].join('\n');
+  return { installed: !!installed, partial, ready: !issues.length, text };
+}
+
+/** A clean, temporary directory also works in an Electron archive. Never execute project files. */
+export async function worker(args: string[], opts: ToolkitOptions): Promise<void> {
+  if (opts.local?.worker) return opts.local.worker(args, opts);
+  const home = localHome(opts);
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-local-'));
+  try {
+    const env = opts.env ?? process.env;
+    await copyOut(path.join(await scriptsDir(env), 'gen3d'), work);
+    const python = args[0] === 'install.py' ? 'python3' : path.join(home, 'venv/bin/python');
+    const [exe, argv] = bounded(python, ['-E', '-s', '-u', ...args], env, true);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let log = '';
+      const abort = () => { if (child.pid) killTree(child.pid); };
+      const timer = setTimeout(abort, opts.timeoutMs ?? 12 * 3600_000);
+      opts.signal?.addEventListener('abort', abort, { once: true });
+      if (opts.signal?.aborted) abort();
+      child.stdout.on('data', (data: Buffer) => opts.onProgress?.(data.toString().trim().slice(-500)));
+      child.stderr.on('data', (data: Buffer) => { log = (log + data.toString()).slice(-2400); });
+      child.on('error', reject);
+      child.on('close', code => {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener('abort', abort);
+        if (opts.signal?.aborted) reject(new Error('Cancelled. Partial downloads can be resumed.'));
+        else if (code !== 0) reject(new Error('Local worker stopped (' + code + '). Check memory, CUDA and Python 3.12+. ' + log));
+        else resolve();
+      });
+    });
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+}
+
+export async function manageLocal(action: 'install' | 'uninstall', opts: ToolkitOptions): Promise<string> {
+  const home = localHome(opts);
+  const status = await localStatus(opts);
+  if (action === 'uninstall') {
+    if (!status.partial) return 'No managed local installation.';
+    if (!(await opts.local?.ask?.(action, 'Remove the managed local models, software and caches? Generated project files are kept.'))) throw new Error('Removal requires confirmation.');
+    await fs.rm(home, { recursive: true, force: true });
+    return 'Local 3D uninstalled.';
+  }
+  if (status.installed) return status.text;
+  if (!status.ready) throw new Error(status.text);
+  const dir = path.join(await scriptsDir(opts.env ?? process.env), 'gen3d');
+  const terms = await Promise.all(licenses.map(file => fs.readFile(path.join(dir, file), 'utf8')));
+  if (!(await opts.local?.ask?.(action, terms.join('\n\n')))) throw new Error('The person must accept the licences in the editor or an interactive terminal. No download started.');
+  await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  for (const [i, file] of licenses.entries()) await fs.writeFile(path.join(home, file), terms[i]!);
+  await worker(['install.py', home], opts);
+  await fs.writeFile(path.join(home, 'ready'), version);
+  return 'Local 3D installed.';
+}

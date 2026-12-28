@@ -111,7 +111,7 @@ export interface TilewrightApi {
   };
   assets: {
     /** One of the 3D asset tools (packages/asset-tools), inside a project folder. */
-    run(projectDir: string, name: string, input: unknown, deny?: readonly string[]): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[]; backup?: string }>;
+    run(projectDir: string, name: string, input: unknown, deny?: readonly string[], background?: boolean): Promise<{ text: string; images: { name: string; png: Uint8Array }[]; files: string[]; backup?: string }>;
     /** What a modelling script of this name would write, and what is already there. */
     plan(projectDir: string, name: string, deny?: readonly string[]): Promise<{ files: { path: string; exists: boolean }[]; others: string[] }>;
     /** Put back the files a modelling script replaced. */

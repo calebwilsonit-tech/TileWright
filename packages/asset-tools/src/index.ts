@@ -9,3 +9,4 @@ export * from './run';
 export * from './toolkit';
 export * from './commit';
 export * from './guard';
+export * from './local';
