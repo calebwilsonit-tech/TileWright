@@ -524,9 +524,13 @@ def lining(v, faces, tex, weights, neck, colour):
             close = skin_[np.abs(skin_[:, 1] - at[1]) < 7]
             if len(close):
                 way = (at - (close.min(0) + close.max(0)) / 2)[[0, 2]]
-                goal = close[np.argmin(np.linalg.norm(close[:, [0, 2]] - at[[0, 2]], axis=1))][[0, 2]] - 3 * way / max(np.hypot(*way), 1e-6)
+                goal = close[np.argmin(np.linalg.norm(close[:, [0, 2]] - at[[0, 2]], axis=1))][[0, 2]] - 5 * way / max(np.hypot(*way), 1e-6)
                 at[[0, 2]] = at[[0, 2]] * (1 - part) + goal * part
             new.append(at)
+    new, ring = np.array(new), (np.searchsorted(rim, edge)[:, None] * 2 + np.array([0, 1])[None, :, None]).reshape(-1, 2)
+    many = np.maximum(np.bincount(ring.ravel(), minlength=len(new)), 1)[:, None]
+    for _ in range(12):
+        new = 0.5 * new + 0.5 * np.stack([np.bincount(ring[:, 0], new[ring[:, 1], j], len(new)) + np.bincount(ring[:, 1], new[ring[:, 0], j], len(new)) for j in range(3)], 1) / many
     faces, tex = list(faces), list(tex)
     tiny = spot + np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * 2 / size
     for a, b in edge.tolist():

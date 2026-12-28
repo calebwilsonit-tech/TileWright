@@ -342,7 +342,7 @@ def comb(rng, wide, size, full, hair, tip, root):
     x = x0[:, None] * (1 - pull) + lock[:, None] * pull + sway[:, :1] * np.sin(y[None] * 3.0 + phase) + sway[:, 1:2] * 0.5 * np.sin(y[None] * 7.0 + phase * 2)
     # it starts and ends by itself, each strand where it likes; near the hair's end where the hair grows thin
     first = rng.uniform(0, 0.16, count) ** 1.0 * (0.6 if root else 1.4)
-    last = 1 - rng.uniform(0, 1, count) ** 1.5 * (0.42 if tip else 0.34)
+    last = 1 - rng.uniform(0, 1, count) ** (0.9 if tip else 1.5) * (0.6 if tip else 0.34)
     thin = rng.uniform(0.02, 0.9, count)
     grows = hair[None, :, 0] * (1 - x / wide) + hair[None, :, 1] * (x / wide) > thin[:, None]
     half = rng.uniform(0.075, 0.13, count)[:, None] * (1.25 if full > 1.2 else 1)
@@ -460,7 +460,13 @@ def grow(at, headfolder, front, front_green):
     much = np.bincount(lump[deep], minlength=lump.max() + 1)
     true = deep & (much[lump] > 0.04 * deep.sum())
     far, j = cKDTree(q[deep]).query(q)
-    hair = hair * step(9, 6, far) * true[deep][j]
+    loose = (high > 5) & (cKDTree(face[ear]).query(q)[0] > 15 if ear.any() else True)  # the thin tips of a fringe are none
+    hair = np.where(loose, hair, hair * step(9, 6, far) * true[deep][j])
+    # and what hangs in the air by itself
+    grown = (hair > 0.45) & ~under
+    a, b = np.nonzero(grown[:, None] & grown[i] & (near < 2.5))
+    _, lump = connected_components(csr_matrix((np.ones(len(a)), (a, i[a, b])), (len(q),) * 2), directed=False)
+    hair[grown & (np.bincount(lump)[lump] < 0.02 * grown.sum())] = 0
     # how thick it grows: thin at the edge, and at the nape it takes a finger's breadth to get full
     inside = cKDTree(q[(hair < 0.35) & ~under]).query(q)[0] if (hair < 0.35).any() else np.full(len(q), 99.0)
     if ear.any():
@@ -471,9 +477,13 @@ def grow(at, headfolder, front, front_green):
     off = 2.0 * np.maximum(high - 7, 0) * (1 - nape)  # locks that stand off end in their own tips, not at a hairline
     dense = step(0, 1, (inside + off - 5 * nape) / (9 + 15 * nape)) * step(0.3, 0.6, hair)
     hair = np.where(dense < 0.02, np.minimum(hair, 0.3), hair)
+    # what stands off has its roots further back than the skin it hangs over
+    skinny = (hair < 0.35) & (high < 4) & ~under
+    back = cKDTree((q - fm * high[:, None])[skinny]).query(q - fm * high[:, None])[0] if skinny.any() else np.full(len(q), 99.0)
+    root = dense * (1 - step(3, 8, high) * (1 - step(5, 15, back)))
     use = (hair > 0.12) & ~under
     say(f"the hair stands {np.percentile(high[hair > 0.6], 5):.1f} .. {np.median(high[hair > 0.6]):.1f} .. {np.percentile(high[hair > 0.6], 95):.1f} mm off the scalp")
-    q, nn, way, hair, high, sure, fm, home, inside, dense, nape = (a[use] for a in (q, nn, way, hair, high, sure, fm, p, inside, dense, nape))
+    q, nn, way, hair, high, sure, fm, home, inside, dense, nape, root = (a[use] for a in (q, nn, way, hair, high, sure, fm, p, inside, dense, nape, root))
     # thin at its edge, and never under the scalp
     low = (np.minimum(high, 0.8 + 0.9 * inside) - high) * np.maximum(step(13, 7, high), nape)
     raise_ = np.maximum(0.9 * step(0.3, 0.8, hair) + 3.5 * step(4, 30, inside) - high, 0)
@@ -492,7 +502,7 @@ def grow(at, headfolder, front, front_green):
     say("the strands have a root and a tip")
     cards = lay(f, rng)
     say(f"{len(cards)} cards laid")
-    np.savez(at / "field.npz", p=q.astype("f4"), n=nn.astype("f4"), o=way.astype("f4"), hair=hair.astype("f4"), high=high.astype("f4"), foot=foot.astype("f4"), dense=dense.astype("f4"))
+    np.savez(at / "field.npz", p=q.astype("f4"), n=nn.astype("f4"), o=way.astype("f4"), hair=hair.astype("f4"), high=high.astype("f4"), foot=foot.astype("f4"), root=root.astype("f4"))
     build(at, f, cards, views, (face[~ear], fn[~ear], face[ear]), k, rng, say)
 
 
@@ -521,6 +531,8 @@ def build(at, f, cards, views, bald, k, rng, say):
         side = unit(side * np.cos(turn) + nn * np.sin(turn))
         hair, high = f.mean(f.hair, j, w), f.mean(f.high, j, w)
         if (name == "wisps" and high.mean() < 2) or (len(ear) and np.median(lobes.query(mid)[0]) < 7 and high.mean() > 3):
+            continue
+        if f.mean(f.dense, j, w).mean() < 0.03:  # nothing to be seen of it
             continue
         wide = wide * float(np.interp(high.mean(), [1, 8], [0.62, 1.0])) * rng.uniform(0.85, 1.15)
         t = np.linspace(0, 1, count)
@@ -577,7 +589,7 @@ def build(at, f, cards, views, bald, k, rng, say):
         number, long_, wide, hair, count, _, _, high, dense = m
         name, _, _, _, _, full, bright, _ = LAYERS[number]
         rows, cols = dims[i]
-        a, turn, tone = comb(rng, cols / ACROSS, long_, full, np.stack([np.interp(np.linspace(0, 1, rows), np.linspace(0, 1, count), dense[:, j]) for j in (0, 1)], 1), hair[-1] < 0.75, hair[0] < 0.75)
+        a, turn, tone = comb(rng, cols / ACROSS, long_, full, np.stack([np.interp(np.linspace(0, 1, rows), np.linspace(0, 1, count), dense[:, j] ** (1.6 if number < 2 else 1)) for j in (0, 1)], 1), hair[-1] < 0.75, hair[0] < 0.75)
         x = views[best[i]]
         xy = spots[best[i]][start : start + 2 * count].reshape(count, 2, 2)
         start += 2 * count
@@ -588,14 +600,14 @@ def build(at, f, cards, views, bald, k, rng, say):
         spot = (ends[:, :1] * (1 - u) + ends[:, 1:] * u).astype(np.float32) - 0.5
         c = cv2.remap(x.lab, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         there = cv2.remap(x.mask, spot[..., 0], spot[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)[..., None]
-        c = own + np.clip((c - middle[best[i]]) * (0.65, 0.6, 0.6), (-9, -3, -4), (11, 3, 4))  # skin that shone through is no hair either
-        c = c * there + own * (0.92, 1, 1) * (1 - there)  # beside the hair the picture shows skin or paper
+        c = own * (LIFT, 1, 1) + np.clip((c - middle[best[i]]) * (0.9, 0.6, 0.6), (-12, -3, -4), (13, 3, 4))  # skin that shone through is no hair either
+        c = c * there + own * (0.92 * LIFT, 1, 1) * (1 - there)  # beside the hair the picture shows skin or paper
         c = cv2.GaussianBlur(c, (0, 0), sigmaX=0.6, sigmaY=ALONG * 1.6)
         # deep in the hair it is dark, and so are the roots
         t = np.linspace(0, 1, rows)[:, None]
-        shade = 1 - (1 - bright) * step(0.5, 4, float(high.mean()))
+        shade = 1 - (1 - bright) * step(1, 6, float(high.mean())) * float(step(0.3, 0.9, dense).mean())
         shade = shade * (1 - 0.22 * (1 - step(0, 0.35, t)) * step(1, 5, float(high.mean())))
-        c = np.dstack([c[..., 0] * tone * shade * LIFT, c[..., 1:] * (0.6 + 0.4 * shade)[..., None]])
+        c = np.dstack([c[..., 0] * tone * shade, c[..., 1:] * (0.6 + 0.4 * shade)[..., None]])
         y0, x0, turned = place[i]
         a, turn, c = (cv2.resize(q.astype(np.float32), (cols, max(int(rows * shrink), 4)), interpolation=cv2.INTER_AREA) for q in (a, turn, c))
         c = np.pad(c, ((2, 2), (2, 2), (0, 0)), "edge")
@@ -640,12 +652,11 @@ def roots(at, colour, part):
     d = np.load(at / "field.npz")
     A = pt.Atlas(part.verts, part.faces, part.tex, 1024)
     ys, xs = np.nonzero(A.mask)
-    here = d["high"] < 14  # under a fringe that stands off there is skin
-    far, j = cKDTree(d["foot"][here]).query(A.pos[ys, xs], k=16, distance_upper_bound=6.0, workers=-1)
+    far, j = cKDTree(d["foot"]).query(A.pos[ys, xs], k=16, distance_upper_bound=6.0, workers=-1)
     there = np.isfinite(far)
-    grown = np.where(there, d["dense"][here][np.minimum(j, here.sum() - 1)], 0).sum(1) / 16
+    grown = np.where(there, d["root"][np.minimum(j, len(d["root"]) - 1)], 0).sum(1) / 16
     w = np.zeros((1024, 1024), np.float32)
-    w[ys, xs] = 1 - np.exp(-4.2 * grown)
+    w[ys, xs] = grown
     size = len(colour)
     w = cv2.resize(pt.grow(w[..., None], A.mask)[..., 0], (size, size), interpolation=cv2.INTER_LINEAR)
     # where it thins out each root is a dot of its own

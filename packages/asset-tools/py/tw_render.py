@@ -130,6 +130,7 @@ width, height = job.get("width", 1280), job.get("height", 800)
 scene.render.resolution_x, scene.render.resolution_y = width, height
 scene.render.engine = "CYCLES"
 scene.cycles.samples = job.get("samples", 64)
+scene.cycles.transparent_max_bounces = 64  # hair is many cards deep; after the usual 8 it would turn black
 scene.cycles.use_denoising = True
 scene.render.use_persistent_data = True
 scene.view_settings.view_transform = "Khronos PBR Neutral"
