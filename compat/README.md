@@ -80,3 +80,6 @@ reproduced the previous hash.
 - 2026-12-27: starter-template baselines re-recorded. New projects get the `madeWithSplash` flag; `game.json` leaves
   out the splash picture and the card when unused; the 3D starters changed with the 3D camera, save and ground fixes.
   Samples and legacy samples were not re-recorded and match as before.
+
+- 2026-12-28. New code templates opt in to baked distance models. Only the exported project.json hashes changed.
+  Removing the bakedModelLods entry reproduced all 13 previous hashes. No persisted project baselines were changed.
