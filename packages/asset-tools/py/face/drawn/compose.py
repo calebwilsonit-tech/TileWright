@@ -398,6 +398,9 @@ class Mouth:
         act = self.spec["act"]
         grow = lambda with_, without: (with_ - without) * self.open + without * self.half * act  # noqa: E731
         y = np.where(top, grow(up, still[1]), grow(low, still[2]))
+        # a drawn mouth opens far for its width: its corners stay nearly where they are, or the skin beside them would crease
+        arch = np.sqrt(np.clip(1 - np.abs(np.asarray(s, float)) ** 2.6, 0, 1))
+        y = y + 0.27 * face.jaw * (1 - arch) * self.open
         return np.stack([x * self.half * act, y, z * self.half * act], axis=-1)
 
     def near(self, p):
@@ -767,7 +770,7 @@ class Eye:
 
         m, k, spec, rest = self.model, self.model.k, self.spec, Pose()
         half = np.array([*self.size / 2, spec["bulge"] * self.size.min() / 2])
-        self.centre = c = np.array([*self.at, float(m.height(self.at[None])[0]) + 0.1 * half[2]])
+        self.centre = c = np.array([*self.at, float(m.height(self.at[None])[0]) - 0.15 * half[2]])
         cols, rows = (12, 8) if m.facets else (28, 16)
         m.items.add(m.materials.key(spec["white"], surface="eyeWhite"), kit.ball(c, half, "eye", None, cols, rows, m.facets))
         def on(xy, up):
@@ -791,7 +794,7 @@ class Eye:
             def lid(face, upper=upper):
                 up, low = self._cover(face)
                 angle = math.asin(np.clip(up if upper else low, -1, 1))
-                part = kit.visor((0, 0, 0), 1.06, math.radians(118 if upper else -118), angle, "lid", None, 10 if m.facets else 22, 4 if m.facets else 8, 0.07 if upper else 0.06, 0.0, m.facets)
+                part = kit.visor((0, 0, 0), 1.06, math.radians(172 if upper else -172), angle, "lid", None, 10 if m.facets else 22, 4 if m.facets else 8, 0.07 if upper else 0.06, 0.0, m.facets)
                 part.verts = part.verts * half + c
                 return part
             m.items.add(m.materials.key(spec.get("lid") or "skin", surface="lid"), lid(rest), lambda face, f=lid: f(face).verts)

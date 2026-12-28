@@ -239,26 +239,48 @@ def _tuft(a):
     return out
 
 
-@kind("cap")
-def _cap(a):
-    """`edge`: [[degrees from the front, height], ...]."""
-    e = a.q.get("edge")
-    if e is None:
-        fail(a.where, "a cap needs \"edge\"")
+def _round_edge(a, e):
+    """The place (v) on the head's form of an edge given as [[degrees from the front, height], ...]: a function of `u` round the form."""
     e = e[np.argsort(e[:, 0])]
     if e[0, 0] >= 0:
         e = np.concatenate([(e * (-1, 1))[::-1], e])
         e = e[np.concatenate([[True], np.diff(e[:, 0]) > 1e-6])]
     form = a.model.form
     v = np.linspace(0, 1, 160)
-    tips = a.q.get("tips") or {}
-    count, length = int(tips.get("count") or 0), float(tips.get("length") or 0) * a.k
+    # the edge runs smoothly through its places, unless the character is made of flat faces
+    degrees = np.arange(-180, 180, 3.0)
+    line = np.interp(degrees, e[:, 0], e[:, 1])
+    if not a.flat:
+        w = np.hanning(17)[1:-1]
+        line = np.convolve(np.concatenate([line[-7:], line, line[:7]]), w / w.sum(), "valid")
 
     def edge(u):
-        y = (np.interp(u * 180, e[:, 0], e[:, 1]) - a.model.eye_y) * a.k
+        y = (np.interp(u * 180, np.append(degrees, 180), np.append(line, line[0])) - a.model.eye_y) * a.k
         heights = form.at(np.full(160, u), v)[:, 1]
         return float(np.interp(-y, -np.minimum.accumulate(heights), v))
 
+    return edge
+
+
+@kind("band")
+def _band(a):
+    """`edge`: its lower edge, as a cap's; `tall`: how far its upper edge is above that."""
+    e = a.q.get("edge")
+    if e is None:
+        fail(a.where, "a band needs \"edge\"")
+    cols = max(12, round((14 if a.flat else 56) * a.model.density**0.5))
+    return [kit.band(a.model.form, _round_edge(a, e), _round_edge(a, e + (0, a.get("tall", 7.0))), a.get("thick", 2.0) * a.k, "piece", None, cols, a.flat)]
+
+
+@kind("cap")
+def _cap(a):
+    """`edge`: [[degrees from the front, height], ...]."""
+    e = a.q.get("edge")
+    if e is None:
+        fail(a.where, "a cap needs \"edge\"")
+    form, edge = a.model.form, _round_edge(a, e)
+    tips = a.q.get("tips") or {}
+    count, length = int(tips.get("count") or 0), float(tips.get("length") or 0) * a.k
     pull = None
     if count and length:
         def pull(u):

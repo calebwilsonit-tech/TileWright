@@ -612,6 +612,29 @@ def cap(form, edge, thick, name, material, cols=48, rows=10, flat=False, tips=No
     return _outward(part)
 
 
+def band(form, low, high, thick, name, material, cols=48, flat=False):
+    """A ring `thick` proud of a form, between two edges: a headband, a crown's hoop, the band of a hat. `low(u)`, `high(u)`: the places (v)
+    of its edges at each `u` round the form."""
+    u = np.arange(cols) / cols * 2 - 1
+    a, b = (np.array([float(f(x)) for x in u]) for f in (low, high))
+    rings = []
+    for t, out in ((0.0, -0.5), (0.0, 0.8), (0.12, 1.0), (0.5, 1.0), (0.88, 1.0), (1.0, 0.8), (1.0, -0.5)):
+        p = form.at(u, a + (b - a) * t)
+        run = np.roll(p, -1, axis=0) - np.roll(p, 1, axis=0)
+        n = np.stack([run[:, 2], 0 * u, -run[:, 0]], axis=1)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        c = p.mean(0)
+        n *= np.where((n * (p - c)).sum(1, keepdims=True) < 0, -1, 1)
+        rings.append(p + n * thick * out)
+    m, verts, faces, tex = len(rings), np.concatenate(rings), [], []
+    for k in range(m):
+        for i in range(cols):
+            j, l = (i + 1) % cols, (k + 1) % m
+            faces.append([k * cols + i, k * cols + j, l * cols + j, l * cols + i])
+            tex.append([(i / cols, k / m), ((i + 1) / cols, k / m), ((i + 1) / cols, (k + 1) / m), (i / cols, (k + 1) / m)])
+    return _outward(Part(name, verts, faces, tex, material, flat))
+
+
 # --- pictures ----------------------------------------------------------------------------------------------------------
 
 

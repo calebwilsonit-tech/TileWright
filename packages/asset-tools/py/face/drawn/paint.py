@@ -196,7 +196,7 @@ class Materials:
             out[key] = Look(
                 (1, 1, 1) if pictures else base, kind, rough=v.get("rough", 0.7), coat=v.get("coat", 0.0), outline=wide,
                 ink=s["colour"](pen.get("colour") or "ink"), bands=int(v.get("bands", 2)), shade=s["colour"](shade) if shade else (0.55, 0.52, 0.66),
-                glow=v.get("glow", 0.0), subsurface=v.get("soft", 0.0), metal=v.get("metal", 0.0), pictures=pictures or None, name=name, two_sided=surface in ("eye",),
+                glow=v.get("glow", 0.0), subsurface=0.0 if surface in ("eye", "ink") else v.get("soft", 0.0), metal=v.get("metal", 0.0), pictures=pictures or None, name=name, two_sided=surface in ("eye",),
             )
         return out
 

@@ -73,6 +73,7 @@ Whatever is on the eye is a list of `layers`, first to last, each a flat shape: 
 | `ball` | a ball or an egg | noses, buttons, berries |
 | `wedge` | a nose of a few planes | low-poly, carved wood |
 | `cap` | a layer over the top of the head, down to an edge you give round it | scalp hair under the locks, hoods, helmets, moss |
+| `band` | a ring that fits the head, from an edge you give round it (`edge`, as a cap's) up to `tall` above it | headbands, crowns, hat bands, bandages |
 | `tuft` | many strands from a line of roots | fringes, ponytails, manes, grass, spikes |
 
 `follows` says what a piece moves with. Noses follow the `skin` and brows the `brow` already. A beard follows the `skin`, a fang the `upperLip`, half a

@@ -222,7 +222,7 @@ class Reader:
         p = np.asarray(p, float)
         if area(p) < 0:
             p = p[::-1]
-            sharp = None if sharp is None else [len(p) - 1 - int(i) for i in sharp]
+            sharp = None if sharp is None else sorted(len(p) - 1 - int(i) for i in sharp)
         if plain:
             sharp = np.arange(len(p))
         out = smooth(p, sharp)

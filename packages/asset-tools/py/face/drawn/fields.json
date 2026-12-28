@@ -139,7 +139,7 @@
     "colour": ["colour", "Default: the head's."]
   },
   "piece": {
-    "kind": ["solid|form|strand|ball|wedge|cap|tuft", "solid: an outline blown up like a cushion. form: a shape from its outlines from the front and the side. strand: a line with a width. ball: a ball or egg. wedge: a faceted nose, beak or spike. cap: a layer over the top of the head. tuft: many strands from one place."],
+    "kind": ["solid|form|strand|ball|wedge|cap|band|tuft", "solid: an outline blown up like a cushion. form: a shape from its outlines from the front and the side. strand: a line with a width. ball: a ball or egg. wedge: a faceted nose, beak or spike. cap: a layer over the top of the head. band: a ring round the head. tuft: many strands from one place."],
     "name": ["text", "For you."],
     "colour": ["colour", "Its colour."],
     "to": ["colour", "Fades to this at its bottom, or at a strand's end."],
@@ -153,7 +153,7 @@
     "size": ["points", "Half its width and height (and depth)."],
     "outline": ["outline", "solid: its outline."],
     "plane": ["front|side", "The side it is drawn from. side: outline and path points are [z, y], and z above says how far to the left it is."],
-    "thick": ["number", "solid, cap: thickness through its middle. strand: its thickness against its width.", 8, 0.05, 400],
+    "thick": ["number", "solid, cap, band: thickness through its middle. strand: its thickness against its width.", 8, 0.05, 400],
     "plump": ["number", "solid: 1 is a cushion, 0 a plate with rounded edges.", 1, 0, 1],
     "front": ["outline", "form: its outline from the front."],
     "side": ["outline", "form: its outline from the side, [z, y]."],
@@ -162,7 +162,8 @@
     "path": ["points", "strand: the line, [x, y] or [x, y, z]."],
     "wide": ["widths", "strand, tuft: its width, or widths along it: [4, 8, 6, 0]."],
     "turn": ["points", "Turned about its middle: [yaw, pitch, roll] in degrees."],
-    "edge": ["points", "cap: how far down it reaches round the head, as [[degrees from the front, height], ...] from 0 to 180; the other side the same, or give -180 to 180."],
+    "edge": ["points", "cap, band: how far down it reaches round the head, as [[degrees from the front, height], ...] from 0 to 180; the other side the same, or give -180 to 180."],
+    "tall": ["number", "band: from its lower edge to its upper one.", 7, 0.2, 100],
     "tips": ["object", "cap: {\"count\": points round its edge, \"length\": how long}. "],
     "roots": ["points", "tuft: where the strands start, a line of points."],
     "count": ["number", "tuft: how many strands.", 8, 1, 200],
