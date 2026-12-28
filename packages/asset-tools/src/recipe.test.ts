@@ -1,0 +1,47 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { CHARACTER_FIELDS, CHARACTER_STYLES, changeRecipe, nextVersion, readRecipe, recipeFile, setValue, type Recipe } from './recipe';
+import { assetToolSpec } from './specs';
+
+const recipe: Recipe = { tool: 'make_character', input: { name: 'ada', proportions: { headSize: 1.1 } }, fields: CHARACTER_FIELDS };
+const py = (file: string): string => fs.readFileSync(new URL(`../py/${file}`, import.meta.url), 'utf8');
+
+describe('model recipes', () => {
+  it('change values by dotted key without touching the original', () => {
+    const next = changeRecipe(recipe, { 'proportions.headSize': 1.4, 'outfit.top': '#aa2222', 'hair.style': 'bob' });
+    expect(next).toMatchObject({ name: 'ada', proportions: { headSize: 1.4 }, outfit: { top: '#aa2222' }, hair: { style: 'bob' } });
+    expect(recipe.input).toEqual({ name: 'ada', proportions: { headSize: 1.1 } });
+  });
+
+  it('refuse unknown keys, wrong types and values out of range', () => {
+    expect(() => changeRecipe(recipe, { 'proportions.wings': 2 })).toThrow(/no setting/);
+    expect(() => changeRecipe(recipe, { 'proportions.headSize': 9 })).toThrow(/from 0.7 to 2.2/);
+    expect(() => changeRecipe(recipe, { 'outfit.top': 'red' })).toThrow(/colour/);
+    expect(() => changeRecipe(recipe, { style: 'voxel' })).toThrow(/one of/);
+    expect(() => setValue({}, '__proto__.polluted', true)).toThrow();
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('name each new version and find the sidecar', () => {
+    expect(nextVersion('ada', () => false)).toBe('ada-v2');
+    expect(nextVersion('ada-v2', (n) => n === 'ada-v3')).toBe('ada-v4');
+    expect(recipeFile('assets/models/ada.glb')).toBe('assets/models/ada.recipe.json');
+    expect(() => readRecipe('{"tool":1}')).toThrow(/recipe/);
+  });
+
+  it('keep the style list in step with the styles the recipe has', () => {
+    const looks = [...py('character/looks.py').matchAll(/^ {4}"(\w+)": \{$/gm)].map((m) => m[1]);
+    expect(looks).toEqual([...CHARACTER_STYLES]);
+  });
+
+  it('give the tool a typed input made from the same list, with the head recipe\'s own settings', () => {
+    const schema = assetToolSpec('make_character')!.schema;
+    expect(schema.safeParse({ name: 'ada', style: 'goblin', face: { eyeScale: 1.2 }, skin: { tone: '#88aa55' } }).success).toBe(true);
+    expect(schema.safeParse({ name: 'ada', face: { eyeScale: 9 } }).success).toBe(false);
+    expect(schema.safeParse({ name: 'ada', face: { nothing: 1 } }).success).toBe(false);
+    const table = JSON.parse(py('face/settings.json')) as { face: object; skin: object };
+    const keys = CHARACTER_FIELDS.map((f) => f.key);
+    for (const name of Object.keys(table.face)) expect(keys).toContain(`face.${name}`);
+    for (const name of Object.keys(table.skin)) expect(keys).toContain(`skin.${name}`);
+  });
+});

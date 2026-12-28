@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import table from '../py/face/settings.json';
 
 /**
  * Recipes: how a generated model was made, kept beside it so it can be changed and made again. No Node here: the editor's
@@ -81,15 +82,33 @@ export function nextVersion(name: string, taken: (name: string) => boolean): str
 
 // --- the character recipe -----------------------------------------------------------------------------------------------
 
-export const CHARACTER_STYLES = ['realistic', 'lowpoly', 'cartoon'] as const;
+/** The styles py/character/looks.py knows (a test keeps the two in step). */
+export const CHARACTER_STYLES = ['realistic', 'stylised', 'cartoon', 'goblin', 'lowpoly'] as const;
+export const FACE_STYLES = Object.keys(table.styles);
 export const HAIR_STYLES = ['short', 'crop', 'swept', 'curly', 'bob', 'bald'] as const;
 
 const num = (key: string, label: string, group: string, min: number, max: number, step = 0.01): RecipeField => ({ key, label, group, type: 'number', min, max, step });
 const colour = (key: string, label: string, group: string): RecipeField => ({ key, label, group, type: 'color' });
 
+interface FaceSetting {
+  label: string;
+  group: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  colour?: boolean;
+}
+
+/** The head recipe's own list of settings (py/face/settings.json), so a setting added there shows up in the tool and the panel. */
+const headFields = (part: 'face' | 'skin'): RecipeField[] =>
+  Object.entries(table[part] as Record<string, FaceSetting>).map(([name, s]) =>
+    s.colour ? colour(`${part}.${name}`, s.label, s.group) : num(`${part}.${name}`, s.label, s.group, s.min!, s.max!, s.step),
+  );
+
 /** Every setting of the character recipe. The tool's typed input and the editor's controls both come from this list. */
 export const CHARACTER_FIELDS: RecipeField[] = [
   { key: 'style', label: 'Art style', group: 'Style', type: 'choice', options: [...CHARACTER_STYLES] },
+  { key: 'faceStyle', label: 'Head from style', group: 'Style', type: 'choice', options: [...FACE_STYLES] },
   num('seed', 'Variation', 'Style', 1, 9999, 1),
   num('proportions.height', 'Height (mm)', 'Proportions', 600, 2600, 10),
   num('proportions.headSize', 'Head size', 'Proportions', 0.7, 2.2),
@@ -103,47 +122,19 @@ export const CHARACTER_FIELDS: RecipeField[] = [
   num('proportions.handSize', 'Hand size', 'Proportions', 0.7, 1.8),
   num('proportions.footSize', 'Foot size', 'Proportions', 0.7, 1.8),
   num('proportions.girth', 'Body thickness', 'Proportions', 0.75, 1.45),
-  num('face.width', 'Face width', 'Face', 0.85, 1.2),
-  num('face.jawWidth', 'Jaw width', 'Face', 0.75, 1.25),
-  num('face.jawAngle', 'Jaw corner', 'Face', 0.6, 1.4),
-  num('face.chinWidth', 'Chin width', 'Face', 0.7, 1.35),
-  num('face.chinForward', 'Chin forward (mm)', 'Face', -6, 8, 0.5),
-  num('face.cheekbones', 'Cheekbones', 'Face', 0.5, 1.5),
-  num('face.cheekFullness', 'Cheek fullness', 'Face', 0.5, 1.5),
-  num('face.browRidge', 'Brow ridge', 'Face', 0.3, 1.6),
-  num('face.noseWidth', 'Nose width', 'Face', 0.7, 1.35),
-  num('face.noseLength', 'Nose length', 'Face', 0.75, 1.25),
-  num('face.noseProjection', 'Nose projection', 'Face', 0.7, 1.3),
-  num('face.noseBridge', 'Nose bridge', 'Face', 0.5, 1.4),
-  num('face.mouthWidth', 'Mouth width', 'Face', 0.8, 1.25),
-  num('face.lipFullness', 'Lip fullness', 'Face', 0.6, 1.5),
-  num('face.eyeSpacing', 'Eye spacing (mm)', 'Face', 56, 70, 0.5),
-  num('face.eyeOpen', 'Eye opening', 'Face', 0.8, 1.35),
-  num('face.eyeTilt', 'Eye tilt (degrees)', 'Face', -6, 10, 0.5),
-  num('eyeSize', 'Eye size', 'Face', 0.85, 1.7),
-  num('noseSize', 'Nose size', 'Face', 0.6, 1.5),
-  num('earSize', 'Ear size', 'Face', 0.7, 1.5),
-  colour('skin.tone', 'Skin', 'Colours'),
-  colour('skin.lipColor', 'Lips', 'Colours'),
-  colour('eyeColor', 'Eyes', 'Colours'),
-  num('skin.stubble', 'Stubble', 'Skin', 0, 1),
-  num('skin.freckles', 'Freckles', 'Skin', 0, 1),
-  num('skin.moles', 'Moles', 'Skin', 0, 1),
-  num('skin.redness', 'Redness', 'Skin', 0, 2),
-  num('skin.browThickness', 'Brow thickness', 'Skin', 0.5, 1.6),
   { key: 'hair.style', label: 'Hair style', group: 'Hair', type: 'choice', options: [...HAIR_STYLES] },
   colour('hair.color', 'Hair colour', 'Hair'),
   num('hair.length', 'Length', 'Hair', 0.5, 1.8),
   num('hair.volume', 'Volume', 'Hair', 0.4, 1.8),
   num('hair.recede', 'Receding', 'Hair', 0, 1),
-  colour('outfit.jacket', 'Jacket', 'Outfit'),
-  colour('outfit.shirt', 'Shirt', 'Outfit'),
-  colour('outfit.jeans', 'Trousers', 'Outfit'),
+  colour('outfit.top', 'Top', 'Outfit'),
+  colour('outfit.under', 'Under layer', 'Outfit'),
+  colour('outfit.trousers', 'Trousers', 'Outfit'),
   colour('outfit.boots', 'Boots', 'Outfit'),
   colour('outfit.belt', 'Belt', 'Outfit'),
-  num('render.textureSize', 'Texture size', 'Detail', 512, 2048, 512),
-  num('render.polygons', 'Triangle detail', 'Detail', 0.05, 1),
-  num('render.detail', 'Surface detail', 'Detail', 0, 1),
+  ...headFields('face'),
+  ...headFields('skin'),
+  num('textureSize', 'Texture size', 'Detail', 256, 2048, 256),
 ];
 
 /** The settings as a typed, nested object: what the make_character tool accepts. */
