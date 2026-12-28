@@ -17,6 +17,18 @@ const body = (entity: ReturnType<typeof makeTestBody>) => entity.require<Body3D>
 const down = { x: 0, y: -1, z: 0 };
 
 describe('Rapier 3D rigid bodies', () => {
+  it('lets a character walk below Y=0 and off the edge when the ground is authored, and keeps the old floor otherwise', () => {
+    for (const authored of [true, false]) {
+      const world = new World();
+      const character = makeTestBody(world, { x: 2, y: -1.5, z: 2 }, undefined, { shape: 'capsule', radius: 0.36, height: 1.75, offsetY: 0.875 });
+      const terrain = { ...defaultTerrain3D(), enabled: true, baseY: -2 };
+      const ctx = { world, terrain, compat: { authoredGround3D: authored } };
+      for (let i = 0; i < 90; i++) moveAndSlide3D(ctx, character, 0, -0.1, 0);
+      if (authored) expect(position(character).y).toBeCloseTo(-2, 1);
+      else expect(position(character).y).toBeCloseTo(0, 1);
+    }
+  });
+
   it('tumbles on impact and accepts an off-center impulse', () => {
     const world = new World();
     const box = makeTestBody(world, { y: 2, rz: 24 }, { mode: 'dynamic', lockRotation: false, bounciness: 0.25 });
