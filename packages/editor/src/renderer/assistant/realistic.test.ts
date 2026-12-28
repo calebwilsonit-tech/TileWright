@@ -33,6 +33,31 @@ describe('make_realistic', () => {
     expect(doc.env3d!.postProcess).toMatchObject({ enabled: true, bloomStrength: 0.9, bloomThreshold: 1, vignette: 0.25 });
   });
 
+  it('undoes only its own change, even when a later one has the same name', async () => {
+    const doc = sceneWithRock();
+    const first = makeRealistic({ preset: false, environment: { exposure: 0.8 } });
+    await first.apply();
+    await makeRealistic({ preset: false, environment: { exposure: 1.4 } }).apply();
+    expect(await first.undo!()).toBe(false);
+    expect(doc.env3d!.exposure).toBe(1.4);
+  });
+
+  it('keeps what the person changed while the card waited', async () => {
+    const doc = sceneWithRock();
+    const p = makeRealistic({ preset: false, objects: [{ target: 'Rock', roughness: 0.9 }] });
+    doc.setEnv3D({ exposure: 1.8 }, 'mine');
+    await p.apply();
+    expect(doc.env3d!.exposure).toBe(1.8);
+    expect(rock(doc).roughness).toBe(0.9);
+  });
+
+  it('says so instead of pretending to change what an imported model brings with it', () => {
+    const doc = sceneWithRock();
+    doc.updateEntities([doc.entities.find((e) => e.name === 'Rock')!.id], 'm', (x) => ((x.components[C3D.Mesh3D] as Mesh3D).modelAsset = 'assets/models/car.glb'));
+    expect(() => makeRealistic({ objects: [{ target: 'Rock', roughness: 0.2 }] })).toThrow(/keeps its own roughness/);
+    expect(() => makeRealistic({ objects: [{ target: 'Rock', rimStrength: 0.3 }] })).not.toThrow();
+  });
+
   it('refuses settings and objects that do not exist, changing nothing', () => {
     const doc = sceneWithRock();
     expect(() => makeRealistic({ environment: { sparkle: 1 } })).toThrow(/no environment setting "sparkle"/);

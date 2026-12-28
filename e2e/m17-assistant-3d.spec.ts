@@ -56,8 +56,7 @@ test('M17: Claude reads the 3D look and makes the scene realistic, as one approv
   await page.waitForTimeout(2000);
   await page.screenshot({ path: shot('m17-assistant-realistic.png') });
 
-  await page.getByTestId('btn-undo').click();
-  await page.getByTestId('btn-undo').click();
+  await page.getByTestId('btn-undo').click(); // one step takes all of it back
   expect(await look(page)).toEqual(before);
   expect(errors).toEqual([]);
   await app.close();
