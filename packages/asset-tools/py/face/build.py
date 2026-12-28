@@ -4,15 +4,17 @@
 `make()` stands alone, or joins a character: give it the armature and it uses that skeleton's neck, head, jaw, leftEye and rightEye
 bones (adding the ones that are missing) and puts the face where the head bone's eyes are."""
 
+import json
 import os
 import time
 
 import bpy
 import numpy as np
 
-from . import hairs, mesh, parts, shapes, skin
+from . import checks, hairs, mesh, parts, shapes, skin
 from .maths import smoothstep
-from .settings import face_settings
+from .settings import resolve
+from .style import Style
 
 BONES = ("neck", "head", "jaw", "leftEye", "rightEye")
 
@@ -142,7 +144,7 @@ def _object(part, place, materials, collection, still=0.015):
     return ob
 
 
-def _bones(place, eye, armature, collection):
+def _bones(place, eye, armature, collection, style):
     if armature is None:
         data = bpy.data.armatures.new("skeleton")
         armature = bpy.data.objects.new("skeleton", data)
@@ -151,9 +153,9 @@ def _bones(place, eye, armature, collection):
     bpy.ops.object.mode_set(mode="EDIT")
     have = armature.data.edit_bones
     spots = {
-        "neck": ((0, -186, -92), (0, -70, -78), None),
-        "head": ((0, -70, -78), (0, 112, -74), "neck"),
-        "jaw": (tuple(shapes.JAW_PIVOT), (0, -112, 6), "head"),
+        "neck": (style((0, -186, -92)), style((0, -70, -78)), None),
+        "head": (style((0, -70, -78)), style((0, 112, -74)), "neck"),
+        "jaw": (style(shapes.JAW_PIVOT), style((0, -112, 6)), "head"),
         "leftEye": (tuple(eye), tuple(eye + (0, 0, 24)), "head"),
         "rightEye": (tuple(eye * (-1, 1, 1)), tuple(eye * (-1, 1, 1) + (0, 0, 24)), "head"),
     }
@@ -172,9 +174,10 @@ def _bones(place, eye, armature, collection):
 
 
 def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
-    """Build the face. `args`: {"face": {...}, "skin": {...}, "textureSize": 2048, "seed": 1}. Returns the objects and the landmarks."""
+    """Build the face. `args`: {"style": "realistic", "face": {...}, "skin": {...}, "textureSize": 2048, "seed": 1}: see settings.json.
+    Returns the objects, the landmarks and what was measured on the finished head."""
     args = args or {}
-    f, look = face_settings(args.get("face")), skin.skin_settings(args.get("skin"))
+    f, look = resolve(args.get("style"), args.get("face"), args.get("skin"))
     size, seed = int(args.get("textureSize", 2048)), int(args.get("seed", 1))
     folder = folder or bpy.app.tempdir
     collection = collection or bpy.context.scene.collection
@@ -204,9 +207,11 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
         eyes[s].weights, corners[s].weights = solid(eyes[s], bone), solid(corners[s], "head")
     upper.weights, lower.weights, tongue.weights = solid(upper, "head"), solid(lower, "jaw"), solid(tongue, "jaw")
     lap("face shapes")
-    lashes = hairs.lashes(pos, faces, tags, moves, info, look)
-    brows = hairs.brows(hairs.Roots(pos, faces, moves, region == "skin"), info["eye"], look)
-    lashes.weights, brows.weights = solid(lashes, "head"), solid(brows, "head")
+    lashes = hairs.lashes(pos, faces, tags, moves, info, look) if look["lashLength"] > 0.05 else None
+    brows = hairs.brows(hairs.Roots(pos, faces, moves, region == "skin"), info, look) if look["browDensity"] > 0.02 else None
+    for part in (lashes, brows):
+        if part:
+            part.weights = solid(part, "head")
     crop = None
     if look["hairCount"] > 0:
         from .maths import triangles, vertex_normals
@@ -251,18 +256,34 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
     }
 
     lap("paint")
-    if eyes_at is None:
-        eyes_at = (0.0, 0.0, 0.0) if armature else (0.0, -0.08, 0.001 * -pos[:, 1].min())
-    place = Place(eyes_at)
     everything_made = [p for p in (head, eye, corner, mouth, brows, lashes, crop) if p]
-    skeleton = _bones(place, info["eye"], armature, collection)
+    # --- the style: everything above was made in one anatomical space, and goes through one map
+    style = Style(f, info["eye"])
+    for p in everything_made:
+        rest = style.ears(p.verts, tags, region) if p is head else p.verts
+        if p is eye:
+            styled = style.eyeball(rest)
+            p.shapes = {n: d * style.eye_scale for n, d in p.shapes.items()}
+        else:
+            styled = style(rest)
+            opening = p.shapes.get("jawOpen")
+            p.shapes = {n: style.moved(rest, d, opening if n == "mouthClose" else None) for n, d in p.shapes.items()}
+        p.verts = styled
+    centre = style.eyeball(info["eye"])
+    found = checks.measure(head, {s: (centre * (s, 1, 1), style.eye_scale) for s in (1, -1)}, everything_made, tags, region)
+    lap("style and checks")
+    if eyes_at is None:
+        eyes_at = (0.0, 0.0, 0.0) if armature else (0.0, -0.08, 0.001 * -head.verts[:, 1].min())
+    place = Place(np.asarray(eyes_at, float) - Place((0, 0, 0))((0, centre[1], centre[2])))
+    skeleton = _bones(place, centre, armature, collection, style)
+    skeleton["tw_face"] = json.dumps({"style": args.get("style") or "realistic", "face": f, "skin": look, "seed": seed})
     objects = [_object(p, place, materials, collection) for p in everything_made]
     for ob in objects:
         ob.parent = skeleton
         ob.matrix_parent_inverse = skeleton.matrix_world.inverted()
         ob.modifiers.new("skeleton", "ARMATURE").object = skeleton
     lap("assembly")
-    marks_at = {"leftEye": info["eye"], "noseTip": (0, -37, 43.6), "mouth": (0, -71, 27), "chin": (0, -119, 10), "crown": tuple(info["head"].crown), "neckRing": None}
-    landmarks = {k: [float(c) for c in place(np.array(v, float))] for k, v in marks_at.items() if v is not None}
-    landmarks["neckRing"] = [[float(c) for c in q] for q in place(pos[info["bottom"]])]
-    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in everything_made}}
+    marks_at = {"leftEye": centre, "noseTip": style((0, -37, 43.6)), "mouth": style((0, -71, 27)), "chin": style((0, -119, 10)), "crown": style(info["head"].crown)}
+    landmarks = {k: [float(c) for c in place(v)] for k, v in marks_at.items()}
+    landmarks["neckRing"] = [[float(c) for c in q] for q in place(head.verts[info["bottom"]])]
+    return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in everything_made}, "checks": found}

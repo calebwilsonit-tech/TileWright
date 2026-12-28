@@ -9,21 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .lips import MOUTH
-from .maths import bell, cells, fbm, noise, smoothstep, to_polyline
+from .maths import bell, cells, curve, fbm, noise, smoothstep, to_polyline
 from .parts import GUM_BOX, IRIS_SHARE, TONGUE_BOX
-
-SKIN = {
-    "tone": "#d9ac92", "redness": 0.8, "freckles": 0.12, "stubble": 0.45, "pores": 1.0, "roughness": 0.54, "lipColor": "#ad6e64", "hairColor": "#3a281c",
-    "scalp": 1.0, "hairCount": 0, "hairLength": 13.0, "browDensity": 1.0, "lashLength": 1.0, "eyeColor": "#5f7473", "toothColor": "#ebe2ce",
-}
-
-
-def skin_settings(given=None):
-    unknown = set(given or {}) - set(SKIN)
-    if unknown:
-        raise SystemExit(f"Unknown skin settings: {', '.join(sorted(unknown))}. There are: {', '.join(SKIN)}.")
-    return {**SKIN, **(given or {})}
-
 
 def rgb(hex_):
     h = hex_.lstrip("#")
@@ -123,13 +110,21 @@ def beard_cover(p, clay):
 BROW = [(10.5, 17.4), (15, 18.8), (22, 20.6), (30, 22.0), (38, 22.6), (45, 20.8), (52, 16.4)]
 
 
-def brow_distance(p, eye):
-    """(distance from the brow's middle line, place along it 0..1, half its height there)."""
-    from .maths import curve
+BROW_HALF = ((0, 0.12, 0.35, 0.65, 1), (3.7, 4.7, 4.7, 3.7, 1.3))  # half its height along it
 
-    line = curve(np.array(BROW) * (eye[0] / 31.6, 1), 60)
+
+def brow_line(f, eye, count):
+    """The middle line of the left eyebrow for these face settings."""
+    line = np.array(BROW) * (eye[0] / 31.6, 1)
+    line[:, 1] += f["browHeight"] + f["browTilt"] * np.linspace(-0.4, 0.6, len(line))
+    return curve(line, count)
+
+
+def brow_distance(p, info, spec):
+    """(distance from the brow's middle line, place along it 0..1, half its height there)."""
+    line = brow_line(info["clay"].f, info["eye"], 60)
     d, at = to_polyline(np.column_stack([np.abs(p[:, 0]), p[:, 1]]), line)
-    half = np.interp(at, [0, 0.12, 0.35, 0.65, 1], [4.0, 4.8, 4.8, 3.9, 1.5])
+    half = np.interp(at, *BROW_HALF) * 1.06 * spec["browThickness"]
     return d, at, half
 
 
@@ -162,6 +157,7 @@ def _texels(texels, info, spec, seed):
     ao, lip, wet, pit, inner = texels[:, 3:8].T
     x, y, z = p.T
     eye = info["eye"]
+    vary = spec["variation"]
     base = rgb(spec["tone"])
     skin = np.tile(base, (len(p), 1))
 
@@ -176,28 +172,28 @@ def _texels(texels, info, spec, seed):
     blood -= 0.25 * near((30, -14, 12), (13, 6, 12))
     blood += 0.9 * smoothstep(74, 80, np.abs(x)) + 0.35 * near((0, -12, 25), (7, 14, 14)) + 0.3 * near((30, -13, 12), (13, 5, 10))
     blood += 0.35 * smoothstep(-128, -170, y) * front
-    blood = blood + 0.32 * fbm(p / 11.0, seed + 1, 3) + 0.18 * fbm(p / 3.0, seed + 2, 3)
+    blood = blood + vary * (0.32 * fbm(p / 11.0, seed + 1, 3) + 0.18 * fbm(p / 3.0, seed + 2, 3))
     blood *= spec["redness"]
     skin *= np.exp(blood[:, None] * np.array([0.0, -0.24, -0.20]))
     sallow = near((0, 45, 20), (40, 22, 30)) * 0.8 + near((0, -8, 26), (4, 12, 10)) * 0.5
-    skin *= 1 + sallow[:, None] * np.array([0.05, 0.045, -0.02])
+    skin *= 1 + vary * sallow[:, None] * np.array([0.05, 0.045, -0.02])
     # thin skin round the eyes is darker and a little violet
     socket = near((eye[0] - 5, -10.5, 12), (12, 5.5, 10)) * 0.8 + near((eye[0] - 14.5, 1, 9), (6, 8, 9)) * 0.75 + near((eye[0], 9.5, 12), (16, 6, 10)) * 0.65
-    skin *= np.exp(-socket[:, None] * np.array([0.17, 0.25, 0.18]))
-    skin *= np.exp((0.10 * fbm(p / 24.0, seed + 3, 3) + 0.07 * fbm(p / 1.7, seed + 4, 2))[:, None] * np.array([0.8, 1.0, 1.05]))
+    skin *= np.exp(-vary * socket[:, None] * np.array([0.17, 0.25, 0.18]))
+    skin *= np.exp(vary * (0.10 * fbm(p / 24.0, seed + 3, 3) + 0.07 * fbm(p / 1.7, seed + 4, 2))[:, None] * np.array([0.8, 1.0, 1.05]))
     # freckles and a few moles
     f1, _ = cells(p / 3.1, seed + 5)
     some = smoothstep(0.1, 0.55, noise(p / 5.0, seed + 6)) * (0.35 + near((0, -14, 24), (42, 22, 40)))
     skin *= np.exp(-(smoothstep(0.34, 0.12, f1) * some * spec["freckles"])[:, None] * np.array([1.0, 1.7, 2.0]))
     f2, _ = cells(p / 21.0 + 5.5, seed + 7)
-    skin *= np.exp(-(0.6 * smoothstep(0.05, 0.026, f2) * smoothstep(0.15, 0.3, noise(p / 21.0, seed + 8)))[:, None] * np.array([1.0, 1.5, 1.7]))
+    skin *= np.exp(-min(1, vary) * (0.6 * smoothstep(0.05, 0.026, f2) * smoothstep(0.15, 0.3, noise(p / 21.0, seed + 8)))[:, None] * np.array([1.0, 1.5, 1.7]))
 
     # --- lips
     lip_edge = np.clip(lip + 0.10 * fbm(p / 1.6, seed + 9, 2) * bell(lip - 0.5, 0.4), 0, 1)
     cover = smoothstep(0.2, 0.85, lip_edge)
     lines = np.abs(noise(np.column_stack([x / 1.15, y / 9.0, z / 9.0]), seed + 10))
     lines = smoothstep(0.35, 0.0, lines)
-    red = rgb(spec["lipColor"]) * np.exp((0.16 * fbm(p / 4.0, seed + 11, 2) - 0.14 * lines)[:, None] * np.array([0.8, 1.1, 1.0]))
+    red = rgb(spec["lipColor"]) * np.exp(vary * (0.16 * fbm(p / 4.0, seed + 11, 2) - 0.14 * lines)[:, None] * np.array([0.8, 1.1, 1.0]))
     red = red * np.where((y > MOUTH)[:, None], (0.90, 0.86, 0.87), (1.05, 1.04, 1.04))
     strength = 0.72 * cover[:, None]
     skin = skin * (1 - strength) + red * strength
@@ -215,7 +211,7 @@ def _texels(texels, info, spec, seed):
     streak = 0.75 + 0.25 * noise(np.column_stack([x / 0.7, y / 2.4, z / 0.9]), seed + 13)
     shade = np.clip(scalp * (0.72 + 0.4 * dots) * streak * 1.15, 0, 0.97)[:, None]
     skin = skin * (1 - shade) + hair * 0.8 * shade
-    d, along, half = brow_distance(p, eye)
+    d, along, half = brow_distance(p, info, spec)
     under = smoothstep(1.15, 0.35, d / half) * smoothstep(-8, 4, z) * smoothstep(0.0, 0.1, along) * smoothstep(1.0, 0.85, along)
     under *= 0.5 * spec["browDensity"] * (0.75 + 0.35 * noise(p / 1.1, seed + 14))
     skin = skin * (1 - under[:, None]) + hair * under[:, None]
@@ -227,7 +223,7 @@ def _texels(texels, info, spec, seed):
     skin = skin * (1 - 0.55 * smoothstep(0.35, 1, wet)[:, None]) + flesh * (0.55 * smoothstep(0.35, 1, wet))[:, None]
     skin = skin * (1 - inner[:, None]) + np.array([0.21, 0.045, 0.04]) * inner[:, None]
     # shade held in creases: light that goes into skin comes out red, so it is warm, never grey
-    deep = np.clip(1 - ao, 0, 1)
+    deep = np.clip(1 - ao, 0, 1) * (0.45 + 0.55 * min(1, vary))
     skin *= np.exp(-deep[:, None] * np.array([0.35, 0.72, 0.8]))
     skin *= np.exp(-pit[:, None] * np.array([0.25, 0.5, 0.5]))
 
@@ -242,13 +238,14 @@ def _texels(texels, info, spec, seed):
     # expression lines, faint at rest: forehead, crow's feet, under the eyes, neck
     def rows(q, scale, seed_, sharp):
         return -smoothstep(sharp, 0, np.abs(noise(q / scale, seed_)))
-    h += 0.10 * rows(np.column_stack([x, y, z]), np.array([60, 8.5, 60]), seed + 20, 0.16) * near((0, 48, 20), (34, 17, 24))
+    relief = min(1.5, pores)
+    h += relief * 0.10 * rows(np.column_stack([x, y, z]), np.array([60, 8.5, 60]), seed + 20, 0.16) * near((0, 48, 20), (34, 17, 24))
     q = np.column_stack([np.abs(x) - eye[0] - 12, y - 1])
     fan = np.arctan2(q[:, 1], np.maximum(q[:, 0], 0.1))
-    h += 0.09 * rows(np.column_stack([fan, np.zeros(len(p)), np.zeros(len(p))]), np.array([0.30, 1, 1]), seed + 21, 0.22) * near((eye[0] + 21, 0, 0), (7, 9, 12))
-    h += 0.05 * rows(np.column_stack([x * 0.35 + y, x * 0.1, z * 0.1]), 2.4, seed + 22, 0.25) * near((eye[0], -10, 12), (14, 4.5, 9))
-    h += 0.16 * rows(np.column_stack([x, y, z]), np.array([70, 15, 70]), seed + 23, 0.10) * smoothstep(-126, -138, y) * smoothstep(-198, -180, y) * front
-    h += cover * (-0.11 * lines + 0.03 * fbm(p / 1.2, seed + 24, 2))
+    h += relief * 0.09 * rows(np.column_stack([fan, np.zeros(len(p)), np.zeros(len(p))]), np.array([0.30, 1, 1]), seed + 21, 0.22) * near((eye[0] + 21, 0, 0), (7, 9, 12))
+    h += relief * 0.05 * rows(np.column_stack([x * 0.35 + y, x * 0.1, z * 0.1]), 2.4, seed + 22, 0.25) * near((eye[0], -10, 12), (14, 4.5, 9))
+    h += relief * 0.16 * rows(np.column_stack([x, y, z]), np.array([70, 15, 70]), seed + 23, 0.10) * smoothstep(-126, -138, y) * smoothstep(-198, -180, y) * front
+    h += min(1, pores) * cover * (-0.11 * lines + 0.03 * fbm(p / 1.2, seed + 24, 2))
     h += 0.07 * dots * beard + 0.05 * dots * scalp
 
     rough = spec["roughness"] + 0.05 * fbm(p / 5.0, seed + 25, 2) + 0.07 * (c1 - 0.45) - 0.12 * np.clip(oily, 0, 1) - 0.04 * near((eye[0], 9, 13), (14, 6, 8))
@@ -263,7 +260,7 @@ def _texels(texels, info, spec, seed):
 def marks_ear(p, info):
     """0..1: how surely a point is on an ear, which has no hair."""
     y0, z0, lean = info["clay"].PLACE
-    k = info["clay"].f["earSize"]
+    k = 1.0
     dy, dz = (p[:, 1] - y0) / k, (z0 - p[:, 2]) / k
     a, b = dz * math.cos(lean) - dy * math.sin(lean), dy * math.cos(lean) + dz * math.sin(lean)
     return smoothstep(1.25, 0.95, np.hypot((a - 3) / 18, b / 33)) * smoothstep(60, 66, np.abs(p[:, 0]))
@@ -274,7 +271,7 @@ def paint_eye(spec, size, seed=4):
     g = (np.arange(size) + 0.5) / size - 0.5
     x, y = np.meshgrid(g, g)
     r, a = np.hypot(x, y), np.arctan2(y, x)
-    q = r / IRIS_SHARE  # 1 at the edge of the iris
+    q = r / (IRIS_SHARE * spec["irisSize"])  # 1 at the edge of the iris
     flat = np.column_stack([x.ravel(), y.ravel(), np.zeros(size * size)])
     turn = np.column_stack([np.cos(a).ravel(), np.sin(a).ravel()])
 
@@ -290,13 +287,13 @@ def paint_eye(spec, size, seed=4):
         bend = flat + 0.035 * np.column_stack([noise(flat * 11, seed + 40 + k), noise(flat * 11 + 9, seed + 50 + k), np.zeros(len(flat))])
         line = np.abs(fbm(bend * np.array([scale * 0.55, scale * 1.5, 1]), seed + 30 + k, 2)).reshape(size, size)
         w += smoothstep(0.030, 0.0, line) * (0.9, 0.6, 0.35)[k]
-    w *= smoothstep(1.12, 1.5, q) * smoothstep(0.2, 0.75, np.abs(x) / np.maximum(r, 1e-6))
+    w *= min(1, spec["variation"]) * smoothstep(1.12, 1.5, q) * smoothstep(0.2, 0.75, np.abs(x) / np.maximum(r, 1e-6))
     white = white * np.exp(-w[..., None] * np.array([0.10, 0.75, 0.75]))
 
     tint = rgb(spec["eyeColor"])
     fibre = rays(9, 1.2, seed + 1) * 0.5 + rays(22, 2.0, seed + 2) * 0.6
-    edge = 0.60 + 0.05 * rays(5, 0.5, seed + 3)  # the ruffle between the inner and outer iris
-    pupil = 0.33
+    pupil = 0.33 * spec["pupilSize"]
+    edge = max(0.60, pupil + 0.12) + 0.05 * rays(5, 0.5, seed + 3)  # the ruffle between the inner and outer iris
     light = 0.95 + 0.85 * fibre + 0.5 * bell(q - edge + 0.10, 0.08) - 0.25 * bell(q - edge - 0.03, 0.05)
     iris = tint * np.clip(light, 0.25, 2.2)[..., None]
     warm = smoothstep(edge + 0.04, pupil + 0.04, q)[..., None]

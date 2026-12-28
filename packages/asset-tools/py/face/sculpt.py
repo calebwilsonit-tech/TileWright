@@ -208,13 +208,13 @@ class Clay:
 
     def _ear_place(self, ab):
         y0, z0, lean = self.PLACE
-        k = self.f["earSize"]
+        k = 1.0
         a, b = ab[:, 0] * k, ab[:, 1] * k
         return y0 + b * math.cos(lean) - a * math.sin(lean) * 0.6, z0 - (a * math.cos(lean) + b * math.sin(lean))
 
     def ear_block(self, us, vs, base, zero):
         y0, z0, _ = self.PLACE
-        k = self.f["earSize"]
+        k = 1.0
         mid = int(np.argmin(np.abs(base[:, zero + 10, 1] - y0)))
         side = base[mid, zero:, 2]
         c0, c1 = zero + int(np.argmin(np.abs(side - (z0 + 17 * k)))), zero + int(np.argmin(np.abs(side - (z0 - 9 * k))))
@@ -251,7 +251,7 @@ class Clay:
         return h
 
     def ear(self, start, side):
-        k = self.f["earSize"]
+        k = 1.0
         p = self.surface(start)
         y0, z0, lean = self.PLACE
         dy, dz = p[:, 1] - y0, z0 - p[:, 2]

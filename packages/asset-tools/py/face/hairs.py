@@ -5,9 +5,9 @@ import math
 
 import numpy as np
 
-from .maths import cells, curve, noise, smoothstep, triangles, vertex_normals
+from .maths import noise, smoothstep, triangles, vertex_normals
 from .parts import Part
-from .skin import BROW
+from .skin import BROW_HALF, brow_line
 
 
 class Roots:
@@ -94,14 +94,14 @@ def _slivers(paths, widths, facing, name, material):
     return part, np.array(owner)
 
 
-def brows(roots, eye, spec, seed=11):
+def brows(roots, info, spec, seed=11):
     rng = np.random.default_rng(seed)
     out_paths, widths, looks, spots, bary = [], [], [], [], []
     for side in (1, -1):
         count = int(620 * spec["browDensity"])
-        line = curve(np.array(BROW) * (eye[0] / 31.6, 1), 200)
+        line = brow_line(info["clay"].f, info["eye"], 200)
         t = rng.beta(1.05, 1.15, count)
-        half = np.interp(t, [0, 0.12, 0.35, 0.65, 1], [3.7, 4.7, 4.7, 3.7, 1.3])
+        half = np.interp(t, *BROW_HALF) * spec["browThickness"]
         off = np.clip(rng.normal(0, 0.45, count), -1, 1)
         k = np.clip((t * 199).astype(int), 0, 198)
         run = line[k + 1] - line[k]
@@ -126,7 +126,7 @@ def brows(roots, eye, spec, seed=11):
             bend = np.array([side * run[i, 0], run[i, 1] - 0.25, 0.0]) * 0.35
             path = p[i] + (d * s + bend * s**2) * length * 0.88 + n[i] * (0.05 + 1.15 * np.sin(s * math.pi * 0.62) * 0.8 - 0.32 * s**2)
             out_paths.append(path)
-            widths.append(rng.uniform(0.07, 0.13))
+            widths.append(rng.uniform(0.07, 0.13) * spec["hairWidth"])
             looks.append(n[i])
             spots.append(ids[i])
             bary.append(b[i])
@@ -168,7 +168,7 @@ def lashes(pos, faces, tags, shapes, info, spec, seed=12):
                 curl = np.array([0, 0.95 if top else -0.28, -0.10])
                 path = p + (d * t + curl * t**2.0 * 0.95) * length * 0.86
                 paths.append(path)
-                widths.append(rng.uniform(0.13, 0.19) if top else rng.uniform(0.09, 0.13))
+                widths.append((rng.uniform(0.13, 0.19) if top else rng.uniform(0.09, 0.13)) * spec["hairWidth"])
                 looks.append(np.array([side * 0.25, 0.45 if top else -0.3, 1.0]))
                 rows.append((ids, share, side, top))
     part, owner = _slivers(paths, widths, looks, "lashes", "hair")
@@ -227,5 +227,5 @@ def crop(pos, faces, shapes, normals, cover, spec, seed=13):
     t = np.array([0, 0.36, 0.7, 1.0])[None, :, None]
     lift = 0.52 + 0.25 * smoothstep(60, 100, p[:, 1])
     paths = p[:, None] + (d[:, None] * t + n[:, None] * (lift[:, None, None] * t * (1 - 0.42 * t))) * long[:, None, None]
-    part, owner = _slivers(paths, rng.uniform(0.34, 0.6, len(p)), n, "hair", "hair")
+    part, owner = _slivers(paths, rng.uniform(0.34, 0.6, len(p)) * spec["hairWidth"], n, "hair", "hair")
     return part

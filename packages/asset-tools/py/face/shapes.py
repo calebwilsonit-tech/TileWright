@@ -129,6 +129,8 @@ def lid_moves(k, side, upper, lower):
     r = np.linalg.norm(d, axis=1)
     now = rise(d)
     here = rise(lids.edge(lids.x_of(s), lids.y_of(s, top), LID))
+    # the edges themselves go right to the line where they meet, whatever small distance they stand from it at rest
+    here = np.where(np.isin(k.ring[who], (9, 10, 11, 12)), now, here)
     shut = rise(lids.edge(lids.x_of(s), lids.closed(s), LID)) + np.where(top, -0.004, 0.004)
     # skin between the crease and the edge unrolls evenly; above the crease it is nearly still
     share = smoothstep(0.24, 0.98, t) ** 0.8 * np.where(k.region[who] == "lid", 1, 0)
@@ -141,10 +143,17 @@ def lid_moves(k, side, upper, lower):
     wet = np.array([k.tags[i].get("wet", None) is not None for i in who])
     lie = globe(way) + LID + 0.35 * bell(np.hypot(way[:, 0], way[:, 1]) * 13, 7)
     closing = np.clip(amount, 0, 1) * smoothstep(0.3, 0.65, t) * np.where(top, 1.0, 0.4)
-    r2 = np.where(wet, np.maximum(r, globe(way) + 0.1), r * (1 - closing) + np.maximum(lie, np.minimum(r, lie + 1.5)) * closing)
+    r2 = np.where(wet | (k.ring[who] == 9), np.maximum(r, globe(way) + 0.1), r * (1 - closing) + np.maximum(lie, np.minimum(r, lie + 1.5)) * closing)
     corner = smoothstep(0.0, 0.12, s) * smoothstep(1.0, 0.9, s)
     r2 = r * (1 - corner) + r2 * corner
-    out[who] = (way * r2[:, None] - d) * (side, 1, 1)
+    move = way * r2[:, None] - d
+    # closing, both edges go to the very same points, so shut they touch, however far they stood apart
+    for ring, thick in ((9, LID), (10, LID * 0.93), (11, LID * 0.5), (12, 0.22)):
+        e = np.nonzero(k.ring[who] == ring)[0]
+        meet = lids.edge(lids.x_of(s[e]), lids.closed(s[e]) + np.where(top[e], 0.03, -0.03), thick) - d[e]
+        go = np.clip(amount[e], 0, 1)[:, None]
+        move[e] = move[e] * (1 - go) + meet * go * go + move[e] * go * (1 - go)
+    out[who] = move * (side, 1, 1)
     return out
 
 

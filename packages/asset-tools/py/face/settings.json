@@ -1,0 +1,86 @@
+{
+  "face": {
+    "cranium": {"default": 1, "min": 0.85, "max": 1.6, "step": 0.01, "group": "Head", "label": "Skull size", "what": "Size of the head above the eyes against the face. Cartoon children: 1.3 to 1.5."},
+    "faceLength": {"default": 1, "min": 0.55, "max": 1.25, "step": 0.01, "group": "Head", "label": "Face length", "what": "Height of the face from the eyes to the chin. Short looks young."},
+    "headDepth": {"default": 1, "min": 0.8, "max": 1.2, "step": 0.01, "group": "Head", "label": "Head depth", "what": "Front to back."},
+    "width": {"default": 1, "min": 0.88, "max": 1.12, "step": 0.01, "group": "Head", "label": "Face width", "what": "Width of the whole head."},
+    "foreheadSlope": {"default": 0, "min": -8, "max": 6, "step": 0.1, "group": "Head", "label": "Forehead slope", "what": "Tilt of the forehead in mm at its top: minus slopes back."},
+    "browRidge": {"default": 1, "min": 0, "max": 1.8, "step": 0.01, "group": "Head", "label": "Brow ridge", "what": "How strong the bone over the eyes is."},
+    "cheekbones": {"default": 1, "min": 0.6, "max": 1.5, "step": 0.01, "group": "Head", "label": "Cheekbones", "what": "How far the cheekbones stand out."},
+    "cheekFullness": {"default": 1, "min": 0.6, "max": 1.8, "step": 0.01, "group": "Head", "label": "Cheek fullness", "what": "Fat in the cheeks."},
+    "neck": {"default": 1, "min": 0.75, "max": 1.2, "step": 0.01, "group": "Head", "label": "Neck muscle", "what": "Build of the neck."},
+    "neckWidth": {"default": 1, "min": 0.35, "max": 1.3, "step": 0.01, "group": "Head", "label": "Neck width", "what": "Thickness of the neck against the head. Cartoon: 0.4 to 0.6."},
+    "jawTaper": {"default": 1, "min": 0.55, "max": 1.3, "step": 0.01, "group": "Jaw and chin", "label": "Jaw taper", "what": "Width of the lower face. Below 1 it narrows to the chin, above 1 it is heavy."},
+    "jawWidth": {"default": 1, "min": 0.8, "max": 1.2, "step": 0.01, "group": "Jaw and chin", "label": "Jaw width", "what": "Width of the jaw's bone alone."},
+    "chinWidth": {"default": 1, "min": 0.7, "max": 1.3, "step": 0.01, "group": "Jaw and chin", "label": "Chin width", "what": "Width of the chin."},
+    "chinForward": {"default": 0, "min": -5, "max": 6, "step": 0.1, "group": "Jaw and chin", "label": "Chin forward", "what": "How far the chin stands out, in mm from average."},
+    "chinLength": {"default": 0, "min": -7, "max": 8, "step": 0.1, "group": "Jaw and chin", "label": "Chin length", "what": "How much longer the chin is, in mm."},
+    "eyeScale": {"default": 1, "min": 0.6, "max": 1.5, "step": 0.01, "group": "Eyes", "label": "Eye scale", "what": "Size of the eyeballs with everything round them. Cartoon: 1.3 to 1.5."},
+    "eyeSpacing": {"default": 0, "min": -5, "max": 9, "step": 0.1, "group": "Eyes", "label": "Eye spacing", "what": "How much further from the middle each eye is, in mm."},
+    "eyeSize": {"default": 1, "min": 0.9, "max": 1.08, "step": 0.01, "group": "Eyes", "label": "Opening length", "what": "Length of the opening between the lids."},
+    "eyeOpen": {"default": 1, "min": 0.6, "max": 1.4, "step": 0.01, "group": "Eyes", "label": "Opening height", "what": "How far the lids stand open at rest."},
+    "eyeTilt": {"default": 2.2, "min": -3, "max": 5, "step": 0.1, "group": "Eyes", "label": "Eye tilt", "what": "How much higher the outer corners are, in mm."},
+    "lidFold": {"default": 1, "min": 0, "max": 1.6, "step": 0.01, "group": "Eyes", "label": "Lid fold", "what": "Depth of the fold of the upper lid. 0 is a smooth lid."},
+    "noseScale": {"default": 1, "min": 0.35, "max": 1.45, "step": 0.01, "group": "Nose", "label": "Nose scale", "what": "Size of the whole nose. Cartoon: 0.4 to 0.6, caricature: 1.4."},
+    "noseWidth": {"default": 1, "min": 0.7, "max": 1.3, "step": 0.01, "group": "Nose", "label": "Nose width", "what": "Width at the nostrils."},
+    "noseLength": {"default": 1, "min": 0.8, "max": 1.2, "step": 0.01, "group": "Nose", "label": "Nose length", "what": "How far down the tip is."},
+    "noseProjection": {"default": 1, "min": 0.7, "max": 1.3, "step": 0.01, "group": "Nose", "label": "Nose projection", "what": "How far the nose stands out."},
+    "noseBridge": {"default": 1, "min": 0.4, "max": 1.6, "step": 0.01, "group": "Nose", "label": "Nose bridge", "what": "Height of the bridge between the eyes."},
+    "mouthScale": {"default": 1, "min": 0.5, "max": 1.45, "step": 0.01, "group": "Mouth", "label": "Mouth scale", "what": "Size of the mouth with its teeth and tongue."},
+    "mouthWidth": {"default": 1, "min": 0.85, "max": 1.15, "step": 0.01, "group": "Mouth", "label": "Mouth width", "what": "Width of the lips alone."},
+    "upperLip": {"default": 1, "min": 0.4, "max": 1.5, "step": 0.01, "group": "Mouth", "label": "Upper lip", "what": "Fullness of the upper lip."},
+    "lowerLip": {"default": 1, "min": 0.4, "max": 1.5, "step": 0.01, "group": "Mouth", "label": "Lower lip", "what": "Fullness of the lower lip."},
+    "muzzle": {"default": 1, "min": 0.4, "max": 1.6, "step": 0.01, "group": "Mouth", "label": "Mouth forward", "what": "How far the mouth stands forward of the face."},
+    "earScale": {"default": 1, "min": 0.5, "max": 1.8, "step": 0.01, "group": "Ears", "label": "Ear scale", "what": "Size of the ears."},
+    "earPoint": {"default": 0, "min": 0, "max": 30, "step": 0.1, "group": "Ears", "label": "Ear point", "what": "How far the top of the ear is drawn up and back into a point, in mm."},
+    "earFlare": {"default": 1, "min": 0.6, "max": 1.8, "step": 0.01, "group": "Ears", "label": "Ear flare", "what": "How far the ears stand out."},
+    "browHeight": {"default": 0, "min": -3, "max": 12, "step": 0.1, "group": "Eyes", "label": "Brow height", "what": "How much higher the eyebrows are, in mm."},
+    "browTilt": {"default": 0, "min": -6, "max": 6, "step": 0.1, "group": "Eyes", "label": "Brow tilt", "what": "How much higher the outer end of the eyebrow is, in mm."},
+    "folds": {"default": 1, "min": 0, "max": 2.5, "step": 0.01, "group": "Detail", "label": "Folds", "what": "Depth of the folds beside the mouth and under the eyes: more looks older, 0 is smooth."},
+    "asymmetry": {"default": 1, "min": 0, "max": 2, "step": 0.01, "group": "Detail", "label": "Unevenness", "what": "How uneven the two sides are. 0 is a mirror image."}
+  },
+  "skin": {
+    "tone": {"default": "#d9ac92", "colour": true, "group": "Colours", "label": "Skin", "what": "Colour of the skin."},
+    "lipColor": {"default": "#ad6e64", "colour": true, "group": "Colours", "label": "Lips", "what": "Colour of the lips."},
+    "hairColor": {"default": "#3a281c", "colour": true, "group": "Colours", "label": "Hair", "what": "Colour of brows, lashes, stubble and hair."},
+    "eyeColor": {"default": "#5f7473", "colour": true, "group": "Colours", "label": "Eyes", "what": "Colour of the iris."},
+    "toothColor": {"default": "#ebe2ce", "colour": true, "group": "Colours", "label": "Teeth", "what": "Colour of the teeth."},
+    "redness": {"default": 0.8, "min": 0, "max": 2, "step": 0.01, "group": "Skin", "label": "Blush", "what": "Blood showing in the cheeks, nose and ears."},
+    "variation": {"default": 1, "min": 0, "max": 1.5, "step": 0.01, "group": "Skin", "label": "Colour variation", "what": "Blotches, moles, veins and shade in the skin. 0 is one clean colour, as in a cartoon."},
+    "freckles": {"default": 0.12, "min": 0, "max": 1, "step": 0.01, "group": "Skin", "label": "Freckles", "what": "How many freckles."},
+    "pores": {"default": 1, "min": 0, "max": 2, "step": 0.01, "group": "Skin", "label": "Relief", "what": "Pores and fine lines. 0 is smooth."},
+    "roughness": {"default": 0.54, "min": 0.25, "max": 0.85, "step": 0.01, "group": "Skin", "label": "Roughness", "what": "0.54 is normal skin, less is oily."},
+    "irisSize": {"default": 1, "min": 0.7, "max": 1.5, "step": 0.01, "group": "Eyes", "label": "Iris size", "what": "Size of the coloured part of the eye."},
+    "pupilSize": {"default": 1, "min": 0.5, "max": 1.8, "step": 0.01, "group": "Eyes", "label": "Pupil size", "what": "Size of the pupil."},
+    "stubble": {"default": 0.45, "min": 0, "max": 1, "step": 0.01, "group": "Hair", "label": "Stubble", "what": "Beard shadow."},
+    "scalp": {"default": 1, "min": 0, "max": 1, "step": 0.01, "group": "Hair", "label": "Hair roots", "what": "How dark the roots on the scalp are. 0 is bald."},
+    "hairCount": {"default": 0, "min": 0, "max": 30000, "step": 100, "group": "Hair", "label": "Hair count", "what": "Short hairs on the head, 5 triangles each. 0 leaves the painted roots."},
+    "hairLength": {"default": 13, "min": 2, "max": 25, "step": 0.1, "group": "Hair", "label": "Hair length", "what": "In mm."},
+    "hairWidth": {"default": 1, "min": 0.5, "max": 5, "step": 0.01, "group": "Hair", "label": "Hair width", "what": "Thickness of each hair, brow hair and lash. Cartoon: 2 to 4, which reads as painted strokes."},
+    "browDensity": {"default": 1, "min": 0, "max": 2, "step": 0.01, "group": "Hair", "label": "Brow density", "what": "How many hairs the eyebrows have."},
+    "browThickness": {"default": 1, "min": 0.3, "max": 2.5, "step": 0.01, "group": "Hair", "label": "Brow thickness", "what": "Height of the eyebrows."},
+    "lashLength": {"default": 1, "min": 0, "max": 1.8, "step": 0.01, "group": "Hair", "label": "Lash length", "what": "Length of the eyelashes. 0 leaves them out."}
+  },
+  "styles": {
+    "realistic": {
+      "what": "A measured adult.",
+      "face": {},
+      "skin": {"hairCount": 9000}
+    },
+    "stylised": {
+      "what": "An animated film heroine: large eyes, a small nose, a narrow jaw, clean skin.",
+      "face": {"cranium": 1.2, "faceLength": 0.92, "jawTaper": 1.02, "neckWidth": 0.7, "browRidge": 0, "foreheadSlope": 2, "cheekFullness": 1.45, "jawWidth": 0.9, "chinWidth": 0.8, "eyeScale": 1.36, "eyeSpacing": 2, "eyeOpen": 1.2, "eyeTilt": 3.6, "noseScale": 0.7, "noseWidth": 0.8, "noseBridge": 0.8, "mouthScale": 1.02, "upperLip": 1.15, "lowerLip": 1.15, "earScale": 0.85, "browHeight": 2, "folds": 0, "asymmetry": 0, "chinLength": -3, "cheekbones": 0.85},
+      "skin": {"tone": "#e8b99f", "lipColor": "#c4655f", "hairColor": "#5a2a17", "eyeColor": "#4f8a5a", "redness": 1.1, "variation": 0.3, "freckles": 0.6, "pores": 0.25, "roughness": 0.6, "irisSize": 1.22, "pupilSize": 1.15, "stubble": 0, "hairWidth": 1.8, "browThickness": 0.75, "lashLength": 1.25, "hairCount": 9000, "hairLength": 16}
+    },
+    "cartoon": {
+      "what": "A cartoon child: a big round skull, huge eyes, a button nose, no fine detail.",
+      "face": {"cranium": 1.45, "faceLength": 0.9, "jawTaper": 1.22, "neckWidth": 0.45, "browRidge": 0, "foreheadSlope": 5, "cheekbones": 0.8, "cheekFullness": 1.6, "jawWidth": 0.9, "chinLength": -7, "eyeScale": 1.5, "eyeSpacing": 6, "eyeOpen": 1.3, "eyeTilt": 1, "lidFold": 0.3, "noseScale": 0.55, "noseBridge": 0.4, "noseLength": 0.9, "mouthScale": 1.0, "upperLip": 0.7, "lowerLip": 0.8, "earScale": 1.1, "earFlare": 1.7, "browHeight": 4, "folds": 0, "asymmetry": 0, "noseWidth": 1.1, "noseProjection": 0.85},
+      "skin": {"tone": "#efb48c", "lipColor": "#cf7a66", "hairColor": "#6b3a14", "eyeColor": "#4a2c17", "redness": 0.9, "variation": 0, "freckles": 0, "pores": 0, "roughness": 0.7, "irisSize": 1.3, "pupilSize": 1.5, "stubble": 0, "hairWidth": 3.5, "browThickness": 1.3, "browDensity": 0.7, "lashLength": 0.8, "hairCount": 5000, "hairLength": 20}
+    },
+    "goblin": {
+      "what": "A caricature villain: a huge nose, pointed ears, a heavy jaw, small eyes, deep folds.",
+      "face": {"cranium": 0.9, "faceLength": 1.15, "headDepth": 1.05, "jawTaper": 1.2, "browRidge": 1.8, "foreheadSlope": -8, "cheekbones": 1.5, "cheekFullness": 0.6, "chinForward": 6, "chinLength": 6, "eyeScale": 0.8, "eyeSpacing": -2, "eyeOpen": 0.8, "eyeTilt": -2, "noseScale": 1.42, "noseWidth": 1.25, "noseLength": 1.2, "noseProjection": 1.2, "noseBridge": 1.5, "mouthScale": 1.3, "upperLip": 0.5, "lowerLip": 0.8, "earScale": 1.5, "earPoint": 30, "earFlare": 1.6, "browTilt": 4, "folds": 2.4, "asymmetry": 2, "neckWidth": 0.8},
+      "skin": {"tone": "#8a9a5c", "lipColor": "#6d5a3c", "hairColor": "#1d1a14", "eyeColor": "#c08a1e", "redness": 0.5, "variation": 1.4, "freckles": 0.7, "pores": 2, "stubble": 0.1, "scalp": 0, "browThickness": 1.7, "lashLength": 0.3, "toothColor": "#c9b67c"}
+    }
+  }
+}

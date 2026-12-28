@@ -122,6 +122,8 @@ def settle(p, f):
     p[..., 2] += f["chinForward"] * chin
     p[..., 1] -= f["chinLength"] * smoothstep(-74, -112, y) * smoothstep(-60, 0, z)
     p[..., 2] += (f["cheekFullness"] - 1) * 9 * np.exp(-(((x - 38) / 15) ** 2) - ((y + 52) / 22) ** 2) * front
+    # full cheeks also round out sideways, above the jaw
+    p[..., 0] += (f["cheekFullness"] - 1) * 11 * smoothstep(22, 52, x) * smoothstep(-22, -52, y) * smoothstep(-112, -72, y) * smoothstep(-95, -45, z)
     p[..., 2] += (f["browRidge"] - 1) * 3.4 * np.exp(-(((x - 15) / 19) ** 2) - ((y - 21) / 7) ** 2) * front
     p[..., 2] += (f["foreheadSlope"]) * smoothstep(20, 90, y) * front
     nose = smoothstep(17.5, 9, x) * smoothstep(9, -2, y) * smoothstep(-52, -44, y) * smoothstep(8, 16, z)
