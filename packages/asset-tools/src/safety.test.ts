@@ -116,6 +116,7 @@ describe('replacing a model', () => {
 
   it('does not ask for "replace" to write the same script again', async () => {
     await put('assets/models/crate.blender.py', 'new script');
+    expect((await planModelScript('crate', opts(), 'new script')).files[1]).toMatchObject({ exists: true, same: true });
     await expect(make()).resolves.toBeTruthy();
     await expect(make()).rejects.toThrow(/already a model.*crate\.glb\)/);
   });
@@ -279,5 +280,68 @@ describe('the installed command', () => {
     const { stdout } = await promisify(execFile)(process.execPath, [link, 'help']);
     expect(stdout).toContain('make, check and look at 3D models');
     await expect(promisify(execFile)(process.execPath, [link, 'nonsense'])).rejects.toMatchObject({ code: 1 });
+  });
+});
+
+describe('a folder inside a project', () => {
+  beforeEach(async () => {
+    await put('project.json', JSON.stringify({ assistantDeny: ['private/**'] }));
+    await put('private/unreleased.glb', glb({}));
+    await put('assets/a.glb', glb({}));
+  });
+
+  it('does not lift what the project keeps, when the tools are pointed at it', async () => {
+    const inside = { ...opts(), root: path.join(root, 'private') };
+    await expect(runAssetTool('check_model', { model: 'unreleased.glb' }, inside)).rejects.toThrow(/kept from the assistant/);
+    await expect(runAssetTool('render_model', { model: 'unreleased.glb' }, inside)).rejects.toThrow(/kept from the assistant/);
+    await expect(runAssetTool('run_model_script', { name: 'x', script: 'x' }, inside)).rejects.toThrow(/kept from the assistant/);
+    // nor with an empty project file of its own put there
+    await put('private/project.json', '{}');
+    await expect(runAssetTool('check_model', { model: 'unreleased.glb' }, inside)).rejects.toThrow(/kept from the assistant/);
+    expect(jobs).toEqual([]);
+    await expect(runAssetTool('check_model', { model: 'a.glb' }, { ...opts(), root: path.join(root, 'assets') })).resolves.toBeTruthy();
+  });
+});
+
+describe('every picture the command line writes', () => {
+  const call = async (argv: string[]): Promise<{ code: number; err: string }> => {
+    const err: string[] = [];
+    const code = await cli(argv, { out: () => undefined, err: (l) => err.push(l), confirm: null, cwd: root, toolkit: { run: fake } });
+    return { code, err: err.join('\n') };
+  };
+  beforeEach(async () => {
+    await put('a.glb', glb({}));
+    await put('project.json', JSON.stringify({ assistantDeny: ['previews/front.png', 'left.png'] }));
+  });
+
+  it('obeys what the project keeps, in a folder of its own and in the project folder itself', async () => {
+    for (const argv of [['--out', 'previews', '--angles', 'front'], ['--out', '.', '--angles', 'left'], ['--out', root], ['--out', 'previews']]) {
+      const r = await call(['render', 'a.glb', ...argv]);
+      expect(r.err, argv.join(' ')).toMatch(/kept from the assistant/);
+    }
+    expect(jobs).toEqual([]);
+  });
+
+  it('writes into the project folder itself when nothing there is kept, and not with a damaged project file', async () => {
+    expect((await call(['render', 'a.glb', '--out', '.', '--angles', 'rear'])).code).toBe(0);
+    await put('project.json', '{ damaged');
+    expect((await call(['render', 'a.glb', '--out', '.', '--angles', 'rear'])).err).toContain('damaged');
+  });
+
+  it('takes --arg only as key=value', async () => {
+    await put('s.blender.py', 'x');
+    const r = await call(['run', 's.blender.py', '--arg', 'bareFlag', '--allow-run']);
+    expect(r.err).toContain('key=value, not "bareFlag"');
+    expect(jobs).toEqual([]);
+  });
+});
+
+describe('a project reached through a link', () => {
+  it.skipIf(process.platform === 'win32')('names the files it made from inside the project', async () => {
+    const link = path.join(outside, 'link');
+    await fs.symlink(root, link);
+    const res = await runAssetTool('run_model_script', { name: 'sym', script: 'x' }, { root: link, run: fake });
+    expect(res.files).toEqual(['assets/models/sym.glb', 'assets/models/sym.blender.py']);
+    expect(res.text).not.toContain('..');
   });
 });

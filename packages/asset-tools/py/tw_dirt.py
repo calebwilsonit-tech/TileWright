@@ -213,24 +213,33 @@ def embed(path, masks):
 
 
 def raster(uv, size):
-    """Which triangle covers each texel centre, and where in that triangle it is."""
+    """
+    Which triangle covers each texel centre, and where in that triangle it is. `uv` is in texels. A picture repeats, so
+    coordinates outside it (tiled or shifted UVs) land on the texels they wrap round to.
+    """
     ids = np.full((size, size), -1, np.int32)
     bary = np.zeros((size, size, 2), np.float32)
     for t, (a, b, c) in enumerate(uv):
         d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
         if abs(d) < 1e-9:
             continue
-        x0, x1 = max(0, int(math.floor(min(a[0], b[0], c[0]) - 0.5))), min(size - 1, int(math.ceil(max(a[0], b[0], c[0]) - 0.5)))
-        y0, y1 = max(0, int(math.floor(min(a[1], b[1], c[1]) - 0.5))), min(size - 1, int(math.ceil(max(a[1], b[1], c[1]) - 0.5)))
-        if x1 < x0 or y1 < y0:
-            continue
-        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
-        w1 = ((gx - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (gy - a[1])) / d
-        w2 = ((b[0] - a[0]) * (gy - a[1]) - (gx - a[0]) * (b[1] - a[1])) / d
-        hit = (w1 >= -0.02) & (w2 >= -0.02) & (w1 + w2 <= 1.02)
-        yy, xx = np.nonzero(hit)
-        ids[yy + y0, xx + x0] = t
-        bary[yy + y0, xx + x0, 0], bary[yy + y0, xx + x0, 1] = w1[hit], w2[hit]
+        x0, x1 = int(math.floor(min(a[0], b[0], c[0]) - 0.5)), int(math.ceil(max(a[0], b[0], c[0]) - 0.5))
+        y0, y1 = int(math.floor(min(a[1], b[1], c[1]) - 0.5)), int(math.ceil(max(a[1], b[1], c[1]) - 0.5))
+        # one repeat of the picture at a time; a triangle tiled many times over has covered it after the first few
+        for ty in range(y0 // size, min(y1 // size, y0 // size + 3) + 1):
+            for tx in range(x0 // size, min(x1 // size, x0 // size + 3) + 1):
+                left, right = max(x0, tx * size), min(x1, tx * size + size - 1)
+                low, high = max(y0, ty * size), min(y1, ty * size + size - 1)
+                if right < left or high < low:
+                    continue
+                gx, gy = np.meshgrid(np.arange(left, right + 1) + 0.5, np.arange(low, high + 1) + 0.5)
+                w1 = ((gx - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (gy - a[1])) / d
+                w2 = ((b[0] - a[0]) * (gy - a[1]) - (gx - a[0]) * (b[1] - a[1])) / d
+                hit = (w1 >= -0.02) & (w2 >= -0.02) & (w1 + w2 <= 1.02)
+                yy, xx = np.nonzero(hit)
+                ids[yy + low - ty * size, xx + left - tx * size] = t
+                bary[yy + low - ty * size, xx + left - tx * size, 0] = w1[hit]
+                bary[yy + low - ty * size, xx + left - tx * size, 1] = w2[hit]
     return ids, bary
 
 
@@ -245,14 +254,6 @@ def dilate(img, filled, steps=8):
             else:
                 img[ys, xs] = img[ys, (xs - shift) % img.shape[1]]
             filled |= grown
-
-
-def image(size, where, values):
-    """A (size, size, 3) picture from the values of the texels `where` (a size x size mask) picks out."""
-    out = np.zeros((size, size, 3), np.float32)
-    out[where] = values
-    dilate(out, where.copy())
-    return out
 
 
 def bake(objects, *, seed=1, wheels=(), size=1024, forward=(0, -1, 0), is_wheel=lambda obj: obj.name.lower().startswith("wheel")):
@@ -303,24 +304,33 @@ def bake(objects, *, seed=1, wheels=(), size=1024, forward=(0, -1, 0), is_wheel=
                 continue
             tris.setdefault((material.name, wheel), []).append(([tuple(uvs[i].vector) for i in t.loops], points[list(t.vertices)], normals[list(t.loops)]))
 
-    masks = {}
+    by_name = {}
     for (name, wheel), list_ in tris.items():
-        uv = np.array([a for a, _, _ in list_], np.float64) * size
-        p = np.array([b for _, b, _ in list_], np.float32)
-        n = np.array([c for _, _, c in list_], np.float32)
-        ids, bary = raster(uv, size)
-        where = ids >= 0
-        t = ids[where]
-        w1, w2 = bary[where, 0][:, None], bary[where, 1][:, None]
-        P = p[t, 0] * (1 - w1 - w2) + p[t, 1] * w1 + p[t, 2] * w2
-        N = n[t, 0] * (1 - w1 - w2) + n[t, 1] * w1 + n[t, 2] * w2
-        if not len(P):
-            continue
-        if wheel:
-            radius = float(np.hypot(p[..., 0], p[..., 2]).max())
-            values = wheel_mask(P, radius, seed=seed)
-        else:
-            values = mask(P, N, seed=seed, wheels=wheels, lo=lo, hi=hi)
-        masks[name] = picture(image(size, where, values))
+        by_name.setdefault(name, []).append((wheel, list_))
+    masks = {}
+    for name, groups in by_name.items():
+        # one picture for each material, whatever wears it: the wheels and the body may share one
+        out, filled = np.zeros((size, size, 3), np.float32), np.zeros((size, size), bool)
+        for wheel, list_ in groups:
+            uv = np.array([a for a, _, _ in list_], np.float64) * size
+            p = np.array([b for _, b, _ in list_], np.float32)
+            n = np.array([c for _, _, c in list_], np.float32)
+            ids, bary = raster(uv, size)
+            where = ids >= 0
+            if not where.any():
+                continue
+            t = ids[where]
+            w1, w2 = bary[where, 0][:, None], bary[where, 1][:, None]
+            P = p[t, 0] * (1 - w1 - w2) + p[t, 1] * w1 + p[t, 2] * w2
+            if wheel:
+                radius = float(np.hypot(p[..., 0], p[..., 2]).max())
+                out[where] = wheel_mask(P, radius, seed=seed)
+            else:
+                N = n[t, 0] * (1 - w1 - w2) + n[t, 1] * w1 + n[t, 2] * w2
+                out[where] = mask(P, N, seed=seed, wheels=wheels, lo=lo, hi=hi)
+            filled |= where
+        if filled.any():
+            dilate(out, filled)
+            masks[name] = picture(out)
     attach(masks)
     return masks

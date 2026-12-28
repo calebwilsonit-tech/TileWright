@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ BrowserWindow: class {} }));
-const { approvalPage } = await import('./script-approval');
+/** A window that only remembers what it was told to do. */
+class FakeWindow {
+  static last: FakeWindow;
+  url = '';
+  hooks = new Map<string, (...args: unknown[]) => void>();
+  webContents = { setWindowOpenHandler: () => undefined, on: (name: string, fn: (...args: unknown[]) => void) => void this.hooks.set(name, fn) };
+  constructor() {
+    FakeWindow.last = this;
+  }
+  setMenu = () => undefined;
+  on = () => undefined;
+  once = () => undefined;
+  isDestroyed = () => false;
+  destroy = () => undefined;
+  async loadURL(url: string): Promise<void> {
+    this.url = url;
+  }
+}
+vi.mock('electron', () => ({ BrowserWindow: FakeWindow }));
+const { approvalPage, askInWindow } = await import('./script-approval');
 
 const plan = {
   files: [
@@ -28,6 +46,22 @@ describe('the page that asks before a modelling script runs', () => {
     expect(page).toContain('<code>assets/models/crate.glb</code>: REPLACES the existing file');
     expect(page).toContain('<code>assets/models/crate.blender.py</code>: new file');
     expect(page).toContain('<code>assets/models/crate-lod1.glb</code>: REPLACED if the script makes it again');
+  });
+
+  it('calls an unchanged script unchanged, not refused', () => {
+    const again = approvalPage({ name: 'crate', script: 'x' }, '/games/a', { files: [{ path: 'assets/models/crate.blender.py', exists: true, same: true }], others: [] });
+    expect(again).toContain('unchanged: the same script is written again');
+    expect(again).not.toContain('will be refused');
+  });
+
+  it('takes the answer by its fragment, however the system spells the address of the page', async () => {
+    for (const [hash, answer] of [['#run', true], ['#cancel', false]] as const) {
+      FakeWindow.last = undefined as never;
+      const asked = askInWindow({} as never, '<p>page</p>');
+      await vi.waitFor(() => expect(FakeWindow.last?.url).toContain('approve.html'));
+      FakeWindow.last.hooks.get('did-navigate-in-page')!({}, `file:///C:/Users/SHORTN~1/approve.html${hash}`);
+      expect(await asked).toBe(answer);
+    }
   });
 
   it('runs none of it, and hides none of it', () => {

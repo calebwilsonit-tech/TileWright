@@ -37,7 +37,7 @@ describe('the card for a modelling script', () => {
     expect(card.script!.args).toContain('"seed": 5');
     expect(card.script!.writes).toEqual([
       { path: 'assets/models/crate.glb', note: 'replaces the existing file' },
-      { path: 'assets/models/crate.blender.py', note: 'replaces the existing file' },
+      { path: 'assets/models/crate.blender.py', note: 'unchanged: the same script is written again' },
     ]);
     expect(card.lines.join(' ')).toContain('same as the one already saved');
   });

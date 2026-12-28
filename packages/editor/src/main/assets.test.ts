@@ -21,6 +21,8 @@ registerAssetTools({ resolveInside: (file) => file });
 let project: string;
 beforeAll(async () => {
   project = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-assets-ipc-'));
+  await fs.writeFile(path.join(project, 'project.json'), '{}');
+  await fs.mkdir(path.join(project, 'private'));
 });
 afterAll(async () => {
   await fs.rm(project, { recursive: true, force: true });
@@ -57,6 +59,14 @@ describe('the main process asking for a model script to run', () => {
     await expect(call('run_model_script', { name: 'CON', script: 'x' })).rejects.toThrow(/not valid/);
     await expect(call('run_model_script', script, ['assets/**'])).rejects.toThrow(/kept from/);
     expect(ask).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('works in a project folder only, not in a folder inside one', async () => {
+    const inside = path.join(project, 'private');
+    for (const [channel, rest] of [['assets:run', ['check_model', { model: 'm.glb' }]], ['assets:plan', ['crate']], ['assets:undo', ['id']]] as const) {
+      await expect(async () => handlers.get(channel)!({ sender: {} }, inside, ...rest), channel).rejects.toThrow(/not a project/);
+    }
     expect(run).not.toHaveBeenCalled();
   });
 

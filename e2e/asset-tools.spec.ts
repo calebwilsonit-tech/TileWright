@@ -182,10 +182,12 @@ test('asset tools: the question before a script runs shows all of it, and the an
     const again = page.getByTestId('proposal').last();
     await expect(again.getByTestId('proposal-script')).toContainText('TW: LAST-LINE');
     await expect(again.getByTestId('proposal-writes')).toContainText('assets/models/crate.glb: replaces the existing file');
+    await expect(again.getByTestId('proposal-writes')).toContainText('assets/models/crate.blender.py: unchanged');
     await expect(again).toContainText('same as the one already saved');
     await again.screenshot({ path: shot('asset-tools-card.png') });
     ask = await applyAndAsk(app, page);
     await expect(ask.locator('#writes')).toContainText('assets/models/crate.glb: REPLACES the existing file');
+    await expect(ask.locator('#writes')).toContainText('assets/models/crate.blender.py: unchanged');
     await answer(ask, '#run');
     await idle(page);
     expect(fs.readFileSync(path.join(models, 'crate.glb')).equals(first)).toBe(false);
@@ -206,6 +208,19 @@ test('asset tools: the question before a script runs shows all of it, and the an
     expect(lastResult(mock).error).toBe(true);
     expect(lastResult(mock).text).toContain('kept from the assistant');
     expect(JSON.stringify(mock.requests.at(-1)!.body.messages.at(-1))).not.toContain('"image"');
+
+    // nor by asking with the folder it is in as if that were the project
+    const asked = await page.evaluate(
+      (dir) =>
+        (window as unknown as { tilewright: { assets: { run(dir: string, name: string, input: unknown): Promise<unknown> } } }).tilewright.assets
+          .run(dir, 'render_model', { model: 'm.glb' })
+          .then(
+            () => 'rendered',
+            (e: Error) => e.message,
+          ),
+      `${await page.evaluate(() => (window as unknown as { __store: { state: { project: { dir: string } } } }).__store.state.project.dir)}/private`,
+    );
+    expect(asked).toContain('not a project');
     expect(errors).toEqual([]);
   } finally {
     await app.close();

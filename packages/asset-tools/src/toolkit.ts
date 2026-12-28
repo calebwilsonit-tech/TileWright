@@ -6,7 +6,7 @@ import { commitFiles, type Write } from './commit';
 import { allowedPath, checkReferences, projectDeny } from './guard';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { runBlender, type BlenderJob, type RunResult } from './run';
-import { assetToolSpec } from './specs';
+import { DEFAULT_ANGLES, assetToolSpec } from './specs';
 import { formatReport, type ModelReport } from './report';
 
 /**
@@ -76,7 +76,7 @@ async function existingModel(opts: ToolkitOptions, file: unknown): Promise<strin
 
 export interface ScriptPlan {
   /** The model and its script: always written. */
-  files: { path: string; exists: boolean }[];
+  files: { path: string; exists: boolean; /** The script already saved is this one. */ same?: boolean }[];
   /** Lighter versions already there, which the script may write again ("<name>-something.glb"). */
   others: string[];
 }
@@ -87,14 +87,15 @@ const extraFile = (name: string): RegExp => new RegExp(`^${name}-[A-Za-z0-9_-]{1
  * What running a modelling script would write, for showing to the person before they agree, and checked the same way when it
  * runs. Throws when a destination is outside the project or kept from AIs.
  */
-export async function planModelScript(name: string, opts: ToolkitOptions): Promise<ScriptPlan> {
+export async function planModelScript(name: string, opts: ToolkitOptions, source?: string): Promise<ScriptPlan> {
   const dir = opts.modelsDir ?? 'assets/models';
   const deny = await denied(opts);
   const files = [];
   for (const file of [`${name}.glb`, `${name}.blender.py`]) {
     const rel = path.join(dir, file);
     const full = await allowedPath(opts.root, rel, deny);
-    files.push({ path: rel.split(path.sep).join('/'), exists: await exists(full) });
+    const same = source !== undefined && file.endsWith('.blender.py') && (await fs.readFile(full, 'utf8').catch(() => null)) === source;
+    files.push({ path: rel.split(path.sep).join('/'), exists: await exists(full), ...(same ? { same } : {}) });
   }
   const extra = extraFile(name);
   const there = await fs.readdir(path.join(opts.root, dir)).catch(() => []);
@@ -114,14 +115,15 @@ function refuseOtherEncodings(script: string): void {
 
 async function runModelScript(input: { name: string; script: string; args?: Record<string, unknown>; maxTriangles?: number; replace?: boolean }, opts: ToolkitOptions): Promise<AssetResult> {
   const dir = opts.modelsDir ?? 'assets/models';
+  // files come back as they really lie, so their names are told from where the project really is
+  const root = await fs.realpath(path.resolve(opts.root));
   refuseOtherEncodings(input.script);
-  const plan = await planModelScript(input.name, opts);
+  const plan = await planModelScript(input.name, opts, input.script);
   const deny = await denied(opts);
   const glb = await allowedPath(opts.root, path.join(dir, `${input.name}.glb`), deny);
   const script = await allowedPath(opts.root, path.join(dir, `${input.name}.blender.py`), deny);
   // a script that is already the one being run (written in the models folder, say) loses nothing by being written again
-  const same = (await fs.readFile(script, 'utf8').catch(() => null)) === input.script;
-  const taken = plan.files.filter((f) => f.exists && !(same && f.path.endsWith('.blender.py'))).map((f) => f.path);
+  const taken = plan.files.filter((f) => f.exists && !f.same).map((f) => f.path);
   if (!input.replace && taken.length) throw new Error(`There is already a model called "${input.name}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-model-'));
   try {
@@ -135,15 +137,15 @@ async function runModelScript(input: { name: string; script: string; args?: Reco
       const to = await allowedPath(opts.root, path.join(dir, file), deny);
       if (!input.replace && (await exists(to))) throw new Error(`There is already a file "${file}". Say "replace" to make it again.`);
       writes.push({ to, from: path.join(out, file) });
-      beside.push(relative(opts.root, to));
+      beside.push(relative(root, to));
     }
     const committed = await commitFiles(opts.root, writes, input.name);
     const report = run.report as ModelReport;
     const printed = run.log.split('\n').filter((l) => l.startsWith('TW:')).join('\n');
     const also = beside.length ? `Also kept: ${beside.join(', ')}.` : '';
     const kept = committed.replaced.length ? `The files it replaced are kept in .tilewright/asset-backups/${committed.id}.` : '';
-    return result([`Made ${relative(opts.root, glb)} (its script is ${relative(opts.root, script)}).`, also, kept, formatReport(report), printed].filter(Boolean).join('\n'), {
-      files: [relative(opts.root, glb), relative(opts.root, script), ...beside],
+    return result([`Made ${relative(root, glb)} (its script is ${relative(root, script)}).`, also, kept, formatReport(report), printed].filter(Boolean).join('\n'), {
+      files: [relative(root, glb), relative(root, script), ...beside],
       report,
       backup: committed.id,
     });
@@ -180,7 +182,7 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
       const model = await existingModel(opts, value.model);
       const outDir = opts.previewDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'tw-preview-')));
       await fs.mkdir(outDir, { recursive: true });
-      const angles = (value.angles as string[] | undefined) ?? ['front-left', 'left', 'rear-left', 'front'];
+      const angles = (value.angles as string[] | undefined) ?? [...DEFAULT_ANGLES];
       const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup } }, opts);
       const { device } = run.report as { device: string };
       const images = angles.map((a) => ({ name: a, path: path.join(outDir, `${a}.png`) }));

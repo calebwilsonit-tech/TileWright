@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Simulation } from '../core/simulation';
 import { CURRENT_SCHEMA_VERSION } from '../project/schema';
 import { loadScene, tileMapToRows } from '../project/scene';
@@ -7,8 +7,10 @@ import { applySave, parseSave, serializeGame } from '../story/save';
 import { TileMap } from '../tilemap/tilemap';
 import { DirtPainter3D, patchDirtShader, type DirtUniforms } from './dirt-material3d';
 import { DIRT3D, dirtGroundAt, dirtSystem3D, makeDirt3D, nextDirt, type Dirt3D } from './dirt3d';
-import { sceneLook3d } from './renderer3d';
-import { C3D, defaultEnvironment3D, makeCollider3D, makeMaterial3D, makeMesh3D, makeTransform3D, type Environment3D, type Terrain3D, type Transform3D } from './types';
+import { Renderer3D, sceneLook3d } from './renderer3d';
+import { sampleTerrainHeight3D, stepPhysics3D } from './physics3d';
+import { attachVehicle3D, driveVehicles3D, setVehicleInput3D } from './vehicle3d';
+import { C3D, defaultEnvironment3D, defaultTerrain3D, makeCollider3D, makeMaterial3D, makeMesh3D, makeTransform3D, type Environment3D, type Terrain3D, type Transform3D } from './types';
 
 const env = (change: Record<string, unknown> = {}): Environment3D =>
   defaultEnvironment3D({
@@ -16,7 +18,7 @@ const env = (change: Record<string, unknown> = {}): Environment3D =>
     ...change,
   });
 
-function game(environment: Environment3D = env(), extra: { id: string; tags?: string[]; components: Record<string, unknown> }[] = [], dirt: Partial<Dirt3D> = {}): Simulation {
+function game(environment: Environment3D = env(), extra: { id: string; tags?: string[]; components: Record<string, unknown> }[] = [], dirt: Partial<Dirt3D> = {}, system = true): Simulation {
   const map = new TileMap(4, 4);
   const sim = new Simulation();
   loadScene(sim, {
@@ -33,7 +35,7 @@ function game(environment: Environment3D = env(), extra: { id: string; tags?: st
     variables: [],
     events: [],
   } as never, { scene: 'scenes/main.scene.json' });
-  sim.addSystem('dirt', dirtSystem3D, 'gameplay');
+  if (system) sim.addSystem('dirt', dirtSystem3D, 'gameplay');
   return sim;
 }
 
@@ -223,5 +225,139 @@ describe('dirt: on screen', () => {
     expect(compiled(part.material).uniforms.twDirt!.value).toBe(0.3);
     expect(plain.material.onBeforeCompile).toBe(before);
     expect(plain.asked).toEqual([]);
+  });
+});
+
+describe('dirt: vehicles ride clear of the ground, so their wheels say what they drive on', () => {
+  /** A vehicle on flat ground under the real physics, with its dirt system after it, as in a game. */
+  function drivingGame(preset: 'buggy' | 'rally' | 'truck', environment: Environment3D) {
+    const sim = game(environment, [], {}, false);
+    const car3d = car(sim);
+    Object.assign(car3d.require<Transform3D>(C3D.Transform3D), { x: 0, y: 0.3, z: 0 });
+    attachVehicle3D(car3d, preset);
+    sim.addSystem('physics3d', (ctx) => {
+      driveVehicles3D(ctx.world.all(), ctx.input);
+      stepPhysics3D({ world: ctx.world, map: null, terrain: environment.terrain }, ctx.dt);
+    }, 'gameplay');
+    sim.addSystem('dirt', dirtSystem3D, 'gameplay');
+    const run = (seconds: number, throttle = 0): void => {
+      setVehicleInput3D(car3d, { throttle });
+      for (let i = 0; i < seconds * 60; i++) sim.step();
+    };
+    run(2);
+    return { sim, car3d, run };
+  }
+  const flat = (more: Record<string, unknown> = {}) => env({ terrain: defaultTerrain3D({ enabled: true, width: 256, depth: 256, segments: 8, heights: new Array<number>(81).fill(0), offsetX: 0, offsetZ: 0, baseY: 0, surface: 'sand' }), ...more });
+
+  it.each(['buggy', 'rally', 'truck'] as const)('%s gets dirty driving on sand', (preset) => {
+    const { sim, run } = drivingGame(preset, flat());
+    const before = amount(sim);
+    run(3, 1);
+    expect(amount(sim)).toBeGreaterThan(before + 0.05);
+  });
+
+  it('gets dirty straddling a ditch: the wheels are on the sand, the ground under its body is far below', () => {
+    // a narrow ditch along the way it drives, between the wheels
+    const heights = Array.from({ length: 65 * 65 }, (_, i) => (i % 65 === 32 ? -0.8 : 0));
+    const terrain = defaultTerrain3D({ enabled: true, width: 32, depth: 256, segments: 64, heights, offsetX: 0, offsetZ: 100, baseY: 0, surface: 'sand' });
+    expect(sampleTerrainHeight3D(0, 0, terrain)).toBeCloseTo(-0.8);
+    const { sim, car3d, run } = drivingGame('buggy', env({ terrain }));
+    expect(car3d.require<Transform3D>(C3D.Transform3D).y).toBeGreaterThan(-0.2); // (held up by its wheels)
+    const before = amount(sim);
+    run(3, 0.6);
+    expect(amount(sim)).toBeGreaterThan(before + 0.05);
+  });
+
+  it('washes a buggy that stands wheel-deep in water, though its body is above it', () => {
+    const { sim, car3d, run } = drivingGame('buggy', flat({ water: { enabled: true, levelY: 0.2, width: 200, depth: 200 } }));
+    car3d.require<Dirt3D>(DIRT3D).amount = 0.8;
+    run(2, 0.4);
+    expect(amount(sim)).toBeLessThan(0.5);
+  });
+
+  it.each(['buggy', 'truck'] as const)('%s standing still stays clean, however long, though its springs never quite settle', (preset) => {
+    const { sim, run } = drivingGame(preset, flat());
+    car(sim).require<Dirt3D>(DIRT3D).amount = 0;
+    run(30);
+    expect(amount(sim)).toBe(0);
+  });
+
+  it('knows nothing of the ground while it flies', () => {
+    const { sim, car3d, run } = drivingGame('buggy', flat());
+    Object.assign(car3d.require<Transform3D>(C3D.Transform3D), { y: 20 });
+    run(0.1);
+    const before = amount(sim);
+    car3d.require<Transform3D>(C3D.Transform3D).x += 0.5;
+    run(0.2);
+    expect(amount(sim)).toBe(before);
+  });
+});
+
+describe('dirt: letting go of a model', () => {
+  const painted = () => {
+    const material = new THREE.MeshStandardMaterial();
+    material.userData.tilewrightDirt = { version: 1, mask: 0 };
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    let arrive!: (texture: THREE.Texture) => void;
+    const mask = new Promise<THREE.Texture>((resolve) => (arrive = resolve));
+    return { root, gltf: { parser: { getDependency: () => mask } }, arrive };
+  };
+
+  it.each(['the object goes', 'the painter goes', 'another model comes'])('throws away a mask that arrives after %s', async (how) => {
+    const painter = new DirtPainter3D();
+    const { root, gltf, arrive } = painted();
+    painter.add(1, gltf, root);
+    if (how === 'the object goes') painter.remove(1);
+    else if (how === 'the painter goes') painter.dispose();
+    else painter.add(1, {}, new THREE.Group());
+    const texture = new THREE.Texture();
+    const freed = vi.fn();
+    texture.addEventListener('dispose', freed);
+    arrive(texture);
+    await Promise.resolve();
+    expect(freed).toHaveBeenCalledTimes(1);
+  });
+
+  it('frees the masks of a model in use when the painter goes', async () => {
+    const painter = new DirtPainter3D();
+    const { root, gltf, arrive } = painted();
+    painter.add(1, gltf, root);
+    const texture = new THREE.Texture();
+    const freed = vi.fn();
+    texture.addEventListener('dispose', freed);
+    arrive(texture);
+    await Promise.resolve();
+    expect(freed).not.toHaveBeenCalled();
+    painter.dispose();
+    expect(freed).toHaveBeenCalledTimes(1);
+  });
+
+  it('happens whenever the renderer drops what it drew for an object', () => {
+    const remove = vi.fn();
+    const clearVisual = (Renderer3D.prototype as unknown as { clearVisual(this: unknown, node: unknown): void }).clearVisual;
+    clearVisual.call({ dirt: { remove } }, { id: 7, group: new THREE.Group() });
+    expect(remove).toHaveBeenCalledWith(7);
+  });
+});
+
+describe('dirt: loading a save that says nothing about it', () => {
+  it('cleans what was dirtied since, back to how the scene starts the player', () => {
+    const sim = game();
+    car(sim).components.delete(DIRT3D);
+    const save = parseSave(JSON.stringify(serializeGame(sim)));
+    expect(save.player!.dirt).toBeUndefined();
+    car(sim).set(DIRT3D, makeDirt3D({ amount: 0.9 }));
+    applySave(sim, save);
+    expect(amount(sim)).toBe(0);
+  });
+
+  it('keeps the dirt a scene starts the player with, for a save made before dirt', () => {
+    const sim = game(env(), [], { amount: 0.4 });
+    const save = parseSave(JSON.stringify(serializeGame(sim)));
+    delete save.player!.dirt;
+    car(sim).get<Dirt3D>(DIRT3D)!.amount = 0.9;
+    applySave(sim, save);
+    expect(amount(sim)).toBe(0.4);
   });
 });

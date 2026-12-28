@@ -171,6 +171,8 @@ export interface EntityMeshStats {
 }
 
 interface EntityNode3D {
+  /** The entity this is drawn for. */
+  id: number;
   group: THREE.Group;
   visual?: THREE.Object3D;
   /** Three LOD visual tiers (medium & low auto-generated for distance triangle reduction). */
@@ -1317,7 +1319,6 @@ export class Renderer3D {
 
   private removeNode(id: number, node: EntityNode3D): void {
     node.group.parent?.remove(node.group);
-    this.dirt.remove(id);
     this.clearVisual(node);
     node.particles?.dispose();
     node.sprite3d?.dispose();
@@ -1359,6 +1360,7 @@ export class Renderer3D {
         group.userData = { entityId: e.id };
         this.entitiesGroup.add(group);
         node = {
+          id: e.id,
           group,
           activeTier: 'high',
           fullTris: 0,
@@ -1712,6 +1714,7 @@ export class Renderer3D {
   }
 
   private clearVisual(node: EntityNode3D): void {
+    this.dirt.remove(node.id);
     for (const tier of [node.lodHigh, node.lodMedium, node.lodLow]) {
       if (!tier) continue;
       node.group.remove(tier);
@@ -2453,6 +2456,7 @@ export class Renderer3D {
       disposeObject3D(node.group);
     }
     this.nodes.clear();
+    this.dirt.dispose();
     disposeObject3D(this.mapGroup);
     if (this.terrainMesh) disposeObject3D(this.terrainMesh);
     if (this.waterPlaneMesh) this.disposeWaterPlane(this.waterPlaneMesh);

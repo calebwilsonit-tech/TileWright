@@ -4,9 +4,12 @@
  * loose ground, and the system that makes an object dirtier as it drives over sand, dirt or mud and washes it in
  * water and rain. See docs/dirt.md.
  */
+import { Vector3 } from 'three';
 import { z } from 'zod';
 import type { SimContext } from '../core/simulation';
 import type { Entity, World } from '../scene/world';
+import { PhysicsTransforms3D } from './collision-shapes3d';
+import type { Vehicle3D, VehicleState3D } from './physics-api3d';
 import { colliderWorldAABB, resolveEntityCollider3D, sampleTerrainHeight3D } from './physics3d';
 import { sceneLook3d, withLook3d } from './renderer3d';
 import { C3D, type Environment3D, type Mesh3D, type Transform3D } from './types';
@@ -44,6 +47,9 @@ export const WASH_SECONDS = { water: 4, rain: 20 };
 
 /** Further than this in one tick is a jump from one place to another, not driving. */
 const TELEPORT_METRES = 2;
+
+/** Slower than this throws nothing up. It also keeps a parked vehicle's tiny shaking on its springs from counting as driving. */
+const CRAWL_METRES_PER_SECOND = 0.25;
 
 const PRIORITY: DirtGround[] = ['water', 'mud', 'dirt', 'sand'];
 
@@ -91,11 +97,27 @@ export function dirtGroundAt(x: number, y: number, z: number, env: Partial<Envir
   return PRIORITY.find((k) => found.has(k)) ?? null;
 }
 
+/**
+ * Where a vehicle's wheels touch the ground after this tick's physics. Empty for anything else, and for a vehicle with all its
+ * wheels in the air: a vehicle rides well clear of the ground, so its body says little about what it is driving through.
+ */
+export function wheelContacts3D(e: Entity, transforms: () => PhysicsTransforms3D): Vector3[] {
+  const wheels = e.get<Vehicle3D>(C3D.Vehicle3D)?.wheels;
+  const state = e.get<VehicleState3D>('state:vehicle3d');
+  if (!wheels?.length || !state?.wheels.some((w) => w.grounded)) return [];
+  const matrix = transforms().matrix(e);
+  const up = new Vector3(0, 1, 0).transformDirection(matrix);
+  return wheels.flatMap((wheel, i) => {
+    const now = state.wheels[i];
+    return now?.grounded ? [new Vector3().copy(wheel.connection).applyMatrix4(matrix).addScaledVector(up, -(now.suspensionLength + wheel.radius))] : [];
+  });
+}
+
 /** The new amount of dirt after `moved` metres in `seconds`. Water and rain wash, and nothing builds up while they do. */
 export function nextDirt(d: Dirt3D, ground: DirtGround | null, rain: boolean, moved: number, seconds: number): number {
   let amount = d.amount;
   if (d.washes && (ground === 'water' || rain)) amount -= seconds / (ground === 'water' ? WASH_SECONDS.water : WASH_SECONDS.rain);
-  else if (d.collects && ground && ground !== 'water' && moved > 0) {
+  else if (d.collects && ground && ground !== 'water' && moved > CRAWL_METRES_PER_SECOND * seconds) {
     // faster throws more up, for every metre as well as for every second
     const pace = Math.min(1.6, Math.max(0.5, 0.5 + moved / Math.max(seconds, 1e-6) / 16));
     amount += (moved / d.fullAfter) * DIRT_RATE[ground] * pace;
@@ -126,6 +148,8 @@ export function dirtSystem3D(ctx: SimContext): void {
   const env = withLook3d(ctx.runtime.scratch.get('env3d') as Partial<Environment3D> | undefined, sceneLook3d.patch);
   const rain = Boolean(env?.rain?.enabled);
   const zones = dirtZones(ctx.world);
+  let made: PhysicsTransforms3D | undefined;
+  const transforms = (): PhysicsTransforms3D => (made ??= new PhysicsTransforms3D(ctx.world.all()));
   for (const e of objects) {
     const d = e.require<Dirt3D>(DIRT3D);
     const t3 = e.get<Transform3D>(C3D.Transform3D);
@@ -136,9 +160,14 @@ export function dirtSystem3D(ctx: SimContext): void {
     if (moved > TELEPORT_METRES) moved = 0;
     if (before) Object.assign(before, { x: at.x, z: at.z });
     else e.set('state:dirt3d', { x: at.x, z: at.z });
-    const col = resolveEntityCollider3D(e);
-    const feet = col ? at.y + (colliderWorldAABB(t3, col).minY - t3.y) : at.y;
-    const amount = nextDirt({ ...makeDirt3D(), ...d }, dirtGroundAt(at.x, feet, at.z, env, zones), rain, moved, ctx.dt);
+    // what it is standing on: under each grounded wheel of a vehicle, else under its collider
+    let points: { x: number; y: number; z: number }[] = wheelContacts3D(e, transforms);
+    if (points.length === 0) {
+      const col = resolveEntityCollider3D(e);
+      points = [{ x: at.x, y: col ? at.y + (colliderWorldAABB(t3, col).minY - t3.y) : at.y, z: at.z }];
+    }
+    const under = points.map((p) => dirtGroundAt(p.x, p.y, p.z, env, zones));
+    const amount = nextDirt({ ...makeDirt3D(), ...d }, PRIORITY.find((k) => under.includes(k)) ?? null, rain, moved, ctx.dt);
     if (amount !== d.amount) d.amount = amount;
   }
 }

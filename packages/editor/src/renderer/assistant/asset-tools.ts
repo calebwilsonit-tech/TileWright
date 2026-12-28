@@ -94,7 +94,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
       source: visibleText(script),
       args: visibleText(args),
       writes: [
-        ...plan.files.map((f) => ({ path: f.path, note: f.exists ? 'replaces the existing file' : 'new file' })),
+        ...plan.files.map((f) => ({ path: f.path, note: f.path === file && before === script ? 'unchanged: the same script is written again' : f.exists ? 'replaces the existing file' : 'new file' })),
         ...plan.others.map((path) => ({ path, note: input.replace === true ? 'replaced if the script makes it again' : 'kept as it is' })),
       ],
     },

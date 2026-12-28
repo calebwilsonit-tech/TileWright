@@ -20,6 +20,9 @@ export interface AssetToolSpec {
 
 export const RENDER_ANGLES = ['front', 'front-left', 'left', 'rear-left', 'rear', 'rear-right', 'right', 'front-right', 'top', 'low-front'] as const;
 
+/** The views a picture is taken from when none are asked for. */
+export const DEFAULT_ANGLES: readonly (typeof RENDER_ANGLES)[number][] = ['front-left', 'left', 'rear-left', 'front'];
+
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 
 /** A model is a file: letters, numbers, - and _, and not a name Windows keeps for a device (CON, NUL, COM1...). */

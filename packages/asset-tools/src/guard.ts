@@ -37,6 +37,14 @@ export async function allowedPath(root: string, file: string, deny: readonly str
     const why = secretReason(rel, deny);
     if (why) throw new Error(why);
   }
+  // a folder inside a project is still that project's: working from in there does not lift what it keeps
+  const realBase = await fs.realpath(base);
+  for (let outer = path.dirname(realBase); outer !== path.dirname(outer); outer = path.dirname(outer)) {
+    const kept = await projectDeny(outer);
+    if (!kept.length) continue;
+    const why = secretReason(cleanRelative(slashed(path.relative(outer, full))), kept);
+    if (why) throw new Error(why);
+  }
   return full;
 }
 

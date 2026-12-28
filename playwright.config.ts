@@ -15,5 +15,4 @@ export default defineConfig({
   updateSnapshots: process.env.CI ? 'none' : 'missing',
   expect: { toHaveScreenshot: { animations: 'disabled' } },
   globalSetup: './e2e/clean-temp.ts',
-  globalTeardown: './e2e/clean-temp.ts',
 });

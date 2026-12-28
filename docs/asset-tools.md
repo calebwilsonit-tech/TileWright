@@ -68,7 +68,8 @@ cover them.
 
 The tools read and write only inside the project (on the command line `--project`, which the script file and `--out` must be
 in). They leave alone what `project.json` keeps from the assistant (`assistantDeny`) and the usual names of files with secrets,
-also when a link or a glTF's own file references lead there. A permitted script is not limited this way: it is a program.
+also when a link or a glTF's own file references lead there, or when the tools are pointed at a folder inside the project (the
+editor's tools only work in the project's own folder). A permitted script is not limited this way: it is a program.
 
 ## Replacing and undoing
 

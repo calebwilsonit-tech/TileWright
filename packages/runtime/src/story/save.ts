@@ -153,11 +153,10 @@ export function applySave(sim: Simulation, save: SaveData): void {
       t.facing = save.player.facing;
     }
     restorePose3D(p, save.player);
-    if (save.player.dirt !== undefined) {
-      const d = p.get<Dirt3D>(DIRT3D);
-      if (d) d.amount = save.player.dirt;
-      else p.set(DIRT3D, makeDirt3D({ amount: save.player.dirt }));
-    }
+    // a save with nothing about dirt (the player had none, or it is older than dirt) is as dirty as the scene starts them
+    const d = p.get<Dirt3D>(DIRT3D);
+    if (d) d.amount = save.player.dirt ?? (r.scratch.get('authoredDirt') as number | undefined) ?? 0;
+    else if (save.player.dirt !== undefined) p.set(DIRT3D, makeDirt3D({ amount: save.player.dirt }));
     const b = p.get<{ vx: number; vy: number; vz: number; state: string; peakZ: number }>(C.Body);
     if (b) {
       b.vx = b.vy = b.vz = 0;

@@ -153,6 +153,8 @@ function dirtOf(world: World, ids: ReadonlyMap<string, number>, e: Entity): Dirt
 /** Keeps the dirt of every loaded model that has a mask in step with its object (or the object it is a part of). */
 export class DirtPainter3D {
   private readonly models = new Map<number, Dirtied[]>();
+  /** Lists that have been let go of: a mask still on its way to one is thrown away when it arrives. */
+  private readonly gone = new WeakSet<Dirtied[]>();
 
   /** Look for dirt masks in a model that has just been loaded for an object. */
   add(entityId: number, gltf: DirtGltf, root: THREE.Object3D): void {
@@ -188,6 +190,10 @@ export class DirtPainter3D {
           (loaded) => {
             const texture = loaded as THREE.Texture | null;
             if (!texture?.isTexture) return;
+            if (this.gone.has(list)) {
+              texture.dispose();
+              return;
+            }
             texture.colorSpace = THREE.NoColorSpace;
             texture.needsUpdate = true;
             slot.value.dispose();
@@ -201,9 +207,17 @@ export class DirtPainter3D {
     this.models.set(entityId, list);
   }
 
+  /** The object's model is gone (or another is coming): free its masks. */
   remove(entityId: number): void {
-    for (const d of this.models.get(entityId) ?? []) d.uniforms.twDirtMask.value.dispose();
+    const list = this.models.get(entityId);
+    if (!list) return;
+    this.gone.add(list);
+    for (const d of list) d.uniforms.twDirtMask.value.dispose();
     this.models.delete(entityId);
+  }
+
+  dispose(): void {
+    for (const id of [...this.models.keys()]) this.remove(id);
   }
 
   /** Once a frame, after anything else that changes materials. */

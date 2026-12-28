@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { restoreBackup } from './commit';
 import { allowedPath, projectDeny } from './guard';
 import { blenderStatus } from './install';
-import { ASSET_TOOL_SPECS, RENDER_ANGLES, assetToolSpec, isModelName, visibleText } from './specs';
+import { ASSET_TOOL_SPECS, DEFAULT_ANGLES, RENDER_ANGLES, assetToolSpec, isModelName, visibleText } from './specs';
 import { planModelScript, runAssetTool, type ToolkitOptions } from './toolkit';
 
 /** The command line front of the asset tools, for people and for outside AIs. Same tools as the built-in assistant. */
@@ -39,11 +39,20 @@ export interface CliIo {
   toolkit?: Partial<ToolkitOptions>;
 }
 
-/** Where preview pictures may be written: a folder inside the project, with no link among the pictures that would lead out. */
-async function previewFolder(root: string, dir: string): Promise<string> {
-  const out = path.resolve(root) === dir ? dir : await allowedPath(root, dir, await projectDeny(root));
-  for (const angle of RENDER_ANGLES) {
-    if (await lstat(path.join(out, `${angle}.png`)).then((s) => s.isSymbolicLink(), () => false)) throw new Error(`"${angle}.png" in the output folder is a link; pick another folder.`);
+/**
+ * Where preview pictures go: a folder inside the project, and every picture that will be written in it has to be allowed too
+ * (not kept from AIs by the project, and not a link leading elsewhere).
+ */
+async function previewFolder(root: string, dir: string, angles: unknown): Promise<string> {
+  const deny = await projectDeny(root);
+  // the project's own folder is allowed; a path to it may differ in letter case on Windows, which path.relative knows
+  const out = path.relative(path.resolve(root), dir) === '' ? await realpath(root) : await allowedPath(root, dir, deny);
+  for (const angle of Array.isArray(angles) ? angles : DEFAULT_ANGLES) {
+    // anything else is not an angle: the tool refuses it before writing
+    if (!(RENDER_ANGLES as readonly unknown[]).includes(angle)) continue;
+    const file = path.join(out, `${String(angle)}.png`);
+    if (await lstat(file).then((s) => s.isSymbolicLink(), () => false)) throw new Error(`"${String(angle)}.png" in the output folder is a link; pick another folder.`);
+    await allowedPath(root, path.join(path.resolve(root), path.relative(await realpath(root), file)), deny);
   }
   return out;
 }
@@ -93,7 +102,6 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       io.out(`Put back: ${(await restoreBackup(root, target)).join(', ')}`);
       return 0;
     }
-    if (values.out) opts.previewDir = await previewFolder(root, path.resolve(io.cwd, values.out));
     const maxTriangles = values['max-triangles'] ? Number(values['max-triangles']) : undefined;
     const need = (what: string): string => {
       if (!target) throw new Error(`Give ${what}. See "tilewright-assets help".`);
@@ -108,7 +116,13 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       const file = path.resolve(io.cwd, need('the script'));
       const modelName = values.name ?? path.basename(file).replace(/(\.blender)?\.py$/i, '');
       if (!isModelName(modelName)) throw new Error(`"${modelName}" cannot be a model name; give --name with letters, numbers, - and _.`);
-      const args = Object.fromEntries((values.arg ?? []).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+      const args = Object.fromEntries(
+        (values.arg ?? []).map((a) => {
+          const at = a.indexOf('=');
+          if (at < 1) throw new Error(`--arg takes key=value, not "${a}".`);
+          return [a.slice(0, at), a.slice(at + 1)];
+        }),
+      );
       [name, input] = ['run_model_script', { name: modelName, script: await readFile(await allowedPath(root, file, await projectDeny(root)), 'utf8'), args, maxTriangles, replace: values.replace }];
     } else if (command === 'render') {
       const [width, height] = (values.size ?? '1280x800').split('x').map(Number);
@@ -126,11 +140,11 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       if (parsed.success) {
         const run = parsed.data as { name: string; script: string; args?: unknown; replace?: boolean };
         input = run;
-        const plan = await planModelScript(run.name, opts);
+        const plan = await planModelScript(run.name, opts, run.script);
         const source = visibleText(run.script);
         io.err(source);
         if (run.args && Object.keys(run.args).length) io.err(`TW_ARGS: ${visibleText(JSON.stringify(run.args, null, 2))}`);
-        io.err(['It writes:', ...plan.files.map((f) => `  ${f.path} (${f.exists ? (run.replace ? 'replaces the file there' : 'already there: refused without --replace') : 'new'})`), ...plan.others.map((f) => `  ${f} (${run.replace ? 'replaced if the script makes it again' : 'kept'})`)].join('\n'));
+        io.err(['It writes:', ...plan.files.map((f) => `  ${f.path} (${f.same ? 'already there, unchanged' : f.exists ? (run.replace ? 'replaces the file there' : 'already there: refused without --replace') : 'new'})`), ...plan.others.map((f) => `  ${f} (${run.replace ? 'replaced if the script makes it again' : 'kept'})`)].join('\n'));
         if (!(await io.confirm(`Run this script (${source.split('\n').length} lines)? It can do anything your account can. [y/N] `))) throw new Error('Not run.');
       }
     }
@@ -138,6 +152,8 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       if (!io.confirm) throw new Error('Downloading Blender needs the person\'s permission, and there is no terminal to ask in. Pass --allow-download only if they have allowed it.');
       if (!(await io.confirm('Download Blender (about 390 MB) from download.blender.org? [y/N] '))) throw new Error('Not downloaded.');
     }
+
+    if (values.out && name === 'render_model') opts.previewDir = await previewFolder(root, path.resolve(io.cwd, values.out), input.angles);
 
     const res = await runAssetTool(name, input, opts);
     if (values.json && res.report) io.out(JSON.stringify(res.report, null, 2));

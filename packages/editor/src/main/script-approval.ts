@@ -24,7 +24,7 @@ const show = (text: string): string => escape(visibleText(text));
 
 export function approvalPage(request: ScriptRequest, root: string, plan: ScriptPlan): string {
   const writes = [
-    ...plan.files.map((f) => ({ path: f.path, note: f.exists ? (request.replace ? 'REPLACES the existing file' : 'exists: will be refused') : 'new file' })),
+    ...plan.files.map((f) => ({ path: f.path, note: f.same ? 'unchanged: the same script is written again' : f.exists ? (request.replace ? 'REPLACES the existing file' : 'exists: will be refused') : 'new file' })),
     ...plan.others.map((p) => ({ path: p, note: request.replace ? 'REPLACED if the script makes it again' : 'kept as it is' })),
   ];
   const lines = visibleText(request.script).split('\n');
@@ -69,7 +69,6 @@ export async function askInWindow(parent: BrowserWindow, html: string): Promise<
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-approve-'));
   const file = path.join(dir, 'approve.html');
   await fs.writeFile(file, html);
-  const page = pathToFileURL(file).href;
   const win = new BrowserWindow({
     parent,
     modal: true,
@@ -92,12 +91,15 @@ export async function askInWindow(parent: BrowserWindow, html: string): Promise<
       win.webContents.on('before-input-event', (_e, key) => {
         if (key.key === 'Escape') resolve(false);
       });
+      // only the fragment: the rest of the address may come back spelled another way (a drive letter's case, a short name),
+      // and this window can show nothing but the page it was given
       win.webContents.on('did-navigate-in-page', (_e, url) => {
-        if (url === `${page}#run`) resolve(true);
-        else if (url === `${page}#cancel`) resolve(false);
+        const answer = new URL(url).hash;
+        if (answer === '#run') resolve(true);
+        else if (answer === '#cancel') resolve(false);
       });
       win.once('ready-to-show', () => win.show());
-      win.loadFile(file).catch(() => resolve(false));
+      win.loadURL(pathToFileURL(file).href).catch(() => resolve(false));
     });
   } finally {
     if (!win.isDestroyed()) win.destroy();

@@ -140,10 +140,29 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   // ---- the buggy becomes the model with a mask; the look is kept plain, so that only dirt changes the picture ----
   await page.evaluate(() => {
     const doc = window.__store!.doc!;
-    doc.removeEntities(doc.entities.filter((e) => (e.components.transform3d as { parent?: string } | undefined)?.parent === 'e1').map((e) => e.id));
-    doc.updateEntities(['e1'], 'Use the model', (e) => Object.assign(e.components.mesh3d as object, { shape: 'gltf', modelAsset: 'assets/models/dirt-box.glb', modelOwnSize: true }));
+    // everything on the buggy, and on its parts (the tyres and spokes hang from the wheel pivots)
+    const parts = new Set(['e1']);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const e of doc.entities) {
+        const parent = (e.components.transform3d as { parent?: string } | undefined)?.parent;
+        if (parent && parts.has(parent) && !parts.has(e.id)) {
+          parts.add(e.id);
+          grew = true;
+        }
+      }
+    }
+    parts.delete('e1');
+    doc.removeEntities([...parts]);
+    doc.updateEntities(['e1'], 'Use the model', (e) => {
+      Object.assign(e.components.mesh3d as object, { shape: 'gltf', modelAsset: 'assets/models/dirt-box.glb', modelOwnSize: true });
+      // its wheels are still there to drive on, with nothing drawn on them
+      for (const wheel of (e.components.vehicle3d as { wheels: { node?: unknown }[] }).wheels) delete wheel.node;
+    });
     const env = doc.env3d!;
-    doc.setEnv3D({ water: { ...env.water!, enabled: false }, fogEnabled: false, volumetricFog: { ...env.volumetricFog!, enabled: false }, ambientOcclusion: { ...env.ambientOcclusion!, enabled: false }, postProcess: { ...env.postProcess!, enabled: false } });
+    // flat sand: on a dune the car would roll down it by itself, and gather dirt while the test looks at it
+    const terrain = { ...env.terrain!, baseY: 0, heights: new Array<number>((env.terrain!.segments + 1) ** 2).fill(0) };
+    doc.setEnv3D({ terrain, water: { ...env.water!, enabled: false }, fogEnabled: false, volumetricFog: { ...env.volumetricFog!, enabled: false }, ambientOcclusion: { ...env.ambientOcclusion!, enabled: false }, postProcess: { ...env.postProcess!, enabled: false } });
     window.__store!.set({ selection: ['e1'] });
   });
 
@@ -204,6 +223,10 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
     )
     .toBeGreaterThan(25);
   await page.waitForTimeout(3000); // the car lands, the camera settles
+  // the few centimetres it moved on landing count; standing still after that does not
+  await setVar(page, 'setDirt', 0);
+  await expect.poll(() => value(page)).toBe(0);
+  await page.waitForTimeout(1500);
   expect(await value(page)).toBe(0);
   const same = await page.evaluate((box) => {
     const grabbed = (window as unknown as { __grab(b: number[]): number[] }).__grab;
@@ -229,7 +252,9 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.keyboard.down('w');
   await expect.poll(() => value(page), { timeout: 60_000 }).toBeGreaterThan(0.5);
   await page.keyboard.up('w');
-  await page.waitForTimeout(2500);
+  // the handbrake stays on from here: a car left to coast goes on gathering dirt
+  await page.keyboard.down('Space');
+  await expect.poll(() => page.evaluate(() => Math.abs((window.__play!.sim.world.withTag('player')[0]!.get('state:vehicle3d') as { speed: number }).speed)), { timeout: 30_000 }).toBeLessThan(0.2);
   const driven = await grab(page);
   expect(bright(clean) - bright(driven)).toBeGreaterThan(15);
   await page.screenshot({ path: shot('dirt-driven.png') });
@@ -251,6 +276,18 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.evaluate(() => window.__play!.session.loadFrom('slot1'));
   await expect.poll(() => value(page), { timeout: 20_000 }).toBeCloseTo(0.9, 3);
 
+  // ---- wheel-deep water washes it, though the buggy's body rides above the surface ----
+  const water = (enabled: boolean) =>
+    page.evaluate((on) => {
+      const env = window.__play!.sim.runtime.scratch.get('env3d') as Record<string, unknown>;
+      window.__play!.sim.runtime.scratch.set('env3d', { ...env, water: { ...(env.water as object), enabled: on, levelY: 0.2, width: 400, depth: 400 } });
+    }, enabled);
+  await water(true);
+  await expect.poll(() => value(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  await water(false);
+  await setVar(page, 'setDirt', 0.9);
+  await expect.poll(() => value(page)).toBeCloseTo(0.9, 3);
+
   // ---- rain (turned on by the script) washes it ----
   await setVar(page, 'storm', 1);
   await expect.poll(() => value(page), { timeout: 60_000 }).toBeLessThan(0.6);
@@ -260,6 +297,13 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.waitForTimeout(700);
   expect(await value(page)).toBeCloseTo(after, 5);
   expect(bright(await grab(page))).toBeGreaterThan(bright(caked) + 4);
+
+  // ---- a model that is swapped for a plain shape is let go of, with its mask ----
+  await page.getByTestId('btn-stop').click();
+  const painted = () => page.evaluate(() => (window as unknown as { __viewport3d: { renderer3d: { dirt: { models: Map<number, unknown> } } } }).__viewport3d.renderer3d.dirt.models.size);
+  await expect.poll(painted, { timeout: 30_000 }).toBe(1);
+  await page.evaluate(() => window.__store!.doc!.updateEntities(['e1'], 'A box again', (e) => Object.assign(e.components.mesh3d as object, { shape: 'box' })));
+  await expect.poll(painted).toBe(0);
 
   expect(errors).toEqual([]);
   await app.close();

@@ -190,6 +190,8 @@ export function loadScene(sim: Simulation, scene: SceneData, opts: LoadOptions =
     if (collider) collider.inside = [];
     byId.set(e.id, entity);
   }
+  // how dirty the player starts here: what a save that says nothing about dirt goes back to (see story/save.ts)
+  sim.runtime.scratch.set('authoredDirt', sim.world.withTag('player')[0]?.get<{ amount?: number }>('dirt3d')?.amount ?? 0);
   sim.runtime.wires = structuredClone(scene.wires);
   sim.runtime.sheet = structuredClone(scene.events);
   sim.runtime.graphs = structuredClone(scene.graphs ?? []);

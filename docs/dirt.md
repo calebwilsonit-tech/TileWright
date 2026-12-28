@@ -23,6 +23,9 @@ Put the part on the vehicle: its value also covers the models of objects parente
 
 ## What counts as ground
 
+Movement counts from a crawl (about 1 km/h) up. A vehicle is judged by the ground under each of its wheels that is touching, so it
+gets muddy or washed by what its wheels are in, however high its body rides; anything else by what is under its collider.
+
 - A 3D terrain whose **surface** is *sand* or *dirt*, while the object is on it (not in the air).
 - A solid object, or a trigger volume, with the tag `mud`, `dirt`, `sand` or `water`, or whose material surface is sand or dirt.
   A collider is what gives it its size. This is how a scene has mud.
