@@ -28,6 +28,7 @@ import {
   type Body3D,
   type Collider3D,
   type Entity,
+  type Face3D,
   type Mesh3D,
   type MocapGestureName,
   type SimContext,
@@ -263,6 +264,14 @@ class EntityView implements ScriptEntity {
   setColor3d(hex: number): void {
     const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
     if (m) m.material.color = hex;
+  }
+  animate(clip: string): void {
+    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (m) m.modelClip = clip || undefined;
+  }
+  face(weights: Record<string, number>): void {
+    const now = this.entity.get<Face3D>(C3D.Face3D);
+    this.entity.set(C3D.Face3D, { ...now, weights: { ...now?.weights, ...weights } });
   }
   /** Used for errors: which script this is. */
   get script(): string {

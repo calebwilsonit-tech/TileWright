@@ -11,4 +11,8 @@ export * from './visuals3d';
 export * from './realism3d';
 export * from './sprite3d';
 export * from './sprite-to-3d';
+export * from './model-animator';
+export * from './model-face';
+export * from './model-look';
+export * from './model-retarget';
 export * from './renderer3d';

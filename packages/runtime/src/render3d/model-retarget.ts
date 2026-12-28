@@ -1,0 +1,71 @@
+import * as THREE from 'three';
+import type { HumanoidBoneName } from './humanoid-rig';
+
+/**
+ * Carries a pose onto an imported skeleton. A pose's turns are written for the built-in avatar: every bone's axes line up
+ * with the model's (up, forward, left) and the arms hang straight down. An imported skeleton has neither: its bones have
+ * their own axes, and it is usually modelled in an A or T pose. So for each mapped bone two fixed turns are worked out
+ * once, and the bone's own rotation is `before * q * after`.
+ */
+export interface Retarget {
+  before: THREE.Quaternion;
+  after: THREE.Quaternion;
+}
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+/** Which mapped bone each limb bone points at. */
+const TOWARDS: Partial<Record<HumanoidBoneName, HumanoidBoneName>> = {
+  leftUpperArm: 'leftLowerArm',
+  leftLowerArm: 'leftHand',
+  rightUpperArm: 'rightLowerArm',
+  rightLowerArm: 'rightHand',
+  leftUpperLeg: 'leftLowerLeg',
+  leftLowerLeg: 'leftFoot',
+  rightUpperLeg: 'rightLowerLeg',
+  rightLowerLeg: 'rightFoot',
+};
+
+/** `space` is the object the model hangs in; its axes are the ones a pose is written in. */
+export function retargets(space: THREE.Object3D, bones: ReadonlyMap<HumanoidBoneName, THREE.Object3D>): Map<HumanoidBoneName, Retarget> {
+  space.updateMatrixWorld(true);
+  const inSpace = space.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const turn = (o: THREE.Object3D): THREE.Quaternion => inSpace.clone().multiply(o.getWorldQuaternion(new THREE.Quaternion()));
+  const place = (o: THREE.Object3D): THREE.Vector3 => space.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+  const names = new Map([...bones].map(([name, object]) => [object, name]));
+
+  /** The turn that brings a limb bone from the way it was modelled to hanging straight down. */
+  const corrections = new Map<HumanoidBoneName, THREE.Quaternion>();
+  const aim = (from: THREE.Object3D, to: THREE.Object3D): THREE.Quaternion | undefined => {
+    const way = place(to).sub(place(from));
+    return way.lengthSq() < 1e-8 ? undefined : new THREE.Quaternion().setFromUnitVectors(way.normalize(), DOWN);
+  };
+  const correction = (name: HumanoidBoneName): THREE.Quaternion => {
+    let found = corrections.get(name);
+    if (found) return found;
+    const bone = bones.get(name)!;
+    const next = TOWARDS[name] ? bones.get(TOWARDS[name]) : undefined;
+    if (next) found = aim(bone, next);
+    else if (name === 'leftHand' || name === 'rightHand') {
+      const finger = bone.children.find((c) => /middle/i.test(c.name)) ?? bone.children.find((c) => (c as THREE.Bone).isBone);
+      found = finger ? aim(bone, finger) : above(bone);
+    }
+    found ??= new THREE.Quaternion();
+    corrections.set(name, found);
+    return found;
+  };
+  /** The correction of the nearest mapped bone over `bone`, which `bone` is carried along by. */
+  const above = (bone: THREE.Object3D): THREE.Quaternion => {
+    for (let at = bone.parent; at && at !== space; at = at.parent) {
+      const name = names.get(at);
+      if (name) return correction(name);
+    }
+    return new THREE.Quaternion();
+  };
+
+  const out = new Map<HumanoidBoneName, Retarget>();
+  for (const [name, bone] of bones) {
+    const parent = bone.parent ? turn(bone.parent) : new THREE.Quaternion();
+    out.set(name, { before: above(bone).clone().multiply(parent).invert(), after: correction(name).clone().multiply(turn(bone)) });
+  }
+  return out;
+}

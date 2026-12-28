@@ -34,7 +34,11 @@ import {
   followHeadingYaw,
   chaseHeadingYaw,
   sunShadowFocus,
+  type Face3D,
 } from './types';
+import { ModelAnimator } from './model-animator';
+import { ModelFace, setMorphs } from './model-face';
+import { applyModelLook } from './model-look';
 import type { VehicleState3D } from './physics-api3d';
 import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
 import {
@@ -186,7 +190,8 @@ interface EntityNode3D {
   /** Cached local bounding box for fast frustum & occlusion culling without recomputing every frame. */
   localBox: THREE.Box3;
   avatar?: HumanoidPoseTarget;
-  mixer?: THREE.AnimationMixer;
+  animator?: ModelAnimator;
+  face: ModelFace;
   light?: THREE.Light;
   label?: THREE.Sprite;
   particles?: ParticlePool3D;
@@ -1361,6 +1366,7 @@ export class Renderer3D {
           fullTris: 0,
           tierTris: { high: 0, medium: 0, low: 0 },
           meshVisible: true,
+          face: new ModelFace(),
           culledBy: 'none',
           localBox: new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)),
           scatterSig: '',
@@ -1378,7 +1384,12 @@ export class Renderer3D {
       this.syncEntityParticles(e, node, dt);
       this.syncEntityScatter(e, node);
       if (this.showHelpers) this.syncEntityHelpers(e, node);
-      node.mixer?.update(dt);
+      node.animator?.update(dt);
+      const face = node.face.weights(e.get<Face3D>(C3D.Face3D), this.elapsed, e.id);
+      if (face) {
+        setMorphs(node.group, face);
+        if (node.avatar instanceof ProceduralHumanoidAvatar) node.avatar.applyPose({ bones: {}, blendshapes: face }, { body: false });
+      }
 
       const pending = this.pendingPoses.get(e.id);
       if (pending && node.avatar && node.activeTier === 'high') {
@@ -1550,6 +1561,8 @@ export class Renderer3D {
         mq: Math.round(medQ * 100),
         lq: Math.round(lowQ * 100),
       });
+      // the clip is not part of the signature: changing it fades across rather than loading the model again
+      node.animator?.play(mesh3d.modelClip);
       if (sig === node.meshSig) return;
       node.meshSig = sig;
       this.clearVisual(node);
@@ -1722,7 +1735,7 @@ export class Renderer3D {
     node.lodMedium = undefined;
     node.lodLow = undefined;
     node.visual = undefined;
-    node.mixer = undefined;
+    node.animator = undefined;
   }
 
   private loadGltfIntoNode(
@@ -1764,6 +1777,10 @@ export class Renderer3D {
       });
 
       const fullTris = countObjectTriangles(rootObj);
+      applyModelLook(rootObj);
+      rootObj.traverse((o) => {
+        o.userData.entityId = entityId;
+      });
       if (highQ < 0.98) {
         rootObj.traverse((o) => {
           const m = o as THREE.Mesh;
@@ -1789,11 +1806,8 @@ export class Renderer3D {
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
 
       if (loaded.animations.length > 0) {
-        node.mixer = new THREE.AnimationMixer(rootObj);
-        const clip = (clipName ? loaded.animations.find((c) => c.name === clipName) : loaded.animations[0]) ?? loaded.animations[0];
-        if (clip && clipName) {
-          node.mixer.clipAction(clip).play();
-        }
+        node.animator = new ModelAnimator(rootObj, loaded.animations);
+        node.animator.play(clipName);
       }
     };
 

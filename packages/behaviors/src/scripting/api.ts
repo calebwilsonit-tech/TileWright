@@ -86,6 +86,10 @@ export interface ScriptEntity {
   sz: number;
   /** Change this 3D object's PBR albedo colour (0xRRGGBB). */
   setColor3d(hex: number): void;
+  /** Play one of an imported 3D model's animation clips by name ("idle", "walk"), fading across from the last. "" stands still. */
+  animate(clip: string): void;
+  /** Set face shapes by name, 0 to 1, like { jawOpen: 0.6, mouthSmileLeft: 1 }. Shapes left out keep their value. */
+  face(weights: Record<string, number>): void;
 }
 
 /** The game, as a script sees it. */

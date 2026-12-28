@@ -29,6 +29,7 @@ export const C3D = {
   Scatter3D: 'scatter3d',
   IK3D: 'ik3d',
   MocapAvatar: 'mocapAvatar',
+  Face3D: 'face3d',
 } as const;
 
 export interface Transform3D {
@@ -212,7 +213,7 @@ export interface Mesh3D {
   modelAsset?: string;
   /** Keep an imported model at the size and origin it was made with, for scenery (default: scaled to a person when far off, centred, feet on the ground). */
   modelOwnSize?: boolean;
-  /** Optional animation clip index/name inside a GLTF model. */
+  /** The animation clip of an imported model to play, by name. Change it while the game runs and it fades across; empty stands still. */
   modelClip?: string;
   material: Material3D;
   /** Styling for the built-in articulated 3D humanoid rig. */
@@ -223,6 +224,16 @@ export interface Mesh3D {
   meshQuality?: number;
   /** Per-object Level-of-Detail (LOD) and culling controls. */
   lod?: MeshLodConfig;
+}
+
+/**
+ * What a face is doing: weights (0..1) for the model's face shapes by name, such as jawOpen or mouthSmileLeft. Face capture
+ * on the same object wins over these for the shapes it sends.
+ */
+export interface Face3D {
+  weights: Record<string, number>;
+  /** Blink now and then by itself. */
+  autoBlink?: boolean;
 }
 
 export type Light3DKind = 'directional' | 'point' | 'spot' | 'hemisphere' | 'ambient';

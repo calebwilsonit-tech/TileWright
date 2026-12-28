@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { retargets, type Retarget } from './model-retarget';
 import { makeHumanoidAppearance, type HairStyle3D, type HumanoidAppearance } from './types';
 
 /**
@@ -45,7 +46,6 @@ export interface HumanoidPoseTarget {
 }
 
 const _q = new THREE.Quaternion();
-const _restQ = new THREE.Quaternion();
 
 /**
  * Sculpted Stylized 3D Humanoid Avatar with clean indie-game anatomy, layered jacket/hoodie silhouette,
@@ -544,6 +544,9 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   private readonly boneMap = new Map<HumanoidBoneName, THREE.Object3D>();
   private readonly restQuats = new Map<HumanoidBoneName, THREE.Quaternion>();
   private readonly restHipsPos = new THREE.Vector3();
+  private turns = new Map<HumanoidBoneName, Retarget>();
+  /** Metres of the pose's hip movement to this skeleton's hips parent's own units. */
+  private readonly hipsFrame = new THREE.Matrix3();
   private readonly morphMeshes: THREE.Mesh[] = [];
   readonly foundBones: HumanoidBoneName[] = [];
   readonly foundMorphCount: number;
@@ -595,6 +598,15 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
       }
     });
     this.foundMorphCount = morphCount;
+
+    this.turns = retargets(this.root, this.boneMap);
+    const hips = this.boneMap.get('hips');
+    if (hips?.parent) {
+      // poses move the hips of a body whose hips are 0.92 up; shorter and taller ones move in proportion
+      const height = hips.getWorldPosition(new THREE.Vector3()).y;
+      const scale = height > 0.05 ? height / 0.92 : 1;
+      this.hipsFrame.setFromMatrix4(hips.parent.matrixWorld).invert().multiplyScalar(scale);
+    }
   }
 
   applyPose(pose: HumanoidPoseData, options?: { body?: boolean; face?: boolean; rootMotion?: boolean }): void {
@@ -607,23 +619,16 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
       if (!applyBody && !isHead) continue;
       if (!applyFace && isHead) continue;
       const q = pose.bones[name];
-      const rest = this.restQuats.get(name);
-      if (q && rest) {
-        _restQ.copy(rest);
+      const turn = this.turns.get(name);
+      if (q && turn) {
         _q.set(q[0], q[1], q[2], q[3]);
-        bone.quaternion.copy(_restQ).multiply(_q);
+        bone.quaternion.copy(turn.before).multiply(_q).multiply(turn.after);
       }
     }
 
     if (applyBody && applyRoot && pose.hipsOffset) {
       const hips = this.boneMap.get('hips');
-      if (hips) {
-        hips.position.set(
-          this.restHipsPos.x + pose.hipsOffset[0],
-          this.restHipsPos.y + pose.hipsOffset[1],
-          this.restHipsPos.z + pose.hipsOffset[2],
-        );
-      }
+      if (hips) hips.position.fromArray(pose.hipsOffset).applyMatrix3(this.hipsFrame).add(this.restHipsPos);
     }
 
     if (applyFace && pose.blendshapes && this.morphMeshes.length > 0) {
