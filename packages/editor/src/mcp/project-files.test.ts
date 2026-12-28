@@ -2,7 +2,7 @@ import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { listProjectFolder, projectPath, readProjectBytes } from './project-files';
+import { containedProjectPath, listProjectFolder, projectPath, readProjectBytes } from './project-files';
 
 test('project file tools deny traversal, secrets, aliases and links to another project', async () => {
   const base = await mkdtemp(path.join(os.tmpdir(), 'tw-mcp-files-'));
@@ -35,5 +35,20 @@ test('project file tools deny traversal, secrets, aliases and links to another p
     await expect(readProjectBytes(inside, 2)).rejects.toThrow('read limit');
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('viewport path resolution permits ordinary contained assets that assistant policy excludes', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'tw-viewport-'));
+  try {
+    const asset = 'assets/models/exports/private.obj';
+    await mkdir(path.join(root, 'assets/models/exports'), { recursive: true });
+    await writeFile(path.join(root, asset), 'asset');
+    await expect(projectPath(root, asset, [])).rejects.toThrow('private project folder');
+    const file = await containedProjectPath(root, asset);
+    expect(Buffer.from(await readProjectBytes(file, 128)).toString()).toBe('asset');
+    await expect(async () => containedProjectPath(root, '../outside.obj')).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

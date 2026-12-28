@@ -99,6 +99,7 @@ function environmentPatch(object: z.ZodObject, root = false): z.ZodObject {
 }
 
 export const ENGINE_TOOL_SPECS: ToolSpec[] = [
+  { name: 'get_plugin_assistant_notes', kind: 'read', description: 'Get the assistant instructions contributed by the enabled plugins. Read them before using plugin features in the open project.', schema: z.strictObject({}) },
   { name: 'list_3d_nodes', kind: 'read', description: 'List 3D nodes in the open scene, with their hierarchy, XYZ transforms, and mesh, material, light, camera, collider, body and vehicle settings. Pass target to inspect just one node. The environment is in get_3d_look.', schema: z.strictObject({ target: ref.optional(), ...page }) },
   { name: 'create_3d_node', kind: 'act', description: 'Create a 3D node with an optional parent, mesh including model and material, light, camera, collider, rigid body and vehicle. An empty node can group children. Setting a vehicle preset adds its chassis body and collider. Returns the new node ID.', schema: nodePatch },
   { name: 'update_3d_node', kind: 'act', description: 'Update the named 3D node. Change its transform to move, rotate or scale it, and parent to reparent it. Component objects merge into current settings. Use null to remove a component. Set a vehicle preset to reset its chassis and tuning.', schema: nodePatch.partial().extend({ target: ref }) },

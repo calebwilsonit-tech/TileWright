@@ -1,3 +1,4 @@
+import { cleanEditablePath } from './path-rules';
 import { describe, expect, it } from 'vitest';
 import { approvalClass, mayRunUnasked, pluginToolKind, whyAsked } from './approval';
 import { TOOLS } from './tools';
@@ -77,4 +78,15 @@ it('engine tool approval protects script execution and removal at every permissi
   expect(approvalClass('update_3d_node', { collider: null })).toBe('delete');
   expect(approvalClass('set_3d_environment', { settings: { postProcess: null } })).toBe('delete');
   expect(approvalClass('update_3d_node', { transform: { x: 1 } })).toBe('edit');
+});
+
+it('protects client settings, scripts and project manifests from automatic edits', () => {
+  for (const path of ['.mcp.json', '.claude/settings.json', '.vscode/tasks.json', 'config\\.tool\\settings.json']) {
+    expect(() => cleanEditablePath(path), path).toThrow('dot-prefixed');
+  }
+  for (const path of ['package.json', 'tools/package-lock.json', 'tools/setup.js', 'build.cmd', 'pyproject.toml', 'vendor/module.mts']) {
+    expect(approvalClass('write_project_file', { path }), path).toBe('code');
+    expect(mayRunUnasked(approvalClass('write_project_file', { path })), path).toBe(false);
+  }
+  expect(approvalClass('write_project_file', { path: 'docs/changelog.md' })).toBe('edit');
 });

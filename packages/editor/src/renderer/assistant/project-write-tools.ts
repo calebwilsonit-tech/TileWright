@@ -1,10 +1,10 @@
-import { cleanRelative, fileKind, lineDiff } from '@tilewright/assistant';
+import { cleanEditablePath, fileKind, lineDiff } from '@tilewright/assistant';
 import { store } from '../app/store';
 import { assistantFiles } from '../project/assistant-files';
 import { fail, requireEditing, type Proposal } from './tool-core';
 
 function editablePath(raw: string): string {
-  const clean = cleanRelative(raw);
+  const clean = cleanEditablePath(raw);
   if (/^assets\/scripts(?:\/|$)/i.test(clean)) return fail('Use write_script to edit game behavior source.');
   if (/^(?:project\.json$|project\.before-.*\.json$|scenes\/|assets\/(?:dialogues|cutscenes|prefabs|sprites|plugins|mocap|tiles|audio|screens)(?:\/|$))/i.test(clean)) {
     return fail('Use the corresponding Tilewright editor tool for engine-managed files.');

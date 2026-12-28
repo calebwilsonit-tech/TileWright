@@ -58,6 +58,7 @@ export interface TilewrightApi {
   };
   editorClose(confirm: () => Promise<boolean>): void;
   project?: {
+    readViewportAsset(root: string, relative: string): Promise<Uint8Array>;
     unsaved(detail: string): Promise<'save' | 'discard' | 'cancel'>;
     trustScripts(dir: string): Promise<boolean>;
     watch(dir: string): Promise<void>;

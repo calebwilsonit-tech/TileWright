@@ -1,16 +1,59 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 export interface Session {
   port: number;
+  pid: number;
   token: string;
 }
 
 const tokenPattern = /^[a-f0-9]{64}$/;
 export const newToken = (): string => randomBytes(32).toString('hex');
+
+/** Keep MCP discovery independent of Electron's product name and release packaging. */
+export function sessionDirectory(platform = process.platform, env = process.env, home = homedir()): string {
+  if (platform === 'win32') return path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), 'Tilewright', 'mcp');
+  const config = platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return path.join(config, 'Tilewright', 'mcp');
+}
+
+export const instanceSessionFile = (dir: string, pid: number): string => path.join(dir, `session-${pid}.json`);
+
+export async function discoverSession(dir: string): Promise<string> {
+  const entries = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  });
+  const sessions = await Promise.all(entries.filter((name) => /^session-[1-9][0-9]*\.json$/.test(name)).map(async (name) => {
+    const file = path.join(dir, name);
+    try {
+      const { pid } = await readSession(file);
+      if (file !== instanceSessionFile(dir, pid)) return null;
+      process.kill(pid, 0);
+      return file;
+    } catch {
+      return null;
+    }
+  }));
+  const live = sessions.filter((file) => file !== null);
+  if (live.length > 1) throw new Error(`Several Tilewright editors have MCP enabled. Choose one with --session: ${live.join(', ')}`);
+  if (live.length === 0) throw new Error('Start Tilewright with --enable-mcp and open a project. Use --session for a custom editor profile.');
+  return live[0]!;
+}
+
+export function removeOwnedSession(file: string, token: string): void {
+  try {
+    const stat = lstatSync(file);
+    if (stat.isFile() && stat.size <= 1024 && JSON.parse(readFileSync(file, 'utf8')).token === token) unlinkSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e;
+  }
+}
 
 export function authenticates(header: string | undefined, token: string): boolean {
   const supplied = header?.startsWith('Bearer ') ? header.slice(7) : '';
@@ -53,7 +96,7 @@ export async function readSession(file: string): Promise<Session> {
     throw new Error('MCP credential file is not private.');
   }
   const session = JSON.parse(await readFile(file, 'utf8')) as Session;
-  if (!tokenPattern.test(session?.token) || !Number.isInteger(session.port) || session.port <= 0 || session.port > 65535) {
+  if (!tokenPattern.test(session?.token) || !Number.isSafeInteger(session.pid) || session.pid <= 0 || !Number.isInteger(session.port) || session.port <= 0 || session.port > 65535) {
     throw new Error('MCP credential file is invalid.');
   }
   return session;

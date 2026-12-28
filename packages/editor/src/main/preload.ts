@@ -47,6 +47,7 @@ const door = {
     ipcRenderer.send('editor:close-ready');
   },
   project: {
+    readViewportAsset: (root: string, relative: string) => invoke<Uint8Array>('project:read-viewport-asset', root, relative),
     unsaved: (detail: string) => invoke<'save' | 'discard' | 'cancel'>('project:unsaved', detail),
     trustScripts: (dir: string) => invoke<boolean>('project:trust-scripts', dir),
     watch: (dir: string) => invoke<void>('project:watch', dir),

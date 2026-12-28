@@ -12,6 +12,12 @@ export async function projectPath(root: string, relative: string, deny: readonly
   const warning = secretReason(clean, deny);
   if (warning) throw new Error(warning);
   if (clean.split('/').some((part) => privateDirs.has(part.toLowerCase()))) throw new Error('That path is inside a private project folder.');
+  return resolveContained(root, clean);
+}
+
+export const containedProjectPath = (root: string, relative: string): Promise<string> => resolveContained(root, cleanRelative(relative));
+
+async function resolveContained(root: string, clean: string): Promise<string> {
   const realRoot = await realpath(root);
   let current = realRoot;
   for (const part of clean.split('/').filter(Boolean)) {

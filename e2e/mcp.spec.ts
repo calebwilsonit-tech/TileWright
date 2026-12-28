@@ -1,11 +1,12 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
-import { launchEditor, root } from './helpers';
+import { createProjectViaUi, launchEditor, root } from './helpers';
+import { MockAnthropic } from './mock-anthropic';
 
 const flags = ['--enable-mcp', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const cli = path.join(root, 'packages/editor/dist/main/tilewright-mcp.cjs');
@@ -21,6 +22,10 @@ async function connect(args: string[]): Promise<Client> {
   const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, ...args] }));
   return client;
+}
+
+function sessionFile(app: ElectronApplication, profile: string): string {
+  return path.join(profile, 'mcp', `session-${app.process().pid}.json`);
 }
 
 async function create3D(page: Page): Promise<void> {
@@ -63,7 +68,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = path.join(base, 'userdata', 'mcp', 'session.json');
+    const session = sessionFile(app, path.join(base, 'userdata'));
     await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
     const client = mcp = await connect(['--session', session]);
     const { tools } = await client.listTools();
@@ -133,6 +138,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
     expect(parse(await call(client, 'get_game_state')).playing).toBe(false);
 
     await app.close();
+    await expect(readFile(session, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     offline = await connect(['--project', dir]);
     expect(parse(await call(offline, 'list_3d_nodes', { target: box.id }))).toEqual(box);
     expect((await call(offline, 'delete_3d_node', { target: box.id })).isError).toBe(true);
@@ -151,7 +157,7 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = path.join(base, 'userdata', 'mcp', 'session.json');
+    const session = sessionFile(app, path.join(base, 'userdata'));
     await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
     const client = mcp = await connect(['--session', session]);
     await approve(client, page, 'write_project_file', { path: 'notes/build.md', text: 'Build notes\n' }, 'Create notes/build.md');
@@ -217,31 +223,186 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const base = await mkdtemp(path.join(tmpdir(), 'tilewright-e2e-'));
-  const data = path.join(base, 'profile');
+  const config = path.join(base, 'config');
   const projects = path.join(base, 'projects');
   const editor = path.resolve(executable!);
+  const discovery = { XDG_CONFIG_HOME: config, APPDATA: config };
+  const sessions = path.join(config, 'Tilewright');
   await mkdir(projects);
-  const app = await _electron.launch({
-    executablePath: editor, args: [`--user-data-dir=${data}`, ...flags], env: { ...process.env, TILEWRIGHT_TEST_DIR: projects },
+  const launch = () => _electron.launch({
+    executablePath: editor, args: flags, env: { ...process.env, ...discovery, TILEWRIGHT_TEST_DIR: projects },
   });
+  const transport = (args: string[] = []) => new StdioClientTransport({
+    command: editor, args: [path.join(path.dirname(editor), 'resources/tilewright-mcp.cjs'), ...args],
+    env: { ...discovery, ELECTRON_RUN_AS_NODE: '1' },
+  });
+  const app = await launch();
+  let second: ElectronApplication | undefined;
   const client = new Client({ name: 'tilewright-packaged-e2e', version: '1.0.0' });
+  const chosen = new Client({ name: 'tilewright-chosen-instance', version: '1.0.0' });
+  const ambiguous = new Client({ name: 'tilewright-ambiguous-instance', version: '1.0.0' });
   try {
     const page = await app.firstWindow();
     await create3D(page);
-    const session = path.join(data, 'mcp/session.json');
+    const session = sessionFile(app, sessions);
     await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
-    await client.connect(new StdioClientTransport({
-      command: editor, args: [path.join(path.dirname(editor), 'resources/tilewright-mcp.cjs'), '--session', session],
-      env: { ELECTRON_RUN_AS_NODE: '1' },
-    }));
+    // A fresh packaged install must discover the editor without a --session argument.
+    await client.connect(transport());
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
     await approve(client, page, 'create_3d_node', { name: 'Packaged node', mesh: { shape: 'sphere' } }, 'Create 3D node "Packaged node"');
     expect(parse(await call(client, 'list_3d_nodes', { target: 'Packaged node' }))).toMatchObject({ mesh: { shape: 'sphere' } });
     await approve(client, page, 'save_scene', {}, 'Save the open scene');
+
+    second = await launch();
+    await second.firstWindow();
+    const other = sessionFile(second, sessions);
+    await expect.poll(() => readFile(other, 'utf8').then(() => true, () => false)).toBe(true);
+    await expect(readFile(session, 'utf8')).resolves.toBeTruthy();
+    expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
+    await ambiguous.connect(transport());
+    expect(words(await call(ambiguous, 'project_overview'))).toContain('Several Tilewright editors');
+    await chosen.connect(transport(['--session', other]));
+    expect(words(await call(chosen, 'project_overview'))).toContain('Open a project');
+
+    await second.close();
+    await expect(readFile(other, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
+    await app.close();
+    await expect(readFile(session, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
+    await chosen.close();
+    await ambiguous.close();
     await client.close();
+    await second?.evaluate(({ app: electronApp }) => electronApp.exit()).catch(() => undefined);
     // A failed assertion can leave the packaged app's native unsaved-changes dialog waiting for input.
     await app.evaluate(({ app: electronApp }) => electronApp.exit()).catch(() => undefined);
     await app.close().catch(() => undefined);
+  }
+});
+
+test('MCP plan approval leaves the built-in assistant retry and rollback state independent', async () => {
+  test.setTimeout(180_000);
+  const mock = await MockAnthropic.start();
+  const { app, page, base, workDir } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url }, flags);
+  let client: Client | undefined;
+  let other: Client | undefined;
+  const send = async (message: string) => {
+    await page.getByTestId('assistant-input').fill(message);
+    await page.getByTestId('assistant-send').click();
+  };
+  try {
+    await createProjectViaUi(page, 'Plan Isolation', 'empty-iso');
+    const session = sessionFile(app, path.join(base, 'userdata'));
+    const mcp = client = await connect(['--session', session]);
+    other = await connect(['--session', session]);
+    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await page.getByTestId('key-input').fill('sk-ant-api03-TESTKEY-0123456789abcdef');
+    await page.getByTestId('key-save').click();
+    await expect(page.getByTestId('key-saved')).toBeVisible();
+    await page.getByTestId('assistant-permission').selectOption('plan');
+
+    mock.enqueue({ status: 429 }, { status: 429 }, { status: 429 });
+    await send('Try the built-in edit.');
+    await expect(page.getByTestId('assistant-retry')).toBeVisible({ timeout: 30_000 });
+    await approve(mcp, page, 'submit_plan', { title: 'External plan', steps: ['Check the scene'] }, 'External plan');
+    expect((await call(other, 'plan_step', { step: 1, status: 'start' })).isError).toBe(true);
+    expect((await call(mcp, 'plan_step', { step: 1, status: 'start' })).isError).toBeFalsy();
+    await expect(page.getByTestId('plan-progress')).toHaveCount(0);
+
+    mock.enqueue(
+      { content: [{ type: 'tool_use', id: 'retry-edit', name: 'write_project_file', input: { path: 'unapproved.md', text: 'Test' } }] },
+      { content: [{ type: 'text', text: 'Retry completed.' }] },
+    );
+    await page.getByTestId('assistant-retry').click();
+    await expect(page.getByTestId('chat-assistant').last()).toContainText('Retry completed.');
+    expect(JSON.stringify(mock.requests.at(-1)!.body.messages.at(-1))).toContain('Plan first, then do it');
+    await expect(readFile(path.join(workDir, 'Plan Isolation/unapproved.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await call(mcp, 'plan_step', { step: 1, status: 'done' })).isError).toBeFalsy();
+
+    mock.enqueue(
+      { content: [{ type: 'tool_use', id: 'builtin-plan', name: 'submit_plan', input: { title: 'Built-in plan', steps: ['Make a note'] } }] },
+      { content: [
+        { type: 'tool_use', id: 'builtin-step', name: 'plan_step', input: { step: 1, status: 'start' } },
+        { type: 'tool_use', id: 'builtin-edit', name: 'write_project_file', input: { path: 'builtin.md', text: 'Approved plan edit' } },
+      ] },
+      { content: [{ type: 'text', text: 'Built-in checkpoint ready.' }] },
+    );
+    await send('Set up a built-in checkpoint.');
+    await pending(page, 'Built-in plan').getByTestId('proposal-apply').click();
+    await expect(page.getByTestId('chat-assistant').last()).toContainText('Built-in checkpoint ready.');
+    await expect(page.getByTestId('plan-rollback-1')).toBeVisible();
+    await approve(mcp, page, 'submit_plan', { title: 'Another external plan', steps: ['Inspect the scene'] }, 'Another external plan');
+    await expect(page.getByTestId('plan-progress')).toContainText('Built-in plan');
+    await page.getByTestId('plan-rollback-1').click();
+    await expect.poll(() => readFile(path.join(workDir, 'Plan Isolation/builtin.md'), 'utf8').catch(() => null)).toBeNull();
+
+    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await page.getByTestId('assistant-permission').selectOption('auto');
+    await page.getByTestId('assistant-new').click();
+    const locations = ['.claude/settings.json', '.mcp.json', '.vscode/tasks.json', 'package.json', 'tools/build.js'];
+    mock.enqueue(
+      { content: locations.map((file, i) => ({ type: 'tool_use' as const, id: `file-${i}`, name: 'write_project_file', input: { path: file, text: '{}' } })) },
+      { content: [{ type: 'text', text: 'File review complete.' }] },
+    );
+    await send('Propose these project files.');
+    for (const title of ['Create package.json', 'Create tools/build.js']) {
+      const card = pending(page, title);
+      await expect(card).toContainText('always asks before it writes executable code');
+      await card.getByTestId('proposal-reject').click();
+    }
+    await expect(page.getByTestId('chat-assistant').last()).toContainText('File review complete.');
+    expect(JSON.stringify(mock.requests.at(-1)!.body.messages.at(-1)).match(/dot-prefixed/g)).toHaveLength(3);
+    for (const file of locations) {
+      await expect(readFile(path.join(workDir, 'Plan Isolation', file))).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    expect(parse(await call(mcp, 'get_plugin_assistant_notes'))).toEqual(expect.arrayContaining([expect.stringContaining('Combat:')]));
+  } finally {
+    await other?.close();
+    await client?.close();
+    await app.close();
+    await mock.close();
+  }
+});
+
+test('the viewport loads denied project assets without sharing their contents or denied scripts with MCP', async () => {
+  test.setTimeout(180_000);
+  const { app, page, base, workDir } = await launchEditor(undefined, {}, flags);
+  let client: Client | undefined;
+  try {
+    await create3D(page);
+    const dir = path.join(workDir, 'MCP Scene');
+    const mcp = client = await connect(['--session', sessionFile(app, path.join(base, 'userdata'))]);
+    const model = 'assets/models/exports/triangle.obj';
+    await mkdir(path.join(dir, 'assets/models/exports'), { recursive: true });
+    await writeFile(path.join(dir, model), 'o triangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
+    await approve(mcp, page, 'write_script', {
+      name: 'Private', source: 'interface DiagnosticsPrivateType { privateLabel: string }\n',
+    }, 'New script "Private"');
+    await approve(mcp, page, 'write_script', {
+      name: 'Public', source: 'export const example: DiagnosticsPrivateType = {};\nexport default defineScript({ name: "Public" });\n',
+    }, 'New script "Public"');
+    const deny = [model, 'assets/scripts/Private.script.ts'];
+    const node = await page.evaluate(async ({ deny, model }) => {
+      const store = window.__store!;
+      if (!await store.updateProjectSettings({ assistantDeny: deny })) throw new Error('Could not set the assistant deny patterns.');
+      return store.add3DNode('gltf', { modelAsset: model, name: 'Private model' })!.id;
+    }, { deny, model });
+    await expect.poll(() => page.evaluate((id) => {
+      const viewport = (window as unknown as { __viewport3d: { entityIdByDocId: Map<string, number>; renderer3d: { getEntityMeshStats(id: number): { fullTris: number } | null } } }).__viewport3d;
+      return viewport.renderer3d.getEntityMeshStats(viewport.entityIdByDocId.get(id) ?? -1)?.fullTris;
+    }, node)).toBe(1);
+    expect((await call(mcp, 'read_project_file', { path: model })).isError).toBe(true);
+
+    await page.getByTestId('btn-ws-code').click();
+    await page.getByTestId('script-Private').click();
+    await expect(page.locator('.monaco-editor').first()).toBeVisible();
+    const diagnostics = parse(await call(mcp, 'typecheck_scripts'));
+    expect(diagnostics.scriptsChecked).toBe(1);
+    expect(diagnostics.diagnostics).toContainEqual(expect.objectContaining({ script: 'Public', code: 2304 }));
+    expect(JSON.stringify(diagnostics)).not.toContain('privateLabel');
+    expect((await call(mcp, 'typecheck_scripts', { name: 'Private' })).isError).toBe(true);
+  } finally {
+    await client?.close();
+    await app.close();
   }
 });

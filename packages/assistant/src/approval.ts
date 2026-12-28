@@ -9,13 +9,14 @@
  */
 
 import { assetToolSpec } from '@tilewright/asset-tools/specs';
+import { isProjectCodePath } from './path-rules';
 
 export type ApprovalClass = 'edit' | 'delete' | 'plugins' | 'code' | 'network';
 
 const WHY: Record<Exclude<ApprovalClass, 'edit'>, string> = {
   delete: 'Claude always asks before it takes something away.',
   plugins: 'Claude always asks before it changes which plugins are on, or runs a plugin\'s tool (a plugin is code).',
-  code: 'Claude always asks before it runs a script on your computer: a script can do anything your account can.',
+  code: 'Claude always asks before it writes executable code or runs a script on your computer.',
   network: 'Claude always asks before it uses the network (a service may charge for it, and downloads can be large).',
 };
 
@@ -52,6 +53,7 @@ function removes(name: string, input: Record<string, unknown>): boolean {
 /** The class of a built-in tool call. Plugin tools are classified from what their plugin was granted (see `pluginToolKind`). */
 export function approvalClass(name: string, input: Record<string, unknown>): ApprovalClass {
   if (['write_script', 'start_play', 'run_playbot', 'profile_game', 'run_playthroughs', 'send_game_input'].includes(name)) return 'code';
+  if (name === 'write_project_file' && isProjectCodePath(String(input.path ?? ''))) return 'code';
   if (name === 'set_plugins') return 'plugins';
   if (name === 'generate_image') return 'network';
   const asset = assetToolSpec(name)?.permission;

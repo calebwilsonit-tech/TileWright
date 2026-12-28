@@ -37,6 +37,20 @@ export function cleanRelative(rel: string): string {
   return parts.join('/');
 }
 
+/** Generic project writes cannot edit client, IDE, or other hidden configuration. */
+export function cleanEditablePath(raw: string): string {
+  const clean = cleanRelative(raw);
+  if (clean.split('/').some((part) => part.startsWith('.'))) throw new PathProblem('Project file edits cannot use dot-prefixed files or folders.');
+  return clean;
+}
+
+/** Source and build configuration can execute when a client, IDE or build opens the project. */
+export function isProjectCodePath(raw: string): boolean {
+  const base = raw.replace(/\\/g, '/').split('/').at(-1)?.toLowerCase() ?? '';
+  return /\.(?:[cm]?[jt]sx?|py|rb|php|lua|ps1|bat|cmd|sh|bash|zsh|fish|html?|svg|css|glsl|vert|frag|wgsl|toml|ya?ml)$/.test(base) ||
+    /^(?:package(?:-lock)?\.json|(?:deno|bun|tsconfig|jsconfig)(?:\.[^.]+)?\.jsonc?|[^.]+[.-](?:manifest|config|tasks)\.json|(?:manifest|config|tasks|angular|nx|turbo|composer|app)\.json|(?:agents|claude|gemini)\.md|pom\.xml|makefile|dockerfile|gulpfile|gemfile|rakefile|justfile|cmakelists\.txt)$/.test(base);
+}
+
 /**
  * Files that very likely hold a secret (a password, a key, a token). The assistant neither reads nor lists them, whatever they are
  * called inside the project; the person can add more patterns in Project settings. A pattern is matched against the whole path and

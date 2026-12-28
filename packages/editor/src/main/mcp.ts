@@ -2,6 +2,7 @@ import { app, ipcMain, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { startBridge } from '../mcp/bridge';
+import { instanceSessionFile, sessionDirectory } from '../mcp/session';
 import type { BridgeCall } from '../shared/mcp';
 
 export async function startEditorMcp(editor: WebContents): Promise<void> {
@@ -26,7 +27,8 @@ export async function startEditorMcp(editor: WebContents): Promise<void> {
     if (event.isMainFrame && !event.isSameDocument) reset();
   });
   editor.on('render-process-gone', reset);
-  const stop = await startBridge(path.join(app.getPath('userData'), 'mcp', 'session.json'), (request, signal) => {
+  const dir = app.commandLine.hasSwitch('user-data-dir') ? path.join(app.getPath('userData'), 'mcp') : sessionDirectory();
+  const stop = await startBridge(instanceSessionFile(dir, process.pid), (request, signal) => {
     if (!ready()) {
       if (request.method === 'list') return Promise.resolve([]);
       throw new Error('Open a project in Tilewright before calling editor tools.');
@@ -55,8 +57,17 @@ export async function startEditorMcp(editor: WebContents): Promise<void> {
     reset();
     ipcMain.off('mcp:ready', onReady);
     ipcMain.off('mcp:result', onResult);
-    void stop().catch((e: unknown) => console.error('Tilewright MCP shutdown failed:', e));
+    app.off('will-quit', close);
+    editor.off('destroyed', close);
+    try {
+      stop();
+    } catch (e) {
+      console.error('Tilewright MCP shutdown failed:', e);
+    }
   };
   if (editor.isDestroyed()) close();
-  else editor.once('destroyed', close);
+  else {
+    app.once('will-quit', close);
+    editor.once('destroyed', close);
+  }
 }

@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { MCP_TIMEOUT_MS, type BridgeRequest } from '../shared/mcp';
-import { authenticates, newToken, readSession, writeSession } from './session';
-import { rm } from 'node:fs/promises';
+import { authenticates, newToken, removeOwnedSession, writeSession } from './session';
 
 const MAX_REQUEST = 2 * 1024 * 1024;
 
@@ -23,7 +22,7 @@ async function payload(req: IncomingMessage): Promise<BridgeRequest> {
   throw new Error('Invalid MCP bridge request.');
 }
 
-export async function startBridge(file: string, dispatch: (req: BridgeRequest, signal: AbortSignal) => Promise<unknown>): Promise<() => Promise<void>> {
+export async function startBridge(file: string, dispatch: (req: BridgeRequest, signal: AbortSignal) => Promise<unknown>): Promise<() => void> {
   const token = newToken();
   let active = 0;
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, async (req, res) => {
@@ -61,14 +60,14 @@ export async function startBridge(file: string, dispatch: (req: BridgeRequest, s
   try {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('MCP could not open a loopback endpoint.');
-    await writeSession(file, { port: address.port, token });
+    await writeSession(file, { port: address.port, pid: process.pid, token });
   } catch (e) {
     server.close();
     throw e;
   }
-  return async () => {
+  return () => {
     server.close();
     server.closeAllConnections();
-    if ((await readSession(file).catch(() => null))?.token === token) await rm(file, { force: true });
+    removeOwnedSession(file, token);
   };
 }

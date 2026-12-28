@@ -18,7 +18,7 @@ import {
 } from '@tilewright/behaviors';
 import apiSource from '@tilewright/behaviors/src/scripting/api.ts?raw';
 import physicsTypes from '@tilewright/runtime/src/render3d/physics-api3d.ts?raw';
-import { dataKinds } from '@tilewright/behaviors';
+import { dataKinds, host } from '@tilewright/behaviors';
 import { Bot, extractPushPuzzle, solvePush, type PlayReport } from '@tilewright/playbot';
 import { DEFAULT_TILESET, FLAG, SLOPE, resolveInstance, type EntityData, type EventRow, type WireData } from '@tilewright/runtime';
 import { lineDiff, type ToolOutput } from '@tilewright/assistant';
@@ -154,6 +154,8 @@ async function playbot(mode: 'walk_to_goal' | 'solve_to_goal'): Promise<ToolOutp
 export async function runReadTool(name: string, input: Record<string, unknown>): Promise<ToolOutput> {
   try {
     switch (name) {
+      case 'get_plugin_assistant_notes':
+        return text(json(host.assistantNotes()));
       case 'project_overview': {
         const p = store.state.project;
         if (!p) return fail('No project is open.');

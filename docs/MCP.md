@@ -12,7 +12,10 @@ Find `resources/tilewright-mcp.cjs` beside the installed editor executable. The 
 - **Linux AppImage**. Launch the AppImage with `--enable-mcp`. To get a stable path to the stdio script, run `./Tilewright-linux.AppImage --appimage-extract 'resources/tilewright-mcp.cjs'` and point the client at the script under `squashfs-root/resources`. Replace the script when updating Tilewright.
 - **Windows**. Use `resources\tilewright-mcp.cjs` under the installation folder selected by the installer, or under the extracted ZIP. Start the app with `& 'C:\path\to\Tilewright.exe' --enable-mcp` in PowerShell.
 
-The stdio script finds the running editor under the current user profile. Default session paths are `${XDG_CONFIG_HOME:-$HOME/.config}/Tilewright/mcp/session.json` on Linux and `%APPDATA%\Tilewright\mcp\session.json` on Windows. If you start the editor with `--user-data-dir=/path/to/profile`, add `--session /path/to/profile/mcp/session.json` after the script path in your client's configuration.
+The stdio script discovers the running editor using the current OS account. On Linux it looks under `${XDG_CONFIG_HOME:-$HOME/.config}/Tilewright/mcp`. On Windows it uses `%APPDATA%\Tilewright\mcp`. Each editor writes its own `session-<pid>.json` and removes it on normal shutdown. If several editors are running, pass `--session` and the file for the editor you want. Reconnect your MCP client after restarting the editor.
+
+For an editor started with `--user-data-dir=/path/to/profile`, use `--session /path/to/profile/mcp/session-<pid>.json`. The filename uses the editor's process ID.
+
 
 ## Claude Code
 
@@ -63,12 +66,12 @@ Run `npm run build -w @tilewright/editor`. Start the editor using the local Elec
 
 ```sh
 ./node_modules/.bin/electron packages/editor --enable-mcp --user-data-dir="$PWD/.mcp-profile"
-codex mcp add tilewright -- node "$PWD/packages/editor/dist/main/tilewright-mcp.cjs" --session "$PWD/.mcp-profile/mcp/session.json"
+codex mcp add tilewright -- node "$PWD/packages/editor/dist/main/tilewright-mcp.cjs" --session "$PWD/.mcp-profile/mcp/session-<pid>.json"
 ```
 
 ## Using the tools
 
-- Call `project_overview` to find the active scene. Use `list_3d_nodes` to inspect IDs and parenting, and `get_3d_look` to see the environment and materials.
+- Call `project_overview` to find the active scene and `get_plugin_assistant_notes` to read instructions from enabled plugins. Use `list_3d_nodes` to inspect IDs and parenting, and `get_3d_look` to see the environment and materials.
 - Use `create_3d_node` and `update_3d_node` for transforms, primitive or imported meshes, materials, lights, cameras, bodies, colliders and vehicle settings. 3D coordinates use Y up. Child transforms are relative to the parent.
 - Use `write_script` for game behaviors. `typecheck_scripts` checks TypeScript against the engine API without running it. Other project text has `read_project_file` and `write_project_file`. Engine-managed files use their dedicated editor tools.
 - Use `start_play`, `send_game_input`, `get_game_state`, `read_console` and `stop_play` to exercise the game. `screenshot` returns the visible viewport as a PNG. Use `view: "window"` to include panels and overlaid game UI.
@@ -78,7 +81,7 @@ codex mcp add tilewright -- node "$PWD/packages/editor/dist/main/tilewright-mcp.
 
 The editor binds its private bridge to loopback and generates a session token on launch. The token lives in the profile’s user-only MCP directory. Keep the launcher under the same OS account as the editor. No key or token goes in client configuration.
 
-Live edits, deletes and code execution use the editor’s human approval cards, even if the built-in assistant is set to run ordinary edits automatically. **Look only** blocks changes and **Plan first** requires a plan before editing. Play and script execution also respect project script trust. File tools work inside the open project and honor its assistant deny patterns. A request cancelled before approval cannot apply its pending proposal.
+Live edits, deletes and code execution use the editor’s human approval cards, even if the built-in assistant is set to run ordinary edits automatically. **Look only** blocks changes and **Plan first** requires a plan before editing. A plan belongs to the client that submitted it. Each external plan change has its own approval and undo where supported. Play and script execution also respect project script trust. File tools work inside the open project and honor its assistant deny patterns. Generic file edits refuse dot-prefixed paths and require explicit approval for scripts and manifests. A request cancelled before approval cannot apply its pending proposal.
 
 ## Headless inspection
 

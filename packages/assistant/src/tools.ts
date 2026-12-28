@@ -710,7 +710,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'submit_plan',
     kind: 'act',
-    description: 'Show the user a plan before you build something bigger than a few small changes: a title and the steps you will take, in plain words. The user approves or rejects it. Depending on their permission setting, nothing may be changed until a plan is approved, and once it is you carry on with its steps without asking about each one. Keep steps short and in the order you will do them; name anything that is hard to take back.',
+    description: 'Show the user a plan before you build something bigger than a few small changes: a title and the steps you will take, in plain words. The user approves or rejects it. The built-in assistant may carry on after approval if the permission setting allows it. MCP clients still request approval for each change. Keep steps short and in the order you will do them; name anything that is hard to take back.',
     schema: z.object({
       title: z.string().min(1).max(120),
       steps: z.array(z.string().min(1).max(300)).min(1).max(25),
@@ -720,7 +720,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'plan_step',
     kind: 'read',
-    description: 'Tell the user which step of the approved plan you are on. Call it with status "start" before the first change of each step (a checkpoint of the project is taken, so the user can roll back to the start of the step) and with status "done" when the step is finished. The user sees the steps ticked off, can ask you to stop between steps, and can put the project back to the start of any step. If the answer says the user stopped the plan, change nothing more: say what is done and what is left.',
+    description: 'Tell the user which step of the approved plan you are on. Call it with status "start" before the first change of each step and "done" when the step is finished. The built-in assistant can take checkpoints in Plan first or automatic mode. MCP changes use their individual proposal undo when available. If the answer says the user stopped the plan, change nothing more: say what is done and what is left.',
     schema: z.object({
       step: z.number().int().min(1).max(25).describe('The number of the step in the plan, counting from 1.'),
       status: z.enum(['start', 'done']),

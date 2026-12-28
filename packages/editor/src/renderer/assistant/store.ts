@@ -94,7 +94,7 @@ class AssistantStore {
   private listeners = new Set<() => void>();
   private hooked = false;
   private external = new Map<string, AbortController>();
-  private externalPlan: { client: string; project: string } | null = null;
+  private externalPlans = new Map<string, { project: string; run: PlanRun }>();
   private externalActions = 0;
   /** Proposals that need a decision, in the order Claude asked, with what to do once they are decided. */
   private proposals = new Map<string, { proposal: Proposal; decide(approve: boolean): void }>();
@@ -210,7 +210,7 @@ class AssistantStore {
   async newChat(): Promise<void> {
     await api().assistant.reset();
     this.rejectAll();
-    this.externalPlan = null;
+    this.externalPlans.clear();
     this.snapshot = null;
     this.checkpoints.clear();
     this.rollbackText = '';
@@ -221,7 +221,6 @@ class AssistantStore {
 
   async send(text: string, mode: Mode = this.state.mode, opts: { keepPlan?: boolean } = {}): Promise<void> {
     if (!text.trim() || this.state.busy || this.externalActions) return;
-    this.externalPlan = null;
     const viaCli = this.state.settings.backend === 'cli';
     if (this.state.settings.backend === 'api' || viaCli ? (viaCli ? !this.state.status?.cli : !this.state.status?.hasKey) : false) {
       this.set({ draft: text.trim(), mode, error: { message: viaCli ? 'Claude Code is not installed on this computer. Install it (claude.com/code) and sign in by running "claude" once, or switch to an API key above.' : 'Add your Anthropic API key above, then press Send.', retryable: false, kind: 'key' } });
@@ -259,7 +258,6 @@ class AssistantStore {
 
   async retry(): Promise<void> {
     if (this.state.busy || this.externalActions) return;
-    this.externalPlan = null;
     this.set({ busy: true, error: null });
     const r = await api().assistant.retry(this.state.settings);
     if (!r.started) this.set({ busy: false });
@@ -372,9 +370,7 @@ class AssistantStore {
           if (external && this.state.settings.permission === 'look') {
             return reply({ isError: true, content: this.refusal(call.name) });
           }
-          if (external && (this.externalPlan?.client !== external.client || this.externalPlan.project !== external.project)) {
-            return reply({ isError: true, content: 'This client has no approved plan for the open project.' });
-          }
+          if (external) return this.handleExternalPlanStep(external, call, reply);
           return this.handlePlanStep(call, reply);
         });
         this.actChain = run.catch(() => undefined);
@@ -414,6 +410,25 @@ class AssistantStore {
     this.snapshot = taken.snapshot;
     this.set({ rollbackAvailable: true });
     return taken;
+  }
+
+  private externalPlanFor({ client, project }: { client: string; project: string }) {
+    const plan = this.externalPlans.get(client);
+    return plan?.project === project ? plan : undefined;
+  }
+
+  private handleExternalPlanStep(
+    external: { client: string; project: string },
+    call: AssistantToolCall,
+    reply: (out: { content: unknown; isError?: boolean }) => void,
+  ): void {
+    const plan = this.externalPlanFor(external);
+    if (!plan) return reply({ isError: true, content: 'This client has no approved plan for the open project.' });
+    const n = Number(call.input.step);
+    const result = call.input.status === 'done' ? stepDone(plan.run, n) : stepStart(plan.run, n);
+    plan.run = result.run;
+    this.push({ kind: 'tool', id: call.callId, name: call.name, status: result.ok ? 'done' : 'error', detail: result.message });
+    reply({ isError: !result.ok, content: result.message });
   }
 
   /** Claude says a step of the plan begins or is done. A checkpoint is taken before a step begins, so the project can be put back to there. */
@@ -461,7 +476,6 @@ class AssistantStore {
     if (!plan || this.state.busy) return;
     const next = nextStep(plan);
     this.set({ plan: resume(plan) });
-    if (this.externalPlan) return;
     await this.send(next === null ? 'The plan is finished: check the result and tell me what was done.' : `Go on with the plan from step ${next}.`, 'chat', { keepPlan: true });
   }
 
@@ -488,11 +502,11 @@ class AssistantStore {
   private stepOfCard = new Map<string, number>();
 
   /** Could Claude make this change right now, under the person's permission setting? A reason when it may not. */
-  private refusal(name: string, ownsPlan = true): string | null {
+  private refusal(name: string, approved = this.state.planApproved, plan = this.state.plan): string | null {
     const level = this.state.settings.permission;
     if (level === 'look') return 'The person has set Claude to "Look only", so nothing can be changed. Say what you would change and ask them to allow changes (the permission setting in the assistant) if they want it done.';
-    if (ownsPlan && this.state.plan?.paused && name !== 'submit_plan') return 'The user stopped the plan between steps, so nothing can be changed now. Say what is finished and what is left, and wait for them to tell you to go on.';
-    if (level === 'plan' && name !== 'submit_plan' && (!ownsPlan || !this.state.planApproved)) return 'The person has set Claude to "Plan first, then do it": nothing can be changed until they approve a plan. Call submit_plan with the steps you will take, and wait for the answer.';
+    if (plan?.paused && name !== 'submit_plan') return 'The user stopped the plan between steps, so nothing can be changed now. Say what is finished and what is left, and wait for them to tell you to go on.';
+    if (level === 'plan' && name !== 'submit_plan' && !approved) return 'The person has set Claude to "Plan first, then do it": nothing can be changed until they approve a plan. Call submit_plan with the steps you will take, and wait for the answer.';
     return null;
   }
 
@@ -508,8 +522,11 @@ class AssistantStore {
     reply: (out: { content: unknown; isError?: boolean }) => void,
     external?: { client: string; project: string; signal: AbortSignal },
   ): Promise<void> {
-    const ownsPlan = !external || (this.externalPlan?.client === external.client && this.externalPlan.project === external.project);
-    const refused = this.refusal(call.name, ownsPlan);
+    const clientPlan = external ? this.externalPlanFor(external) : undefined;
+    const refusal = (): string | null => external
+      ? this.refusal(call.name, clientPlan !== undefined, clientPlan?.run ?? null)
+      : this.refusal(call.name);
+    const refused = refusal();
     const doc = store.doc;
     const history = doc?.history.top;
     const mode = store.state.mode;
@@ -520,7 +537,7 @@ class AssistantStore {
       if (doc !== store.doc) return 'The scene was reloaded.';
       if (history !== doc?.history.top) return 'The scene was edited.';
       if (mode !== store.state.mode) return 'The editor changed between Edit and Play.';
-      return this.refusal(call.name, ownsPlan);
+      return refusal();
     };
     if (refused) {
       this.push({ kind: 'tool', id: call.callId, name: call.name, status: 'error', detail: 'Not allowed by the permission setting' });
@@ -595,17 +612,16 @@ class AssistantStore {
     try {
       const reason = stale();
       if (reason) throw new ToolProblem(`${reason} Request a fresh proposal.`);
-      const message = await proposal.apply(external?.signal);
+      let message = await proposal.apply(external?.signal);
       if (proposal.plan) {
         if (external) {
-          this.externalPlan = { client: external.client, project: external.project };
-          this.snapshot = null;
-          this.checkpoints.clear();
-          this.set({ rollbackAvailable: false });
+          this.externalPlans.set(external.client, { project: external.project, run: startPlan(String(call.input.title), proposal.plan.steps) });
+          message = 'The plan is approved for this MCP client. Report step progress with plan_step. Each change still needs approval and keeps its own undo when supported.';
+        } else {
+          this.set({ planApproved: true, plan: startPlan(String(call.input.title), proposal.plan.steps) });
         }
-        this.set({ planApproved: true, plan: startPlan(String(call.input.title), proposal.plan.steps) });
       } else if (!external && !proposal.report && proposal.tool !== 'submit_plan') this.changesThisRun++;
-      else if (external && ownsPlan && this.state.plan) this.set({ plan: countChange(this.state.plan) });
+      else if (clientPlan && !proposal.report) clientPlan.run = countChange(clientPlan.run);
       if (proposal.undo) this.undoers.set(call.callId, proposal.undo);
       this.patchItem(call.callId, { status: 'applied', message, undoable: proposal.undo !== undefined, ...(proposal.images ? { images: looks(proposal) } : {}) } as Partial<ChatItem>);
       reply(await resultOf(proposal, proposal.plan || proposal.report ? message : `Applied. ${message}`));

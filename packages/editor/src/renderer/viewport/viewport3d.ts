@@ -23,7 +23,7 @@ import {
 import type { EditorDoc } from '../model/doc';
 import { store, type GizmoMode } from '../app/store';
 import { studio } from '../studio/store';
-import { assistantFiles } from '../project/assistant-files';
+import { api } from '../project/api';
 import { getPlay, isTyping } from './controller';
 
 const RAD2DEG = 180 / Math.PI;
@@ -99,7 +99,8 @@ export class Viewport3DController {
       lookupSprite: (name: string) => studio.assets.get(name),
       loadAssetBytes: async (relPath: string) => {
         try {
-          return await assistantFiles().readAsset(relPath);
+          const root = store.state.project?.dir;
+          return root ? await api().project?.readViewportAsset(root, relPath) ?? null : null;
         } catch {
           return null;
         }
