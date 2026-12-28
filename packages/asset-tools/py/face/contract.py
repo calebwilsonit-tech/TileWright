@@ -32,14 +32,14 @@ class Part:
 
 
 class Look:
-    """How a material is drawn. `shading`: "pbr", "toon" (bands of light, the dark ones tinted by `shade`) or "flat" (every face one shade, no
-    smoothing); the engine reads it from the GLB. `outline`: the width in mm of an ink line round the shape. `colour` is linear RGB; `pictures`
+    """How a material is drawn. `shading`: "pbr", "toon" (bands of light, the dark ones tinted by `shade`) or "unlit" (only its colour, like paper); the engine reads it from the GLB. `outline`: the width in mm of an ink line round the shape. `colour` is linear RGB; `pictures`
     = {"colour", "normal", "surface"}: (size, size, 3) arrays, row 0 at the bottom, colour already in sRGB."""
 
-    def __init__(self, colour=(0.5, 0.5, 0.5), shading="pbr", rough=0.6, coat=0.0, ior=1.45, outline=0.0, ink=(0.02, 0.012, 0.015), bands=2, shade=(0.6, 0.55, 0.7), glow=0.0, subsurface=0.0, two_sided=False, pictures=None, name=None):
+    def __init__(self, colour=(0.5, 0.5, 0.5), shading="pbr", rough=0.6, coat=0.0, ior=1.45, outline=0.0, ink=(0.02, 0.012, 0.015), bands=2, shade=(0.6, 0.55, 0.7), glow=0.0, subsurface=0.0, two_sided=False, metal=0.0, pictures=None, name=None):
         self.colour, self.shading, self.rough, self.coat, self.ior = tuple(map(float, colour)), shading, rough, coat, ior
         self.outline, self.ink, self.bands, self.shade, self.glow = outline, tuple(map(float, ink)), bands, tuple(map(float, shade)), glow
         self.subsurface, self.two_sided, self.pictures, self.name = subsurface, two_sided, pictures, name
+        self.metal = metal
 
 
 class Character:

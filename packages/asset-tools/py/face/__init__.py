@@ -3,7 +3,7 @@
 
 Two ways of making one, which share only contract.py:
   measured/  a human or human-like creature head from anatomical measurements, rendered realistically
-  drawn/     anything that can be drawn: free outlines, given features and a style, all in one sheet (see docs/character-sheets.md)"""
+  drawn/     anything that can be drawn: free outlines, given features and a style, all in one sheet (see drawn/guide.md)"""
 
 
 def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
@@ -23,4 +23,5 @@ def make(args=None, folder=None, armature=None, collection=None, eyes_at=None):
         character = build(args, blender.occlusion)
     made = blender.put(character, folder, armature, collection, eyes_at)
     made["skeleton"]["tw_face"] = json.dumps(character.made_from)
+    made["skeleton"]["tw_marks"] = json.dumps(made["landmarks"])
     return made

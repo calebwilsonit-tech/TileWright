@@ -4,7 +4,7 @@ keeps the differences. The style only has to know how its face looks in a pose; 
 
 import numpy as np
 
-from .contract import ARKIT, Head, check
+from .contract import ARKIT, Character, check
 from .rig import Pose
 
 
@@ -14,7 +14,7 @@ def _same(rest, posed, name):
 
 
 def finish(model):
-    """`model`: a style's Model (see docs/face-styles.md)."""
+    """`model`: a Model."""
     rest = model.pose(Pose())
     opened = model.pose(Pose({"jawOpen": 1.0}))
     for name in ARKIT:
@@ -27,13 +27,14 @@ def finish(model):
                 p.shapes[name] = d
     bones = model.bones()
     for p in rest:
+        p.shapes = {n: d for n, d in p.shapes.items() if np.abs(d).max() > 0.01}
         if p.weights:
             continue
         # what an opening jaw carries down follows the jaw bone too, for games that turn the bone instead of using the shape
         d = p.shapes.get("jawOpen")
         w = np.zeros(len(p.verts)) if d is None else np.clip(-d[:, 1] / max(-min(q.shapes["jawOpen"][:, 1].min() for q in rest if "jawOpen" in q.shapes), 1e-6), 0, 1)
         p.weights = {"jaw": w, "head": 1 - w}
-    return Head(rest, model.looks(), bones, model.marks(), check(rest, _seals(model)))
+    return Character(rest, model.looks(), bones, model.marks(), check(rest, _seals(model)))
 
 
 def _seals(model):
@@ -56,10 +57,7 @@ def _seals(model):
 
 
 class Model:
-    """What a style fills in. `self.s` holds its settings."""
-
-    eye = np.array([32.0, 0.0, 0.0])  # the middle of the left eye
-    chin, neck, crown = -118.0, -170.0, 112.0  # heights
+    """A way of building a character that says where every point is in a pose. `s`: what it is built from."""
 
     def __init__(self, s):
         self.s = s
@@ -69,7 +67,7 @@ class Model:
         """Work out everything that does not depend on the pose, once."""
 
     def pose(self, face):
-        """The parts of the head with the face in this Pose."""
+        """The parts with the face in this Pose: always the same parts, points and faces, only moved."""
         raise NotImplementedError
 
     def looks(self):
@@ -77,15 +75,13 @@ class Model:
         raise NotImplementedError
 
     def gaps(self, face):
+        """How wide the eyes and the mouth are open in this Pose, in mm."""
         raise NotImplementedError
 
     def bones(self):
-        e, back = self.eye, self.eye[2] - 70
-        return {
-            "neck": ((0, self.neck, back - 10), (0, self.chin + 40, back)), "head": ((0, self.chin + 40, back), (0, self.crown, back)),
-            "jaw": ((0, self.chin * 0.25, back + 10), (0, self.chin, e[2])), "leftEye": (tuple(e), tuple(e + (0, 0, 20))),
-            "rightEye": (tuple(e * (-1, 1, 1)), tuple(e * (-1, 1, 1) + (0, 0, 20))),
-        }
+        """{bone: (head, tail, parent)}."""
+        raise NotImplementedError
 
     def marks(self):
-        return {"leftEye": tuple(self.eye), "chin": (0, self.chin, self.eye[2]), "crown": (0, self.crown, self.eye[2] - 60)}
+        """Named points; "leftEye" at least."""
+        raise NotImplementedError

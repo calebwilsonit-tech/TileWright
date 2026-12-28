@@ -9,7 +9,7 @@ const model = z.string().min(1).max(300).describe('The GLB file, as a path insid
 
 export const CHARACTER_SPECS: AssetToolSpec[] = [
   {
-    name: 'make_character',
+    name: 'make_humanoid',
     permission: 'write',
     description:
       'Generate a clothed, rigged human character as assets/models/<name>.glb from settings alone: art style (realistic, stylised, cartoon, goblin, lowpoly; each has its own construction, proportions and shading), body proportions, face, skin, hair and outfit. Every style has the same 55-bone humanoid skeleton with fingers, idle, walk and run clips, and the 52 ARKit face blendshapes. Takes one to three minutes. Everything left out takes the style\'s default. Its recipe is kept beside it, so it can be changed afterwards with edit_model.',

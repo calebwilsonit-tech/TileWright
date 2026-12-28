@@ -72,7 +72,7 @@ export function AssetRecipeSection({ entity, model, clip, edit }: { entity: Enti
   };
 
   const groups = new Map<string, RecipeField[]>();
-  for (const field of recipe?.tool === 'make_character' ? recipe.fields : []) groups.set(field.group, [...(groups.get(field.group) ?? []), field]);
+  for (const field of recipe?.tool === 'make_humanoid' ? recipe.fields : []) groups.set(field.group, [...(groups.get(field.group) ?? []), field]);
   const count = Object.keys(changes).length;
 
   return (

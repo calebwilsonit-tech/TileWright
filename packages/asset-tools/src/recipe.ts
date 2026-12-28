@@ -137,7 +137,7 @@ export const CHARACTER_FIELDS: RecipeField[] = [
   num('textureSize', 'Texture size', 'Detail', 256, 2048, 256),
 ];
 
-/** The settings as a typed, nested object: what the make_character tool accepts. */
+/** The settings as a typed, nested object: what the make_humanoid tool accepts. */
 export function characterShape(): Record<string, z.ZodType> {
   const value = (f: RecipeField): z.ZodType => {
     if (f.type === 'color') return z.string().regex(/^#[0-9a-fA-F]{6}$/).optional();

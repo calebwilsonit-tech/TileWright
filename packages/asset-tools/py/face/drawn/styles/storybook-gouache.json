@@ -1,0 +1,22 @@
+{
+  "what": "Storybook ink and gouache: thick uneven plum ink round every shape, flat chalky colours with sideways brush streaks, a big head on a small body, tall dark shining eyes, no eye whites, blush.",
+  "palette": {"ink": "#2f2030", "eyeDark": "#2f2030", "eyeGlow": "#dba23e", "light": "#f9f5eb", "nose": "#b74d39", "blush": "#d6848a", "mouthInside": "#6b2a35", "teeth": "#f9f5eb", "tongue": "#c8655c"},
+  "colours": {"saturation": [0.08, 0.72], "value": [0.32, 0.9], "towards": "#f2e9d5", "lean": 0.05},
+  "hand": {"round": 0.25, "wobble": 0.35},
+  "line": {"width": 1.9, "colour": "ink"},
+  "shading": {"kind": "toon", "bands": 2, "shade": "#cdb9cc"},
+  "surfaces": {"eyeDark": {"kind": "flat", "line": false}, "eyeGlow": {"kind": "flat"}, "light": {"kind": "flat"}, "ink": {"kind": "flat"}},
+  "passes": [{"kind": "brush", "amount": 0.16, "size": 12, "turn": 4}, {"kind": "grain", "amount": 0.08, "size": 8}],
+  "eyes": {
+    "kind": "bead", "at": [24, 45], "size": [14.5, 24], "shape": "round", "white": "eyeDark", "bulge": 0.45, "meet": 0.35, "travel": [0.18, 0.12],
+    "layers": [
+      {"shape": "crescent", "at": [0, -0.62], "size": [0.72, 0.36], "colour": "eyeGlow"},
+      {"at": [-0.36, 0.48], "size": [0.3, 0.26], "colour": "light", "still": true}
+    ]
+  },
+  "brows": [{"kind": "strand", "path": [[15, 64.5], [24, 68], [34, 65]], "wide": [1.2, 3, 3, 1.2], "thick": 0.5, "z": 0.8, "colour": "ink"}],
+  "nose": [{"kind": "solid", "outline": {"points": [[0, 31], [5.2, 29], [0.5, 23.5], [-5, 29]], "smooth": true}, "thick": 5, "z": 0.6, "colour": "nose"}],
+  "mouth": {"at": [0, 13], "width": 36, "curve": 7, "open": 17, "ink": 1.5, "colour": "ink", "inside": "mouthInside", "tongue": "tongue", "teeth": {"upper": 2.4, "lower": 0, "colour": "teeth"}, "reach": 13},
+  "marks": [{"at": [40, 24], "size": [9, 5.2], "colour": "blush", "strength": 0.9, "soft": 0.5}],
+  "neck": {"width": 22, "base": 20, "length": 8}
+}

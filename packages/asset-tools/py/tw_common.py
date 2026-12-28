@@ -32,6 +32,26 @@ def load_glb(path):
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
 
 
+def picture(path, biggest=2048):
+    """A picture file as (height, width, 3) sRGB, row 0 at the top. What is see-through is white; a big one is made smaller."""
+    import numpy as np
+
+    img = bpy.data.images.load(path)
+    img.colorspace_settings.name = "Non-Color"
+    w, h = img.size
+    if not w or not h:
+        raise SystemExit("That file is not a picture Blender can read.")
+    if max(w, h) > biggest:
+        s = biggest / max(w, h)
+        img.scale(max(1, round(w * s)), max(1, round(h * s)))
+        w, h = img.size
+    data = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(data)
+    bpy.data.images.remove(img)
+    data = data.reshape(h, w, 4)[::-1].astype(float)
+    return data[..., :3] * data[..., 3:] + (1 - data[..., 3:])
+
+
 def world_bounds(objects):
     lo = mathutils.Vector((1e9, 1e9, 1e9))
     hi = -lo

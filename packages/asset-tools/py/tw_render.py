@@ -9,6 +9,7 @@ import bpy  # noqa: E402
 import mathutils  # noqa: E402
 
 import tw_common  # noqa: E402
+import tw_look  # noqa: E402
 
 # (degrees round from the front, towards the model's left; degrees above the ground)
 ANGLES = {
@@ -31,15 +32,9 @@ lo, hi = tw_common.world_bounds(meshes)
 centre = (lo + hi) / 2
 reach = max(hi - lo)
 
-for material in bpy.data.materials:
-    # light that goes into skin and comes out beside: glTF cannot say it, so the face recipe leaves a note in the extras
-    depth = material.get("tw_subsurface")
-    skin = material.node_tree and material.node_tree.nodes.get("Principled BSDF")
-    if depth and skin:
-        skin.subsurface_method = "BURLEY"
-        skin.inputs["Subsurface Weight"].default_value = depth
-        skin.inputs["Subsurface Radius"].default_value = (1, 0.36, 0.19)
-        skin.inputs["Subsurface Scale"].default_value = 0.0022
+if not job.get("clay") and not job.get("backfaces"):
+    tw_look.materials()
+    tw_look.outlines(meshes)
 
 if job.get("clay"):
     clay = bpy.data.materials.new("clay")
@@ -126,6 +121,7 @@ floor_mesh.materials.append(grey)
 
 camera_data = bpy.data.cameras.new("camera")
 camera_data.lens = 75
+camera_data.sensor_fit = "HORIZONTAL"
 camera = bpy.data.objects.new("camera", camera_data)
 scene.collection.objects.link(camera)
 scene.camera = camera
@@ -135,22 +131,9 @@ scene.render.resolution_x, scene.render.resolution_y = width, height
 scene.render.engine = "CYCLES"
 scene.cycles.samples = job.get("samples", 64)
 scene.cycles.use_denoising = True
+scene.render.use_persistent_data = True
 scene.view_settings.view_transform = "Khronos PBR Neutral"
-device = "CPU"
-prefs = bpy.context.preferences.addons["cycles"].preferences
-for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI"):
-    try:
-        prefs.compute_device_type = kind
-    except TypeError:
-        continue
-    prefs.refresh_devices()
-    cards = [d for d in prefs.devices if d.type == kind]
-    if cards:
-        for d in prefs.devices:
-            d.use = d.type == kind
-        scene.cycles.device = "GPU"
-        device = kind
-        break
+device = tw_look.graphics_card(scene)
 
 # a close-up frames a ball round one point (given in the model's own Y-up coordinates) instead of the whole model
 closeup = job.get("closeup")
@@ -165,6 +148,7 @@ corners = [mathutils.Vector((x, y, z)) - centre for x in (box_lo.x, box_hi.x) fo
 half_w = camera_data.sensor_width / 2 / camera_data.lens
 half_h = half_w * height / width
 made = []
+poses = job.get("poses") or {"": {}}
 for name in job["angles"]:
     azimuth, elevation = ANGLES[name]
     away = direction(azimuth, elevation)
@@ -175,8 +159,11 @@ for name in job["angles"]:
     distance = max(max(abs(c.dot(right)) / half_w, abs(c.dot(up)) / half_h) + c.dot(away) for c in corners) * job.get("margin", 1.04)
     camera.location = centre + away * distance
     camera.rotation_euler = turn.to_euler()
-    scene.render.filepath = os.path.join(job["outDir"], name + ".png")
-    bpy.ops.render.render(write_still=True)
-    made.append(name)
+    for face, weights in poses.items():
+        tw_look.pose(meshes, weights)
+        file = f"{name}-{face}" if face else name
+        scene.render.filepath = os.path.join(job["outDir"], file + ".png")
+        bpy.ops.render.render(write_still=True)
+        made.append(file)
 
 tw_common.write_json(job["report"], {"angles": made, "device": device})

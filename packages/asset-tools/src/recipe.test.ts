@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CHARACTER_FIELDS, CHARACTER_STYLES, changeRecipe, nextVersion, readRecipe, recipeFile, setValue, type Recipe } from './recipe';
 import { assetToolSpec } from './specs';
 
-const recipe: Recipe = { tool: 'make_character', input: { name: 'ada', proportions: { headSize: 1.1 } }, fields: CHARACTER_FIELDS };
+const recipe: Recipe = { tool: 'make_humanoid', input: { name: 'ada', proportions: { headSize: 1.1 } }, fields: CHARACTER_FIELDS };
 const py = (file: string): string => fs.readFileSync(new URL(`../py/${file}`, import.meta.url), 'utf8');
 
 describe('model recipes', () => {
@@ -35,7 +35,7 @@ describe('model recipes', () => {
   });
 
   it('give the tool a typed input made from the same list, with the head recipe\'s own settings', () => {
-    const schema = assetToolSpec('make_character')!.schema;
+    const schema = assetToolSpec('make_humanoid')!.schema;
     expect(schema.safeParse({ name: 'ada', style: 'goblin', face: { eyeScale: 1.2 }, skin: { tone: '#88aa55' } }).success).toBe(true);
     expect(schema.safeParse({ name: 'ada', face: { eyeScale: 9 } }).success).toBe(false);
     expect(schema.safeParse({ name: 'ada', face: { nothing: 1 } }).success).toBe(false);

@@ -65,7 +65,7 @@ test('a generated character walks, takes a face from a script and from capture, 
 
   // ---- made by the engine's recipe, in the style that builds quickest ----
   const made = await page.evaluate(
-    (project) => (window as unknown as { tilewright: { assets: { run(d: string, n: string, i: unknown): Promise<{ text: string }> } } }).tilewright.assets.run(project, 'make_character', { name: 'hero', style: 'lowpoly' }),
+    (project) => (window as unknown as { tilewright: { assets: { run(d: string, n: string, i: unknown): Promise<{ text: string }> } } }).tilewright.assets.run(project, 'make_humanoid', { name: 'hero', style: 'lowpoly' }),
     dir,
   );
   expect(made.text).toContain('52 face blendshapes');

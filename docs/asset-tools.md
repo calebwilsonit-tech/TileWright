@@ -27,7 +27,9 @@ GPL-licensed and say so. A model you make is yours.
 | `run_model_script` | `run script.blender.py --name car` | **yes, every time** |
 | `render_model` | `render car.glb --angles front,left` | no |
 | `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
-| `make_character` | `call make_character '{"name":"ada","style":"cartoon"}'` | no: settings only |
+| `make_humanoid` | `call make_humanoid '{"name":"ada","style":"cartoon"}'` | no: settings only |
+| `character_guide`, `read_drawing`, `compare_drawing` | `call read_drawing '{"drawing":"art/hero.png"}'` | no |
+| `make_character`, `save_style` | `call make_character '{"name":"owl","sheet":{…},"style":"facet"}'` | no: a sheet is only data |
 | `read_model_recipe` | `call read_model_recipe '{"model":"assets/models/ada.glb"}'` | no |
 | `edit_model` | `call edit_model '{"model":"assets/models/ada.glb","changes":{"outfit.top":"#aa2222"}}'` | no: settings only |
 | `check_model` | `check car.glb --max-triangles 50000` | no |
@@ -65,7 +67,7 @@ Skin in the game is a normal PBR material. glTF has no way to say that light goe
 
 ## Characters
 
-`make_character` builds a clothed, rigged character from settings, entirely from the engine's own code (no script, no downloaded
+`make_humanoid` builds a clothed, rigged character from settings, entirely from the engine's own code (no script, no downloaded
 meshes, textures, rigs or clips). It wears a head from the face recipe and adds the body, hands, clothes, hair and clips.
 
 | Style | What it is | Triangles | File |

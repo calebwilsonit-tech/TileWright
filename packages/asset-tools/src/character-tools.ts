@@ -7,7 +7,7 @@ import { assetToolSpec } from './specs';
 import type { BlenderJob, RunResult } from './run';
 import type { AssetResult, ToolkitOptions } from './toolkit';
 
-/** The work of make_character, read_model_recipe and edit_model. */
+/** The work of make_humanoid, read_model_recipe and edit_model. */
 
 type Blender = (job: BlenderJob, opts: ToolkitOptions) => Promise<RunResult>;
 
@@ -34,7 +34,7 @@ async function makeCharacter(input: Record<string, unknown>, dir: string, opts: 
     const { facts, settings: used } = run.report as Made;
     await fs.copyFile(made, glb);
     const fields = CHARACTER_FIELDS.map((f) => ({ ...f, default: getValue(used, f.key) as number | string | boolean | undefined }));
-    const recipe: Recipe = { tool: 'make_character', input: { name, ...settings }, fields };
+    const recipe: Recipe = { tool: 'make_humanoid', input: { name, ...settings }, fields };
     await fs.writeFile(recipePath, `${JSON.stringify(recipe, null, 2)}\n`);
     const size = (await fs.stat(glb)).size;
     return answer(
@@ -55,7 +55,7 @@ async function recipeOf(opts: ToolkitOptions, model: string): Promise<{ recipe: 
 
 export async function characterTool(name: string, value: Record<string, unknown>, opts: ToolkitOptions, blender: Blender): Promise<AssetResult> {
   const dir = opts.modelsDir ?? 'assets/models';
-  if (name === 'make_character') return makeCharacter(value, dir, opts, blender);
+  if (name === 'make_humanoid') return makeCharacter(value, dir, opts, blender);
   const model = String(value.model);
   const { recipe, file } = await recipeOf(opts, model);
   if (name === 'read_model_recipe') {
@@ -66,12 +66,12 @@ export async function characterTool(name: string, value: Record<string, unknown>
     return answer(`${model} was made by ${recipe.tool}. Its settings:\n${lines.join('\n')}`);
   }
   // only a recipe the engine's own code can run is made again from here; anything that runs a script goes through its own tool
-  if (recipe.tool !== 'make_character') throw new Error(`${model} was made by ${recipe.tool}: change its recipe's input and run that tool.`);
+  if (recipe.tool !== 'make_humanoid') throw new Error(`${model} was made by ${recipe.tool}: change its recipe's input and run that tool.`);
   const input = changeRecipe(recipe, value.changes as Record<string, unknown>);
   const folder = path.dirname(file);
   const taken = new Set((await fs.readdir(folder)).map((f) => f.replace(/\.(glb|recipe\.json)$/i, '')));
   const next = nextVersion(path.basename(file).replace(/\.glb$/i, ''), (n) => taken.has(n));
-  const parsed = assetToolSpec('make_character')!.schema.safeParse({ ...input, name: next, replace: undefined });
+  const parsed = assetToolSpec('make_humanoid')!.schema.safeParse({ ...input, name: next, replace: undefined });
   if (!parsed.success) throw new Error('The model\'s recipe holds settings the character tool does not accept.');
   return makeCharacter(parsed.data as Record<string, unknown>, relative(opts.root, folder), opts, blender);
 }
