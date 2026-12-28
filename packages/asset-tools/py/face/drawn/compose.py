@@ -527,7 +527,7 @@ class Mouth:
             self.around = 8 if m.facets else 14
             half, thick = self.half * 0.6, max(self.open * 0.24, 3 * k)
             at0 = np.array([self.at[0], self.at[1] - 0.5 * thick, float(m.height(self.at[None])[0]) - back - 2.5 * k])
-            rings, _ = blade(at0, half, depth * 0.95, thick, rows=9 if m.facets else 16, cols=self.around)
+            rings, _ = blade(at0, half, depth * 0.72, thick, rows=9 if m.facets else 16, cols=self.around)
             ball = kit._tube(rings, "tongue", None, flat=m.facets)
             def lick(face, v=ball.verts):
                 # it goes with the jaw; face/tongue.py lays it on the lips

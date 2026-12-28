@@ -12,11 +12,11 @@ The way is measured on the meshes themselves, by looking straight down and up fr
 import numpy as np
 
 from .contract import ARKIT
-from .inside import Mouth, pierce, poses
+from .inside import SOFT, Mouth, pierce, poses
 from .maths import smoothstep, triangles
 
 STEPS = tuple(i / 7 for i in range(7))
-LEAST, MOST = 0.26, 0.62  # how much of jawOpen is in tongueOut
+LEAST, MOST = 0.26, 0.66  # how much of jawOpen is in tongueOut
 OPEN = 1.5  # how far the jaw can be open with all shapes added up
 MOUTHS = [n for n in ARKIT if n[:5] in ("mouth", "cheek") or n in ("jawForward", "jawLeft", "jawRight")]
 
@@ -81,7 +81,7 @@ class Fit:
         if self.home is not None:
             before = self.home.verts.copy(), {n: d.copy() for n, d in self.home.shapes.items()}
             # a mouth with little room gets a thinner, slimmer tongue; one with awkward lips a tongue that lies less close on them
-            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.56, 1.8), (0.18, 0.5, 1.8), (0.15, 0.45, 1.8), (0.12, 0.4, 2.2)):
+            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.56, 1.6), (0.17, 0.5, 1.4), (0.14, 0.44, 1), (0.11, 0.38, 1), (0.09, 0.34, 0.7)):
                 self.home.verts, self.home.shapes = before[0].copy(), {n: d.copy() for n, d in before[1].items()}
                 self._part_lips(LEAST)
                 self.clear = 0.35 * self.k * clear
@@ -211,6 +211,9 @@ class Fit:
             more = lip.line(x, lip.moved(n))
             if n != "jawOpen":
                 more[:, 1] = np.maximum(more[:, 1], 0)
+                if n in ("mouthLeft", "mouthRight", "jawLeft", "jawRight"):
+                    more[:, 0] *= 0.45  # there is room beside it, and the teeth do not go along
+                more[:, 2] = 0  # lips or a jaw that come forward leave the tongue behind the teeth
             rides[n] = base.get(n, still) * (1 - hold) + hold * more
         self.rides, self.rest, self.out = rides, rest, out
 
@@ -236,8 +239,9 @@ class Fit:
                 seen[key] = mouth.at(pose), a[np.argsort(a[:, 0])], b[np.argsort(b[:, 0])]
             return seen[key]
 
-        def missing(pose, up=False, teeth=True):
-            """How far each row lies too low (or, `up`, too high) for the lips and teeth in this pose."""
+        def missing(pose, up=False, teeth=True, soft=0.0):
+            """How far each row lies too low (or, `up`, too high) for the lips and teeth in this pose.
+            `soft`: how far teeth may press into it."""
             q, a, b = scene(pose)
             first, second = around(len(side_up if up else side_low))
             rings = self.place(pose)[: count * self.around].reshape(count, self.around, 3)[:, side_up if up else side_low]
@@ -251,15 +255,16 @@ class Fit:
                 if sort:
                     ok = y > between[i] if up else y < between[i]
                     i, y = i[ok], y[ok]
-                far = p[i, 1] - y + 0.4 * self.clear if up else y + self.clear - p[i, 1]
+                far = (p[i, 1] - y + 0.4 * self.clear if up else y + self.clear - p[i, 1]) - (0 if sort else soft)
                 np.maximum.at(need, first[i], far)
                 np.maximum.at(need, second[i], far)
             # a lip can be a sheet that ends in an edge, which no line up or down would meet: ask that edge what is over or under it
-            edge = b if up else a
+            # the same goes for the points of teeth
+            edge = np.concatenate([b if up else a, q[np.unique(above if up else below)]]) if teeth else b if up else a
             i, y = pierce(edge, self.place(pose), mine, 1)
             if len(i):
                 reach_ = np.full(len(edge), -np.inf)
-                np.maximum.at(reach_, i, y - edge[i, 1] + 0.4 * self.clear if up else edge[i, 1] + self.clear - y)
+                np.maximum.at(reach_, i, (y - edge[i, 1] + 0.4 * self.clear if up else edge[i, 1] + self.clear - y) - np.where(i < len(a), 0, soft))
                 on = np.isfinite(reach_)
                 far = np.abs(self.place(pose)[: count * self.around, 2].reshape(count, -1).mean(1)[None] - edge[on, 2][:, None])
                 for near in np.argsort(far, axis=1)[:, :2].T:
@@ -267,7 +272,7 @@ class Fit:
             need[along < 0.4] = -np.inf
             return need
 
-        lies = smoothstep(0.1, 0.6, along)[row]  # the root stays where it is
+        lies = (smoothstep(0.1, 0.6, along) if lip.rooted else smoothstep(-0.4, 0.4, along))[row]  # the root sinks less
         first_rides, first_out = {n: d.copy() for n, d in rides.items()}, out.copy()
         while True:
             # with the jaw as it is: how high it goes on its way. With the jaw wide open: how far the jaw takes it down
@@ -284,16 +289,15 @@ class Fit:
             for f in (1.0, 0.75, 0.5):
                 out[:, 1] += self._soft(missing({"tongueOut": f}) / f)[row]
             for shapes in TOGETHER:
-                for f in (1.0, 0.5):
-                    for j in (0.0, 1.0):
-                        if shapes == ("mouthClose",) and not j:
-                            continue
-                        need = missing({"tongueOut": f, "jawOpen": j, **{n: 1.0 for n in shapes}}) / len(shapes)
-                        if need.max() > 0:
-                            for n in shapes:
-                                rides[n][:, 1] += self._soft(need)[row]
+                for f, j, w in ((1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.5, 0.0, 1.0), (0.5, 1.0, 1.0), (1.0, 0.0, 0.5), (1.0, 1.0, 0.5)):
+                    if shapes == ("mouthClose",) and not j:
+                        continue
+                    need = missing({"tongueOut": f, "jawOpen": j, **{n: w for n in shapes}}) / (w * len(shapes))
+                    if need.max() > 0:
+                        for n in shapes:
+                            rides[n][:, 1] += self._soft(need)[row]
             # is there still room under the upper lip? If not, the jaw has to open further
-            tight = max(float((missing({"tongueOut": f, **{n: 1.0 for n in shapes}, **({"jawOpen": 1.0} if shapes == ("mouthClose",) else {})}, True, False) / f).max()) for shapes in TOGETHER for f in (0.5, 1.0))
+            tight = max(float((missing({"tongueOut": f, **{n: 1.0 for n in shapes}, **({"jawOpen": 1.0} if shapes == ("mouthClose",) else {})}, True, f == 1.0, 0.75 * SOFT * thick) / f).max()) for shapes in TOGETHER for f in (0.5, 1.0))
             if tight <= 0 or self.share >= MOST:
                 break
             self._part_lips(min(MOST, self.share + max(0.02, 0.6 * tight / opening)))

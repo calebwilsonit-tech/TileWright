@@ -12,6 +12,7 @@ from .maths import triangles
 SKIN = ("face", "skin", "muzzle", "lip", "lips", "mouth line")  # what may not be gone through, by the names in Part.what
 TEETH = ("upper teeth", "lower teeth")
 POKES = "the tongue or the teeth go through the lips"
+SOFT = 0.35  # how much of its thickness a tongue gives way where it lies against a tooth
 NEVER = 0.02  # mm: a touch shorter than this is rounding
 
 
@@ -68,6 +69,10 @@ def _near(lo, hi, lo2, hi2, cell):
     # two boxes can share many cells: they count in the one where what they share begins
     ok[ok] = key(np.floor(low[ok] / cell).astype(np.int64)) == np.repeat(ki, n)[ok]
     return left[ok], right[ok]
+
+
+def _edges(tris):
+    return np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
 
 
 def crossings(p, edges, q, tris, cell=3.0):
@@ -163,6 +168,10 @@ class Mouth:
         self.tongue, self.teeth, self.skin, self.upper, self.lower = (new[t] for t in (self.tongue, self.teeth, self.skin, self.upper, self.lower))
 
         self.edges = {}
+        # the front teeth: those the tongue comes between; the back ones stand beside it
+        t = self.teeth
+        z = self.verts[t][:, :, 2] if len(t) else np.zeros((0, 3))
+        self.front = t[z.min(1) > z.max() - 0.25 * np.ptp(z)] if len(t) else t
 
     def keep(self, tris):
         """Go on with only the points these triangles use, so that a pose costs little. `now`: old number -> new number."""
@@ -192,7 +201,7 @@ class Mouth:
             far, where = 0.0, None
             for key, a, b in (((name, 0), tris, self.skin), ((name, 1), self.skin, tris)):
                 if key not in self.edges:
-                    self.edges[key] = np.unique(np.sort(np.concatenate([a[:, [0, 1]], a[:, [1, 2]], a[:, [2, 0]]]), axis=1), axis=0)
+                    self.edges[key] = _edges(a)
                 edges = self.edges[key]
                 _, _, at, past = crossings(q, edges, q, b)
                 if len(past) and past.max() > far:
@@ -204,6 +213,16 @@ class Mouth:
                     far, where = float(deep.max()), q[who[deep.argmax()]]
             if far:
                 out.append((name, far, np.round(where, 1).tolist()))
+        if len(self.front) and weights.get("tongueOut") != 0.5 and len(self.tongue) and not out:  # half out, it does lie against them
+            who = np.unique(self.front)
+            i, y = pierce(q[who], q, self.tongue, 1)
+            above, below = np.full(len(who), -np.inf), np.full(len(who), np.inf)
+            np.maximum.at(above, i, y)
+            np.minimum.at(below, i, y)
+            who, above, below = (v[np.isfinite(above)] for v in (who, above, below))
+            deep = np.minimum(above - q[who, 1], q[who, 1] - below) - SOFT * (above - below)
+            if deep.max(initial=0) > NEVER:
+                out.append(("tongue through the teeth", float(deep.max()), np.round(q[who[deep.argmax()]], 1).tolist()))
         return out
 
 

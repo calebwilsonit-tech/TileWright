@@ -284,7 +284,7 @@ def skin_shapes(pos, faces, tags, info):
         mine = np.clip(side * s, 0, 1)
         over = smoothstep(-0.22, 0.22, side * s)  # one half of the mouth, softly
         half = smoothstep(-6, 6, side * x)
-        cheek = k.near((side * 37, -33, 10), (15, 14, 24)) * skin_only
+        cheek = k.near((side * 37, -33, 10), (15, 14, 24)) * skin_only * k.f["cheekLift"]
         crease = k.along(fold, side, 4.0) * skin_only
 
         def corner(dx, dy, dz, power=1.5, thin=0.0, climb=None):
@@ -313,7 +313,7 @@ def skin_shapes(pos, faces, tags, info):
         wing = k.near((side * 15.5, -40, 26), (7.5, 8, 11))
         m = np.stack([0 * s, 2.2 * raised * at_line_only, 0 * s], axis=1)
         out[f"noseSneer{name}"] = vec(wing, (side * 1.0, 4.0, 0.2)) + vec(k.near((side * 10, -14, 20), (8, 12, 12)) * skin_only, (0, 2.2, 0)) + n * (k.near((side * 9, -9, 18), (5, 7, 9)) * 1.1 * skin_only)[:, None] + lips(m, 0.7) + n * (-0.9 * crease)[:, None] + vec(k.near((side * 14, 19, 20), (12, 8, 14)) * skin_only, (0, -1.6, 0))
-        squeeze = k.near((side * 38, -21, 10), (17, 9, 22)) * skin_only
+        squeeze = k.near((side * 38, -21, 10), (17, 9, 22)) * skin_only * k.f["cheekLift"]
         out[f"cheekSquint{name}"] = vec(squeeze, (0, 3.6, 0.4)) + n * (squeeze * 1.6)[:, None] + lid_moves(k, side, 0.0, 0.42)
 
         # brows: the muscle pulls the skin over the bone, so it slides and bunches but does not leave the skull
