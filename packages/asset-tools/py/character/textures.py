@@ -9,11 +9,21 @@ import bpy
 import numpy as np
 
 from . import geometry as g
+from . import style
+
+# how the chosen art style treats painted maps; set by the recipe before it paints anything
+LOOK = {"detail": 1.0, "saturation": 1.0}
 
 
 def save(folder, name, data, kind="jpg", colour=True, quality=90):
     """Write an array (row 0 = v 0) as a texture file and return it as a packed Blender image."""
     h, w = data.shape[:2]
+    if name.endswith("_albedo"):
+        data = style.paint_over(data, LOOK["detail"], LOOK["saturation"])
+    elif name.endswith("_normal") and LOOK["detail"] < 1:
+        level = np.array([0.5, 0.5, 1.0], np.float32)
+        data = data.copy()
+        data[..., :3] = level + (data[..., :3] - level) * (0.15 + 0.85 * LOOK["detail"])
     if data.ndim == 2:
         data = np.repeat(data[..., None], 3, axis=2)
     if data.shape[2] == 3:

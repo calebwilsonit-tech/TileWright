@@ -19,24 +19,16 @@ THUMB = ((22.0, 24.0, 8.0), (46.0, 32.0, 26.0), ((0.72, 0.66, 0.2), (0.86, 0.46,
 SPINE = ("hips", "spine", "chest", "upperChest", "neck", "head")
 
 
-def body_settings(spec):
-    out = {"height": 1800.0, "build": 1.0}
-    out.update(spec or {})
-    out["height"] = float(out["height"])
-    return out
-
-
 def _unit(v):
     v = np.asarray(v, float)
     return v / np.linalg.norm(v)
 
 
 class Skeleton:
-    def __init__(self, spec=None, ex=31.5):
-        body = body_settings(spec)
-        self.scale = body["height"] / 1800.0
-        self.build = float(body["build"])
-        self.height = body["height"]
+    """The base body every character is modelled on; proportions.py moves it to the asked shape."""
+
+    def __init__(self, ex=31.5):
+        self.scale, self.build, self.height = 1.0, 1.0, 1800.0
         k, w = self.scale, self.build
         # the head keeps its own size: it is placed by the eyes, a fixed way below the crown
         self.head_offset = np.array([0.0, self.height - 134.0, 70.0])

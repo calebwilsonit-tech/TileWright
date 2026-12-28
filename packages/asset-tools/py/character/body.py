@@ -124,8 +124,15 @@ def _wrap_uv(part, box, angle, along):
 
 
 class Body:
-    def __init__(self, skeleton, seed=1):
-        self.sk, self.seed = skeleton, seed
+    def __init__(self, skeleton, seed=1, polygons=1.0):
+        self.sk, self.seed, self.polygons = skeleton, seed, float(polygons)
+
+    def lighter(self, verts, faces, floor):
+        """Fold a finished piece down to the style's share of triangles."""
+        if self.polygons >= 1:
+            return verts, faces
+        now = sum(len(f) - 2 for f in faces)
+        return reduce(verts, faces, max(floor, int(now * self.polygons)))
 
     # --- shared measures of a point against the arms ---------------------------------------------------------------
 
@@ -247,6 +254,7 @@ class Body:
         verts, faces = reduce(verts, faces, triangles)
         verts, faces = _cut(verts, faces, removed, settle)
         verts, faces = _rim(verts, faces, 6.0)
+        verts, faces = self.lighter(verts, faces, 1100)
         part = g.Part("jacket", verts, faces, [np.zeros((len(f), 2)) for f in faces])
         self._unwrap_upper(part, hem, 1535 * k)
         part.weights = self.upper_weights(verts)
@@ -301,6 +309,7 @@ class Body:
             return q
 
         verts, faces = _cut(verts, faces, removed, settle)
+        verts, faces = self.lighter(verts, faces, 260)
         part = g.Part("shirt", verts, faces, [np.zeros((len(f), 2)) for f in faces])
         u = verts[:, 0] / (270 * self.sk.build) + 0.5
         v = (verts[:, 1] - low) / (1545 * k - low)
@@ -310,7 +319,7 @@ class Body:
 
     def collar(self):
         """A turned-down collar standing round the neck, open at the front."""
-        cols, k = 56, self.sk.scale
+        cols, k = max(22, int(56 * min(1.0, self.polygons * 2.5))), self.sk.scale
         angles = np.linspace(math.radians(46), math.radians(314), cols)
         # up from the neckline, over the fold, down to the point: (out from the neck, up)
         profile = ((72, -12), (70, 8), (71, 24), (79, 29), (90, 20), (102, 2), (112, -14))
@@ -389,6 +398,7 @@ class Body:
         verts, faces = reduce(verts, faces, triangles)
         verts, faces = _cut(verts, faces, removed, settle)
         verts, faces = _rim(verts, faces, 5.0)
+        verts, faces = self.lighter(verts, faces, 800)
         part = g.Part("jeans", verts, faces, [np.zeros((len(f), 2)) for f in faces])
         uvs = []
         for f in faces:
@@ -406,7 +416,7 @@ class Body:
     def belt(self):
         """A leather band round the waist with a metal buckle."""
         k, w = self.sk.scale, self.sk.build
-        cols = 72
+        cols = max(24, int(72 * min(1.0, self.polygons * 2.5)))
         angles = np.linspace(0, 2 * math.pi, cols, endpoint=False)
         y0 = 970 * k
         rows = ((0, -1.0), (0, 4.0), (8, 5.0), (30, 5.0), (38, 4.0), (38, -1.0))
@@ -486,6 +496,7 @@ class Body:
 
         verts, faces = _cut(verts, faces, lambda p: p[:, 1] > top, settle)
         verts, faces = _rim(verts, faces, 5.0)
+        verts, faces = self.lighter(verts, faces, 280)
         part = g.Part(f"boot_{side}", verts, faces, [np.zeros((len(f), 2)) for f in faces])
         rel = verts - centre
         normals = g.vertex_normals(verts, faces)
@@ -595,6 +606,8 @@ class Body:
         verts = sdf.smooth(verts, sdf.neighbours(faces, len(verts)), 3, 0.45)
         verts, faces = reduce(verts, faces, triangles)
         verts, faces = _cut(verts, faces, lambda p: p[:, 0] < -68, lambda p: p)
+
+        verts, faces = self.lighter(verts, faces, 750)
 
         # weights: the nearest bone's flesh, blending where two are as close
         w = self.sk.weights(len(verts))

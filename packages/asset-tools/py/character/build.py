@@ -13,8 +13,13 @@ from . import cloth
 from . import face
 from . import faceshapes as fs
 from . import geometry as g
+from . import hair
+from . import proportions
 from . import scene
+from . import simplify
 from . import skeleton as sk
+from . import style
+from . import textures
 
 S = lambda a, b, x: g.smoothstep(a, b, x)  # noqa: E731
 
@@ -93,29 +98,73 @@ def bind(obj, rig, skeleton, weights):
     obj.parent = rig
 
 
-def build(spec, folder, seed=1, size=2048, clips=CLIPS):
-    """Make the character in the open Blender scene. Returns (armature, mesh objects, facts about what was made)."""
-    spec = dict(spec or {})
-    seed = int(seed)
+def lighten(groups, polygons):
+    """The style's share of triangles for everything on the head, keeping each face shape."""
+    floors = {"skin": 2600, "eyes": 340, "mouth": 220, "hair": 900, "brows": 80}
+    for name, pieces in groups.items():
+        for i, part in enumerate(pieces):
+            floor = 320 if name == "skin" and i else floors.get(name, 200)
+            if name != "lashes":
+                simplify.simplify(part, max(floor, int(part.triangles() * polygons)))
+
+
+def solid_hair_and_brows(groups, info, spec, materials):
+    """Swap the strand cards for sculpted shapes in one flat colour."""
+    verts, faces = info["verts"], info["faces"]
+    hair_spec = spec["hair"]
+    colour = hair_spec.get("color", "#2f211a")
+    look = textures.LOOK
+    rgb = style.paint_over(np.tile(textures.srgb(colour), (1, 1, 1)), 1, look["saturation"])[0, 0]
+    colour = "#" + "".join(f"{int(round(float(c) * 255)):02x}" for c in rgb)
+    groups.pop("hair", None)
+    density = hair.scalp(verts, float(hair_spec.get("recede", 0.0)))
+    shell = style.solid_hair(verts, faces, density, hair_spec, 1)
+    if shell is not None:
+        groups["hair"] = [shell]
+        materials["hair"] = scene.material("hair", colour=colour, roughness=0.55, double=True)
+    mask = textures.brow_mask(verts, spec["skin"])
+    groups["brows"] = [style.solid_brows(verts, faces, mask, info["shapes"])]
+    materials["brows"] = scene.material("brows", colour=colour, roughness=0.6, double=True)
+
+
+def build(spec, folder, seed=1, size=None, clips=CLIPS):
+    """Make the character in the open Blender scene. Returns (armature, mesh objects, facts about what was made).
+
+    `spec` is the recipe's only input: a style, body proportions, face and skin settings, hair and outfit."""
+    spec = style.resolve(spec)
+    seed = int(spec.get("seed", seed))
+    render = spec["render"]
+    size = int(size or render["textureSize"])
+    textures.LOOK.update(detail=float(render["detail"]), saturation=float(render["saturation"]))
+    polygons = float(render["polygons"])
+
     groups, info = face.build(spec, seed)
-    skeleton = sk.Skeleton(spec.get("body"), info["ex"])
-    outfit = {**OUTFIT, **spec.get("outfit", {})}
-    skin_spec = spec.get("skin", {})
+    base = sk.Skeleton(info["ex"])
+    shape = proportions.Proportions(base, spec["proportions"])
+    outfit = {**OUTFIT, **spec["outfit"]}
 
     # the head is painted in its own space, then set on the shoulders
     materials = scene.head_materials(groups, info, spec, folder, size, seed)
-    head_weights(skeleton, groups)
+    if render["hair"] == "solid":
+        solid_hair_and_brows(groups, info, spec, materials)
+    if not render["lashes"]:
+        groups.pop("lashes", None)
+    style.features([p for pieces in groups.values() for p in pieces], spec, info["ex"])
+    style.soften(groups["skin"][0], render["smoothing"], info["ex"])
+    head_weights(base, groups)
     for part in groups["skin"]:
         # the bottom of any head's neck is drawn down inside the collar, so no gap shows at the join
         part.verts[:, 1] -= S(-188, -205, part.verts[:, 1]) * 34
+    if polygons < 1:
+        lighten(groups, polygons)
     for pieces in groups.values():
         for part in pieces:
-            part.verts = part.verts + skeleton.head_offset
+            part.verts = part.verts + base.head_offset
 
-    maker = body_maker.Body(skeleton, seed)
+    maker = body_maker.Body(base, seed, polygons)
     jacket, shirt, collar, jeans, belt = maker.jacket(), maker.shirt(), maker.collar(), maker.jeans(), maker.belt()
     boots = [maker.boot(side) for side in ("left", "right")]
-    laces = [maker.laces(boot, side) for boot, side in zip(boots, ("left", "right"))]
+    laces = [maker.laces(boot, side) for boot, side in zip(boots, ("left", "right"))] if polygons > 0.2 else []
     hands = [maker.hand(side) for side in ("left", "right")]
     everything = [jacket, shirt, collar, jeans, belt, *boots, *laces, *hands]
     ao = dict(zip((p.name for p in everything), body_occlusion(everything, seed)))
@@ -139,33 +188,49 @@ def build(spec, folder, seed=1, size=2048, clips=CLIPS):
     materials["belt"] = cloth_material("belt", cloth.belt(belt, maker, outfit["belt"], ao["belt"], seed, half // 2))
     painted = cloth.boots(boots, laces, maker, outfit["boots"], [ao[p.name] for p in boots + laces], seed, half)
     materials["boots"] = cloth_material("boots", painted, double=True)
-    painted = cloth.hands(hands, maker, skin_spec, [ao[p.name] for p in hands], seed, half)
+    painted = cloth.hands(hands, maker, spec["skin"], [ao[p.name] for p in hands], seed, half)
     materials["body_skin"] = cloth_material("body_skin", painted, ior=1.4, shading="skin")
 
-    pieces = {name: parts for name, parts in groups.items()}
+    pieces = dict(groups)
     pieces.update({"jacket": [jacket], "shirt": [shirt], "collar": [collar], "jeans": [jeans], "belt": [belt], "boots": boots + laces, "body_skin": hands})
 
+    for parts in pieces.values():
+        for part in parts:
+            shape.apply(part)  # everything is painted and bound; now it takes the asked proportions
+    skeleton = shape.skeleton
     rig = armature(skeleton)
     objects, triangles = [], {}
     for name, parts in pieces.items():
         part = scene.merge(name, parts) if len(parts) > 1 else parts[0]
         part.name = name
+        if render["flat"]:
+            part.normals = None
         obj = scene.mesh_object(part, materials[name], to_blender)
         obj.name = name
+        if render["flat"]:
+            obj.data.polygons.foreach_set("use_smooth", np.zeros(len(obj.data.polygons), dtype=bool))
         if part.morphs:
             names = [n for n in fs.ARKIT if n in part.morphs] if name != "skin" else list(fs.ARKIT)
             scene.add_shapes(obj, part, names, to_blender)
         bind(obj, rig, skeleton, part.weights)
         objects.append(obj)
         triangles[name] = part.triangles()
-    anim.add(rig, clips)
+
+    pace = shape.leg()
+    girth = float(shape.settings["girth"])
+    reach = np.linalg.norm(skeleton.head["leftHand"] - skeleton.head["leftUpperArm"])
+    over = 215 * girth * shape.settings["hipWidth"] * skeleton.height / 1800 - abs(skeleton.head["leftUpperArm"][0])
+    flare = max(0.0, float(np.degrees(np.arcsin(np.clip(over / reach, -1, 1)))) - 5)
+    anim.add(rig, clips, pace=pace, flare=flare, narrow=min(0.95, 0.72 + max(0.0, girth - 1) * 1.6))
     facts = {
+        "style": spec["style"],
         "height": skeleton.height / 1000,
         "triangles": int(sum(triangles.values())),
         "trianglesByMaterial": triangles,
         "bones": len(skeleton.names),
         "blendshapes": sorted({k.name for o in objects if o.data.shape_keys for k in o.data.shape_keys.key_blocks if k.name != "Basis"}),
         "clips": list(clips),
+        "walkSpeed": round(1.15 * float(np.sqrt(pace)), 3),
     }
     return rig, objects, facts
 
