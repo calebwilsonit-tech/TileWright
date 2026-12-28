@@ -52,6 +52,7 @@ print("TW: hello")
         const sheet = JSON.parse(await fs.readFile(path.join(from, `${name}.json`), 'utf8')) as object;
         const { report } = await runAssetTool('make_character', { name, sheet, ...('frame' in sheet ? { drawing: `${name}.webp` } : {}) }, { root });
         expect(report!.face, name).toMatchObject({ shapes: 52, wrong: [] });
+        expect(report!.warnings.join(' '), name).not.toMatch(/already pulled|no material|no UVs/);
         expect(report!.totals.triangles, name).toBeLessThan(40_000);
       };
       const queue = [...names];

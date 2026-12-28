@@ -127,7 +127,8 @@ export function applyLooks3D(root: THREE.Object3D): number {
         to = redrawn(mat as THREE.MeshStandardMaterial);
         mat.dispose();
       } else if (amount(x.tw_subsurface, 1)) {
-        applyMaterialRealism3D(mat, { subsurface: amount(x.tw_subsurface, 1), subsurfaceColor: 0xff6a4a });
+        // the engine's effect adds its light to the skin's own, whatever the skin's colour is: a fifth of it already warms the shadow side
+        applyMaterialRealism3D(mat, { subsurface: amount(x.tw_subsurface, 1) * 0.2, subsurfaceColor: 0xff6a4a });
       }
     }
     done.set(mat, to);
