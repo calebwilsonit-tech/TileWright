@@ -116,11 +116,13 @@ async function runModelScript(input: { name: string; script: string; args?: Reco
   const dir = opts.modelsDir ?? 'assets/models';
   refuseOtherEncodings(input.script);
   const plan = await planModelScript(input.name, opts);
-  const taken = plan.files.filter((f) => f.exists).map((f) => f.path);
-  if (!input.replace && taken.length) throw new Error(`There is already a model called "${input.name}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const deny = await denied(opts);
   const glb = await allowedPath(opts.root, path.join(dir, `${input.name}.glb`), deny);
   const script = await allowedPath(opts.root, path.join(dir, `${input.name}.blender.py`), deny);
+  // a script that is already the one being run (written in the models folder, say) loses nothing by being written again
+  const same = (await fs.readFile(script, 'utf8').catch(() => null)) === input.script;
+  const taken = plan.files.filter((f) => f.exists && !(same && f.path.endsWith('.blender.py'))).map((f) => f.path);
+  if (!input.replace && taken.length) throw new Error(`There is already a model called "${input.name}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-model-'));
   try {
     const made = path.join(out, `${input.name}.glb`);

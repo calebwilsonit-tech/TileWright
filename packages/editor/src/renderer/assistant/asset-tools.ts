@@ -76,9 +76,10 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
   const plan = await api()
     .assets.plan(dir, model, deny())
     .catch((e: unknown) => fail(said(e)));
-  const taken = plan.files.filter((f) => f.exists).map((f) => f.path);
-  if (taken.length && input.replace !== true) fail(`There is already a model called "${model}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const before = plan.files.some((f) => f.path === file && f.exists) ? await api().fs.read(`${dir}/${file}`) : null;
+  // the script already saved, unchanged, loses nothing by being written again
+  const taken = plan.files.filter((f) => f.exists && !(f.path === file && before === script)).map((f) => f.path);
+  if (taken.length && input.replace !== true) fail(`There is already a model called "${model}" (${taken.join(', ')}). Say "replace" to make it again.`);
   const args = input.args && typeof input.args === 'object' && Object.keys(input.args).length ? JSON.stringify(input.args, null, 2) : '';
   const card: Proposal = {
     tool: name,

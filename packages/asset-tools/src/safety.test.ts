@@ -114,6 +114,12 @@ describe('replacing a model', () => {
     expect(jobs).toEqual([]);
   });
 
+  it('does not ask for "replace" to write the same script again', async () => {
+    await put('assets/models/crate.blender.py', 'new script');
+    await expect(make()).resolves.toBeTruthy();
+    await expect(make()).rejects.toThrow(/already a model.*crate\.glb\)/);
+  });
+
   it('keeps what it replaced, and puts it back on request', async () => {
     await put('assets/models/crate.glb', 'old glb');
     await put('assets/models/crate.blender.py', 'old script');

@@ -185,7 +185,25 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.getByTestId('btn-stop').waitFor();
   await page.waitForFunction(() => window.__play !== undefined);
   await install(page);
-  await page.waitForTimeout(3000); // the model and its mask load, the car lands, the camera settles
+  // the model and its mask arrive when they arrive (slower on a busy machine): wait until full dirt shows at all
+  await expect
+    .poll(
+      async () => {
+        const [clean, dirty] = await page.evaluate((box) => {
+          const grabbed = (window as unknown as { __grab(b: number[]): number[] }).__grab;
+          const part = window.__play!.sim.world.withTag('player')[0]!.get<{ amount: number }>('dirt3d')!;
+          const before = grabbed(box);
+          part.amount = 1;
+          const after = grabbed(box);
+          part.amount = 0;
+          return [before, after] as const;
+        }, CAR_BACK);
+        return differ(clean, dirty);
+      },
+      { timeout: 60_000 },
+    )
+    .toBeGreaterThan(25);
+  await page.waitForTimeout(3000); // the car lands, the camera settles
   expect(await value(page)).toBe(0);
   const same = await page.evaluate((box) => {
     const grabbed = (window as unknown as { __grab(b: number[]): number[] }).__grab;
