@@ -1,7 +1,16 @@
 {
  "what": "A broad old forest ranger: a red braided beard, heavy brows, a scar, a moss-green hood.",
  "style": "facet",
- "palette": {"hood": "#4c6136", "strap": "#5a3a22", "scar": "#dda07c"},
+ "palette": {
+  "hood": "#4c6136",
+  "strap": "#5a3a22",
+  "scar": "#dda07c",
+  "tunic": "#6b7046",
+  "shirt": "#b9a684",
+  "trousers": "#4a4034",
+  "boots": "#4a2f1e",
+  "sole": "#241a14"
+ },
  "hair": [
   {"kind": "cap", "edge": [[0, 78], [35, 74], [60, 58], [85, 40], [180, 14]], "thick": 5},
   {
@@ -79,5 +88,57 @@
    "colour": "hood",
    "follows": "neck"
   }
- ]
+ ],
+ "body": {
+  "torso": {
+   "front": {"half": [[0, -8], [32, -12], [72, -28], [82, -58], [76, -120], [66, -180], [74, -226], [86, -286], [0, -290]]},
+   "depth": 0.58,
+   "square": 2.6,
+   "colour": "tunic"
+  },
+  "arms": {
+   "path": [[66, -44], [106, -130], [138, -212]],
+   "wide": [48, 42, 34, 26],
+   "colour": "strap",
+   "over": {"until": 0.56, "wide": [56, 50, 46], "colour": "shirt"},
+   "end": {"kind": "hand", "size": [9, 27, 15], "colour": "skin"}
+  },
+  "legs": {
+   "path": [[36, -250], [42, -380], [45, -496]],
+   "wide": [66, 52, 42],
+   "colour": "trousers",
+   "end": {"kind": "boot", "size": [19, 17, 36], "shaft": 0.72, "colour": "boots", "sole": "sole", "soleThick": 4}
+  },
+  "pieces": [
+   {"name": "belt", "kind": "band", "edge": [[0, -192], [180, -192]], "tall": 17, "thick": 4, "colour": "strap"},
+   {
+    "name": "buckle",
+    "kind": "solid",
+    "outline": {"points": [[-11, -173], [11, -173], [11, -197], [-11, -197]], "smooth": false},
+    "thick": 5,
+    "plump": 0.2,
+    "z": 4,
+    "drape": true,
+    "colour": "#b08a3c"
+   },
+   {
+    "name": "cloak",
+    "kind": "form",
+    "front": {"half": [[0, -12], [58, -22], [90, -70], [104, -300], [60, -330], [0, -340]]},
+    "side": [[-20, -12], [-46, -40], [-56, -180], [-64, -330], [-78, -340], [-74, -180], [-62, -40], [-34, -12]],
+    "colour": "hood"
+   },
+   {
+    "name": "pouch",
+    "kind": "form",
+    "front": {"points": [[-66, -190], [-40, -190], [-38, -224], [-68, -224]], "smooth": false},
+    "depth": 0.7,
+    "square": 4,
+    "z": 34,
+    "colour": "strap",
+    "follows": "hips"
+   }
+  ],
+  "motion": {"sway": 1.2, "swing": 0.9}
+ }
 }

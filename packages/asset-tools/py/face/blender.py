@@ -195,9 +195,14 @@ def put(character, folder=None, armature=None, collection=None, eyes_at=None):
         ob.modifiers.new("skeleton", "ARMATURE").object = skeleton
     speeds = {}
     if character.motion is not None and armature is None:
-        from . import motion
+        from . import motion, moves
 
         speeds = motion.add(skeleton, character.motion)
         skeleton["tw_speeds"] = json.dumps(speeds)
+        over = next((o for o, p in zip(objects, character.parts) if (p.names() == "torso").any()), None)
+        unders = [o for o, p in zip(objects, character.parts) if o is not over and (p.names() == "limb").any()]
+        moved = moves.check(skeleton, objects, speeds, unders=unders, over=over)
+        character.checks["wrong"] = character.checks["wrong"] + moved.pop("wrong")
+        character.checks.update(moved)
     landmarks = {k: np.round(place(np.asarray(v, float)), 6).tolist() for k, v in character.marks.items()}
     return {"objects": objects, "skeleton": skeleton, "landmarks": landmarks, "triangles": {p.name: p.triangles() for p in character.parts}, "checks": character.checks, "speeds": speeds}

@@ -1,7 +1,7 @@
 {
  "what": "A pilgrim who should have died long ago: gaunt, hollow-eyed, an iron band nailed round the skull, matted grey hair, a rotted cowl.",
  "style": "grim-relic",
- "palette": {"iron": "#4a4642", "cloth": "#3b312b", "mat": "#5b5348"},
+ "palette": {"iron": "#4a4642", "cloth": "#3b312b", "mat": "#5b5348", "robe": "#463b33", "rope": "#7a6a50", "rag": "#2f2722"},
  "hair": [
   {
    "kind": "tuft",
@@ -51,5 +51,65 @@
    "colour": "cloth",
    "follows": "neck"
   }
- ]
+ ],
+ "body": {
+  "torso": {
+   "front": {"half": [[0, -12], [30, -16], [58, -32], [62, -62], [50, -130], [44, -186], [54, -262], [64, -390], [70, -498], [0, -502]]},
+   "depth": 0.62,
+   "colour": "robe"
+  },
+  "arms": {
+   "path": [[54, -46], [88, -150], [110, -250]],
+   "wide": [26, 18, 18, 12],
+   "colour": "skin",
+   "over": {"until": 0.68, "wide": [34, 32, 36, 48], "colour": "robe"},
+   "end": {"kind": "hand", "size": [5, 29, 11.5], "colour": "skin"}
+  },
+  "legs": {
+   "path": [[25, -226], [29, -384], [31, -544]],
+   "wide": [32, 24, 24, 16],
+   "colour": "skin",
+   "end": {"kind": "bare", "size": [12, 12, 29], "colour": "skin"}
+  },
+  "pieces": [
+   {"name": "rope", "kind": "band", "edge": [[0, -190], [90, -186], [180, -188]], "tall": 8, "thick": 5, "colour": "rope"},
+   {
+    "name": "rope end",
+    "kind": "strand",
+    "path": [[12, -184, 30], [15, -230, 36], [11, -286, 40]],
+    "wide": [6, 6, 9, 4],
+    "thick": 0.9,
+    "colour": "rope"
+   },
+   {
+    "name": "torn hem",
+    "kind": "tuft",
+    "roots": [[62, -470, 14], [30, -480, 36], [-30, -480, 36], [-62, -470, 14], [-58, -470, -24], [0, -480, -46], [58, -470, -24], [62, -470, 14]],
+    "count": 34,
+    "fall": [[0, -52, 0]],
+    "bend": [0, 0, 2],
+    "wide": [15, 13, 1],
+    "thick": 0.25,
+    "spread": 0.35,
+    "colour": "robe"
+   },
+   {
+    "name": "mantle",
+    "kind": "form",
+    "front": {"half": [[0, -12], [32, -17], [62, -34], [70, -72], [66, -112], [56, -142], [0, -160]]},
+    "depth": 0.62,
+    "z": -4,
+    "colour": "rag"
+   },
+   {
+    "name": "chain",
+    "kind": "strand",
+    "path": [[-50, -58, 28], [-20, -108, 42], [18, -120, 42], [48, -64, 28]],
+    "wide": [4, 4, 4, 4],
+    "thick": 1,
+    "colour": "iron"
+   }
+  ],
+  "motion": {"stoop": 15, "bounce": 0.5, "swing": 0.45, "sway": 1.3, "tempo": 0.72}
+ }
 }

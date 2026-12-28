@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every slider to both of its ends, one at a time, and heads with all of them thrown at random: does each still pass every check?
 
-    python -m face.measured.sweep [--random N] [--seed S]        (from the py folder; needs only NumPy)
+    python -m face.measured.sweep [--random N] [--seed S] [--only TEXT]        (from the py folder; needs only NumPy)
 
 Prints one line for each head that breaks something, and a summary as JSON."""
 
@@ -42,8 +42,9 @@ def main():
     ask.add_argument("--random", type=int, default=24)
     ask.add_argument("--seed", type=int, default=1)
     ask.add_argument("--processes", type=int, default=max(1, min(12, (os.cpu_count() or 2) - 4)))
+    ask.add_argument("--only", nargs="*", help="just the heads whose name has one of these in it")
     a = ask.parse_args()
-    todo = jobs(a.random, a.seed)
+    todo = [j for j in jobs(a.random, a.seed) if not a.only or any(o in j[0] for o in a.only)]
     with multiprocessing.get_context("spawn").Pool(a.processes) as pool:
         done = list(pool.imap(_one, todo, chunksize=1))
     broken = [(name, c["wrong"]) for name, c, _ in done if c["wrong"]]

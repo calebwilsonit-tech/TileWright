@@ -58,6 +58,8 @@ class Body:
                 if q.get(key) is not None:
                     p = q[key]
                     q[key] = (p - np.array([0, self.top, 0])[: p.shape[1]]) * self.grow + np.array([0, self.top, 0])[: p.shape[1]]
+            if q.get("edge") is not None:  # [degrees, height]
+                q["edge"] = (np.asarray(q["edge"], float) - (0, self.top)) * (1, self.grow) + (0, self.top)
             if q.get("at") is not None:
                 c = np.array([0, self.top, 0])[: len(q["at"])]
                 q["at"] = (q["at"] - c) * self.grow + c
@@ -119,6 +121,9 @@ class Body:
         joint = float(t[np.linalg.norm(path - middle, axis=1).argmin()])
         self.joints[names[0]] = (line[0], middle, line[-1])
         root = "leftShoulder" if arm else "hips"
+        # an arm grows out of the shoulder: it is narrower where it begins
+        neck = np.interp(t, [0, 0.16], [0.66 if arm else 1.0, 1.0])
+        w = w * neck
 
         def tube(a, b, w, name="limb", cuff=False):
             """A stretch of the limb, with round ends."""
@@ -141,13 +146,16 @@ class Body:
             bend, r = smoothstep(joint - 0.1, joint + 0.1, along), smoothstep(0.10, 0.0, along) * 0.35
             return {root: r, "left" + names[0]: (1 - bend) * (1 - r), "left" + names[1]: bend * (1 - r)}
 
-        part, along = tube(0, 1, w, cuff=bool(limb.get("cuff")))
+        # a leg under a long robe is only built from a little above the hem: what nobody can see could only come through the cloth
+        tall = abs(line[0][1] - line[-1][1])
+        begin = 0.0 if arm else float(np.clip(np.interp(-(self.low + 0.2 * tall), -path[:, 1], t), 0, 0.85))
+        part, along = tube(begin, 1, w, cuff=bool(limb.get("cuff")))
         self._both(part, weigh(along), colour)
         over = limb.get("over")
         if over:
             until = float(over.get("until") or 0.5)
             ow = np.atleast_1d(over["wide"] * k * self.grow * m.s["adjust"]["limbThickness"] if over.get("wide") is not None else wide * 1.25)
-            part, along = tube(0, until, np.interp(np.clip(t / until, 0, 1), np.linspace(0, 1, len(ow)), ow), name="sleeve", cuff=True)
+            part, along = tube(0, until, np.interp(np.clip(t / until, 0, 1), np.linspace(0, 1, len(ow)), ow) * neck, name="sleeve", cuff=True)
             self._both(part, weigh(along), over.get("colour") or fail(where + ".over", "give its colour"))
         end = limb.get("end") or {}
         shape = end.get("kind") or ("mitten" if arm else "foot")
@@ -199,7 +207,10 @@ class Body:
             r = min(plan.radius * (1.12 if name == "Thumb" else 1.0), 1.05 * s[0])
             leg = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(chain, axis=0), axis=1))])
             stops = [-0.12 * leg[-1], *([0.1 * leg[-1], leg[1], leg[2], leg[3] - r * 0.6] if flat else [0.12 * leg[1], *(leg[j] + e * 0.35 * r for j in (1, 2) for e in (-1.6, 0, 1.6)), leg[3] - 0.95 * r, leg[3] - 0.4 * r]), leg[3]]
-            stops = np.array(stops)
+            stops = np.maximum.accumulate(np.minimum(stops, leg[3]))  # on a stubby finger they would overtake each other
+            keep = np.concatenate([[True], np.diff(stops) > 0.05 * r])
+            keep[-1] = True
+            stops = stops[keep]
             line = np.stack([np.interp(stops, leg, chain[:, i]) for i in range(3)], axis=1)
             line[0] = chain[0] - unit(chain[1] - chain[0]) * 0.12 * leg[-1]
             wide = 2 * r * np.interp(stops / leg[-1], [0, 0.5, 0.85, 0.95, 1], [1, 0.96, 0.86, 0.68, 0.18])
@@ -235,12 +246,13 @@ class Body:
         lift = float(end.get("soleThick") or 1.2) * self.model.k * self.grow if sole and not bare else 0.0
         toe = float(end.get("toe") or 0)  # 0 round, 1 pointed
         # across and up, from the heel to the tip
-        t = np.array([0, 0.05, 0.2, 0.45, 0.66, 0.82, 0.93, 0.98, 1.0]) if flat else np.array([0, 0.02, 0.06, 0.13, 0.24, 0.36, 0.48, 0.58, 0.68, 0.78, 0.86, 0.92, 0.96, 0.985, 1.0])
-        mix = lambda a, b: np.asarray(a) * (1 - toe) + np.asarray(b) * toe  # noqa: E731
-        plan = np.interp(t, [0, 0.05, 0.2, 0.45, 0.68, 0.86, 0.96, 1], mix([0.36, 0.62, 0.78, 0.76, 1.0, 0.92, 0.62, 0.25], [0.36, 0.62, 0.76, 0.74, 0.92, 0.55, 0.22, 0.05]))
-        rise = np.interp(t, [0, 0.05, 0.2, 0.36, 0.5, 0.68, 0.86, 0.96, 1], [0.5, 0.85, 1, 1, 0.82, 0.58, 0.44, 0.34, 0.18] if not bare else [0.4, 0.72, 0.95, 1, 0.74, 0.42, 0.3, 0.24, 0.14])
+        t = np.array([0, 0.05, 0.2, 0.45, 0.66, 0.82, 0.93, 0.98, 1.0]) if flat else np.array([0, 0.004, 0.016, 0.04, 0.08, 0.15, 0.25, 0.37, 0.48, 0.58, 0.68, 0.76, 0.83, 0.89, 0.94, 0.972, 0.99, 0.998, 1.0])
+        heel, tip = np.clip((0.15 - t) / 0.15, 0, 1), np.clip((t - 0.74) / 0.26, 0, 1)
+        ends = np.sqrt(1 - heel**2) * ((1 - toe) * np.sqrt(1 - tip**2.4) + toe * (1 - tip) ** 0.8)
+        plan = np.maximum(np.interp(t, [0, 0.2, 0.45, 0.68, 1], [0.8, 0.79, 0.76, 1.0, 1.0]) * ends, 0.015)
+        rise = np.interp(t, [0, 0.2, 0.36, 0.5, 0.68, 0.86, 1], [0.92, 1, 1, 0.82, 0.58, 0.46, 0.42] if not bare else [0.85, 0.95, 1, 0.74, 0.42, 0.3, 0.24]) * (0.45 + 0.55 * np.sqrt(np.clip(1 - np.maximum(heel, tip) ** 3, 0, 1)))
         if bare:
-            t, plan = t * 0.84, plan * np.interp(t, [0, 0.9, 1], [1, 1, 1.6])
+            t = t * 0.86
         ways = np.arange(8 if flat else 16) / (8 if flat else 16) * 2 * np.pi
 
         def shell(wide, low, top, box, name):

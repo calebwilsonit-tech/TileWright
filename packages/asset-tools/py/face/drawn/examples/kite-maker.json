@@ -33,6 +33,79 @@
   },
   {"kind": "strand", "path": [[-2, 100, 2], [4, 112, -2], [14, 113, 2]], "wide": [4, 3.4, 0.3], "thick": 0.6}
  ],
- "palette": {"scarf": "#2f5b52"},
- "pieces": [{"kind": "form", "front": {"ellipse": [0, -13, 17, 6.5]}, "depth": 0.95, "z": -7, "square": 2.2, "colour": "scarf", "follows": "neck"}]
+ "palette": {
+  "scarf": "#2f5b52",
+  "shirt": "#f4ead8",
+  "shorts": "#35506b",
+  "shoes": "#b5523b",
+  "sole": "#f6efe2",
+  "socks": "#2f5b52",
+  "kite": "#d9583f",
+  "spar": "#8a5a34",
+  "tail": "#f0b545"
+ },
+ "pieces": [{"kind": "form", "front": {"ellipse": [0, -13, 17, 6.5]}, "depth": 0.95, "z": -7, "square": 2.2, "colour": "scarf", "follows": "neck"}],
+ "body": {
+  "torso": {
+   "front": {"half": [[0, -10], [13, -13], [32, -24], [36, -46], [30, -92], [28, -122], [35, -160], [35, -182], [0, -188]]},
+   "depth": 0.66,
+   "colour": "shirt"
+  },
+  "arms": {
+   "path": [[31, -34], [56, -106], [74, -176]],
+   "wide": [18, 16, 14, 11],
+   "colour": "skin",
+   "over": {"until": 0.4, "wide": [25, 28, 31], "colour": "shirt"},
+   "end": {"kind": "hand", "size": [3.6, 13.5, 7.5], "colour": "skin"}
+  },
+  "legs": {
+   "path": [[17, -166], [21, -290], [23, -414]],
+   "wide": [35, 31, 26, 27, 22, 14],
+   "colour": "skin",
+   "over": {"until": 0.42, "wide": [40, 43, 47], "colour": "shorts"},
+   "end": {"kind": "shoe", "size": [10.5, 9.5, 20], "colour": "shoes", "sole": "sole", "soleThick": 3.2}
+  },
+  "pieces": [
+   {
+    "name": "shorts",
+    "kind": "form",
+    "front": {"half": [[0, -140], [31.5, -140], [37, -158], [38, -184], [20, -196], [0, -198]]},
+    "depth": 0.74,
+    "z": -4,
+    "colour": "shorts"
+   },
+   {"name": "belt", "kind": "band", "edge": [[0, -146], [180, -146]], "tall": 8, "thick": 3.4, "colour": "spar"},
+   {"name": "spool", "kind": "ball", "at": [30, -150, 14], "size": [6, 8, 6], "colour": "tail", "follows": "hips"},
+   {
+    "name": "kite",
+    "kind": "solid",
+    "outline": {"points": [[0, -2], [46, -62], [0, -176], [-46, -62]], "smooth": false},
+    "thick": 2.4,
+    "plump": 0.1,
+    "z": -31,
+    "colour": "kite",
+    "follows": "upperChest",
+    "turn": [0, 0, 14]
+   },
+   {
+    "name": "spar",
+    "kind": "strand",
+    "path": [[-18, -6, -33], [1, -90, -34], [24, -172, -33]],
+    "wide": [2.4, 2.4, 2.4],
+    "thick": 1,
+    "colour": "spar",
+    "follows": "upperChest"
+   },
+   {
+    "name": "tail of the kite",
+    "kind": "strand",
+    "path": [[22, -170, -32], [34, -206, -38], [22, -238, -40], [36, -268, -42]],
+    "wide": [1.5, 5, 2, 6, 0.5],
+    "thick": 0.5,
+    "colour": "tail",
+    "follows": "cloth"
+   }
+  ],
+  "motion": {"bounce": 1.4, "swing": 1.3, "sway": 1.2}
+ }
 }

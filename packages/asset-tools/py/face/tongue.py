@@ -91,10 +91,10 @@ class Fit:
         return {"tongueOpensJaw": round(self.share, 2)}
 
     def _pokes(self):
-        """The real test, for the tongue alone: does it go through anything on its way out?"""
+        """The real test, for the tongue alone: does it go through anything on its way out, or when the jaw slides sideways?"""
         mouth = Mouth(self.parts)
         mouth.teeth = mouth.teeth[:0]
-        return any(mouth.poking(w) for w in poses().values() if w.get("tongueOut"))
+        return any(mouth.poking(w) for w in poses().values() if w.get("tongueOut") or "jawLeft" in w or "jawRight" in w)
 
     # --- the jaw
     def _part_lips(self, share):

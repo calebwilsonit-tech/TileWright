@@ -128,13 +128,15 @@ def pierce(points, q, tris, axis):
 
 
 def in_front(points, q, tris):
-    """How far each point stands before skin that faces the viewer; 0 for those that do not."""
+    """How far each point stands before skin that faces the viewer, with no such skin before it; 0 for those that do not. (Teeth in a wide open
+    jaw have the neck behind them, and are still inside.)"""
     t = q[tris]
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     i, z = pierce(points, q, tris[n[:, 2] > 0.2 * np.linalg.norm(n, axis=1)], 2)
-    out = np.zeros(len(points))
+    out, covered = np.zeros(len(points)), np.zeros(len(points), bool)
     np.maximum.at(out, i, points[i, 2] - z)
-    return np.where(out > NEVER, out, 0)
+    covered[i[z > points[i, 2] + NEVER]] = True
+    return np.where((out > NEVER) & ~covered, out, 0)
 
 
 class Mouth:
