@@ -126,7 +126,8 @@ An imported model's clips are chosen with **Animation clip** in the Inspector (`
 which wins over the component for the shapes it sends. Capture and recorded motion drive the body of any skeleton with the
 usual bone names, whatever pose it was modelled in.
 
-Materials may carry what glTF cannot say, in their extras, and the engine draws it: `tw_shading: "toon"` with `tw_bands`,
-and `tw_outline` (metres) with `tw_ink`. `tw_subsurface` is kept but not drawn yet.
+Materials may carry what glTF cannot say, in their extras, and the engine draws it: `tw_shading: "toon"` with `tw_bands`
+and `tw_shade` (the darkest band's tint), or `tw_shading: "unlit"`, and `tw_outline` (metres) with `tw_ink`.
+`tw_subsurface` is kept but not drawn yet.
 
 Keep games and their models in the game's own folder, never in the engine repository.

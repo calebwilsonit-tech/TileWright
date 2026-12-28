@@ -142,4 +142,18 @@ describe('the look a generated model asks for', () => {
     setMorphs(root, { jawOpen: 0.7 });
     expect(line.morphTargetInfluences![0]).toBe(0.7);
   });
+
+  it('tints the shade of toon light and draws flat colour without light', () => {
+    const banded = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    banded.material.userData = { tw_shading: 'toon', tw_bands: 2, tw_shade: '#8000ff' };
+    const flat = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: 0x00ff00 }));
+    flat.material.userData = { tw_shading: 'unlit', tilewrightShading: 'hair' };
+    applyModelLook(new THREE.Group().add(banded, flat));
+    const steps = ((banded.material as unknown as THREE.MeshToonMaterial).gradientMap!.image as { data: Uint8Array }).data;
+    // the dark band carries the tint, in linear light; the lit one is white
+    expect([...steps.slice(0, 3)]).toEqual([55, 0, 255]);
+    expect([...steps.slice(4, 7)]).toEqual([255, 255, 255]);
+    expect(flat.material).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect((flat.material as THREE.Material).alphaToCoverage).toBe(true);
+  });
 });
