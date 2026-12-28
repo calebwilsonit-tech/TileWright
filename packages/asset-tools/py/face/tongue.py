@@ -80,12 +80,13 @@ class Fit:
         self._teeth()
         if self.home is not None:
             before = self.home.verts.copy(), {n: d.copy() for n, d in self.home.shapes.items()}
-            # a mouth with little room gets a thinner, slimmer tongue; one with awkward lips a tongue that lies less close on them
-            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.56, 1.6), (0.17, 0.5, 1.4), (0.14, 0.44, 1), (0.11, 0.38, 1), (0.09, 0.34, 0.7)):
+            # a mouth with little room gets a slimmer tongue (its sides meet the eye teeth first), then a thinner one that lies less close
+            for much, broad, clear in ((0.21, 0.56, 1), (0.21, 0.44, 1), (0.17, 0.4, 1.5), (0.14, 0.4, 1), (0.11, 0.38, 1), (0.09, 0.34, 0.7)):
                 self.home.verts, self.home.shapes = before[0].copy(), {n: d.copy() for n, d in before[1].items()}
                 self._part_lips(LEAST)
                 self.clear = 0.35 * self.k * clear
-                if self._tongue(much, broad) <= 0 and not self._pokes():
+                self._tongue(much, broad)
+                if not self._pokes():
                     break
         return {"tongueOpensJaw": round(self.share, 2)}
 
@@ -154,7 +155,7 @@ class Fit:
 
     # --- the tongue
     def _tongue(self, much, broad):
-        """Lay it, no thicker than `much` of what the teeth part and no wider than `broad` of the mouth. Returns how much room is missing under the upper lip."""
+        """Lay it, no thicker than `much` of what the teeth part and no wider than `broad` of the mouth."""
         k, lip, home = self.k, self.lip, self.home
         v0 = home.verts[self.index].copy()
         base = {n: d[self.index].copy() for n, d in home.shapes.items() if n != "tongueOut"}
@@ -227,7 +228,7 @@ class Fit:
         above, below = (t[mouth.verts[t][:, :, 2].min(1) > mouth.verts[t][:, :, 2].max() - 9 * k] if len(t) else t for t in (mouth.upper, mouth.lower))
         mouth.keep(np.concatenate([lips, above, below]))
         lips, above, below = (mouth.now[t] for t in (lips, above, below))
-        seen = {}
+        seen, tips = {}, {id(t): np.unique(t) for t in (above, below)}
         mine = triangles(home.faces)
         number = np.full(len(home.verts), -1)
         number[self.index] = np.arange(len(self.index))
@@ -263,7 +264,7 @@ class Fit:
                 np.maximum.at(need, second[i], far)
             # a lip can be a sheet that ends in an edge, which no line up or down would meet: ask that edge what is over or under it
             # the same goes for the points of teeth
-            edge = np.concatenate([b if up else a, q[np.unique(above if up else below)]]) if teeth else b if up else a
+            edge = np.concatenate([b if up else a, q[tips[id(above if up else below)]]]) if teeth else b if up else a
             i, y = pierce(edge, self.place(pose), mine, 1)
             if len(i):
                 reach_ = np.full(len(edge), -np.inf)
@@ -303,7 +304,7 @@ class Fit:
             tight = max(float((missing({"tongueOut": f, **{n: 1.0 for n in shapes}, **({"jawOpen": 1.0} if shapes == ("mouthClose",) else {})}, True, f == 1.0, 0.75 * SOFT * thick) / f).max()) for shapes in TOGETHER for f in (0.5, 1.0))
             if tight <= 0 or self.share >= MOST:
                 break
-            self._part_lips(min(MOST, self.share + max(0.02, 0.6 * tight / opening)))
+            self._part_lips(min(MOST, self.share + max(0.02, 0.9 * tight / opening)))
             mouth.again(self.parts)
             seen.clear()
             rides.update({n: d.copy() for n, d in first_rides.items()})
@@ -311,7 +312,6 @@ class Fit:
         home.verts[self.index] = rest
         for n, d in {**rides, "tongueOut": out + self.share * rides["jawOpen"]}.items():
             home.shapes.setdefault(n, np.zeros_like(home.verts))[self.index] = d
-        return tight
 
     def place(self, pose):
         q = self.rest + pose.get("tongueOut", 0) * (self.out + self.share * self.rides["jawOpen"])
