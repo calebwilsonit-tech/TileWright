@@ -29,13 +29,14 @@ REGIONS = {
     "torso": ("spine", "chest", "upperChest", "leftShoulder", "rightShoulder"), "hips": ("hips",), "upperArms": ("leftUpperArm", "rightUpperArm"), "lowerArms": ("leftLowerArm", "rightLowerArm"),
     "upperLegs": ("leftUpperLeg", "rightUpperLeg"), "lowerLegs": ("leftLowerLeg", "rightLowerLeg"), "feet": ("leftFoot", "rightFoot", "leftToes", "rightToes"),
 }
+JOINTS = ("hips", "neck", "leftUpperArm", "leftLowerArm", "leftHand", "leftUpperLeg", "leftLowerLeg", "leftFoot")  # by which a body is known again
 LEVELS = (1.0, 0.4, 0.13)
 
 
 class Fitting:
     """A body, measured once for every garment made for it."""
 
-    def __init__(self, path, style=None, drawing=None):
+    def __init__(self, path, style=None, drawing=None, wearer=None):
         self.body = glb.Body(path)
         self.figure = f = Figure(self.body)
         self.style = styles.of_wearer(self.body, f)
@@ -43,6 +44,10 @@ class Fitting:
         tall = max(top - float(self.body.head["neck"][1]), 1.0)
         if style:
             self.style = styles.named(self.style, style, tall)
+        elif wearer and not self.style.real:  # what a file cannot say of its own style: how strong its colours may be, how they are laid on
+            line, how = (self.style.outline, self.style.ink), self.style.said
+            self.style = styles.named(self.style, wearer, tall)
+            (self.style.outline, self.style.ink), self.style.said = line, how
         if drawing:
             self.style = styles.drawn(self.style, drawing, tall)
         self.skinned = lambda k: glb.moved(f.verts, f.weights, f.apart(k))  # noqa: E731
@@ -332,7 +337,7 @@ class Garment:
             pictures[1] = finish.together(folded, pictures[1])
         if flat:  # one colour to each face: that of its middle
             all_uvs = [np.repeat(np.asarray(u).mean(0)[None], len(u), 0) for u in all_uvs]
-        return (whole, all_faces, all_uvs, weights[source]), pictures
+        return (whole, all_faces, all_uvs, weights[source], np.concatenate([near, np.full(len(whole) - len(verts), -1.0)])), pictures
 
     def covers(self, verts, faces):
         """The parts of the body that are mostly under it, and how much of each."""
@@ -353,7 +358,7 @@ class Garment:
         files = []
         for i, share in enumerate(LEVELS):
             pixels = max(int(size * style.cloth["size"]) >> i, 128)
-            (verts, faces, uvs, weights), (colour, normal, orm) = self.level(share, pixels)
+            (verts, faces, uvs, weights, edge), (colour, normal, orm) = self.level(share, pixels)
             if i == 0:
                 covered = self.covers(verts, faces)
             pictures, m = [], {"name": self.kind, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": style.rough if style.rough is not None else 0.85}}
@@ -373,10 +378,11 @@ class Garment:
                 m["extras"] = style.extras()
             file = f"{name}.glb" if i == 0 else f"{name}-lod{i}.glb"
             note = {"tw_garment": {"kind": self.kind, "layer": self.how["layer"], "slot": self.how["slot"], "lift": round(self.lift * 0.001, 5)}}
-            glb.write(os.path.join(folder, file), f.body, [("garment", verts / f.unit, faces, uvs, weights, m, flat)], pictures, note)
+            glb.write(os.path.join(folder, file), f.body, [("garment", verts / f.unit, faces, uvs, weights, np.where(edge < 0, -1, edge / f.unit), m, flat)], pictures, note)
             files.append({"file": file, "triangles": sum(len(q) - 2 for q in faces), "texture": pixels})
         return {
             "layer": self.how["layer"], "slot": self.how["slot"], "lift": round(self.lift * 0.001, 5), "regions": [n for n, c in covered.items() if c >= 0.6],
+            "joints": {n: [round(float(v), 1) for v in f.body.head[n]] for n in JOINTS if n in f.body.head},
             "covers": {n: round(c, 2) for n, c in covered.items() if c > 0.02}, "style": style.said, "files": files,
         }
 

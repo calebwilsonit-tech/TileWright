@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs inside Blender. Makes garments for one body (garment/). The job: {"body": path, "folder": where to write, "garments": [{"name", "kind", options}],
-# "style": a drawn style's sheet or null, "drawing": a picture or null, "size": pixels}.
+# "style": a drawn style's sheet or null, "wearer": the sheet of the style the body was made in, or null, "drawing": a picture or null, "size": pixels}.
 import os
 import sys
 import tempfile
@@ -26,7 +26,7 @@ if job.get("drawing"):
     from face.drawn import trace  # noqa: E402
 
     found = trace.read(tw_common.picture(job["drawing"]))[0]
-fitting = Fitting(job["body"], job.get("style"), found)
+fitting = Fitting(job["body"], job.get("style"), found, job.get("wearer"))
 say(f"body measured ({fitting.style.said})")
 made = []
 for q in job["garments"]:

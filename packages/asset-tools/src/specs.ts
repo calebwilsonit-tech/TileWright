@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHARACTER_SPECS } from './character-specs';
+import { GARMENT_SPECS } from './garment-specs';
 import sliders from '../py/face/drawn/adjust.json' with { type: 'json' };
 import measured from '../py/face/measured/settings.json' with { type: 'json' };
 
@@ -186,6 +187,7 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     }),
   },
   ...CHARACTER_SPECS,
+  ...GARMENT_SPECS,
   {
     name: 'character_guide',
     permission: 'read',

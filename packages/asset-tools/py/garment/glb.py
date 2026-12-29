@@ -135,7 +135,7 @@ def moved(verts, weights, pose):
 
 
 def write(path, body, meshes, pictures, extras):
-    """A garment as a GLB. `body`: whose skeleton it hangs on, node for node. `meshes`: [(name, verts mm, faces, uvs, weights, material, flat)], a
+    """A garment as a GLB. `body`: whose skeleton it hangs on, node for node. `meshes`: [(name, verts mm, faces, uvs, weights, edge, material, flat)], `edge`: how far each corner is from an opening (mm), below nought on a hem turned in; a
     material as glTF has it, whose pictures are named by their place in `pictures`: [(bytes, mime)]."""
     out = {"asset": {"version": "2.0", "generator": "TileWright"}, "scene": 0, "accessors": [], "bufferViews": [], "meshes": [], "materials": []}
     data = bytearray()
@@ -173,7 +173,7 @@ def write(path, body, meshes, pictures, extras):
     inverse = body.file.read(body.file.json["skins"][0]["inverseBindMatrices"]).astype(np.float32)
     out["skins"] = [{"joints": [new[n] for n in body.joints], "inverseBindMatrices": accessor(inverse, "MAT4", target=None)}]
     tops = [new[n] for n in order if n not in body.up]
-    for name, verts, faces, uvs, weights, material, flat in meshes:
+    for name, verts, faces, uvs, weights, edge, material, flat in meshes:
         tri = np.array([(f[0], f[i], f[i + 1]) for f in faces for i in range(1, len(f) - 1)])
         tex = np.concatenate([np.asarray(u)[[0, i, i + 1]] for f, u in zip(faces, uvs) for i in range(1, len(f) - 1)])
         corner = tri.ravel()
@@ -201,6 +201,7 @@ def write(path, body, meshes, pictures, extras):
             "POSITION": accessor((verts[at] * 0.001).astype(np.float32), "VEC3", bounds=True), "NORMAL": accessor(normal[first].astype(np.float32), "VEC3"),
             "TEXCOORD_0": accessor(np.column_stack([tex[first, 0], 1 - tex[first, 1]]).astype(np.float32), "VEC2"),
             "JOINTS_0": accessor(best.astype(np.uint8), "VEC4"), "WEIGHTS_0": accessor(much.astype(np.uint8), "VEC4", normal=True),
+            "_EDGE": accessor((np.where(edge[at] < 0, -1000, edge[at]) * 0.001).astype(np.float32)[:, None], "SCALAR"),
         }
         out["materials"].append(material)
         out["meshes"].append({"name": name, "primitives": [{"attributes": attributes, "indices": accessor(index.astype(np.uint16 if len(first) < 65535 else np.uint32), "SCALAR", target=34963), "material": len(out["materials"]) - 1}]})

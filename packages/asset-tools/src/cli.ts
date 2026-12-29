@@ -33,6 +33,11 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
                                        lay a character over the drawing it was made from
   style <name> --settings style.json [--replace]
                                        keep a style in the project
+  garment <name> --kind KIND --body hero.glb [--body ...] [--settings garment.json] [--style NAME] [--drawing picture] [--texture N] [--replace]
+                                       make a garment to put on and take off: t-shirt, shirt, trousers, shorts, jacket, boots
+  fit <x.garment.json> --body other.glb [--body ...]
+                                       make a garment there is fit more bodies
+  garments                             list the project's garments
   render <model.glb> [--angles a,b] [--size 1280x800] [--clay] [--backfaces] [--closeup x,y,z,radius] [--poses poses.json] [--clip walk] [--moments 6] [--out DIR]
   check <model.glb> [--max-triangles N] [--json]
   undo <backup-id>                     put back the files the last "run" replaced (it says the id)
@@ -107,6 +112,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
         texture: { type: 'string' },
         sheet: { type: 'string' },
         base: { type: 'boolean' },
+        body: { type: 'string', multiple: true },
         style: { type: 'string' },
         example: { type: 'string' },
         drawing: { type: 'string' },
@@ -173,7 +179,12 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
     } else if (command === 'character') {
       const adjust = values.adjust?.map((a) => a.split('=')).map(([k, v]) => [k, Number(v)] as const);
       [name, input] = ['make_character', { name: need('a name for the character'), sheet: await json(values.sheet), style: values.style, drawing: values.drawing, adjust: adjust && Object.fromEntries(adjust), maxTriangles, replace: values.replace }];
-    } else if (command === 'guide') [name, input] = ['character_guide', { style: values.style, example: values.example }];
+    } else if (command === 'garment') {
+      const { style, drawing, replace } = values;
+      [name, input] = ['make_garment', { ...(await json(values.settings)), name: need('a name for the garment'), kind: values.kind, bodies: values.body ?? [], style, drawing, replace, textureSize: values.texture && Number(values.texture), seed: values.seed && Number(values.seed) }];
+    } else if (command === 'fit') [name, input] = ['fit_garment', { garment: need('the garment'), bodies: values.body ?? [], textureSize: values.texture && Number(values.texture) }];
+    else if (command === 'garments') [name, input] = ['list_garments', {}];
+    else if (command === 'guide') [name, input] = ['character_guide', { style: values.style, example: values.example }];
     else if (command === 'drawing') [name, input] = ['read_drawing', { drawing: need('the drawing') }];
     else if (command === 'compare') [name, input] = ['compare_drawing', { model: need('the model'), drawing: values.drawing }];
     else if (command === 'style') [name, input] = ['save_style', { name: need('a name for the style'), style: await json(values.settings), replace: values.replace }];
