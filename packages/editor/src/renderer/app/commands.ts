@@ -6,7 +6,7 @@ import { store, type ToolId } from './store';
 import { studio } from '../studio/store';
 
 /** The world workspace's panels (see EditorShell's PANELS), for the Show panel commands. */
-const PANEL_NAMES: [string, string][] = [['viewport', 'Viewport'], ['tools', 'Tools'], ['tiles', 'Tiles'], ['assets', 'Assets'], ['inspector', 'Inspector'], ['layers', 'Layers'], ['history', 'History'], ['assistant', 'Claude'], ['problems', 'Problems'], ['console', 'Console'], ['trace', 'What fired'], ['events', 'Events'], ['graphs', 'Graph'], ['structures', 'Structures'], ['library', 'Library'], ['hub', 'Hub'], ['story', 'Story'], ['data', 'Data'], ['generate', 'Generate'], ['playbot', 'Playbot'], ['mixer', 'Mixer']];
+const PANEL_NAMES: [string, string][] = [['viewport', 'Viewport'], ['sceneTree', '3D Scene Tree'], ['tools', 'Tools'], ['tiles', 'Tiles'], ['assets', 'Assets'], ['inspector', 'Inspector'], ['layers', 'Layers'], ['history', 'History'], ['assistant', 'Claude'], ['problems', 'Problems'], ['console', 'Console'], ['trace', 'What fired'], ['events', 'Events'], ['graphs', 'Graph'], ['structures', 'Structures'], ['library', 'Library'], ['hub', 'Hub'], ['story', 'Story'], ['data', 'Data'], ['generate', 'Generate'], ['playbot', 'Playbot'], ['mixer', 'Mixer']];
 
 function undoStudio(): void {
   const d = studio.doc;

@@ -4,6 +4,7 @@ import { useApp, store } from './store';
 import { COMMANDS, commandForKey, describeKeys, keysFor, viewportRef, type Command } from './commands';
 import { eventKeySpec, findConflicts, formatKeySpec, isModifierOnly } from './keys';
 import { isTyping } from '../viewport/controller';
+import { useProblems } from '../panels/BottomPanels';
 
 /** Shortcut overrides saved in settings, shared by the dispatcher, palette and shortcut editor. */
 export function useShortcuts(): [Record<string, string>, (id: string, keys: string | null) => void] {
@@ -80,22 +81,55 @@ export function Toasts() {
 
 export function StatusBar({ extra }: { extra?: ReactNode } = {}) {
   const tool = useApp((s) => s.tool);
+  const renderMode = useApp((s) => s.renderMode);
+  const gizmoMode = useApp((s) => s.gizmoMode);
   useApp((s) => s.docVersion);
   const mode = useApp((s) => s.mode);
   const doc = store.doc;
   const vp = viewportRef.current;
   const cell = vp?.hoverCell;
   const workspace = useApp((s) => s.workspace);
+  const problems = useProblems();
+  const errors = problems.filter((p) => p.severity === 'error').length;
   const info =
-    doc && cell && doc.map.inBounds(cell.x, cell.y)
+    renderMode === '2d' && workspace === 'world' && doc && cell && doc.map.inBounds(cell.x, cell.y)
       ? `Cell (${cell.x}, ${cell.y})  level ${doc.map.getHeight(cell.x, cell.y)}${doc.map.getSlope(cell.x, cell.y) ? ' (stairs/ramp)' : ''}`
       : '';
+  const leftStatus =
+    mode === 'play'
+      ? 'Playing'
+      : workspace === 'sprites'
+        ? 'Sprite studio'
+        : workspace === 'mocap'
+          ? 'Characters'
+          : workspace === 'anim3d'
+            ? 'Animate'
+            : workspace === 'ui'
+              ? 'UI designer'
+              : workspace === 'code'
+                ? 'Code'
+                : renderMode === '3d'
+                  ? `3D · ${gizmoMode}`
+                  : `Tool: ${tool}`;
+  const docMeta = !doc
+    ? ''
+    : renderMode === '3d'
+      ? `${doc.entities.length} object${doc.entities.length === 1 ? '' : 's'}`
+      : `${doc.map.width} x ${doc.map.height} cells`;
   return (
     <footer className="statusbar" data-testid="statusbar">
-      <span>{workspace === 'sprites' ? 'Sprite studio' : mode === 'play' ? 'Playing' : `Tool: ${tool}`}</span>
-      <span>{info}</span>
+      <span>{leftStatus}</span>
+      {info && <span>{info}</span>}
       <span className="grow" />
-      <span>{doc ? `${doc.map.width} x ${doc.map.height} cells` : ''}</span>
+      <button
+        className={`statusbar-btn problem-count${errors > 0 ? ' bad' : ''}`}
+        data-testid="problem-count"
+        title="Show Problems panel"
+        onClick={() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'problems' }))}
+      >
+        {problems.length === 0 ? 'No problems' : `${problems.length} problem${problems.length > 1 ? 's' : ''}`}
+      </button>
+      {docMeta && <span>{docMeta}</span>}
       <span data-testid="dirty">{doc?.dirty ? 'Unsaved changes' : 'Saved'}</span>
       {extra}
     </footer>
