@@ -20,6 +20,10 @@ The aim is for Tilewright and its AI to build game-ready assets themselves, with
 
 ![The rally car driving on sand in the Tilewright editor](docs/images/rally-car-in-editor.jpg)
 
+With the optional local models installed, the engine also makes whole characters on your own graphics card, with a skeleton, 52 face shapes and walk, run and idle clips:
+
+![A character made locally by Tilewright, seen from four sides](docs/images/local-character.jpg)
+
 ---
 
 ## Highlights
