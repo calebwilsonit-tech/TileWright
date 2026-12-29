@@ -18,6 +18,7 @@ class TutorialStore {
   private listeners = new Set<() => void>();
   private unsub: (() => void) | null = null;
   private timer: number | undefined;
+  private projectDir: string | null = null;
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -32,6 +33,7 @@ class TutorialStore {
 
   start(): void {
     this.stopWatching();
+    this.projectDir = app.state.project?.dir ?? null;
     this.set({ active: true, index: 0, startedAt: Date.now(), finishedAt: null, sawGateOpen: false });
     this.unsub = app.subscribe(() => this.check());
     this.timer = window.setInterval(() => this.check(), 400);
@@ -39,6 +41,7 @@ class TutorialStore {
 
   close(): void {
     this.stopWatching();
+    this.projectDir = null;
     this.set({ active: false });
   }
 
@@ -67,6 +70,10 @@ class TutorialStore {
   /** Has the current step been done? If so, move on. */
   private check(): void {
     if (!this.state.active) return;
+    if (app.state.screen !== 'editor' || app.state.project?.dir !== this.projectDir) {
+      this.close();
+      return;
+    }
     let saw = this.state.sawGateOpen;
     if (!saw && app.state.mode === 'play' && getPlay()) {
       saw = getPlay()!.sim.world.all().some((e) => e.has('gate') && (e.get<{ outputs: Record<string, boolean> }>('signals')?.outputs.isOpen ?? false));

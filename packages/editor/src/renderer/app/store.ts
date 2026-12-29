@@ -648,6 +648,8 @@ class AppStore {
     if (!(await this.confirmDeparture(true))) return false;
     const scene = this.state.project?.dir === p.dir ? await loadScene(realFs, p.dir, path) : target;
     const { studio } = await import('../studio/store');
+    const { tutorial } = await import('../tutorial/store');
+    tutorial.close();
     this.stopProjectWatch();
     window.clearInterval(this.autosaveTimer);
     window.clearTimeout(this.recompileTimer);
@@ -873,6 +875,8 @@ class AppStore {
       if (!this.state.project) return true;
       if (!(await this.confirmDeparture(true))) return false;
       const { studio } = await import('../studio/store');
+      const { tutorial } = await import('../tutorial/store');
+      tutorial.close();
       this.stopProjectWatch();
       window.clearInterval(this.autosaveTimer);
       window.clearTimeout(this.recompileTimer);

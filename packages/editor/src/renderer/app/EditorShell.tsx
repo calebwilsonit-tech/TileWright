@@ -381,10 +381,10 @@ export function EditorShell() {
 
   useEffect(() => {
     const api = apiRef.current;
-    if (api && projectDir && renderMode === '2d') {
-      placePanel(api, 'tools');
-      api.getPanel('tools')?.api.setActive();
-    }
+    if (!api || !projectDir || api.panels.length === 0) return;
+    const leftPanel = renderMode === '2d' ? 'tools' : 'sceneTree';
+    placePanel(api, leftPanel);
+    api.getPanel(leftPanel)?.api.setActive();
   }, [projectDir, renderMode]);
 
   const stopPanels = useRef<(() => void) | null>(null);
@@ -408,10 +408,9 @@ export function EditorShell() {
         e.api.clear();
         buildDefault(e.api);
       }
-      if (store.state.renderMode === '2d') {
-        placePanel(e.api, 'tools');
-        e.api.getPanel('tools')?.api.setActive();
-      }
+      const leftPanel = store.state.renderMode === '2d' ? 'tools' : 'sceneTree';
+      placePanel(e.api, leftPanel);
+      e.api.getPanel(leftPanel)?.api.setActive();
       stopPanels.current?.();
       stopPanels.current = syncPluginPanels(e.api);
       e.api.onDidLayoutChange(() => {
