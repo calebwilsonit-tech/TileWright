@@ -120,7 +120,7 @@ export class ClothSurface {
   /** The nearest place on it within `reach`. `facing`: only cloth that faces about this way, so not the sleeve beside the ribs. */
   nearest(x: number, y: number, z: number, reach: number, facing?: readonly [number, number, number]): Hit | null {
     if (!this.nodes) return null;
-    const { p, tri, face, box, from, count } = this;
+    const { p, tri, face, from, count } = this;
     let best = reach * reach;
     let at = -1, u = 0, v = 0, w = 0;
     const stack = [0];
@@ -149,19 +149,41 @@ export class ClothSurface {
           const aa = abx * abx + aby * aby + abz * abz, bb = acx * acx + acy * acy + acz * acz, ab = abx * acx + aby * acy + abz * acz;
           const d3 = d1 - aa, d4 = d2 - ab, d5 = d1 - ab, d6 = d2 - bb;
           const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-          if (d3 >= 0 && d4 <= d3) (s = 1), (r = 0);
-          else if (vc <= 0 && d1 >= 0 && d3 <= 0) (s = d1 / (d1 - d3)), (r = 0);
-          else if (d6 >= 0 && d5 <= d6) (s = 0), (r = 1);
-          else if (vb <= 0 && d2 >= 0 && d6 <= 0) (s = 0), (r = d2 / (d2 - d6));
-          else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) (r = (d4 - d3) / (d4 - d3 + (d5 - d6))), (s = 1 - r);
+          if (d3 >= 0 && d4 <= d3) {
+            s = 1;
+            r = 0;
+          }
+          else if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+            s = d1 / (d1 - d3);
+            r = 0;
+          }
+          else if (d6 >= 0 && d5 <= d6) {
+            s = 0;
+            r = 1;
+          }
+          else if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+            s = 0;
+            r = d2 / (d2 - d6);
+          }
+          else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+            r = (d4 - d3) / (d4 - d3 + (d5 - d6));
+            s = 1 - r;
+          }
           else {
             const k = 1 / (va + vb + vc);
-            (s = vb * k), (r = vc * k);
+            s = vb * k;
+            r = vc * k;
           }
         }
         const dx = apx - abx * s - acx * r, dy = apy - aby * s - acy * r, dz = apz - abz * s - acz * r;
         const d = dx * dx + dy * dy + dz * dz;
-        if (d < best) (best = d), (at = t), (v = s), (w = r), (u = 1 - s - r);
+        if (d < best) {
+          best = d;
+          at = t;
+          v = s;
+          w = r;
+          u = 1 - s - r;
+        }
       }
     }
     return at < 0 ? null : this.hit(at, u, v, w, Math.sqrt(best));
@@ -201,7 +223,13 @@ export class ClothSurface {
         const d = k * (fx * qx + fy * qy + fz * qz);
         if (d < 0) continue;
         if (det > 0) into = Math.min(into, d);
-        else if (d < best) (best = d), (at = t), (v = s), (w = r), (u = 1 - s - r);
+        else if (d < best) {
+          best = d;
+          at = t;
+          v = s;
+          w = r;
+          u = 1 - s - r;
+        }
       }
     }
     return at < 0 || into < best ? null : this.hit(at, u, v, w, best);

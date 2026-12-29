@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
-import { ClothSurface, tuckUnder, type Tucked } from './cloth-layers';
+import { ClothSurface, restOn, tuckUnder, type Cling } from './cloth-layers';
 import { fitFor, readGarment, resolveOutfit, wearing, without } from './garment';
 import { Outfit3D, type OutfitHost } from './outfit3d';
 
@@ -25,7 +25,7 @@ function tube(radius: number, y0: number, y1: number, rows = 21, sides = 32) {
   return { position, normal, index, edge };
 }
 
-const run = (g: Generator<void, Tucked>): Tucked => {
+const run = <T>(g: Generator<void, T>): T => {
   for (;;) {
     const s = g.next();
     if (s.done) return s.value;
@@ -83,6 +83,35 @@ describe('one layer under another', () => {
     const got = run(tuckUnder(hand, [surface(leg)], 0.006));
     expect(got.hidden).toBe(0);
     expect(got.moved).toBe(0);
+  });
+
+  it('is told what to move along with near an opening, and less the further it is out of it', () => {
+    const body = tube(0.18, 0, 1, 101), shirt = tube(0.19, 0.3, 0.7, 41);
+    const { cling } = run(tuckUnder(body, [surface(shirt)]));
+    const much = new Map<number, Cling>(cling.map((c) => [c.corner, c]));
+    const at = (row: number): Cling | undefined => much.get(row * 32);
+    expect(at(32)!.much).toBeCloseTo(1, 3);
+    expect(at(29)!.much).toBeGreaterThan(0.3);
+    expect(at(29)!.much).toBeLessThan(0.9);
+    expect(at(25)).toBeUndefined();
+    const c = at(32)!;
+    expect(c.shares.reduce((a, b) => a + b)).toBeCloseTo(1, 5);
+    expect(c.corners.reduce((y, i, k) => y + shirt.position[i * 3 + 1]! * c.shares[k]!, 0)).toBeCloseTo(0.32, 3);
+  });
+
+  it('takes nothing for covered that is outside, however the cloth behind it faces', () => {
+    const cloth = surface(tube(0.05, 0, 1));
+    expect(cloth.out(0.1, 0.5, 0, -1, 0, 0, 1)).toBeNull();
+    expect(cloth.nearest(0.1, 0.5, 0, 0.2, [-1, 0, 0])!.nx).toBeLessThan(-0.2);
+  });
+
+  it('lets a trouser leg rest on a boot: its hem goes with the boot, the knee does not', () => {
+    const leg = tube(0.09, 0.05, 0.6, 56), boot = tube(0.07, 0, 0.2);
+    const cling = run(restOn(leg, [surface(boot)]));
+    expect(cling.filter((c) => c.corner < 32).every((c) => c.much > 0.9)).toBe(true);
+    expect(cling.length).toBeGreaterThan(64);
+    expect(Math.max(...cling.map((c) => leg.position[c.corner * 3 + 1]!))).toBeLessThan(0.14);
+    expect(run(restOn({ ...leg, edge: undefined }, [surface(boot)]))).toEqual([]);
   });
 
   it('knows the hem that is turned inside', () => {
@@ -197,6 +226,7 @@ describe('an outfit', () => {
 
   it('is put on the body\'s own bones, hides what it covers, and comes off again without a trace', async () => {
     const { body, mesh, before, host } = dressed();
+    const { position, skinWeight: hung } = mesh.geometry.attributes;
     const worn = new Outfit3D('assets/models/man.glb', body, host);
     worn.wear(['g/jacket.garment.json', 'g/tee.garment.json', 'g/boots.garment.json']);
     await settled(worn);
@@ -209,13 +239,13 @@ describe('an outfit', () => {
     // the tee is a little wider than the jacket: it goes under it, and most of it is not drawn
     const tee = on[1]!.geometry;
     expect(tee.index!.count).toBeLessThan(tube(0.2, 0.9, 1.4).index.length);
-    const position = mesh.geometry.attributes.position;
+    expect(mesh.geometry.attributes.skinWeight).not.toBe(hung);
     worn.wear([]);
     await settled(worn);
     expect(garments(body)).toHaveLength(0);
     expect(mesh.geometry.index).toBe(before);
-    expect(mesh.geometry.attributes.position).toBeDefined();
-    expect(position).toBeDefined();
+    expect(mesh.geometry.attributes.position).toBe(position);
+    expect(mesh.geometry.attributes.skinWeight).toBe(hung);
     expect(body.position.y).toBe(0);
   });
 

@@ -20,7 +20,7 @@ import {
   makeBody3D,
   makeCollider3D,
   moveAndSlide3D,
-  isGarmentPath,
+  garmentFile,
   mocapHub,
   nav3dHub,
   entitiesInTrigger3D,
@@ -309,9 +309,6 @@ class EntityView implements ScriptEntity {
     return this.behaviourId;
   }
 }
-
-/** "jacket" is assets/garments/jacket.garment.json. */
-const garmentFile = (garment: string): string => (isGarmentPath(String(garment)) ? String(garment) : `assets/garments/${String(garment)}.garment.json`);
 
 // ---------- the game, as a script sees it ----------
 

@@ -39,6 +39,9 @@ export const GARMENT_JOINTS: readonly string[] = ['hips', 'neck', 'leftUpperArm'
 
 export const isGarmentPath = (path: string): boolean => /\.garment\.json$/i.test(path);
 
+/** The file of a garment said by its name: "jacket" is assets/garments/jacket.garment.json. */
+export const garmentFile = (garment: string): string => (isGarmentPath(String(garment)) ? String(garment) : `assets/garments/${String(garment)}.garment.json`);
+
 const safe = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 400 && !/^[/\\]|(^|[\\/])\.\.([\\/]|$)|:/.test(v);
 const number = (v: unknown, or: number, max: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, 0), max) : or);
 const words = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 32) : []);
