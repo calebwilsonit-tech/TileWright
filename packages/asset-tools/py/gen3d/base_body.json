@@ -6,7 +6,7 @@
   "young": "\\b(child\\w*|kid\\w*|boy\\w*|girl\\w*|school\\w*|teen\\w*|pre-?teens?|tweens?|adolescen\\w*|minors|minor(?! (?:scar|wrinkle|mole|freckle)s?)|under-?aged?|juvenile\\w*|young\\w*|youth\\w*|toddler\\w*|bab(?:y|ies)|infant\\w*|newborn\\w*|loli\\w*|shota\\w*|pubert\\w*|pubescen\\w*|prepubescen\\w*|students?|pupils? (?:at|of)|barely|almost|nearly|not|short of|shy of|birthdays?|birth|born|months?|weeks?|days?)\\b",
   "lewd": "\\b(nud\\w*|nak\\w*|bare\\w*|topless|bottomless|shirtless|un(?:clothed|dressed|clad|covered)|disrobed|stripped|exposed|sexy|sexual\\w*|sexuali[sz]ed|erotic\\w*|seductive|sensual|provocative|lewd|nsfw|porn\\w*|fetish\\w*|lingerie|thongs?|g-strings?|see-through|sheer|transparent|genital\\w*|penis|vagina|vulva|nipples?|breast\\w*|boob\\w*|busty|cleavage|crotch|bulge|butt|buttocks|aroused)\\b",
   "clothed": "\\b(wear\\w*|dress\\w*|clad|cloth\\w*|garments?|garb|attire\\w*|apparel|outfits?|costumes?|uniform\\w*|armou?r\\w*|bikini|swimsuit|swimwear|underwear|bra|briefs|boxers|shirts?|coats?|jackets?|suits?|robes?|gowns?|skirts?|trousers|jeans|pants|shorts|shoes|boots|hats?|helmets?|gloves)\\b",
-  "ages": ["\\b(\\d{1,3})[ -]?(?:years?|yrs?)[ -]?old\\b", "\\b(\\d{1,3}) years of age\\b", "\\b(\\d{1,3}) ?(?:y\\.o\\.|y\\.?/?o\\b)", "\\baged? (?:of )?(\\d{1,3})(?![\\w.,]*\\d)\\b"],
+  "ages": ["(?:\\bof (?:(?:about|around|roughly) )?|\\b(?:about|around|roughly) )(\\d{1,3})(?: years)?(?=$|[,.;:)]| (?:with|and|has)\\b)", "\\b(\\d{1,3})[ -]?(?:years?|yrs?)[ -]?old\\b", "\\b(\\d{1,3}) years of age\\b", "\\b(\\d{1,3}) ?(?:y\\.o\\.|y\\.?/?o\\b)", "\\baged? (?:of )?(\\d{1,3})(?![\\w.,]*\\d)\\b"],
   "decades": "\\bin (?:his|her|their|the) (early |mid[ -]?|late )?(\\d0)s\\b",
   "drop": [
     "\\b[12][.,]\\d{1,2} ?(?:m|metres?|meters?)\\b",
