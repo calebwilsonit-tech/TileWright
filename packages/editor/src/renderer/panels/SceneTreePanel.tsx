@@ -125,7 +125,8 @@ export function SceneTreePanel() {
             paddingLeft: 8 + depth * 16,
             cursor: 'pointer',
             borderRadius: 4,
-            background: isSel ? 'var(--accent-bg, rgba(56, 189, 248, 0.2))' : 'transparent',
+            background: isSel ? 'var(--accent)' : 'transparent',
+            color: isSel ? 'var(--accent-fg)' : undefined,
             opacity: vis ? 1 : 0.45,
           }}
           onClick={(ev) => {
@@ -141,7 +142,7 @@ export function SceneTreePanel() {
             {e.name || e.id}
           </span>
           {e.components.mocapAvatar ? (
-            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 8, background: 'rgba(168,85,247,0.28)', color: '#d8b4fe' }}>
+            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--fg)' }}>
               MOCAP
             </span>
           ) : null}
@@ -246,15 +247,16 @@ export function SceneTreePanel() {
             gap: 4,
             padding: 8,
             borderRadius: 6,
-            background: 'var(--bg-2, #181c24)',
-            border: '1px solid var(--line, #334155)',
+            background: 'var(--panel-2)',
+            color: 'var(--fg)',
+            border: '1px solid var(--line)',
           }}
         >
           <button className="primary" disabled={!selectedId} onClick={() => void saveSelectedAsPrefab()}>
             💾 Save Selected (+ Children) as Prefab
           </button>
           {prefabNames.length === 0 ? (
-            <div style={{ fontSize: 11.5, opacity: 0.72, padding: '4px 2px' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', padding: '4px 2px' }}>
               No prefabs yet — select any enemy/prop and save it as a reusable Prefab!
             </div>
           ) : (
@@ -286,9 +288,9 @@ export function SceneTreePanel() {
       </div>
 
       {selectedId && (
-        <div style={{ borderTop: '1px solid var(--line, #2a3240)', paddingTop: 6, fontSize: 12 }}>
+        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 6, fontSize: 12 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ opacity: 0.75 }}>Parent:</span>
+            <span style={{ color: 'var(--muted)' }}>Parent:</span>
             <select
               style={{ flex: 1 }}
               value={(doc.getEntity(selectedId)?.components[C3D.Transform3D] as Transform3D | undefined)?.parent ?? ''}

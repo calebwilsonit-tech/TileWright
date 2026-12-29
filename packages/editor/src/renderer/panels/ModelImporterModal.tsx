@@ -201,23 +201,23 @@ export function ModelImporterModal() {
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
-          background: 'var(--bg-2, #161b26)',
-          color: 'var(--fg, #e2e8f0)',
-          border: '1px solid var(--line, #334155)',
+          background: 'var(--panel)',
+          color: 'var(--fg)',
+          border: '1px solid var(--line)',
           borderRadius: 12,
           overflow: 'hidden',
           boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #2a3444' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <div>
             <strong style={{ fontSize: 15.5 }}>🌐 3D Models &amp; Put Yourself in the Game</strong>
-            <div style={{ fontSize: 12, opacity: 0.75 }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
           </div>
           <button onClick={() => setOpen(false)}>✕ Close</button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid #2a3444', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
           <button className={tab === 'create' ? 'primary' : ''} onClick={() => setTab('create')}>Create or optimize 3D</button>
           <button className={tab === 'import' ? 'primary' : ''} onClick={() => setTab('import')}>
             📥 Paste URL / Drop File
@@ -242,7 +242,7 @@ export function ModelImporterModal() {
 
         <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {err && (
-            <div style={{ padding: 10, borderRadius: 6, background: 'rgba(220,38,38,0.2)', border: '1px solid #ef4444', color: '#fecaca', fontSize: 12.5 }}>
+            <div style={{ padding: 10, borderRadius: 6, background: 'var(--panel-2)', border: '1px solid var(--bad)', color: 'var(--bad)', fontSize: 12.5 }}>
               {err}
             </div>
           )}
@@ -251,7 +251,7 @@ export function ModelImporterModal() {
           {tab === 'import' && (
             <>
               {/* Online URL Downloader */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.55)', border: '1px solid #334155' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
                 <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)</strong>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -284,8 +284,8 @@ export function ModelImporterModal() {
                 onDragLeave={() => setDragOver(false)}
                 onDrop={(e) => void handleDrop(e)}
                 style={{
-                  border: `2px dashed ${dragOver ? '#38bdf8' : '#475569'}`,
-                  background: dragOver ? 'rgba(56,189,248,0.12)' : 'rgba(15,23,42,0.35)',
+                  border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--line)'}`,
+                  background: dragOver ? 'var(--panel-2)' : 'var(--bg)',
                   borderRadius: 10,
                   padding: '26px 16px',
                   textAlign: 'center',
@@ -297,7 +297,7 @@ export function ModelImporterModal() {
               >
                 <div style={{ fontSize: 28 }}>📦</div>
                 <strong style={{ fontSize: 13.5 }}>Drag &amp; Drop any .GLB, .GLTF, or .VRM file here</strong>
-                <div style={{ fontSize: 12, opacity: 0.75 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                   Tilewright 3D automatically scales it to human height, grounds its feet at Y = 0, and maps its bones + face blendshapes.
                 </div>
                 <button disabled={busy} onClick={() => void handleBrowse()}>
@@ -337,8 +337,8 @@ export function ModelImporterModal() {
                   style={{
                     padding: 12,
                     borderRadius: 8,
-                    background: 'rgba(15,23,42,0.55)',
-                    border: '1px solid #334155',
+                    background: 'var(--panel-2)',
+                    border: '1px solid var(--line)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
@@ -346,12 +346,12 @@ export function ModelImporterModal() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
-                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--accent)' }}>
                       {m.tag}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, opacity: 0.88 }}>{m.desc}</div>
-                  <div style={{ fontSize: 11.5, opacity: 0.7 }}>{m.how}</div>
+                  <div style={{ fontSize: 12 }}>{m.desc}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{m.how}</div>
                   <div style={{ marginTop: 'auto', paddingTop: 4 }}>
                     <button className="small primary" onClick={() => openExternal(m.url)}>
                       Open {m.name} ↗
@@ -375,8 +375,9 @@ export function ModelImporterModal() {
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
-                    background: 'rgba(15,23,42,0.55)',
-                    border: '1px solid #334155',
+                    background: 'var(--panel-2)',
+                    color: 'var(--fg)',
+                    border: '1px solid var(--line)',
                   }}
                 >
                   <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
@@ -388,13 +389,13 @@ export function ModelImporterModal() {
                           height: 14,
                           borderRadius: '50%',
                           background: `#${c.toString(16).padStart(6, '0')}`,
-                          border: '1px solid rgba(255,255,255,0.25)',
+                          border: '1px solid var(--line)',
                         }}
                       />
                     ))}
                   </div>
                   <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span style={{ fontSize: 11, opacity: 0.72 }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
                 </button>
               ))}
             </div>
