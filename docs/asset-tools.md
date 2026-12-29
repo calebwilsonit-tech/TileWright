@@ -78,8 +78,41 @@ picture model takes no negative prompt). Anything with a human word in it, and e
 agree; a body on which it cannot be found is refused. A man's nipples, generated as lumps, are taken off the mesh and painted
 back flat, 26 by 21 mm. The figure is drawn with a shaved head, so that no hair hides the shoulders; the hair comes from the portrait.
 
-There is no clothing system yet. A garment for these bodies will have to be a mesh of its own, tied to the same 55 bones,
-and say which parts of the body it covers, so that those can be hidden and never show through.
+#### Clothes to put on, take off and swap
+
+A **garment** is an asset of its own: `assets/garments/<name>.garment.json` beside one mesh for each body it fits, each with two
+lighter copies. Make one with `make_garment` (**Clothes** in the Inspector of a 3D character, the in-engine AI, an MCP client), or:
+
+```sh
+tilewright-assets garment tee --kind t-shirt --body assets/models/hero.glb --body assets/models/grub.glb
+tilewright-assets fit assets/garments/tee.garment.json --body assets/models/new.glb
+tilewright-assets garments
+```
+
+| Kind | Slot | Layer | Own settings |
+| --- | --- | --- | --- |
+| `boots` | feet | 10 | `height` |
+| `trousers`, `shorts` | legs | 20 | `length` (shorts) |
+| `t-shirt`, `shirt` | top | 30 | `neck`, `sleeves`, `hem` |
+| `jacket` | outer | 40 | `fabric` (canvas, leather), `open`, `sleeves`, `hem` |
+
+All have `colour`, `loose` and `worn`. It needs Blender, no graphics card and no downloads: the garment is cut to the body's own
+shape, sewn, and dropped onto it as cloth, so a tall, heavy or crooked body gets its own fit. A garment made for one body does not
+go on another: `fit` makes it for the new one from the same settings, and the editor says who it does not fit.
+
+**Style.** A garment is drawn as its wearer is: toon steps and ink lines on a toon character, flat faces on a faceted one, painted
+cloth with weave, seams and wear on a realistic one. `style` (a drawn style by name, or written out) or `drawing` (a picture in the
+project, for its colours and ink) says otherwise.
+
+**In a game.** A character wears at most one garment a slot. The engine hides the skin under each garment, tucks the lower layer
+under the upper one, and lets trouser hems rest on boots. That work is spread over several frames; what was worn stays on until
+the new outfit is ready.
+
+- In a script: `me.wear('tee')`, `me.takeOff('outer')` (a slot or a name), `me.outfit` (the list; assign one to change all at once).
+- In event rows: **Put clothes on a 3D character** and **Take clothes off a 3D character**.
+- On the node: `mesh.outfit`, a list of `.garment.json` files.
+
+Underwear is painted into the base bodies and is not a garment, so nothing can take it off.
 
 ### Optional installation
 
@@ -149,6 +182,7 @@ GPL-licensed and say so. A model you make is yours.
 | `compare_drawing` | `compare owl.glb` | no |
 | `save_style` | `style lino-print --settings lino.json` | no: it only takes data |
 | `make_face` | `face ada --settings ada.json` | no: it only takes numbers and colours |
+| `make_garment`, `fit_garment`, `list_garments` | `garment tee --kind t-shirt --body assets/models/hero.glb` | no: settings only |
 | `make_humanoid` | `call make_humanoid '{"name":"grub","style":"goblin"}'` | no: settings only |
 | `read_model_recipe` | `call read_model_recipe '{"model":"assets/models/ada.glb"}'` | no |
 | `edit_model` | `call edit_model '{"model":"assets/models/ada.glb","changes":{"outfit.top":"#aa2222"}}'` | no: settings only |
@@ -341,7 +375,7 @@ A `gltf` 3D node scales a model shorter than 0.4 m or taller than 4 m to the hei
 the ground, unless **the model's own size** is on (`modelOwnSize`). Turn it on for a vehicle or anything built to real size.
 
 An imported model's clips are chosen with **Animation clip** in the Inspector (`mesh3d.modelClip`), or from a script with
-`me.animate('walk')`; changing the clip while the game runs cross-fades. Face shapes are set with the `face3d` component
+`me.animate('walk')`; changing the clip while the game runs cross-fades. `me.wear('tee')` changes its clothes. Face shapes are set with the `face3d` component
 (`{ weights: { jawOpen: 0.5 }, autoBlink: true }`), from a script with `me.face({ mouthSmileLeft: 1 })`, or by face capture,
 which wins over the component for the shapes it sends. Capture and recorded motion drive the body of any skeleton with the
 usual bone names, whatever pose it was modelled in.

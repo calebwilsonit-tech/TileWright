@@ -92,6 +92,7 @@ codex mcp add tilewright -- node "$PWD/packages/editor/dist/main/tilewright-mcp.
 
 - Call `project_overview` to find the active scene and `get_plugin_assistant_notes` to read instructions from enabled plugins. Use `list_3d_nodes` to inspect IDs and parenting, and `get_3d_look` to see the environment and materials.
 - Use `create_3d_node` and `update_3d_node` for transforms, primitive or imported meshes, materials, lights, cameras, bodies, colliders and vehicle settings. 3D coordinates use Y up. Child transforms are relative to the parent.
+- Use `list_garments`, `make_garment` and `fit_garment` for clothes, and `update_3d_node` with `mesh.outfit` (the whole list of `.garment.json` files) to put them on or take them off.
 - Use `write_script` for game behaviors. `typecheck_scripts` checks TypeScript against the engine API without running it. Other project text has `read_project_file` and `write_project_file`. Engine-managed files use their dedicated editor tools.
 - Use `start_play`, `send_game_input`, `get_game_state`, `read_console` and `stop_play` to exercise the game. `screenshot` returns the visible viewport as a PNG. Use `view: "window"` to include panels and overlaid game UI.
 - Use `save_scene` to write the edited scene to disk.
