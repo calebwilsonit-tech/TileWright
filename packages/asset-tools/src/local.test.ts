@@ -109,6 +109,9 @@ it.skipIf(!existsSync(gen3d))('joins a bare neck to bare shoulders in one clean 
 it.skipIf(!existsSync(gen3d))('ends the underwear of a base body in clean, even lines, and knows when there is none (needs the installed Local method)', () => {
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./wear_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('wear: ok');
 });
+it.skipIf(!existsSync(gen3d))('takes the overhang, the warts and the slit of a navel off a base body, and leaves its clothes alone (needs the installed Local method)', () => {
+  expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./torso_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('torso: ok');
+});
 it.skipIf(!existsSync(gen3d))('prepares object views, falls back when the graphics memory runs out, and paints only what a view sees (needs the installed Local method)', () => {
   execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./local_pipeline_test.py', import.meta.url))], { stdio: 'pipe' });
 });

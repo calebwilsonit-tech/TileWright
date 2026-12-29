@@ -648,9 +648,10 @@ def toned(colour, hexa, where=None, much=0.85, most=1.8):
     return new if where is None else e + (new - e) * (where * is_skin)[..., None]
 
 
-def bare_skin(body, pics, their, at, about, rims, floor, tone):
+def bare_skin(body, pics, their, at, about, rims, floor, tone, plain=False):
     """Bare arms evened out and brought to the colour of the hands on them, and the hands' wrists to that of the arm just above. What is skin and
-    what a sleeve is told by the colour of the forearm. `their`: the hands' pictures, changed in place; returns the body's."""
+    what a sleeve is told by the colour of the forearm. `their`: the hands' pictures, changed in place; returns the body's. `plain`: the arms are
+    even already (a base body's): only the wrists change."""
     import cv2
     from scipy.spatial import cKDTree
 
@@ -714,16 +715,19 @@ def bare_skin(body, pics, their, at, about, rims, floor, tone):
     close = broad(base, is_skin[few] > 0.8, 7)
     new = base * np.clip((goal / np.maximum(round_, 1e-4)) ** 0.9 * (round_ / np.maximum(close, 1e-4)) ** 0.7, 0.3, 4.0)
     much = (is_skin * np.clip(on * 3 - 0.45, 0, 1)).astype(np.float32)
-    full = lambda x: pt.grow(hands._onto(A, ys, xs, x.astype(np.float32)), hands._onto(A, ys, xs, np.ones(len(ys), np.float32)) > 0, 8)  # noqa: E731
-    near = cv2.dilate(hands._onto(A, ys, xs, np.ones(len(ys), np.float32)), np.ones((7, 7)))
-    m = up(full(much) * near)[..., None]
-    gain, spot, there = up(full(new / np.maximum(c, 1e-4))), up(full(odd[:, 0]))[..., None], up(full(new))
-    was = lin(pics["colour"])
-    pics["colour"] = enc(np.clip(was * (1 - m) + m * (was * np.clip(gain, 0, 4) * (1 - spot) + there * spot), 0, 1)).astype(np.float32)
-    flat = pics["normal"] * (1 - 0.6 * m) + np.float32([0.5, 0.5, 1]) * 0.6 * m
-    pics["normal"] = flat
-    half = cv2.resize(m[..., 0], pics["surface"].shape[:2])
-    pics["surface"][..., 1] = pics["surface"][..., 1] * (1 - 0.7 * half) + 0.56 * 0.7 * half
+    if plain:
+        new, much = c, (on > 0.5).astype(np.float32)
+    else:
+        full = lambda x: pt.grow(hands._onto(A, ys, xs, x.astype(np.float32)), hands._onto(A, ys, xs, np.ones(len(ys), np.float32)) > 0, 8)  # noqa: E731
+        near = cv2.dilate(hands._onto(A, ys, xs, np.ones(len(ys), np.float32)), np.ones((7, 7)))
+        m = up(full(much) * near)[..., None]
+        gain, spot, there = up(full(new / np.maximum(c, 1e-4))), up(full(odd[:, 0]))[..., None], up(full(new))
+        was = lin(pics["colour"])
+        pics["colour"] = enc(np.clip(was * (1 - m) + m * (was * np.clip(gain, 0, 4) * (1 - spot) + there * spot), 0, 1)).astype(np.float32)
+        flat = pics["normal"] * (1 - 0.6 * m) + np.float32([0.5, 0.5, 1]) * 0.6 * m
+        pics["normal"] = flat
+        half = cv2.resize(m[..., 0], pics["surface"].shape[:2])
+        pics["surface"][..., 1] = pics["surface"][..., 1] * (1 - 0.7 * half) + 0.56 * 0.7 * half
     # the wrist: all round it, by how much the arm's end differs from it
     turn = lambda a: np.arctan2(a[:, 1], a[:, 2])  # noqa: E731
     spots = []
@@ -744,6 +748,10 @@ def bare_skin(body, pics, their, at, about, rims, floor, tone):
     g = pt.grow(hands._onto(H, hy, hx, (ratio**fade).astype(np.float32)), H.mask, 8)
     side_ = their["colour"].shape[0]
     their["colour"] = enc(np.clip(lin(their["colour"]) * cv2.resize(g, (side_, side_)), 0, 1)).astype(np.float32)
+    if plain:  # the arm has no veins and lines painted on it: the hand's begin little by little
+        c_ = lin(cv2.resize(their["colour"], (size, size), interpolation=cv2.INTER_AREA)[hy, hx])
+        way = np.clip((q[:, 0] - edge) / 55, 0, 1)
+        necks.plainer(their, H, hy, hx, q, c_, 0.9 * (1 - way * way * (3 - 2 * way)))
     print(f"join: bare arms {enc(np.median(c[much > 0.5], 0)).round(2)} brought to the hands' {enc(goal).round(2)}, {(much > 0.5).mean() * 100:.0f}% of the arm is skin; wrists by {ratio[end].min(0).round(2)} to {ratio[end].max(0).round(2)}")
     return pics
 
@@ -802,7 +810,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         naked = necks.evened(pics, body, rgb(tone), rgb(base) if isinstance(base, str) else None, starts, v[ring][:, 1].min() if bare else 0.0, chest=" bra " in subject["worn"])
     if tone and any(about_hands[side]["bare"] for side in ("left", "right")):  # bare arms and the hands on them
         was = pics["colour"], pics["surface"]
-        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone)
+        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone, plain=isinstance(base, str))
         if naked is not None:  # underwear close to an arm is none of it
             pics = dict(pics)
             for k_, x in zip(("colour", "surface"), was):
