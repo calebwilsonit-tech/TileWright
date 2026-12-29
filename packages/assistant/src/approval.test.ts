@@ -53,7 +53,7 @@ describe('what the assistant may do without asking', () => {
   });
 
   it('treats what is made from settings alone like any other edit', () => {
-    for (const name of ['make_face', 'make_humanoid', 'make_character', 'save_style']) {
+    for (const name of ['make_face', 'make_humanoid', 'make_character', 'save_style', 'make_garment', 'fit_garment']) {
       expect(approvalClass(name, { name: 'a' }), name).toBe('edit');
       expect(TOOLS.find((t) => t.name === name)!.kind, name).toBe('act');
     }
