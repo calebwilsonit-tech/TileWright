@@ -7,7 +7,8 @@
     thin      quadric collapse over the whole model at once, so the budget goes where the shape is; separate parts (wheels, doors, lids) stay
               separate and copies of one part stay copies. A part with bones or face shapes keeps them: see `bending`
     leaves    see-through cards are not collapsed: fewer of them, each a little larger
-    ribbons   nor is hair made of strips: fewer and wider ones, whole from root to tip, with what they show of the picture packed again
+    ribbons   nor is hair made of strips: fewer and wider ones, whole from root to tip, each with the pictures of several (tresses.py)
+    under     and the whole hair is painted onto the head under them
     unfold    hard edges are marked, and the new mesh gets its own layout (it never borrows the old one, which is what smears)
     bake      colour, normals, roughness, metal, glow and shade are read off the original onto the new mesh, each part only from itself
     measure   how far the surface is from the original, both ways, and how well the outlines agree from 14 sides"""
@@ -25,6 +26,9 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
+
+sys.path.insert(0, str(Path(__file__).parent))
+import tresses
 
 # triangles for the whole thing: close to the camera, on screen most of the time, and one of many
 PRESETS = {
@@ -400,16 +404,9 @@ def leaves(o, target):
     return c
 
 
-def shrunk(a, h, w):
-    """A piece of a picture, averaged down to h x w (never larger than it was)."""
-    rows, cols = (np.arange(n) * m // n for n, m in ((h, a.shape[0]), (w, a.shape[1])))
-    many = np.diff(np.r_[rows, a.shape[0]])[:, None, None] * np.diff(np.r_[cols, a.shape[1]])[None, :, None]
-    return np.add.reduceat(np.add.reduceat(a, rows, 0), cols, 1) / many
-
-
 def ribbons(o, target, size):
     """Bound hair made of strips two corners wide, each with an upright box of the picture. None if it is anything else."""
-    me = o.data
+    me, target = o.data, max(target, tresses.LEAST)
     if me.shape_keys or not me.uv_layers or not all(see_through(m) for m in me.materials) or count(me) <= target:
         return None
     v, t = coords(me).astype(float), tris(me)
@@ -445,43 +442,15 @@ def ribbons(o, target, size):
     # how much hair a strip shows says how likely it stays; an all but empty one goes
     shows = np.array([(piece(cut, b)[..., 3] > 0.5).mean() for b in box])
     cards, box, shows = [c for c, x in zip(cards, shows) if x > 0.08], box[shows > 0.08], shows[shows > 0.08]
-    parts = 2 if target > len(cards) * 0.25 else 1
-    keep = min(1.0, target / (2 * parts) / len(cards))
-    wide = np.array([np.linalg.norm(v[c[:, 1]] - v[c[:, 0]], axis=1).mean() for c in cards])
-    middle = np.array([v[c].mean((0, 1)) for c in cards])
-    far = np.linalg.norm(middle - middle.mean(0), axis=1)
-    cell = np.floor((middle - middle.min(0)) / max(np.ptp(middle, 0).max() / 9, 1e-9))
-    order = np.lexsort((far, *cell.T))
-    share = shows * keep / shows.mean()
-    for _ in range(9):
-        share = np.minimum(share * keep / share.mean(), 1)
-    chosen = order[np.diff(np.floor(np.r_[0, np.cumsum(share[order]) + 1e-9])) > 0]
-    grow = min(3.5, wide.sum() / wide[chosen].sum())
-    # the picture: only the boxes still in use, as large as they go
-    page, box, shows = size * 2, box[chosen], shows[chosen]
-    full = max(max(im.size) for im in pictures)
-    dims, scale = np.stack([box[:, 1] - box[:, 0], box[:, 3] - box[:, 2]], 1) * full, 1.0
-    while True:
-        want, spot, x, y, tall = np.maximum((dims * scale).astype(int), 2), np.zeros((len(box), 2), int), 0, 0, 0
-        for i in np.argsort(-want[:, 0]):
-            h, w = want[i] + 2
-            if x + w > page:
-                x, y, tall = 0, y + tall, 0
-            tall, spot[i] = max(tall, h), (y + 1, x + 1)
-            x += w
-        if y + tall <= page:
-            break
-        scale *= 0.93
+    lies, where_from, kin, which, grow = tresses.choose(v, cards, shows, target)
+    page = size * 2
+    want, spot = tresses.pack(tresses.sizes(v, cards, lies, kin, which), page)
     fresh = {}
     for im, old in pictures.items():
         new = np.tile(old.reshape(-1, 4)[:: 997].mean(0), (page, page, 1)).astype(np.float32)
         new[..., 3] = 0 if old is cut else 1
-        for one, much, (h, w), (y, x) in zip(box, shows, want, spot):
-            a = piece(old, one)
-            b = shrunk(a, min(h, a.shape[0]), min(w, a.shape[1]))
-            if old is cut:  # as much of it is hair as before, though single strands have run together
-                b[..., 3] = np.clip(b[..., 3] - np.quantile(b[..., 3], 1 - min(much, 0.98)) + 0.5, 0, 1)
-            new[y : y + b.shape[0], x : x + b.shape[1]] = b
+        for set_, (h, w), (y, x) in zip(kin, want, spot):
+            new[y : y + h, x : x + w] = tresses.sheet(old, cut, box, set_, h, w)
         name = f"{im.name}-{page}-packed"
         out = bpy.data.images.new(name, page, page, alpha=True)
         out.colorspace_settings.name, out.alpha_mode = im.colorspace_settings.name, im.alpha_mode
@@ -490,17 +459,15 @@ def ribbons(o, target, size):
         out.pack()
         fresh[im.name] = out
     nv, nf, nt, from_ = [], [], [], []
-    for i, (h, w), (y, x) in zip(chosen, want, spot):
-        c = cards[i]
-        c = c[np.linspace(0, len(c) - 1, min(parts + 1, len(c))).round().astype(int)]
-        mid, half = v[c].mean(1), (v[c[:, 1]] - v[c[:, 0]]) / 2 * grow
+    for i, (lie, c, set_) in enumerate(zip(lies, where_from, which)):
+        (h, w), (y, x) = want[set_], spot[set_]
+        left, right = (x / page, (x + w) / page)[:: 1 if i % 2 else -1]  # every other one mirrored: a shared picture is less plain to see
         at, n = len(from_), len(c)
-        nv += list(np.stack([mid - half, mid + half], 1).reshape(-1, 3))
+        nv += list(lie.reshape(-1, 3))
         from_ += c.ravel().tolist()
-        up = uv[c[:, 0], 1]
-        up = (y + (up - up.min()) / max(np.ptp(up), 1e-9) * h) / page
+        up = (y + np.linspace(0, h, n)) / page
         nf += [(at + 2 * k, at + 2 * k + 1, at + 2 * k + 3, at + 2 * k + 2) for k in range(n - 1)]
-        nt += [q for k in range(n - 1) for q in ((x / page, up[k]), ((x + w) / page, up[k]), ((x + w) / page, up[k + 1]), (x / page, up[k + 1]))]
+        nt += [q for k in range(n - 1) for q in ((left, up[k]), (right, up[k]), (right, up[k + 1]), (left, up[k + 1]))]
     new = bpy.data.meshes.new(me.name)
     new.from_pydata(np.array(nv).tolist(), [], nf)
     new.uv_layers.new(name="UVMap").uv.foreach_set("vector", np.array(nt, np.float32).ravel())
@@ -518,6 +485,15 @@ def ribbons(o, target, size):
         bm.free()
     for f in new.polygons:
         f.use_smooth = True
+    # light falls on them as on one head of hair, not on each by itself: a corner faces the way the old strips round it do
+    normal = coords(me, "normal")
+    centre = np.array([v[c].mean((0, 1)) for c in cards])
+    out = centre - centre.mean(0)
+    face_ = np.array([normal[c].mean((0, 1)) for c in cards])
+    face_ *= np.where((face_ * out).sum(1) < 0, -1, 1)[:, None]
+    soft = face_[tresses.nearest(centre, p, 40)].mean(1)
+    soft /= np.linalg.norm(soft, axis=1)[:, None] + 1e-12
+    new.normals_split_custom_set_from_vertices(soft.tolist())
     for m in me.materials:
         c = m.copy()
         c.name = f"{m.name}-{page}-packed"
@@ -539,7 +515,70 @@ def ribbons(o, target, size):
             n.modifiers.new("skeleton", "ARMATURE").object = m.object
     n.parent, n.matrix_parent_inverse = o.parent, o.matrix_parent_inverse
     n["slim_way"], n["slim_uv"] = "ribbons", True
-    print(f"SLIM {o.name}: {len(cards)} strips -> {len(chosen)}, each x{grow:.2f} as wide, {count(new)} triangles, its picture at {scale:.2f} on {page}")
+    print(f"SLIM {o.name}: {len(cards)} strips -> {len(lies)}, up to x{grow:.2f} as wide, {count(new)} triangles, {len(kin)} pictures on {page}")
+    return n, (o.matrix_world, v, uv, cards, cut)
+
+
+def under(hair, heads):
+    """The whole hair painted onto the head it grows on, for what a lighter level's fewer strips leave open. `hair`: from `ribbons`; `heads`: the
+    level's own parts, their materials already their own. The one the hair lies closest to is painted."""
+    world, v, uv, cards, cut = hair
+    v = np.array([world @ Vector(p) for p in v])
+    roots = np.concatenate([c[0] for c in cards])
+    found = []
+    for n in heads:
+        me = n.data
+        colour = [q for m in me.materials if m and m.node_tree and not see_through(m) for k in m.node_tree.links if k.to_socket.name == "Base Color" for q in [k.from_node] if q.type == "TEX_IMAGE" and q.image]
+        if len(colour) != 1 or not me.uv_layers:
+            continue
+        p = np.array([n.matrix_world @ Vector(q) for q in (coords(me) if not me.shape_keys else [k.co for k in me.shape_keys.key_blocks[0].data])])
+        t = tris(me)
+        tree = BVHTree.FromPolygons(p.tolist(), t.tolist())
+        found.append((float(np.median([tree.find_nearest(Vector(q))[3] for q in v[roots[::20]]])), len(found), n, colour[0], p, t, tree))
+    if not found:
+        return None
+    _, _, n, node, p, t, tree = min(found)
+    me = n.data
+    corner = np.empty(len(me.loop_triangles) * 3, np.int64)
+    me.loop_triangles.foreach_get("loops", corner)
+    flat = np.empty(len(me.loops) * 2, np.float32)
+    me.uv_layers.active.uv.foreach_get("vector", flat)
+    layout = flat.reshape(-1, 2)[corner].reshape(-1, 3, 2)
+    places, heights, feet = np.zeros((len(v), 2)), np.full(len(v), np.inf), np.zeros((len(v), 3))
+    for i in np.unique(np.concatenate([c.ravel() for c in cards])):
+        q, _, f, d = tree.find_nearest(Vector(v[i]))
+        a, b, c = p[t[f]]
+        e1, e2, r = b - a, c - a, np.array(q) - a
+        aa, ab, bb, ra, rb = e1 @ e1, e1 @ e2, e2 @ e2, r @ e1, r @ e2
+        den = max(aa * bb - ab * ab, 1e-18)
+        x, y = (bb * ra - ab * rb) / den, (aa * rb - ab * ra) / den
+        places[i], heights[i], feet[i] = np.array([1 - x - y, x, y]) @ layout[f], d, q
+    # only where hair grows, not on the brow a lock hangs over
+    near = KDTree(len(roots))
+    for i, k in enumerate(roots):
+        near.insert(v[k], i)
+    near.balance()
+    head = float(np.ptp(v, 0).max())
+    quads = np.concatenate([np.stack([c[:-1, 0], c[:-1, 1], c[1:, 1], c[1:, 0]], 1) for c in cards])
+    grows = np.array([heights[i] < 0.07 * head and near.find(feet[i])[2] < 0.04 * head if np.isfinite(heights[i]) else False for i in range(len(v))])
+    quads = quads[grows[quads].all(1)]
+    if not len(quads):  # hair that stands off the head all over
+        return None
+    for i, m in enumerate(me.materials):  # its own from here on: the original and the other levels keep theirs
+        if m and m.node_tree and node in list(m.node_tree.nodes):
+            me.materials[i] = m.copy()
+            node = me.materials[i].node_tree.nodes[node.name]
+            break
+    im = node.image
+    a = np.empty(im.size[0] * im.size[1] * 4, np.float32)
+    im.pixels.foreach_get(a)
+    new = im.copy()
+    new.name = im.name + "-hair"
+    new.pixels.foreach_set(tresses.scalp(a.reshape(im.size[1], im.size[0], 4), quads, places, heights, uv, cut).ravel())
+    new.update()
+    new.pack()
+    node.image = new
+    print(f"SLIM {n.name}: the hair painted onto it, {len(quads)} pieces")
     return n
 
 
@@ -900,16 +939,20 @@ def bending(o, target):
     else:
         small = [j for j, k in enumerate(names) if any(f in k for f in ("Hand", "Thumb", "Index", "Middle", "Ring", "Little"))]
         hand = w[:, small].sum(1) if small else np.zeros(len(w))  # small shapes with many bends
-        # hands (small shapes, many bends) and the rest one after the other, each purely by its shape and to its own share
-        for what in ("rest", "hand") if hand.any() and (hand < 0.5).any() else ("rest",):
+        # hands (small shapes, many bends) and the rest one after the other, each purely by its shape and to its own share; hands that are a
+        # part of their own are one piece with their wrists, and never so few that the fingers are lost
+        both = 0 < np.mean(hand > 0.5) < 0.5
+        if hand.any() and not both:
+            target = max(target, 180 * len({names[j][:4] for j in small if w[:, j].any()}))
+        for what in ("rest", "hand") if both else ("rest",):
             c.vertex_groups.clear()
-            mine = np.array([(hand[old_tree.find(v.co)[1]] > 0.5) == (what == "hand") for v in c.data.vertices])
+            mine = np.array([(hand[old_tree.find(v.co)[1]] > 0.5) == (what == "hand") or not both for v in c.data.vertices])
             g = c.vertex_groups.new(name="thin")
             g.add(np.nonzero(mine)[0].tolist(), 1.0, "REPLACE")
             g.add(np.nonzero(~mine)[0].tolist(), 0.0, "REPLACE")
             total = count(c.data)
             its = sum(len(p.vertices) - 2 for p in c.data.polygons if mine[list(p.vertices)].any())
-            want = target * (0.17 if what == "hand" else 0.83 if hand.any() else 1)
+            want = target * (0.17 if what == "hand" else 0.83 if both else 1)
             if its <= want:
                 continue
             m = c.modifiers.new("thin", "DECIMATE")
@@ -1166,10 +1209,11 @@ def main(job):
             c = leaves(o, part["cards"] * count(o.data) / total["cards"])
             c["slim_of"] = o["slim_of"]
             made.append(c)
-        bent = []
+        bent, hairs = [], []
         for o in sorted(bones, key=lambda o: count(o.data)):
             share_ = part["bones"] * count(o.data) / total["bones"]
-            n = ribbons(o, share_, size) or bending(o, share_)[0]
+            n, hair = ribbons(o, share_, size) or (bending(o, share_)[0], None)
+            hairs += [hair] if hair else []
             bent.append((o, n))
         lap(f"level {level}: thinned to {sum(count(n.data) * share.get(o.name, 1) for o, n in pairs) + sum(count(n.data) for n in made) + sum(count(n.data) for _, n in bent)}")
         # bent parts that kept no layout of their own get a new one and their own pictures; hair and other cut-out sheets keep theirs
@@ -1234,6 +1278,8 @@ def main(job):
         for o, n in bent:
             if (o, n) not in fresh and n not in packed:
                 lighter(n, min(4096, size * 2) if keys_of(o) and "eye" in " ".join(keys_of(o)).lower() and count(o.data) > 6000 else size)
+        for hair in hairs:
+            under(hair, [n for _, n in bent if n not in packed])
         for r in rigs:  # the file starts in the rest pose, not in a clip's first moment
             r.data.pose_position = "POSE"
             for b in r.pose.bones:
@@ -1252,6 +1298,5 @@ def main(job):
 
 START = time.time()
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).parent))
     main(json.load(open(sys.argv[sys.argv.index("--") + 1])))
     print("SLIM DONE")
