@@ -1,8 +1,8 @@
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot, ui } from './helpers';
+import { createProjectViaUi, launchEditor, launchElectron, shot, ui } from './helpers';
 
 const SPINNER_BAD = `export default defineScript({
   name: 'Spinner',
@@ -26,7 +26,7 @@ function walk(dir: string): string[] {
 }
 
 async function launchGame(exe: string, userData: string) {
-  const app = await electron.launch({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const app = await launchElectron({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const page = await app.firstWindow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));

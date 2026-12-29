@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  TILEWRIGHT_E2E_SOFTWARE_GL: '1'
+
 jobs:
   test:
     strategy:
@@ -30,6 +33,12 @@ jobs:
       - name: E2E
         if: runner.os != 'Linux'
         run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-${{ matrix.os }}
+          path: test-results/
+          if-no-files-found: ignore
 
   # Golden pictures of the compatibility corpus are kept per operating system. Run this by hand (Actions, "CI", Run workflow) on a
   # system that has none committed, download the artifact, and commit the pictures it holds into e2e/compat-screens.spec.ts-snapshots.
@@ -68,6 +77,12 @@ jobs:
         run: npx playwright test e2e/packaged-export.spec.ts e2e/mcp.spec.ts --grep packaged
         env:
           TILEWRIGHT_PACKAGED_EXE: packages/editor/release/win-unpacked/Tilewright.exe
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-packaged-windows
+          path: test-results/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: tilewright-windows

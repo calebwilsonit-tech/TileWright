@@ -18,8 +18,8 @@ export const newToken = (): string => randomBytes(32).toString('hex');
 /** Keep MCP discovery independent of Electron's product name and release packaging. */
 export function sessionDirectory(platform = process.platform, env = process.env, home = homedir()): string {
   if (platform === 'win32') return path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), 'Tilewright', 'mcp');
-  const config = platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return path.join(config, 'Tilewright', 'mcp');
+  const config = platform === 'darwin' ? path.posix.join(home, 'Library', 'Application Support') : env.XDG_CONFIG_HOME || path.posix.join(home, '.config');
+  return path.posix.join(config, 'Tilewright', 'mcp');
 }
 
 export const instanceSessionFile = (dir: string, pid: number): string => path.join(dir, `session-${pid}.json`);
@@ -70,7 +70,8 @@ const restrictWindows = (dir: string) => promisify(execFile)('powershell.exe', [
     '$acl.SetAccessRuleProtection($true, $false)',
     '$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")',
     '$acl.AddAccessRule($rule)',
-    'Set-Acl -LiteralPath $env:TILEWRIGHT_MCP_PRIVATE_DIR -AclObject $acl',
+    // Windows PowerShell's .NET Framework API also works when the Set-Acl module cannot load.
+    '[System.IO.DirectoryInfo]::new($env:TILEWRIGHT_MCP_PRIVATE_DIR).SetAccessControl($acl)',
   ].join('\n'),
 ], { windowsHide: true, env: { ...process.env, TILEWRIGHT_MCP_PRIVATE_DIR: dir } });
 

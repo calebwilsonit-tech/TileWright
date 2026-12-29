@@ -5,7 +5,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
-import { createProjectViaUi, launchEditor, root } from './helpers';
+import { createProjectViaUi, launchEditor, launchElectron, root } from './helpers';
 import { MockAnthropic } from './mock-anthropic';
 
 const flags = ['--enable-mcp', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
@@ -219,7 +219,6 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   const executable = process.env.TILEWRIGHT_PACKAGED_EXE;
   test.skip(!executable, 'Set TILEWRIGHT_PACKAGED_EXE to a packaged Tilewright executable.');
   test.setTimeout(120_000);
-  const { _electron } = await import('@playwright/test');
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const base = await mkdtemp(path.join(tmpdir(), 'tilewright-e2e-'));
@@ -229,7 +228,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   const discovery = { XDG_CONFIG_HOME: config, APPDATA: config };
   const sessions = path.join(config, 'Tilewright');
   await mkdir(projects);
-  const launch = () => _electron.launch({
+  const launch = () => launchElectron({
     executablePath: editor, args: flags, env: { ...process.env, ...discovery, TILEWRIGHT_TEST_DIR: projects },
   });
   const transport = (args: string[] = []) => new StdioClientTransport({

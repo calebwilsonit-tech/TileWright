@@ -1,7 +1,8 @@
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { launchElectron } from './helpers';
 
 /**
  * Exporting from the INSTALLED editor (its code lives inside app.asar), then running the exported game.
@@ -18,7 +19,7 @@ test('packaged editor: export a game and run it', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-e2e-'));
   const work = path.join(base, 'projects');
   fs.mkdirSync(work, { recursive: true });
-  const app = await electron.launch({ executablePath: path.resolve(packaged!), args: [`--user-data-dir=${path.join(base, 'userdata')}`], env: { ...process.env, TILEWRIGHT_TEST_DIR: work } });
+  const app = await launchElectron({ executablePath: path.resolve(packaged!), args: [`--user-data-dir=${path.join(base, 'userdata')}`], env: { ...process.env, TILEWRIGHT_TEST_DIR: work } });
   const page = await app.firstWindow();
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('Packaged Game');
@@ -35,7 +36,7 @@ test('packaged editor: export a game and run it', async () => {
   expect(fs.existsSync(path.join(path.dirname(exe), 'resources', 'app.asar'))).toBe(false); // none of the editor
   await app.close();
 
-  const game = await electron.launch({ executablePath: exe, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: path.join(base, 'gamedata') } });
+  const game = await launchElectron({ executablePath: exe, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: path.join(base, 'gamedata') } });
   const gp = await game.firstWindow();
   await gp.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
   await gp.waitForTimeout(500);

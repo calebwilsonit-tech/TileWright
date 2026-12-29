@@ -19,13 +19,22 @@ export interface Launched {
   errors: string[];
 }
 
+/** Hosted runners need a software WebGL driver for both the editor and exported games. */
+export function launchElectron(options: NonNullable<Parameters<typeof electron.launch>[0]>): Promise<ElectronApplication> {
+  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1' || options.args?.some((arg) => arg.startsWith('--use-angle='))) {
+    return electron.launch(options);
+  }
+  const args = [...(options.args ?? []), '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+  return electron.launch({ ...options, args });
+}
+
 /** Start the editor with a throwaway user-data folder and a fixed answer for folder dialogs. */
 export async function launchEditor(reuseBase?: string, extraEnv: Record<string, string> = {}, extraArgs: string[] = []): Promise<Launched & { base: string }> {
   const base = reuseBase ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-e2e-'));
   const workDir = path.join(base, 'projects');
   const userData = path.join(base, 'userdata');
   fs.mkdirSync(workDir, { recursive: true });
-  const app = await electron.launch({
+  const app = await launchElectron({
     args: [path.join(root, 'packages', 'editor'), `--user-data-dir=${userData}`, ...extraArgs],
     env: { ...process.env, TILEWRIGHT_TEST_DIR: workDir, ...extraEnv },
   });

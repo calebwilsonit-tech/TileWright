@@ -1,8 +1,8 @@
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, screenLayer, shot, ui } from './helpers';
+import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, launchElectron, pickTool, screenLayer, shot, ui } from './helpers';
 import { newSliceGame, nodeFs, playSlice } from './slice-bot';
 import { newPlaythrough, replayPlaythrough } from '@tilewright/playbot';
 import { serializeGame } from '@tilewright/runtime';
@@ -558,7 +558,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   expect(path.basename(exe)).toBe(process.platform === 'win32' ? 'The Last Storytender.exe' : 'The Last Storytender');
   await page.getByTestId('export-close').click();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
-  const game = await electron.launch({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const game = await launchElectron({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const gp = await game.firstWindow();
   await gp.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
   const gstate = () =>
