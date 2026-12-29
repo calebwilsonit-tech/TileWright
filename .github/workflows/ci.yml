@@ -27,16 +27,31 @@ jobs:
       - run: npm test
       - name: Compatibility corpus (nothing made before may break)
         run: npm run compat
+
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
       - name: E2E (Linux needs a virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:e2e
+        run: xvfb-run --auto-servernum npm run test:e2e -- --shard=${{ matrix.shard }}/4
       - name: E2E
         if: runner.os != 'Linux'
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-failures-${{ matrix.os }}
+          name: e2e-failures-${{ matrix.os }}-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
 
@@ -64,7 +79,7 @@ jobs:
   windows-build:
     # builds the editor installer exactly as docs/BUILDING.md describes, and keeps it as a download
     runs-on: windows-latest
-    needs: test
+    needs: [test, e2e]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
