@@ -215,6 +215,8 @@ export interface Mesh3D {
   modelOwnSize?: boolean;
   /** The animation clip of an imported model to play, by name. Change it while the game runs and it fades across; empty stands still. */
   modelClip?: string;
+  /** What a character wears: garment files (`assets/garments/tee.garment.json`), in any order. Change it while the game runs. */
+  outfit?: string[];
   material: Material3D;
   /** Styling for the built-in articulated 3D humanoid rig. */
   humanoid?: HumanoidAppearance;

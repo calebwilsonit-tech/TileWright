@@ -34,6 +34,8 @@ describe('3D & AI Mocap behaviors, conditions, and actions', () => {
     expect(actionDef('setScale3d')).toBeDefined();
     expect(actionDef('setColor3d')).toBeDefined();
     expect(actionDef('setLight3d')).toBeDefined();
+    expect(actionDef('wearGarment3d')).toBeDefined();
+    expect(actionDef('takeOffGarment3d')).toBeDefined();
     expect(actionDef('applyImpulse3d')).toBeDefined();
     expect(actionDef('setVelocity3d')).toBeDefined();
     expect(actionDef('playSpatialSound3d')).toBeDefined();

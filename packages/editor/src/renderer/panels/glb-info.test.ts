@@ -13,7 +13,25 @@ const glb = (json: unknown): Uint8Array => {
 describe('glbInfo', () => {
   it('reads clip and face shape names', () => {
     const json = { animations: [{ name: 'idle' }, { name: 'walk' }], meshes: [{ extras: { targetNames: ['jawOpen', 'eyeBlinkLeft'] } }, { extras: { targetNames: ['jawOpen'] } }, {}] };
-    expect(glbInfo(glb(json))).toEqual({ clips: ['idle', 'walk'], shapes: ['jawOpen', 'eyeBlinkLeft'] });
+    expect(glbInfo(glb(json))).toEqual({ clips: ['idle', 'walk'], shapes: ['jawOpen', 'eyeBlinkLeft'], joints: {} });
     expect(() => glbInfo(new Uint8Array(40))).toThrow(/GLB/);
+  });
+
+  it('says where the joints stand that clothes are made for', () => {
+    const json = {
+      nodes: [{ name: 'hips' }, { name: 'tail' }], skins: [{ joints: [0, 1], inverseBindMatrices: 0 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 2, type: 'MAT4' }], bufferViews: [{ byteOffset: 0 }],
+    };
+    const head = glb(json);
+    const bytes = new Uint8Array(head.length + 8 + 128);
+    bytes.set(head);
+    const view = new DataView(bytes.buffer);
+    // hips 0.9 m up: the inverse takes it down again
+    for (const m of [0, 1]) [0, 5, 10, 15].forEach((d) => view.setFloat32(head.length + 8 + m * 64 + d * 4, 1, true));
+    view.setFloat32(head.length + 8 + 13 * 4, -0.9, true);
+    const { joints } = glbInfo(bytes);
+    expect(Object.keys(joints)).toEqual(['hips']);
+    expect(joints.hips![1]).toBeCloseTo(900, 2);
+    expect(glbInfo(bytes.subarray(0, head.length + 20)).joints).toEqual({}); // cut short
   });
 });

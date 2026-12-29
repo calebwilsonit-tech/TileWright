@@ -80,7 +80,12 @@ def reduce(verts, faces, tex, extra, care, target, limit=None, poses=(), say=pri
             a, b = g.T
             err = np.zeros(len(g))
             best = None
-            for t in (0.5, 0.0, 1.0):
+            # an open edge (a neck, a sleeve's end) stays where it is, or what it goes into would show beside it
+            one, other = np.array([k in rim for k in a]), np.array([k in rim for k in b])
+            one, other = (one & ~other).any(), (other & ~one).any()
+            if one and other:
+                continue
+            for t in (0.0,) if one else (1.0,) if other else (0.5, 0.0, 1.0):
                 cost = np.zeros(len(g))
                 for Q, off in zip(Qs, [0] + poses):
                     p = v + off

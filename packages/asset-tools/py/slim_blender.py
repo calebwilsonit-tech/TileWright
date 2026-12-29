@@ -712,8 +712,58 @@ def nearest(there, reach=64):
     return np.where(ok, by, y), np.where(ok, bx, x)
 
 
-def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
-    """`pairs`: (original, new) parts that share one picture. Returns the finished material."""
+def placed(me, size):
+    """Where each pixel of its picture lies on a mesh, and which pixels do."""
+    layer, where, on = me.uv_layers.active.uv, np.zeros((size, size, 3), np.float32), np.zeros((size, size), bool)
+    me.calc_loop_triangles()
+    p = coords(me)
+    for t in me.loop_triangles:
+        a, b, c = (np.array(layer[i].vector) * size - 0.5 for i in t.loops)
+        lo, hi = np.floor(np.minimum(np.minimum(a, b), c)).astype(int).clip(0, size - 1), np.ceil(np.maximum(np.maximum(a, b), c)).astype(int).clip(0, size - 1)
+        whole = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+        if abs(whole) < 1e-9:
+            continue
+        x, y = np.meshgrid(np.arange(lo[0], hi[0] + 1), np.arange(lo[1], hi[1] + 1))
+        v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / whole
+        w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / whole
+        ok = (v > -0.02) & (w > -0.02) & (v + w < 1.02)
+        i, j, k = t.vertices
+        where[y[ok], x[ok]] = (1 - v - w)[ok][:, None] * p[i] + v[ok][:, None] * p[j] + w[ok][:, None] * p[k]
+        on[y[ok], x[ok]] = True
+    return where, on
+
+
+def beside(me, dark, paint, many=40000):
+    """A picture with the `dark` pixels painted over by what lies round them on the mesh itself, wherever its layout put that."""
+    where, on = placed(me, len(dark))
+    good, bad = np.argwhere(on & ~dark), np.argwhere(on & dark)
+    if len(good) < 100 or not len(bad):
+        return paint
+    good = good[np.random.default_rng(1).permutation(len(good))[: many * 4]]
+    tree = KDTree(len(good))
+    for i, (y, x) in enumerate(good):
+        tree.insert(where[y, x], i)
+    tree.balance()
+    # coarse is enough for something this soft: one pixel in 16, the others go by their nearest
+    out, some = paint.copy(), bad[(bad[:, 0] % 4 == 0) & (bad[:, 1] % 4 == 0)]
+    some = some if len(some) > 20 else bad
+    reach = 0.02 * max(float(np.ptp(coords(me), 0).max()), 1e-9)
+    known = np.zeros(dark.shape, bool)
+    for y, x in some:
+        q = tree.find_n(where[y, x], 48)
+        near = q[0][2]
+        w = np.exp(-np.array([(d - near) / reach for _, _, d in q]))
+        g = good[[i for _, i, _ in q]]
+        out[y, x], known[y, x] = (paint[g[:, 0], g[:, 1]] * w[:, None]).sum(0) / w.sum(), True
+    # a pixel between known ones takes the closest of them, never one from beside the hole
+    own = nearest(known)
+    out[bad[:, 0], bad[:, 1]] = out[own[0][bad[:, 0], bad[:, 1]], own[1][bad[:, 0], bad[:, 1]]]
+    return out
+
+
+def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0, moves=False):
+    """`pairs`: (original, new) parts that share one picture. `moves`: they bend, so what another part covers now may be seen in a while, or by the
+    coarser shape itself (the chest under the end of a neck). Returns the finished material."""
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
@@ -742,7 +792,7 @@ def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
         for p in new.data.polygons:
             p.material_index = 0
     glows = any(b.inputs["Emission Strength"].default_value > 0 and (b.inputs["Emission Color"].is_linked or max(b.inputs["Emission Color"].default_value[:3]) > 0) for m in mats for b in m.node_tree.nodes if b.type == "BSDF_PRINCIPLED")
-    maps, fills = {}, {}
+    maps, fills, dark = {}, {}, np.zeros((1, 1), bool)
     for what in ("colour", "normal", "rough", "metal", "shade") + (("glow",) if glows else ()):
         wide = size // 2 if what == "shade" and size > 1024 else size
         # baked at twice the size and averaged down: a line thinner than a dot then fades, it does not break into dashes
@@ -778,14 +828,28 @@ def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
             if what == "normal":
                 d = a[..., :3] * 2 - 1
                 a[..., :3] = d / np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-6) * 0.5 + 0.5
-        if wide not in fills:
+        if what == "shade" and moves:  # no light at all is no crease but a place under another part: it is as light as the skin beside it
+            there, dark = a[..., 3] > 0.5, (a[..., 3] > 0.5) & (a[..., 0] < 0.3)
+            for _ in range(wide // 40):  # and so is the half shade round it
+                dark[1:], dark[:-1] = dark[1:] | dark[:-1], dark[:-1] | dark[1:]
+                dark[:, 1:], dark[:, :-1] = dark[:, 1:] | dark[:, :-1], dark[:, :-1] | dark[:, 1:]
+            there &= ~dark
+            a = a[nearest(there)] if there.any() else a
+        elif wide not in fills:
             there = a[..., 3] > 0.5
             print(f"SLIM {there.mean() * 100:.0f}% of {what} at {wide} is baked, the rest filled from beside it")
             fills[wide] = nearest(there)
-        a = a[fills[wide]]
+        a = a if what == "shade" and moves else a[fills[wide]]
         maps[what] = a if wide == size else a.repeat(size // wide, 0).repeat(size // wide, 1)
     for x in scene.objects:
         x.hide_render = False
+    if moves and dark.any():  # the paint of a covered place was never looked at either: it gets the skin's round it
+        dark = dark.repeat(size // len(dark), 0).repeat(size // len(dark), 1)
+        paint = beside(pairs[0][1].data, dark, np.concatenate([maps["colour"][..., :3], maps["rough"][..., :1], maps["shade"][..., :1]], 2))
+        maps["colour"][..., :3], maps["rough"][..., :3], maps["shade"][..., :3] = paint[..., :3], paint[..., 3:4], paint[..., 4:]
+        maps["normal"][dark, :3] = 0.5, 0.5, 1.0
+        there = nearest(~dark | placed(pairs[0][1].data, size)[1])
+        maps = {k: a if k == "normal" else a[there] for k, a in maps.items()}
     tree.nodes.remove(node)
     orm = np.stack([maps["shade"][..., 0], maps["rough"][..., 0], maps["metal"][..., 0], np.ones((size, size))], 2)
 
@@ -1044,6 +1108,65 @@ def shut(bent):
         n.data.update()
 
 
+def tucked(bent):
+    """Where two parts overlap round a joint, as a head's neck and a body's do, the one that lay below lies below again. They run a hair apart;
+    thinned, each cuts through the other, and the joint gets a torn edge. `bent`: (original, thinned) pairs."""
+    place = lambda o: (lambda m, p: p @ m[:3, :3].T + m[:3, 3])(np.array(o.matrix_world), coords(o.data))  # noqa: E731
+    solid = [(o, n) for o, n in bent if not any(see_through(m) for m in o.data.materials) and len(rim(o.data))]
+    size = max((float(np.ptp(place(o), 0).max()) for o, _ in solid), default=1.0)
+
+    def over(points, verts, faces, edge, reach):
+        """How far each point lies above that surface, along it, and the way up; nan where it is not beside it, or past its open edge."""
+        tree, off, up = BVHTree.FromPolygons(verts.tolist(), faces.tolist()), np.full(len(points), np.nan), np.zeros((len(points), 3))
+        for i, p in enumerate(points):
+            q, way, f, d = tree.find_nearest(Vector(p), reach)
+            if q is None or (d > 1e-9 and abs((Vector(p) - q).dot(way)) < 0.9 * d and edge[faces[f]].any()):
+                continue
+            off[i], up[i] = (Vector(p) - q).dot(way), way
+        return off, up
+
+    for o, n in solid:
+        for a, b in solid:
+            if a == o:
+                continue
+            # the edge of `o` runs round `a`, and the edge of `a`, if it has one there, is somewhere underneath
+            mine, other = (np.isin(np.arange(len(x.data.vertices)), rim(x.data)) for x in (o, a))
+            on = over(place(o)[mine], place(a), tris(a.data), other, 0.004 * size)[0]
+            below = over(place(a)[other], place(o), tris(o.data), mine, 0.004 * size)[0]
+            if (~np.isnan(on)).sum() < max(12, 0.2 * len(on)) or abs(np.nanmedian(on)) > 4e-4 * size or (~np.isnan(below)).any() and np.nanmedian(below) > -4e-4 * size:
+                continue
+            verts, faces, cover, end = place(b), tris(b.data), place(n), np.isin(np.arange(len(n.data.vertices)), rim(n.data, 1.1))
+            was, twins, by_edge = verts.copy(), np.unique(np.round(verts / size * 1e6), axis=0, return_inverse=True)[1].ravel(), KDTree(int(end.sum()))
+            for i, p in enumerate(cover[end]):
+                by_edge.insert(p, i)
+            by_edge.balance()
+            near = np.array([i for i, p in enumerate(verts[faces].mean(1)) if by_edge.find(p)[2] < 0.06 * size], int)
+            grid = np.array([(x, y, 6 - x - y) for x in range(7) for y in range(7 - x)]) / 6
+            need = np.zeros(1)
+            for _ in range(12 if len(near) else 0):
+                off, up = over(np.einsum("sk,fkd->fsd", grid, verts[faces[near]]).reshape(-1, 3), cover, tris(n.data), end, 0.012 * size)
+                need, up = np.nan_to_num(off + 6e-4 * size, nan=0.0).clip(0).reshape(len(near), -1), up.reshape(len(near), -1, 3)
+                if need.max() < 2e-4 * size:
+                    break
+                push = np.zeros((len(verts), 4))
+                for f, s in zip(*np.nonzero(need)):
+                    for k in range(3):
+                        by, c = need[f, s] * min(1.0, 1.5 * grid[s, k]), twins[faces[near[f], k]]
+                        if by > push[c, 3]:
+                            push[c] = [*(-up[f, s] * by), by]
+                verts = verts + push[twins, :3]
+                far = np.linalg.norm(verts - was, axis=1, keepdims=True)
+                verts = was + (verts - was) * np.minimum(1, 0.012 * size / np.maximum(far, 1e-9))
+            by = verts - was
+            print(f"SLIM {b.name}: laid under the edge of {n.name}, moved {np.linalg.norm(by, axis=1).max() / size * 100:.2f}% at most, {need.max() / size * 100:.2f}% left")
+            by = by @ np.linalg.inv(np.array(b.matrix_world))[:3, :3].T
+            for data in [b.data.vertices, *(k.data for k in (b.data.shape_keys.key_blocks if b.data.shape_keys else []))]:
+                old = np.zeros(len(by) * 3, np.float32)
+                data.foreach_get("co", old)
+                data.foreach_set("co", old + by.astype(np.float32).ravel())
+            b.data.update()
+
+
 def stand_in(o, most=400000):
     """A raw generated surface has millions of triangles. The thinning works on a light copy (its error is far below what the budget costs);
     colour and small forms are still read off the original, and the result is measured against the original."""
@@ -1261,6 +1384,7 @@ def main(job):
             hairs += [hair] if hair else []
             bent.append((o, n))
         shut(bent)
+        tucked(bent)
         lap(f"level {level}: thinned to {sum(count(n.data) * share.get(o.name, 1) for o, n in pairs) + sum(count(n.data) for n in made) + sum(count(n.data) for _, n in bent)}")
         # bent parts that kept no layout of their own get a new one and their own pictures; hair and other cut-out sheets keep theirs
         fresh = [(o, n) for o, n in bent if n.get("slim_way") == "collapse" and count(n.data) < count(o.data) and not any(see_through(m) for m in o.data.materials)]
@@ -1270,7 +1394,7 @@ def main(job):
         for part_index, (o, n) in enumerate(fresh):
             unfold([n], 6 / size)
             old_mats = [m for m in o.data.materials if m]
-            bake([(o, n)], old_mats, size, out, f"{name}-part{part_index}-lod{level}", float(np.linalg.norm(o.dimensions)), set(everything), far)
+            bake([(o, n)], old_mats, size, out, f"{name}-part{part_index}-lod{level}", float(np.linalg.norm(o.dimensions)), set(everything), far, True)
             lap(f"level {level}: {o.name} baked at {size}")
         for r in rigs:
             r.data.pose_position = "POSE"

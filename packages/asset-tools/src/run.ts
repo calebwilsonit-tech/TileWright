@@ -25,7 +25,7 @@ export async function scriptsDir(env: Env): Promise<string> {
 
 export interface BlenderJob {
   /** The script in py/ that does it. */
-  kind: 'tw_model' | 'tw_check' | 'tw_render' | 'tw_face' | 'tw_character' | 'tw_drawing' | 'tw_generate' | 'tw_person' | 'slim_blender';
+  kind: 'tw_model' | 'tw_check' | 'tw_render' | 'tw_face' | 'tw_character' | 'tw_drawing' | 'tw_generate' | 'tw_person' | 'tw_garment' | 'slim_blender';
   job: Record<string, unknown>;
   /** A modelling script, written into the job's folder and named in the job as "script". */
   source?: string;
@@ -47,7 +47,7 @@ export interface RunResult {
 }
 
 /** What each job's script imports, beside the shared file. A modelling script may build with the face recipe too. */
-const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_generate: ['character', 'face'], tw_person: ['face', 'uvs.py'], slim_blender: ['strips.py', 'tresses.py', 'uvs.py', 'uvpack.py'], tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face', 'tw_dirt.py'], tw_character: ['character', 'face'] };
+const NEEDS: Partial<Record<BlenderJob['kind'], string[]>> = { tw_generate: ['character', 'face'], tw_person: ['face', 'uvs.py'], tw_garment: ['garment', 'character', 'face'], slim_blender: ['strips.py', 'tresses.py', 'uvs.py', 'uvpack.py'], tw_face: ['face'], tw_drawing: ['face', 'tw_look.py'], tw_render: ['tw_look.py'], tw_model: ['face', 'tw_dirt.py'], tw_character: ['character', 'face'] };
 
 /** Copy a file or a folder out by reading it: a packaged editor's archive can be read, but not copied from. */
 export async function copyOut(from: string, to: string): Promise<void> {
@@ -94,9 +94,8 @@ export async function runBlender(job: BlenderJob, opts: RunOptions): Promise<Run
       const keep = (chunk: Buffer): void => {
         const text = chunk.toString('utf8');
         log = (log + text).slice(-LOG_LIMIT);
-        if (job.kind === 'slim_blender') {
-          for (const line of text.split('\n')) if (line.startsWith('SLIM ')) opts.onProgress?.(line.slice(5, 250));
-        }
+        const mark = job.kind === 'slim_blender' ? 'SLIM ' : job.kind === 'tw_garment' ? 'GARMENT ' : null;
+        if (mark) for (const line of text.split('\n')) if (line.startsWith(mark)) opts.onProgress?.(line.slice(mark.length, mark.length + 245));
       };
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);

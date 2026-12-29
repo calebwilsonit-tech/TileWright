@@ -36,13 +36,15 @@ export interface MaterialRealism3D {
   wear: number;
   subsurface: number;
   subsurfaceColor: number;
+  /** The light comes out of the surface's own colour: dark hair painted on skin then does not glow like the skin beside it. */
+  subsurfaceOwn: boolean;
   rim: number;
   rimColor: number;
   rimPower: number;
 }
 
 /** The realism settings of a material, or null when it uses none of them. */
-export function materialRealism3D(m: Partial<Material3D>): MaterialRealism3D | null {
+export function materialRealism3D(m: Partial<Material3D>, subsurfaceOwn = false): MaterialRealism3D | null {
   const surface = m.surface ?? 'none';
   const subsurface = m.subsurface ?? 0;
   const rim = m.rimStrength ?? 0;
@@ -56,6 +58,7 @@ export function materialRealism3D(m: Partial<Material3D>): MaterialRealism3D | n
     wear: m.surfaceWear ?? 0.4,
     subsurface,
     subsurfaceColor: m.subsurfaceColor ?? m.color ?? 0xffffff,
+    subsurfaceOwn,
     rim,
     rimColor: m.rimColor ?? 0xffe2b8,
     rimPower: m.rimPower ?? 3,
@@ -83,6 +86,8 @@ export function makeCausticUniforms(): CausticUniforms {
 interface PatchState {
   realism: MaterialRealism3D | null;
   caustics: CausticUniforms | null;
+  hair: boolean;
+  lining: boolean;
 }
 
 const _patched = new WeakMap<THREE.Material, PatchState>();
@@ -173,8 +178,81 @@ float twCaustic(vec2 p) {
 }
 `;
 
+/** Metres a strand looks out of the hair for its shadow: hair lets light through, so the lock above does not put it in the dark. */
+const HAIR_OPEN = 0.014;
+
+/**
+ * Hair cards. A card is a flat picture of many round strands, so the light of a flat surface is wrong for it: the back of a card went black,
+ * locks threw hard shadows on each other, and a strand ended in a step of whole pixels.
+ */
+const HAIR_LIGHT_GLSL = /* glsl */ `
+vec3 twStrand; // along the strands, in view space
+void RE_Direct_Hair(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  float nl = dot(geometryNormal, directLight.direction);
+  float round = saturate((nl + 0.45) / 1.45); // light goes on round the head through the hair
+  vec3 own = material.diffuseContribution;
+  reflectedLight.directDiffuse += directLight.color * round * own * RECIPROCAL_PI;
+  // two lights run along a strand (Kajiya-Kay, moved as Marschner measured): one off its outside, one that went through it and took its colour
+  vec3 halfway = normalize(directLight.direction + geometryViewDir);
+  float outer = dot(normalize(twStrand + geometryNormal * 0.10), halfway);
+  float inner = dot(normalize(twStrand - geometryNormal * 0.14), halfway);
+  vec3 deep = own / max(max3(own), 0.02);
+  float lit = saturate((nl + 0.2) / 1.2);
+  reflectedLight.directSpecular += directLight.color * lit * (
+    0.020 * pow(max(1.0 - outer * outer, 0.0), 60.0) + deep * (0.012 + 0.05 * max3(own)) * pow(max(1.0 - inner * inner, 0.0), 12.0));
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Hair
+`;
+
+function hairShader(shader: { vertexShader: string; fragmentShader: string }): void {
+  const swap = (at: string, by: string): void => {
+    shader.fragmentShader = shader.fragmentShader.replace(at, by);
+  };
+  shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+    #if defined(USE_SHADOWMAP) && defined(HAS_NORMAL)
+      worldPosition.xyz += transformNormalByInverseViewMatrix(normalize(transformedNormal), viewMatrix) * length(modelMatrix[1].xyz) * ${HAIR_OPEN};
+    #endif`);
+  // Soft over one pixel, and as full from far away as from near: the small pictures of a texture average strands and gaps to too little.
+  swap('#include <alphatest_fragment>', `
+    #if defined(USE_ALPHATEST) && defined(USE_MAP)
+      vec2 twDots = vMapUv * vec2(textureSize(map, 0));
+      vec2 twDx = dFdx(twDots);
+      vec2 twDy = dFdy(twDots);
+      float twMip = max(0.0, 0.5 * log2(max(dot(twDx, twDx), dot(twDy, twDy))));
+      float twCover = diffuseColor.a * (1.0 + 0.25 * twMip);
+      #ifdef ALPHA_TO_COVERAGE
+        diffuseColor.a = saturate((twCover - alphaTest) / max(fwidth(twCover), 0.85) + 0.5);
+        if (diffuseColor.a < 0.05) discard;
+      #else
+        if (twCover < alphaTest) discard;
+      #endif
+    #else
+      #include <alphatest_fragment>
+    #endif`);
+  // the hair's normals stand off the head on both sides of a card; where one looks away from the eye it is bent back to the rim
+  swap('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+  swap('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    {
+      vec3 twEye = normalize(vViewPosition);
+      normal = normalize(normal + twEye * max(0.0, 0.15 - dot(normal, twEye)));
+      twStrand = vec3(0.0, 1.0, 0.0);
+      #ifdef USE_MAP
+        vec3 twPx = dFdx(vViewPosition);
+        vec3 twPy = dFdy(vViewPosition);
+        vec2 twUx = dFdx(vMapUv);
+        vec2 twUy = dFdy(vMapUv);
+        float twTurn = twUx.x * twUy.y - twUy.x * twUx.y;
+        vec3 twAlong = (twPy * twUx.x - twPx * twUy.x) * sign(twTurn);
+        if (dot(twAlong, twAlong) > 0.0) twStrand = normalize(twAlong);
+      #endif
+      twStrand = normalize(twStrand - normal * dot(twStrand, normal));
+    }`);
+  swap('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${HAIR_LIGHT_GLSL}`);
+}
+
 function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchState>): void {
-  const state: PatchState = { ...(_patched.get(mat) ?? { realism: null, caustics: null }), ...change };
+  const state: PatchState = { ...(_patched.get(mat) ?? { realism: null, caustics: null, hair: false, lining: false }), ...change };
   _patched.set(mat, state);
   const r = state.realism;
   const surf = r && r.surface !== 'none' ? SURFACE_ID[r.surface] : 0;
@@ -182,7 +260,7 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchSta
   const rim = Boolean(r && r.rim > 0);
   const caustics = state.caustics;
 
-  mat.customProgramCacheKey = () => `tw-realism:${surf}:${sss ? 1 : 0}:${rim ? 1 : 0}:${caustics ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `tw-realism:${surf}:${sss ? 1 : 0}:${rim ? 1 : 0}:${caustics ? 1 : 0}:${state.hair ? 1 : 0}:${state.lining ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     const vert = (at: string, add: string): void => {
       shader.vertexShader = shader.vertexShader.replace(at, `${at}\n${add}`);
@@ -200,16 +278,17 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchSta
     }
     if (sss) {
       shader.uniforms.uSssColor = { value: new THREE.Color(r!.subsurfaceColor) };
-      shader.uniforms.uSss = { value: r!.subsurface };
-      frag('#include <common>', 'uniform vec3 uSssColor;\nuniform float uSss;');
+      shader.uniforms.uSss = { value: new THREE.Vector2(r!.subsurface, r!.subsurfaceOwn ? 1 : 0) };
+      frag('#include <common>', 'uniform vec3 uSssColor;\nuniform vec2 uSss;');
       // Sunlight that enters the far side and leaves toward the eye. The lit side is shadowed by the sheet itself, so no shadow term.
       frag('#include <lights_fragment_end>', `
         #if NUM_DIR_LIGHTS > 0
+          vec3 sssTint = uSssColor * uSss.x * mix(vec3(1.0), min(diffuseColor.rgb * 2.0, vec3(1.0)), uSss.y);
           for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
             vec3 sssL = directionalLights[i].direction;
             float back = saturate(dot(-normal, sssL));
             float through = pow(saturate(dot(geometryViewDir, -normalize(sssL + normal * 0.35))), 3.0);
-            reflectedLight.directDiffuse += uSssColor * directionalLights[i].color * uSss * RECIPROCAL_PI * (back * 0.75 + through * 1.5);
+            reflectedLight.directDiffuse += sssTint * directionalLights[i].color * RECIPROCAL_PI * (back * 0.75 + through * 1.5);
           }
         #endif`);
     }
@@ -275,15 +354,27 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchSta
       frag('#include <common>', `#define TW_SURFACE ${surf}\n${SURFACE_GLSL}`);
     }
     if (surf > 0 || caustics) frag('#include <common>', NOISE_GLSL);
+    if (state.lining) frag('#include <metalnessmap_fragment>', 'if (!gl_FrontFacing) { diffuseColor.rgb *= 0.5; roughnessFactor = 0.95; metalnessFactor = 0.0; }');
+    if (state.hair) hairShader(shader); // last: it puts some of the anchors above in other words
   };
   mat.needsUpdate = true;
 }
 
 /** Give a standard material its procedural surface, subsurface light and rim light (does nothing when none are set). */
-export function applyMaterialRealism3D(mat: THREE.Material, settings: Partial<Material3D>): void {
-  const realism = materialRealism3D(settings);
+export function applyMaterialRealism3D(mat: THREE.Material, settings: Partial<Material3D>, subsurfaceOwn = false): void {
+  const realism = materialRealism3D(settings, subsurfaceOwn);
   if (!realism || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
   patchMaterial(mat as THREE.MeshStandardMaterial, { realism });
+}
+
+/** The inside of a garment is lining: darker than its outside, and without the shine of leather or a zip. */
+export function applyLining3D(mat: THREE.Material): void {
+  if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) patchMaterial(mat as THREE.MeshStandardMaterial, { lining: true });
+}
+
+/** Light a material as cards of hair: soft ends, light that goes round and through, and a shine that runs across the strands. */
+export function applyHairLight3D(mat: THREE.Material): void {
+  if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) patchMaterial(mat as THREE.MeshStandardMaterial, { hair: true });
 }
 
 /** Let caustics fall on every standard material under `root`. Materials already done are skipped, so this can run each frame. */

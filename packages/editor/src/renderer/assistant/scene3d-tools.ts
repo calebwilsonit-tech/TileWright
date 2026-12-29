@@ -2,7 +2,7 @@ import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import type { NodePatch } from '../../../../assistant/src/engine-tools';
 import {
   C3D, Environment3DSchema, LEVEL_HEIGHT_3D, defaultEnvironment3D, makeBody3D, makeCamera3D,
-  makeCollider3D, makeLight3D, makeMesh3D, makeSpriteRig3D, makeTransform3D, vehiclePreset3D,
+  makeCollider3D, makeLight3D, makeMesh3D, makeSpriteRig3D, makeTransform3D, isGarmentPath, vehiclePreset3D,
   type Body3D, type Camera3D, type Collider3D, type EntityData, type Light3D, type Mesh3D, type Vehicle3D,
 } from '@tilewright/runtime';
 import type { EditorDoc } from '../model/doc';
@@ -50,7 +50,9 @@ async function validateAssets(mesh: NodePatch['mesh']): Promise<void> {
   const { material, modelAsset, spriteRig } = mesh;
   const paths = [modelAsset, material?.textureAsset, material?.normalMapAsset, material?.roughnessMapAsset, material?.metalnessMapAsset,
     material?.aoMapAsset, material?.emissiveMapAsset, spriteRig?.spriteAsset, spriteRig?.backSpriteAsset];
-  await Promise.all(paths.map((file) => file === undefined ? undefined : files.check(file)));
+  await Promise.all([...paths, ...(mesh.outfit ?? [])].map((file) => file === undefined ? undefined : files.check(file)));
+  const wrong = mesh.outfit?.find((file) => !isGarmentPath(file));
+  if (wrong) fail(`"${wrong}" is not a garment. list_garments lists them.`);
 }
 
 function patchNode(doc: EditorDoc, e: Entity, patch: Partial<NodePatch>, id?: string): void {

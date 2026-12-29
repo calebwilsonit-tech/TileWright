@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { characterTool } from './character-tools';
+import { garmentTool, type GarmentHelp } from './garment-tools';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { localStatus, manageLocal, type LocalOptions } from './local';
 import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
@@ -267,6 +268,27 @@ async function saveStyle({ name, style, replace }: { name: string; style: Json; 
   return result(`Saved ${saved}. Characters use it with "style": "${name}".`, { files: [saved] });
 }
 
+/** What garment-tools.ts needs of this file. */
+const garmentHelp = (opts: ToolkitOptions): GarmentHelp => {
+  const style = async (name: string): Promise<Json> => {
+    const all = { ...(await jsonFolder(path.join(await scriptsDir(opts.env ?? process.env), 'face', 'drawn', 'styles'))), ...(await projectStyles(opts)) };
+    if (!Object.hasOwn(all, name)) throw new Error(`There is no style called "${name}". There are: ${Object.keys(all).join(', ')}.`);
+    return all[name]!;
+  };
+  return {
+    blender,
+    projectPath: (file) => projectPath(opts, file),
+    model: (file) => existingModel(opts, file),
+    drawing: (file) => existingDrawing(opts, file),
+    style,
+    styleOf: async (model) => {
+      const made = await madeFrom(await projectPath(opts, recipeFile(model)), 'make_character').catch(() => null);
+      const said = made?.style ?? (made?.sheet as Json | undefined)?.style;
+      return typeof said === 'string' ? style(said).catch(() => undefined) : (said as Json | undefined);
+    },
+  };
+};
+
 /** Every JSON file of a folder, by name. */
 async function jsonFolder(dir: string): Promise<Record<string, Json>> {
   const out: Record<string, Json> = {};
@@ -419,6 +441,10 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
       const images = renderNames(value).map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
       return result(`Rendered ${String(value.model)} on the ${device} from: ${angles.join(', ')}.`, { images });
     }
+    case 'make_garment':
+    case 'fit_garment':
+    case 'list_garments':
+      return garmentTool(name, value, opts, garmentHelp(opts));
     case 'make_humanoid':
     case 'read_model_recipe':
     case 'edit_model':

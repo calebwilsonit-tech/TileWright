@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { CHARACTER_SPECS } from './character-specs';
+import { GARMENT_SPECS } from './garment-specs';
 import sliders from '../py/face/drawn/adjust.json' with { type: 'json' };
 import measured from '../py/face/measured/settings.json' with { type: 'json' };
 
 import { isDeviceName } from '../../assistant/src/path-rules';
+
+export { GARMENT_KINDS, type GarmentKind } from './garment-specs';
 
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to
@@ -186,6 +189,7 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     }),
   },
   ...CHARACTER_SPECS,
+  ...GARMENT_SPECS,
   {
     name: 'character_guide',
     permission: 'read',

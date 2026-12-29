@@ -78,3 +78,23 @@ describe('the card for a modelling script', () => {
     expect(projectFile).toHaveBeenCalledWith(expect.objectContaining({ root: '/a', deny: ['private/**'], op: 'check', relative: 'a.glb' }));
   });
 });
+
+describe('the card for a garment', () => {
+  beforeEach(() => {
+    state.project = { dir: '/a', project: { assistantDeny: ['private/**'] } };
+    assets.run.mockClear();
+    loadMocapAssets.mockClear();
+  });
+
+  it('says what will be made and for whom, makes it in its own project and looks at the clothes again', async () => {
+    const card = (await prepareAssetAction('make_garment', { name: 'tee', kind: 't-shirt', bodies: ['assets/models/a.glb', 'assets/models/b.glb'], colour: '#aa2222', style: 'facet' }))!;
+    expect(card.title).toBe('Make the t-shirt "tee"');
+    expect(card.lines.join(' ')).toMatch(/tee\.garment\.json.*a\.glb, assets\/models\/b\.glb.*colour #aa2222.*facet/);
+    expect(await card.apply()).toBe('Made it.');
+    expect(assets.run).toHaveBeenCalledTimes(1);
+    expect(loadMocapAssets).toHaveBeenCalledTimes(1);
+    state.project = { dir: '/b', project: { assistantDeny: [] } };
+    await expect(card.apply()).rejects.toThrow(/another project/);
+    expect((await prepareAssetAction('fit_garment', { garment: 'assets/garments/tee.garment.json', bodies: ['assets/models/c.glb'] }))!.title).toContain('tee.garment.json fit assets/models/c.glb');
+  });
+});

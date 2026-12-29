@@ -35,8 +35,12 @@ class Part:
         return sum(len(f) - 2 for f in self.faces)
 
 
+# Written into skin and hair as `tw_look`: the engine draws those without it as it drew them when they were made.
+LOOK = 2
+
+
 class Look:
-    """How a material is drawn. `shading`: "pbr", "toon" (bands of light, the dark ones tinted by `shade`) or "unlit" (only its colour, like paper); the engine reads it from the GLB. `outline`: the width in mm of an ink line round the shape. `colour` is linear RGB; `pictures`
+    """How a material is drawn. `shading`: "pbr", "toon" (bands of light, the dark ones tinted by `shade`) "unlit" (only its colour, like paper) or "hair" (cards of hair); the engine reads it from the GLB. `outline`: the width in mm of an ink line round the shape. `colour` is linear RGB; `pictures`
     = {"colour", "normal", "surface"}: (size, size, 3) arrays, row 0 at the bottom, colour already in sRGB."""
 
     def __init__(self, colour=(0.5, 0.5, 0.5), shading="pbr", rough=0.6, coat=0.0, ior=1.45, outline=0.0, ink=(0.02, 0.012, 0.015), bands=2, shade=(0.6, 0.55, 0.7), glow=0.0, subsurface=0.0, two_sided=False, metal=0.0, pictures=None, name=None):

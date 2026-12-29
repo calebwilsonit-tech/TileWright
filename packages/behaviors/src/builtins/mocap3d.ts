@@ -16,6 +16,9 @@ import {
   type MocapGestureName,
   type Transform3D,
   type TransformIso,
+  garmentFile,
+  wearing,
+  without,
 } from '@tilewright/runtime';
 import { defineBehavior, stateOf } from '../framework';
 import { input, setOutput } from '../signals';
@@ -737,6 +740,43 @@ registerAction({
     for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
       const m = e.get<Mesh3D>(C3D.Mesh3D);
       if (m) m.material.color = hex;
+    }
+  },
+});
+
+registerAction({
+  id: 'wearGarment3d',
+  label: 'Put clothes on a 3D character',
+  category: '3D & Mocap',
+  params: [
+    entityParam('target', 'Object'),
+    { key: 'garment', label: 'Garment (e.g. jacket)', type: 'text', default: '' },
+  ],
+  describe: (p, n) => `${describeRef(str(p, 'target'), n)} puts on ${str(p, 'garment') || '…'}`,
+  run: (ctx, p, row) => {
+    const garment = str(p, 'garment').trim();
+    if (!garment) return;
+    for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
+      const m = e.get<Mesh3D>(C3D.Mesh3D);
+      if (m) m.outfit = wearing(m.outfit, garmentFile(garment));
+    }
+  },
+});
+
+registerAction({
+  id: 'takeOffGarment3d',
+  label: 'Take clothes off a 3D character',
+  category: '3D & Mocap',
+  params: [
+    entityParam('target', 'Object'),
+    { key: 'garment', label: 'Garment or slot (top, legs, outer, feet; empty: all)', type: 'text', default: 'outer' },
+  ],
+  describe: (p, n) => `${describeRef(str(p, 'target'), n)} takes off ${str(p, 'garment') || 'all clothes'}`,
+  run: (ctx, p, row) => {
+    const what = str(p, 'garment').trim();
+    for (const e of resolveRef(ctx, str(p, 'target'), row.picked)) {
+      const m = e.get<Mesh3D>(C3D.Mesh3D);
+      if (m) m.outfit = what ? without(m.outfit, what) : [];
     }
   },
 });

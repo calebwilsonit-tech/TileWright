@@ -56,6 +56,7 @@ import {
   type HumanoidPoseTarget,
 } from './humanoid-rig';
 import { applyLooks3D, isInkLine3D } from './looks3d';
+import { Outfit3D, type OutfitState } from './outfit3d';
 import {
   SoftwareOcclusionCuller,
   countGeometryTriangles,
@@ -210,6 +211,7 @@ interface EntityNode3D {
   labelSig: string;
   modelLoading?: string;
   follow?: Partial<Record<LodTier, () => void>>;
+  outfit?: Outfit3D;
 }
 
 interface MapChunk3D {
@@ -1583,6 +1585,7 @@ export class Renderer3D {
       });
       // the clip is not part of the signature: changing it fades across rather than loading the model again
       node.animator?.play(mesh3d.modelClip);
+      node.outfit?.wear(mesh3d.outfit); // nor is what it wears: the body stays while clothes change
       if (sig === node.meshSig) return;
       node.meshSig = sig;
       this.clearVisual(node);
@@ -1668,7 +1671,7 @@ export class Renderer3D {
       }
 
       if (mesh3d.shape === 'gltf' && mesh3d.modelAsset) {
-        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ, mesh3d.material, mesh3d.modelOwnSize);
+        this.loadGltfIntoNode(e.id, node, mesh3d.modelAsset, mesh3d.modelClip, effectiveQ, medQ, lowQ, mesh3d.material, mesh3d.modelOwnSize, () => mesh3d.outfit);
         return;
       }
 
@@ -1742,6 +1745,8 @@ export class Renderer3D {
 
   private clearVisual(node: EntityNode3D): void {
     this.dirt.remove(node.id);
+    node.outfit?.dispose();
+    node.outfit = undefined;
     for (const tier of [node.lodHigh, node.lodMedium, node.lodLow]) {
       if (!tier) continue;
       node.group.remove(tier);
@@ -1761,6 +1766,51 @@ export class Renderer3D {
     node.modelLoading = undefined;
   }
 
+  /** The clothes of a model that has a skeleton, if any can be put on it. */
+  private dresses(entityId: number, asset: string, root: THREE.Object3D, meshMat?: Material3D): Outfit3D | undefined {
+    const read = this.loadAssetBytes;
+    let boned = false;
+    root.traverse((o) => (boned ||= (o as THREE.SkinnedMesh).isSkinnedMesh === true));
+    if (!read || !boned) return undefined;
+    return new Outfit3D(asset, root, {
+      read,
+      parse: async (bytes) => {
+        const gltf = await this.gltfLoader.parseAsync(new Uint8Array(bytes).buffer, '');
+        shareGlbImages(gltf, bytes, this.glbImages);
+        return gltf;
+      },
+      prepare: (o) => o.traverse((x) => {
+        x.userData.entityId = entityId;
+        const m = x as THREE.Mesh;
+        if (!m.isMesh || isInkLine3D(m)) return;
+        m.castShadow = m.receiveShadow = true;
+        if (meshMat) for (const mat of [m.material].flat()) applyMaterialRealism3D(mat, meshMat);
+      }),
+      changed: () => {
+        const node = this.nodes.get(entityId);
+        if (!node?.lodHigh) return;
+        node.tierTris.high = countObjectTriangles(node.lodHigh);
+        if (node.lodMedium) node.tierTris.medium = countObjectTriangles(node.lodMedium);
+        if (node.lodLow) node.tierTris.low = countObjectTriangles(node.lodLow);
+        if (this.bakedModelLods) return;
+        // without baked copies the lighter tiers of a model with bones are the same meshes again, and those would stand there undressed
+        for (const o of [node.lodMedium, node.lodLow]) if (o) node.group.remove(o);
+        node.lodMedium = node.lodLow = undefined;
+        node.tierTris.medium = node.tierTris.low = node.tierTris.high;
+      },
+    });
+  }
+
+  /** What an object is wearing now, and which garments could not be put on it. */
+  outfitOf(entityId: number): OutfitState | undefined {
+    return this.nodes.get(entityId)?.outfit?.state;
+  }
+
+  /** A garment's files were written again: whoever wears one puts it on anew. */
+  refreshOutfits(): void {
+    for (const node of this.nodes.values()) node.outfit?.refresh();
+  }
+
   private loadGltfIntoNode(
     entityId: number,
     node: EntityNode3D,
@@ -1771,6 +1821,7 @@ export class Renderer3D {
     lowQ: number,
     meshMat?: Material3D,
     ownSize = false,
+    outfit: () => string[] | undefined = () => undefined,
   ): void {
     const placeholder = new THREE.Mesh(
       new THREE.BoxGeometry(0.7, 1.4, 0.7),
@@ -1830,6 +1881,9 @@ export class Renderer3D {
       }
 
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
+      const clothes = this.dresses(entityId, assetPath, rootObj, meshMat);
+      node.outfit = clothes;
+      clothes?.wear(outfit(), true);
       if (levels.length && this.loadAssetBytes) {
         node.follow = {};
         const read = this.loadAssetBytes;
@@ -1855,6 +1909,8 @@ export class Renderer3D {
                 m.castShadow = m.receiveShadow = true;
                 if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
               });
+              await clothes?.addLevel(i + 1, group).catch(() => undefined); // dressed before anybody sees it
+              if (!current()) { disposeObject3D(group); return; }
               const tier = i ? 'low' : 'medium';
               node.follow![tier] = followPose(rootObj, group);
               node.tierTris[tier] = countObjectTriangles(group);
@@ -2412,9 +2468,10 @@ export class Renderer3D {
 
       node.follow?.[tier]?.();
       node.activeTier = tier;
-      if (node.lodHigh) node.lodHigh.visible = tier === 'high';
-      if (node.lodMedium) node.lodMedium.visible = tier === 'medium';
-      if (node.lodLow) node.lodLow.visible = tier === 'low';
+      const shown = !node.outfit?.waiting;
+      if (node.lodHigh) node.lodHigh.visible = shown && tier === 'high';
+      if (node.lodMedium) node.lodMedium.visible = shown && tier === 'medium';
+      if (node.lodLow) node.lodLow.visible = shown && tier === 'low';
 
       lodCounts[tier]++;
       renderedTris += node.tierTris[tier];

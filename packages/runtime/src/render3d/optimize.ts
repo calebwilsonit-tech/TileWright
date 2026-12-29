@@ -70,7 +70,7 @@ export const OPTIMIZATION_PRESETS: Record<Exclude<OptimizationPreset, 'custom'>,
 
 /** Count rendered triangles in a BufferGeometry. */
 export function countGeometryTriangles(geom: THREE.BufferGeometry): number {
-  if (geom.index) return Math.floor(geom.index.count / 3);
+  if (geom.index) return Math.floor(Math.min(geom.index.count, geom.drawRange.count) / 3); // (clothes leave out what they hide)
   const pos = geom.getAttribute('position');
   return pos ? Math.floor(pos.count / 3) : 0;
 }

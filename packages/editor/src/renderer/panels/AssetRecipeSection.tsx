@@ -13,7 +13,7 @@ import { CheckField, SelectField } from './fields';
  * takes back. It reads only the recipe kept beside the model, so it works for whatever made it.
  */
 export function AssetRecipeSection({ entity, model, clip, edit }: { entity: EntityData; model: string; clip: string; edit: (label: string, fn: (x: EntityData) => void) => void }) {
-  const [info, setInfo] = useState<GlbInfo>({ clips: [], shapes: [] });
+  const [info, setInfo] = useState<GlbInfo>({ clips: [], shapes: [], joints: {} });
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [changes, setChanges] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState('');
@@ -21,7 +21,7 @@ export function AssetRecipeSection({ entity, model, clip, edit }: { entity: Enti
 
   useEffect(() => {
     let current = true;
-    setInfo({ clips: [], shapes: [] });
+    setInfo({ clips: [], shapes: [], joints: {} });
     setRecipe(null);
     setChanges({});
     const dir = store.state.project?.dir;

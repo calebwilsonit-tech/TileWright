@@ -187,6 +187,8 @@ class Body:
             palm = kit.ball((0, 0, 0), s, "hand", None, cols, rows, flat)
             y = -palm.verts[:, 1] / s[1]
             palm.verts = palm.verts @ frame.T + c
+            if np.linalg.det(frame) < 0:  # these three ways are a mirror's: without this the hand would be inside out
+                palm.faces, palm.tex = [f[::-1] for f in palm.faces], [t[::-1] for t in palm.tex]
             near, tip = smoothstep(0.0, 0.4, y), smoothstep(0.4, 0.85, y)
             self._both(palm, {"leftHand": 1 - near, "leftMiddleProximal": near - tip, "leftMiddleIntermediate": tip}, colour)
             if shape == "mitten":
