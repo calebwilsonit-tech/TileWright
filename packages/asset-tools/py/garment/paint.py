@@ -186,7 +186,9 @@ def denim(d, colour, worn=0.55):
     d.rgb = base * (1 + 0.06 * twill + 0.17 * slub + 0.20 * big)[:, None]
     d.height = 0.14 * twill + 0.13 * slub
     d.rough = 0.84 + 0.08 * slub
-    pale = np.clip(base * 0.35 + np.array([0.40, 0.47, 0.56]) * 0.95, 0, 1)
+    # worn denim shows its white threads: paler, and in its own colour, not bluer than it is
+    own = base / max(float(base.max()), 1e-3)
+    pale = np.clip(base * 0.35 + (0.32 + 0.24 * own) * 0.98, 0, 1)
     wear = np.where(front, 0.62 * np.exp(-((lateral / 48) ** 2) - (((d.y - (knee + 205 * k)) / (125 * k)) ** 2)) + 0.5 * np.exp(-((lateral / 40) ** 2) - (((d.y - knee) / (60 * k)) ** 2)), 0.34 * np.exp(-((lateral / 52) ** 2) - (((d.y - crotch - 55 * k) / (70 * k)) ** 2)))
     q = np.stack([ax, d.y], 1)
     for a, b in (((22, 38), (122, 62)), ((26, 18), (112, 24)), ((30, -4), (100, -16)), ((40, -30), (96, -52))):  # whiskers from the crotch

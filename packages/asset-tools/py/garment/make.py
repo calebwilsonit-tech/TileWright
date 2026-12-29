@@ -408,8 +408,10 @@ class Garment:
             if style.extras():
                 m["extras"] = style.extras()
             file = f"{name}.glb" if i == 0 else f"{name}-lod{i}.glb"
+            opened = f.apart(0.6)
+            opened[:, :3, 3] /= f.unit
             note = {"tw_garment": {"kind": self.kind, "layer": self.how["layer"], "slot": self.how["slot"], "lift": round(self.lift * 0.001, 5)}}
-            glb.write(os.path.join(folder, file), f.body, [("garment", verts / f.unit, faces, uvs, weights, np.where(edge < 0, -1, edge / f.unit), m, flat)], pictures, note)
+            glb.write(os.path.join(folder, file), f.body, [("garment", verts / f.unit, faces, uvs, weights, np.where(edge < 0, -1, edge / f.unit), m, flat)], pictures, note, opened)
             files.append({"file": file, "triangles": sum(len(q) - 2 for q in faces), "texture": pixels})
         return {
             "layer": self.how["layer"], "slot": self.how["slot"], "lift": round(self.lift * 0.001, 5), "regions": [n for n, c in covered.items() if c >= 0.6],

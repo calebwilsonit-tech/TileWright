@@ -134,9 +134,22 @@ def moved(verts, weights, pose):
     return np.einsum("nij,nj->ni", m[:, :, :3], verts) + m[:, :, 3]
 
 
-def write(path, body, meshes, pictures, extras):
+def normals(verts, tri):
+    """Smooth normals: by the angle at each corner, so that a long thin triangle has no more say than a square."""
+    up = np.cross(verts[tri[:, 1]] - verts[tri[:, 0]], verts[tri[:, 2]] - verts[tri[:, 0]])
+    up /= np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-9)
+    sums = np.zeros_like(verts)
+    for k in range(3):
+        a, b = verts[tri[:, (k + 1) % 3]] - verts[tri[:, k]], verts[tri[:, (k + 2) % 3]] - verts[tri[:, k]]
+        turn_ = np.arccos(np.clip(np.einsum("ij,ij->i", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-9), -1, 1))
+        np.add.at(sums, tri[:, k], up * turn_[:, None])
+    return sums / np.maximum(np.linalg.norm(sums, axis=1, keepdims=True), 1e-9)
+
+
+def write(path, body, meshes, pictures, extras, open_=None):
     """A garment as a GLB. `body`: whose skeleton it hangs on, node for node. `meshes`: [(name, verts mm, faces, uvs, weights, edge, material, flat)], `edge`: how far each corner is from an opening (mm), below nought on a hem turned in; a
-    material as glTF has it, whose pictures are named by their place in `pictures`: [(bytes, mime)]."""
+    material as glTF has it, whose pictures are named by their place in `pictures`: [(bytes, mime)]. `open_`: a pose, for the verts as they are, in which nothing is folded
+    away: which way the cloth faces is worked out in it, or a sleeve lifted from the ribs would be lit as if it still lay there."""
     out = {"asset": {"version": "2.0", "generator": "TileWright"}, "scene": 0, "accessors": [], "bufferViews": [], "meshes": [], "materials": []}
     data = bytearray()
 
@@ -177,16 +190,13 @@ def write(path, body, meshes, pictures, extras):
         tri = np.array([(f[0], f[i], f[i + 1]) for f in faces for i in range(1, len(f) - 1)])
         tex = np.concatenate([np.asarray(u)[[0, i, i + 1]] for f, u in zip(faces, uvs) for i in range(1, len(f) - 1)])
         corner = tri.ravel()
-        up = np.cross(verts[tri[:, 1]] - verts[tri[:, 0]], verts[tri[:, 2]] - verts[tri[:, 0]])
         if flat:
-            normal = np.repeat(up, 3, 0)
+            normal = np.repeat(np.cross(verts[tri[:, 1]] - verts[tri[:, 0]], verts[tri[:, 2]] - verts[tri[:, 0]]), 3, 0)
+        elif open_ is None:
+            normal = normals(verts, tri)[corner]
         else:
-            sums = np.zeros_like(verts)
-            for k in range(3):  # by the angle at each corner, so that a long thin triangle has no more say than a square
-                a, b = verts[tri[:, (k + 1) % 3]] - verts[tri[:, k]], verts[tri[:, (k + 2) % 3]] - verts[tri[:, k]]
-                turn_ = np.arccos(np.clip(np.einsum("ij,ij->i", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-9), -1, 1))
-                np.add.at(sums, tri[:, k], up / np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-9) * turn_[:, None])
-            normal = sums[corner]
+            back = np.linalg.inv(np.einsum("nb,bij->nij", weights, open_[:, :3, :3]))
+            normal = np.einsum("nij,nj->ni", back, normals(moved(verts, weights, open_), tri))[corner]
         normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
         key = np.column_stack([corner, np.round(tex * 65536), np.round(normal * 200) if flat else np.zeros((len(corner), 1))]).astype(np.int64)
         _, first, index = np.unique(key, axis=0, return_index=True, return_inverse=True)

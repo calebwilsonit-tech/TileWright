@@ -219,7 +219,10 @@ class Tailor:
         """`hem`: how wide a leg is at least below the knee, as a radius: a boot goes under it. `length`: 1 to the ankle, 0.45 above the knee."""
         ankle = min(self.at["leftFoot"][1], self.at["rightFoot"][1])
         foot = ankle - self.floor
-        end = self.floor + 0.72 * foot if length >= 1 else self.hip + (ankle - self.hip) * length
+        # to the instep, however high it is: a big foot would wear the hem like a gaiter
+        on_foot = [self.verts[(self.footed[s] > 0.35) & (self.verts[:, 2] > self.at[s + "Foot"][2] + 62), 1] for s in self.leg]
+        instep = max((float(y.max()) - self.floor for y in on_foot if len(y)), default=0.0)
+        end = self.floor + min(max(0.72 * foot, instep + 14), 1.6 * foot) if length >= 1 else self.hip + (ankle - self.hip) * length
         waist = self.waist
         band = lambda y: close + (seat - close) * S(waist - 60, waist - 130, y)  # noqa: E731
         pelvis = Tube(self.trunk, self.spine, self.crotch - 40, waist + 40, band, 0.5)
