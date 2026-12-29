@@ -21,7 +21,7 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 import torch
 from diffusers import AutoencoderKLFlux2, Flux2KleinPipeline, Flux2Transformer2DModel
 from diffusers.hooks import apply_group_offloading
-from PIL import Image
+from PIL import Image, ImageOps
 
 HOME = Path(os.environ["TW_GEN3D"])
 MODEL = HOME / "models/flux2-klein-4b"
@@ -70,6 +70,8 @@ def draw(jobs):
     for j in jobs:
         start = time.time()
         like = [Image.open(p).convert("RGB") for p in j.get("like", [])]
+        if j.get("mirror_like"):
+            like = [ImageOps.mirror(im) for im in like]
         w, h = j.get("size", (1024, 1024))
         im = pipe(prompt_embeds=meaning[j["prompt"]].to(GPU, torch.bfloat16), image=like or None, width=w, height=h, guidance_scale=1.0, num_inference_steps=j.get("steps", 4), generator=torch.Generator("cpu").manual_seed(j.get("seed", 1))).images[0]
         Path(j["out"]).parent.mkdir(parents=True, exist_ok=True)

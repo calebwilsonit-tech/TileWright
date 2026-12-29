@@ -14,9 +14,11 @@ The [character guide](../packages/asset-tools/py/face/drawn/guide.md) covers mor
 For a different procedural object use a reviewed Blender script.
 
 Choose **Local models** for general text generation. You can also give just a PNG, JPEG or WebP from the project,
-or use it with text as a style reference. Local generation uses one front view. It first draws the object with
-FLUX.2 klein 4B, removes the background with BiRefNet, creates the coloured shape with Pixal3D and refines
-it with Direct3D-V3 1.1 at 512 and 1024. The worker closes the surface, transfers colour and levels the result.
+or use it with text as a style reference. For objects, FLUX.2 klein 4B draws a front view and uses it to draw both
+sides and the back. BiRefNet cuts out the subject. Pixal3D builds the shape from the four views
+and Direct3D-V3 1.1 refines it. The worker closes the surface, projects the reference colours onto visible surfaces,
+fills hidden areas with Pixal3D colour and levels the result. If either model runs out of GPU memory at high
+resolution, the worker retries that stage at its native 512 resolution with the same references and seed.
 Creatures and other assets are static. Only generated output goes into the game.
 
 ### A local character

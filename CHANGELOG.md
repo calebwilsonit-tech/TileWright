@@ -7,6 +7,7 @@
 - **Whole characters that walk**: every character with a body has the same 55-bone skeleton with fingers, and idle, walk and run clips worked out for its own legs and temper. Its walk is tried out before it is handed over: no feet through the floor, no sliding, no legs through the clothes. `render_model` shows moments of a clip.
 - **Realistic people and creatures**: `make_humanoid` dresses a realistic adult, an elf, an orc, a goblin or an alien, with clothes grown from the body under them so that they fit any build.
 - **Local characters with a generated face**: `generate_asset` with the local method now makes the face and the hair too, not only the body. The engine's own head is fitted to the generated one, so the 52 face shapes, the skeleton, the face sliders and the 710-pose mouth test stay.
+- **Local objects from multiple views** use front, side and rear references for the shape and project reference colours onto the finished mesh. A GPU memory error at high resolution triggers a retry at the model's native 512 stage.
 - **Sliders for generated characters**: select one in the editor and change its shape, colours, style or walk; it is made again as a new version, and Undo goes back.
 - **No tongue or tooth through a lip**: tongue and teeth are fitted to each head's own lips, every head is tested in 710 added-up poses, and one that pokes through is refused.
 - **Models can say how they are drawn**: toon light with a tinted shade, ink outlines, plain unlit colour and skin light, from a GLB's material extras.
