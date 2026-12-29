@@ -14,7 +14,6 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
-from mathutils.kdtree import KDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
 import tw_common
@@ -32,41 +31,11 @@ def corners(ob):
     return v.reshape(-1, 3)
 
 
-def collapse(work, job):
-    """Fewer triangles on the scan itself. Hands and the rest are thinned one after the other, each purely by its shape and to its own share:
-    a graded weight spreads the triangles evenly and loses the folds. (Blender thins most where the weight is HIGH; 0 is left alone.)"""
-    p = corners(work)
-    hand = np.zeros(len(p), bool)
-    for name, (a, b, _) in job["bones"].items():
-        at, end = (np.array([x[0], -x[2], x[1]]) * 0.001 for x in (a, b))
-        finger = any(f in name for f in ("Thumb", "Index", "Middle", "Ring", "Little"))
-        if finger or name.endswith("Hand"):
-            along = np.clip(((p - at) @ (end - at)) / max((end - at) @ (end - at), 1e-9), 0, 1)
-            hand |= np.linalg.norm(p - at - along[:, None] * (end - at), axis=1) < (0.018 if finger else 0.045)
-    share = {"rest": 1.0, "hand": 0.0} if not hand.any() else {"rest": 0.83, "hand": 0.17}
-    for what, where in (("rest", ~hand), ("hand", hand)):
-        if not share[what]:
-            continue
-        work.vertex_groups.clear()
-        if what == "hand":  # the corners changed: found again by place
-            some = np.arange(0, len(p), 8)
-            tree = KDTree(len(some))
-            for i in some.tolist():
-                tree.insert(p[i], i)
-            tree.balance()
-            where = np.array([hand[tree.find(q)[1]] for q in corners(work)])
-        g = work.vertex_groups.new(name="thin")
-        g.add(np.nonzero(where)[0].tolist(), 1.0, "REPLACE")
-        g.add(np.nonzero(~where)[0].tolist(), 0.0, "REPLACE")
-        ends = np.empty(len(work.data.loops), np.int32)
-        work.data.loops.foreach_get("vertex_index", ends)
-        mine = int(where[ends.reshape(-1, 3)].any(1).sum())  # a scan is all triangles
-        total = len(work.data.polygons)
-        m = work.modifiers.new("thin", "DECIMATE")
-        m.ratio, m.vertex_group, m.vertex_group_factor = min((total - mine + job["triangles"] * share[what]) / total, 1), "thin", 1000.0
-        m.use_collapse_triangulate = True
-        bpy.ops.object.modifier_apply(modifier=m.name)
-    work.vertex_groups.clear()
+def collapse(work, triangles):
+    """Fewer triangles on the scan itself, purely by its shape: a graded weight spreads them evenly and loses the folds."""
+    m = work.modifiers.new("thin", "DECIMATE")
+    m.ratio, m.use_collapse_triangulate = min(triangles / len(work.data.polygons), 1), True
+    bpy.ops.object.modifier_apply(modifier=m.name)
     bm = bmesh.new()
     bm.from_mesh(work.data)
     bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-5)
@@ -140,6 +109,8 @@ def weights(work, bones):
 
 def thin(given):
     job = json.loads(Path(given["part"]).read_text())
+    if job.get("hand"):
+        hand(job["hand"])
     tw_common.empty_scene()
     bpy.ops.wm.ply_import(filepath=job["scan"])
     work = bpy.context.selected_objects[0]
@@ -148,16 +119,90 @@ def thin(given):
     work.data.vertices.foreach_set("co", (np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1) * 0.001).ravel().astype(np.float32))  # Blender's metres, Z up, facing -Y
     work.data.update()
     alone(work)
-    collapse(work, job)
+    collapse(work, job["triangles"])
     layout(work)
     held = weights(work, job["bones"])
+    return {"triangles": keep(work, job["out"], held)}
+
+
+def keep(work, out, held):
     me, co = work.data, corners(work)
     uv, faces, count = np.empty(len(me.loops) * 2, np.float32), np.empty(len(me.loops), int), np.empty(len(me.polygons), int)
     me.uv_layers.active.uv.foreach_get("vector", uv)
     me.loops.foreach_get("vertex_index", faces)
     me.polygons.foreach_get("loop_total", count)
-    np.savez(job["out"], verts=np.stack([co[:, 0], co[:, 2], -co[:, 1]], 1) * 1000, faces=faces, count=count, tex=uv.reshape(-1, 2).astype(float), **held)
-    return {"triangles": len(count)}
+    np.savez(out, verts=np.stack([co[:, 0], co[:, 2], -co[:, 1]], 1) * 1000, faces=faces, count=count, tex=uv.reshape(-1, 2).astype(float), **held)
+    return len(count)
+
+
+def hand(job):
+    """The sculpted hand (gen3d/hands.py: x along it, z out of the palm) with few triangles, unfolded in two halves, back and palm, cut along the
+    sides of the fingers."""
+    tw_common.empty_scene()
+    bpy.ops.wm.ply_import(filepath=job["scan"])
+    work = bpy.context.selected_objects[0]
+    v = corners(work)
+    work.data.vertices.foreach_set("co", (np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1) * 0.001).ravel().astype(np.float32))
+    alone(work)
+    # the arm's end carries no detail; finger tips and joints do
+    g = work.vertex_groups.new(name="thin")
+    x = v[:, 0]
+    for low, high, much in ((-1e9, -12, 1.0), (-12, 85, 0.75), (85, 1e9, 0.35)):
+        g.add(np.nonzero((x > low) & (x <= high))[0].tolist(), much, "REPLACE")
+    m = work.modifiers.new("thin", "DECIMATE")
+    m.ratio, m.vertex_group, m.vertex_group_factor, m.use_collapse_triangulate = job["triangles"] / len(work.data.polygons), "thin", 1.0, True
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    work.vertex_groups.clear()
+    me = work.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-5)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    up = np.array([-f.normal.y for f in bm.faces])  # Blender's -Y is the palm's side
+    near = [[o.index for e in f.edges for o in e.link_faces if o is not f] for f in bm.faces]
+    for _ in range(6):
+        up = np.array([0.5 * u + 0.5 * np.mean(up[n]) if n else u for u, n in zip(up, near)])
+    palm = up > 0
+    for want in (True, False):  # scraps of one half within the other join it
+        seen = np.zeros(len(palm), bool)
+        groups = []
+        for i in range(len(palm)):
+            if seen[i] or palm[i] != want:
+                continue
+            group, todo = [], [i]
+            seen[i] = True
+            while todo:
+                q = todo.pop()
+                group.append(q)
+                for o in near[q]:
+                    if not seen[o] and palm[o] == want:
+                        seen[o] = True
+                        todo.append(o)
+            groups.append(group)
+        for group in sorted(groups, key=len)[:-1]:
+            palm[group] = not want
+    for e in bm.edges:
+        e.seam = len(e.link_faces) == 2 and bool(palm[e.link_faces[0].index] != palm[e.link_faces[1].index])
+    bm.to_mesh(me)
+    bm.free()
+    alone(work)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=0.004)
+    bpy.ops.uv.minimize_stretch(iterations=60)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    import uvs
+
+    uvs.unfold(me)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.average_islands_scale()
+    bpy.ops.uv.pack_islands(rotate=True, margin=0.004, shape_method="CONCAVE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return keep(work, job["out"], {})
 
 
 def strands(looks):

@@ -206,7 +206,7 @@ def forms(at, job):
     step("Body: fine form with Direct3D-V3", "generate", form / "body4.glb", *views, *relief, "--coarse", form / "body4-coarse.glb", "--fine", "1024", "--seed", seed)
     step("Body: colour onto the fine form", "raw", "tint", form / "body4.glb", form / "body4-coarse.glb", form / "body-colour.glb")
     step("Body: closing the surface", "solid", form / "body-colour.glb", form / "body-solid.glb", "1024")
-    step("Body: under the head, joints found", "body", body, "place", form / "body-solid.glb", head, cuts / "front.png")
+    step("Body: under the head, joints found, hands sculpted", "body", body, "place", form / "body-solid.glb", head, cuts / "front.png")
     # what the painter is told of body and hair
     (body / "look.json").write_text(json.dumps({"materials": [*CLOTH, [look["tone"], 0.5], [hexa([int(look["tone"][i : i + 2], 16) * 0.85 for i in (1, 3, 5)]), 0.52]], "what": clothes(s)}))
     # words like "brown" leave the shade open, and the painter then takes a lighter one than the portrait has
@@ -236,8 +236,11 @@ def paint(at, job):
     known = [f"front={shots / 'body/front.png'}", f"back={shots / 'body/back.png'}"]
     step("Painting the body", "body", body, "paint", body / "look.json", *known)
     jobs = json.loads((body / "jobs.json").read_text())
-    draw("Painting the other sides of body and hair", at / "sides", jobs + (json.loads((hair / "jobs.json").read_text()) if hairy else []))
+    step("Hands: seen from all sides", "hands", body, "show", head)
+    fingers = json.loads((body / "hand-jobs.json").read_text())
+    draw("Painting the other sides of body, hands and hair", at / "sides", jobs + fingers + (json.loads((hair / "jobs.json").read_text()) if hairy else []))
     step("Painting the body all round", "body", body, "paint", body / "look.json", *known, *[f"{Path(j['out']).stem}={j['out']}" for j in jobs])
+    step("Hands: painting them", "hands", body, "paint", head, *[f"{Path(j['out']).stem.removeprefix('hand-')}={j['out']}" for j in fingers])
     if hairy:
         for k in ("hair", "hair-green"):
             photo(cuts / f"{k}.png", shots / k)

@@ -159,11 +159,20 @@ def skeleton(at, head=None):
         ankle, tip = g("Foot"), g("Tip")
         ball = ankle + (tip - ankle) * 0.72
         ball[1] = 28
-        out[f"{side}UpperLeg"] = (g("UpperLeg"), g("LowerLeg"), "hips")
-        out[f"{side}LowerLeg"] = (g("LowerLeg"), ankle, f"{side}UpperLeg")
+        knee = forward_knee(g("UpperLeg"), g("LowerLeg"), ankle)
+        out[f"{side}UpperLeg"] = (g("UpperLeg"), knee, "hips")
+        out[f"{side}LowerLeg"] = (knee, ankle, f"{side}UpperLeg")
         out[f"{side}Foot"] = (ankle, ball, f"{side}LowerLeg")
         out[f"{side}Toes"] = (ball, ball + (tip - ankle) * (1, 0, 1) * 0.35 + (0, -4, 0), f"{side}Foot")
     return {k: (np.asarray(a, float), np.asarray(b, float), c) for k, (a, b, c) in out.items()}
+
+
+def forward_knee(hip, knee, ankle):
+    """A knee never bends backwards, but the middle of a baggy trouser leg may lie behind the line from hip to ankle. Straightened from there the
+    legs would stay bent for good."""
+    t = (hip[1] - knee[1]) / max(hip[1] - ankle[1], 1e-6)
+    line = hip[2] + (ankle[2] - hip[2]) * t + 0.012 * np.linalg.norm(hip - ankle)
+    return np.array([knee[0], knee[1], max(knee[2], line)])
 
 
 def draw_bones(picture, bones, cam):

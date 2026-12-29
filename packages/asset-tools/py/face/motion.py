@@ -16,7 +16,7 @@ DOWN = Vector((0, 0, -1))
 FORWARD = Vector((0, -1, 0))
 SOFT_KNEE = 5.0  # degrees a standing knee stays bent
 LEG = 0.857  # metres from hip to ankle in the body the numbers below are for
-STYLE = {"bounce": 1.0, "swing": 1.0, "sway": 1.0, "stoop": 0.0, "tempo": 1.0, "flare": 0.0, "narrow": 0.72, "roll": 1.0}
+STYLE = {"bounce": 1.0, "swing": 1.0, "sway": 1.0, "stoop": 0.0, "tempo": 1.0, "flare": 0.0, "narrow": 0.72, "roll": 1.0, "hang": 0.0, "elbow": 0.0, "pronate": 0.0, "plumb": 0.0, "gather": 0.0}
 QUICKEST = {"walk": 0.62, "run": 0.44}  # seconds a stride takes at least: a tiny character's legs would only blur
 
 
@@ -44,6 +44,10 @@ class Rig:
         self.style = {**STYLE, **(style or {})}
         self.flare = self.style["flare"]  # degrees more the arms hang out, to clear a thick trunk
         self.narrow = self.style["narrow"]
+        # degrees the forearm hangs back in, is bent more, and turns its palm to the back; how much of the way the feet are brought under the hips
+        self.hang, self.elbow, self.pronate, self.plumb = (self.style[k] for k in ("hang", "elbow", "pronate", "plumb"))
+        self.gather = self.style["gather"]  # 0..1: hands modelled open with their fingers apart are brought to rest
+        self.drop = 0.7 * max(0.0, 7 + self.flare - self.hang) * self.gather  # and hang straight down from the wrist
         self.heights = {}  # walking height of the hips, by period
         bones = arm.data.bones
         self.order = [b.name for b in bones]
@@ -59,6 +63,15 @@ class Rig:
             for bone, to in ((f"{side}UpperArm", f"{side}LowerArm"), (f"{side}LowerArm", f"{side}Hand"), (f"{side}Hand", f"{side}MiddleProximal")):
                 direction = (self.head[to] - self.head[bone]).normalized()
                 self.correct[bone] = direction.rotation_difference(DOWN)
+
+    def forearm(self, sign, bend, share=1.0):
+        """`bend`: degrees the elbow is bent. `share`: how much of a resting arm's hang it keeps."""
+        return ry(sign * self.hang * share) @ rx(-bend - self.elbow) @ rz(-sign * self.pronate * share)
+
+    def under(self, side):
+        """How far a foot goes to stand under its hip. A figure made from pictures may have been drawn leaning over its toes."""
+        hip, ankle = self.head[f"{side}UpperLeg"], self.head[f"{side}Foot"]
+        return Vector((0, (hip.y + 0.03 * self.pace - ankle.y) * self.plumb, 0))
 
     def pose(self, local, world, hips):
         """Key one frame's values. `local`: turns from neutral, per bone. `world`: bones whose whole turn is given."""
@@ -109,12 +122,16 @@ class Rig:
         world[toes] = rx(foot_pitch - toe_bend)
 
 
-def fingers(local, curl, spread=0.0):
-    """A relaxed or clenched hand, in the arms-down stance where the palms face the thighs."""
+def fingers(local, curl, gather=0.0):
+    """A relaxed or clenched hand, in the arms-down stance where the palms face the thighs. `gather`: 0..1, how far fingers and thumb that were
+    modelled apart come together."""
     for side, sign in (("left", 1), ("right", -1)):
-        for i, finger in enumerate(("Index", "Middle", "Ring", "Little")):
+        for i, (finger, apart) in enumerate((("Index", 4), ("Middle", 0), ("Ring", -3), ("Little", -7))):
             for joint, share in (("Proximal", 0.8), ("Intermediate", 1.0), ("Distal", 0.7)):
                 local[f"{side}{finger}{joint}"] = ry(sign * curl * share * (0.8 + 0.14 * i))
+            local[f"{side}{finger}Proximal"] @= rx(apart * gather)
+        if gather:
+            local[f"{side}ThumbMetacarpal"] = rx(15 * gather) @ ry(sign * 6 * gather)
         local[f"{side}ThumbProximal"] = ry(sign * curl * 0.35)
         local[f"{side}ThumbDistal"] = ry(sign * curl * 0.4)
 
@@ -124,7 +141,8 @@ def _planted(rig, side):
     ankle = rig.head[f"{side}Foot"]
     ball = rig.head[f"{side}Toes"]
     heel = Vector((ankle.x, ankle.y + 0.46 * (ankle.y - ball.y), 0.0))
-    return ankle.copy(), Vector((ball.x, ball.y, 0.0)), heel
+    to = rig.under(side)
+    return ankle + to, Vector((ball.x, ball.y, 0.0)) + to, heel + to
 
 
 def _foot_cycle(rig, side, phase, speed, period, stance, lift, strike, push, narrow):
@@ -210,7 +228,7 @@ def hop(rig, phase, period, run=False):
     for side, sign in (("left", 1), ("right", -1)):
         local[f"{side}UpperArm"] = ry(-sign * (10 + rig.flare + 24 * air * rig.style["swing"]))
         local[f"{side}LowerArm"] = rx(-12 - 10 * air)
-    fingers(local, 14)
+    fingers(local, 14, rig.gather)
     return local, {}, Vector((0, 0, (0.22 if run else 0.13) * air * k))
 
 
@@ -239,12 +257,12 @@ def walk(rig, phase, period, run=False):
         local[f"{side}Shoulder"] = rz(sign * 3 * swing)
         if run:
             local[f"{side}UpperArm"] = rx(36 * swing + 4) @ ry(-sign * (10 + rig.flare))
-            local[f"{side}LowerArm"] = rx(-84 + 22 * max(0.0, -swing))
+            local[f"{side}LowerArm"] = rig.forearm(sign, 84 - 22 * max(0.0, -swing), 0.5)
         else:
             local[f"{side}UpperArm"] = rx(17 * swing) @ ry(-sign * (7.5 + rig.flare))
-            local[f"{side}LowerArm"] = rx(-13 - 14 * max(0.0, -math.cos(2 * math.pi * (t - 0.08))))
-        local[f"{side}Hand"] = rx(-4)
-    fingers(local, 42 if run else 16)
+            local[f"{side}LowerArm"] = rig.forearm(sign, 13 + 14 * max(0.0, -math.cos(2 * math.pi * (t - 0.08))))
+        local[f"{side}Hand"] = rx(-4) @ ry(sign * rig.drop * (0 if run else 1))
+    fingers(local, 42 + 18 * rig.gather if run else 16, rig.gather)
     return local, world, move
 
 
@@ -255,7 +273,7 @@ def idle(rig, phase, period):
     shift = math.sin(wave)
     move = Vector((0.016 * shift, 0.004 * math.sin(wave * 2), 0.0)) * rig.pace
     hips_turn = ry(-1.4 * shift) @ rz(1.2 * math.sin(wave + 0.9))
-    ankles = {side: rig.head[f"{side}Foot"].copy() for side in ("left", "right")} if rig.legs else {}
+    ankles = {side: rig.head[f"{side}Foot"] + rig.under(side) for side in ("left", "right")} if rig.legs else {}
     for ankle in ankles.values():
         ankle.x *= max(0.82, rig.narrow)
     move.z = 0 if not rig.legs else min(_headroom(rig, side, hips_turn, move, ankle) for side, ankle in ankles.items()) - 0.001 * (1 + math.cos(wave * 2)) * rig.pace
@@ -271,9 +289,9 @@ def idle(rig, phase, period):
             world[f"{side}Foot"] = world[f"{side}Toes"] = rz(sign * 7)
         local[f"{side}Shoulder"] = ry(sign * 1.6 * breath)
         local[f"{side}UpperArm"] = rx(1.5 + 1.8 * math.sin(wave + sign * 0.6)) @ ry(-sign * (7 + 0.8 * breath + rig.flare))
-        local[f"{side}LowerArm"] = rx(-11 - 2.0 * math.sin(wave + sign))
-        local[f"{side}Hand"] = rx(-2 + 2 * math.sin(wave * 2 + sign))
-    fingers(local, 15 + 4 * math.sin(wave + 0.4))
+        local[f"{side}LowerArm"] = rig.forearm(sign, 11 + 2.0 * math.sin(wave + sign))
+        local[f"{side}Hand"] = rx(-2 + 2 * math.sin(wave * 2 + sign)) @ ry(sign * rig.drop)
+    fingers(local, 15 + 4 * math.sin(wave + 0.4), rig.gather)
     return local, world, move
 
 

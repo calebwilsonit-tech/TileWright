@@ -35,23 +35,31 @@ wool coat and black boots”. A drawing sets the face, colours and style, with o
 4. The hair is laid as about 5,000 small cards of single strands, in four layers. Ten pictures of the hair, each also
    drawn with the hair in flat green, say where it grows, which way it lies and what colour it has. It thins out at the
    hairline and the nape.
-5. The body is thinned in Blender, tied to 55 named bones with fingers, and given idle, walk and run.
-6. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
+5. A generated body has its hands in half a fist, so they are cut off at the wrist and new ones are built: a hand
+   sculpted in code with five separate fingers, sized by the face and shaped by the subject (man, woman, elf, orc,
+   goblin or alien, and fuller, plainer ones for a drawn figure), then painted from six pictures of that very hand
+   and brought to the skin colour of the face. A sleeve ends in a clean cuff round the wrist; a bare arm goes over
+   into the hand. Words such as "gloves" give gloved hands without nails.
+6. The body is thinned in Blender, tied to 55 named bones with fingers, and given idle, walk and run. How close the arms
+   hang is measured on its own clothes.
+7. The finished file is read back. It is refused unless it has 52 face shapes and 55 bones, and no tongue or
    tooth comes through the lips in any of 710 mouth poses.
 
-It takes about an hour on an 8 GB card (52 minutes measured on an RTX card of that size, three levels included).
+It takes about an hour on an 8 GB card (56 minutes measured on an RTX card of that size, three levels included).
 
-The result is `<name>.glb` with `<name>.recipe.json` beside it, about 100,000 triangles with pictures of 4096
-pixels. `--texture 2048` makes a smaller file, and the lighter levels (`-lod1`, `-lod2`) are baked as for other models.
-The face sliders in the recipe can be turned afterwards in the Inspector or with `edit_model`; the generated form,
-hair, pictures and clothes stay. That makes `<name>-v2.glb` from the first file, tests its mouth again, and needs
-Blender but not the local models. Keep the first file. The neck has no sliders, because it is fitted to the collar.
-A `--triangles` target or a `--use` preset reduces the model itself, and then it has no face sliders.
+The result is `<name>.glb` with `<name>.recipe.json` beside it, about 125,000 triangles with pictures of 4096 pixels.
+`--texture 2048` makes a smaller file, and the lighter levels (`-lod1`, `-lod2`) are baked as for other models. In
+those, each strip of hair that stays shows the strands of several, and the whole hair is painted onto the scalp under
+them. The face sliders in the recipe can be turned afterwards in the Inspector or with `edit_model`; the generated
+form, hair, pictures and clothes stay. That makes `<name>-v2.glb` from the first file, tests its mouth again, and
+needs Blender but not the local models. Keep the first file. The neck has no sliders, because it is fitted to the
+collar. A `--triangles` target or a `--use` preset reduces the model itself, and then it has no face sliders.
 
 Give the face two visible eyes, a nose and a mouth. Hats, helmets, masks and glasses are left off, hair below the
-shoulders is cut short, and what the hands hold is not made. Look at the hairline, the collar and the hands before you
-use a character close up. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails,
-nothing is saved; try another `--seed`.
+shoulders is cut short, and the hands stay open and empty. Look at the hairline, the collar and the wrists before you
+use a character close up. A collar hides best where the head meets the body: round a wide or low neckline the seam can
+show. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails, nothing is saved; try
+another `--seed`.
 
 ### Optional installation
 

@@ -213,7 +213,7 @@ print("TW: masked", len(masks))
   };
   const recipe = (module: string): Promise<string> => python('-m', module);
 
-  it('finishes a generated head from its stored parts, turns its face sliders afterwards, and keeps the hair whole in a lighter level', async () => {
+  it('finishes a generated head from its stored parts, turns its face sliders afterwards, and keeps hair and hands whole in a lighter level', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generated-'));
     try {
       const stored = path.join(root, 'stored');
@@ -239,6 +239,20 @@ tex = [(seat[i] + [[0.1, 0.1 + 0.26 * k], [0.9, 0.1 + 0.26 * k], [0.9, 0.36 + 0.
 alpha = np.kron((np.arange(n).reshape(across, across) % 10 > 0), np.tile([0, 1, 1, 0, 1, 1, 0, 1, 1, 0], (10, 1))).astype("f4")
 c.parts.append(Part("hair volume", verts, faces, tex, "hair volume"))
 c.looks["hair volume"] = Look(two_sided=True, pictures={"colour": np.full((300, 300, 3), 0.3, "f4"), "alpha": np.repeat(alpha[..., None], 3, 2)}, name="hair volume")
+# two hands of five round fingers, a part of their own as gen3d/hands.py makes them, each with a wrist that belongs to the arm
+turn = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+finger = np.stack([np.tile(9 * np.cos(turn), 60), -np.repeat(np.arange(60) * 3.0, 8), np.tile(9 * np.sin(turn), 60)], 1)
+fingers = np.concatenate([finger + [side * 200 + 22 * i, -300, 0] for side in (1, -1) for i in range(5)])
+quads = [[480 * i + 8 * r + q for r, q in ((a, j), (a, (j + 1) % 8), (a + 1, (j + 1) % 8), (a + 1, j))][::-1] for i in range(10) for a in range(59) for j in range(8)]
+hands = Part("hands", fingers, quads, [np.array([[0, 0], [1, 0], [1, 1], [0, 1]])] * len(quads), "hands")
+held = np.clip((-fingers[:, 1] - 320) / 10, 0, 1)
+for side, sign in (("left", 1), ("right", -1)):
+    mine = fingers[:, 0] * sign > 0
+    c.bones[f"{side}LowerArm"] = ((sign * 200, -200, 0), (sign * 200, -300, 0), "neck")
+    c.bones[f"{side}Hand"] = ((sign * 200, -300, 0), (sign * 200, -480, 0), f"{side}LowerArm")
+    hands.weights.update({f"{side}LowerArm": mine * (1 - held), f"{side}Hand": mine * held})
+c.parts.append(hands)
+c.looks["hands"] = Look(colour=(0.6, 0.4, 0.3), name="hands")
 store.save(sys.argv[1], c.parts, c.looks, c.bones, c.marks, c.checks, {**{k: c.made_from[k] for k in ("face", "skin")}, "carried": carried, "size": 1.0, "floor": 0.0}, bottom=c.bottom, stand=c.stand)
 `, stored);
       const models = path.join(root, 'assets/models');
@@ -271,9 +285,111 @@ print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITIO
       expect(slim.lods[0]!.ways['hair volume']).toBe('ribbons');
       expect(slim.lods[0]!.parts['hair volume']).toBeGreaterThan(300);
       expect(slim.lods[0]!.parts['hair volume']! % 2).toBe(0);
+      // hands keep a tube for each finger, which their few triangles beside the whole body's would not give them
+      expect(slim.lods[0]!.parts.hands).toBeGreaterThan(340);
+      expect(slim.lods[0]!.parts.hands).toBeLessThan(4000);
       const far = await glb(path.join(models, 'far.glb'));
       expect(new Set(far.meshes.flatMap((m) => m.extras?.targetNames ?? [])).size).toBe(52);
       await expect(runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/no setting "face.neck"/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 600_000);
+
+  it('covers a head with a tenth of its strips of hair, and paints the scalp under them', async () => {
+    const found = JSON.parse(await python('-c', `
+import json
+import numpy as np
+import tresses
+# 3000 strips lie on half a ball of 100 mm, 5 x 20 mm each; a strip's picture is three strands with gaps between, 30 % hair
+r, n = np.random.default_rng(1), 3000
+up = np.abs(r.normal(size=(n, 3)) * [1, 1, 1]) * np.where(r.random((n, 3)) < 0.5, -1, 1) * [1, 1, 0] + np.abs(r.normal(size=(n, 3))) * [0, 0, 1]
+up /= np.linalg.norm(up, axis=1)[:, None]
+down = np.cross(up, np.cross(up, [0, 0, 1.0]))
+down /= np.linalg.norm(down, axis=1)[:, None]
+side = np.cross(up, down)
+v = np.concatenate([[(u + d * k * 0.1) / np.linalg.norm(u + d * k * 0.1) * 100 + s * w for k in (-1, 0, 1) for w in (-2.5, 2.5)] for u, d, s in zip(up, down, side)])
+cards = [np.arange(6).reshape(3, 2) + 6 * i for i in range(n)]
+cut = np.ones((60, 50, 4), "f4") * [0.3, 0.2, 0.1, 0]
+cut[:, [5, 6, 7, 8, 9, 22, 23, 24, 25, 26, 40, 41, 42, 43, 44], 3] = 1
+box = np.tile([0.0, 1.0, 0.0, 1.0], (n, 1))
+corners, rows, kin, which, grow = tresses.choose(v, cards, np.full(n, 0.3), 1200)
+one = tresses.sheet(cut, cut, box, kin[0], 90, 90)
+middle = np.array([c.mean((0, 1)) for c in corners])
+gap = max(float(np.linalg.norm(middle - v[c].mean((0, 1)), axis=1).min()) for c in cards)
+off = max(float(abs(np.linalg.norm(c.reshape(-1, 3), axis=1) - 100).max()) for c in corners)
+skin = np.ones((64, 64, 4), "f4") * [0.8, 0.6, 0.5, 1]
+places = np.array([[0.25, 0.25], [0.5, 0.25], [0.5, 0.5], [0.25, 0.5]])
+painted = tresses.scalp(skin, np.array([[0, 1, 2, 3]]), places, np.zeros(4), np.array([[0, 0], [1, 0], [1, 1], [0, 1.0]]), cut)
+here = painted[16:32, 16:32, 0] < 0.7
+hole = np.zeros((64, 64), bool)
+hole[16:32, 16:32] = True
+print(json.dumps({"strips": len(corners), "rows": rows[0].shape[0], "grow": grow, "sets": len(kin), "hair": float((one[30:60, :, 3] > 0.5).mean()), "gap": gap, "off": off, "painted": float(here.mean()), "same": bool((painted == skin).all(2)[~hole].all())}))
+`)) as Record<'strips' | 'rows' | 'grow' | 'sets' | 'hair' | 'gap' | 'off' | 'painted', number> & { same: boolean };
+    expect(found).toMatchObject({ strips: 600, rows: 2, same: true });
+    expect(found.grow).toBeGreaterThan(1.5);
+    expect(found.sets).toBeLessThan(found.strips / 3);
+    expect(found.hair).toBeGreaterThan(0.42); // two rows of strands where one strip showed 0.3; the ends are ragged
+    expect(found.gap).toBeLessThan(16); // none of the old strips lies further than this from one that stayed
+    expect(found.off).toBeLessThan(6); // wide ones still lie on the head
+    expect(found.painted).toBeGreaterThan(0.2);
+  }, 60_000);
+
+  it('reduces a generated body and its sculpted hand, each to its own number of triangles, the hand unfolded in a back and a palm', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-thin-'));
+    try {
+      // two smooth lumps stand in for the scan and the hand: millimetres, the body upright, the hand along x with its palm towards z
+      await python('-c', `
+import json, sys
+import numpy as np
+def lump(name, size, up, n=90):
+    a, b = np.meshgrid(np.linspace(0.02, np.pi - 0.02, n), np.linspace(0, 2 * np.pi, n, endpoint=False), indexing="ij")
+    v = np.stack([np.cos(a), np.sin(a) * np.cos(b), np.sin(a) * np.sin(b)], -1).reshape(-1, 3)
+    v = (v[:, [1, 0, 2]] if up else v) * size
+    at = np.arange(n * n).reshape(n, n)
+    q = np.stack([at[:-1], at[1:], np.roll(at, -1, 1)[1:], np.roll(at, -1, 1)[:-1]], -1).reshape(-1, 4)[:, ::1 if not up else -1]
+    f = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    with open(f"{sys.argv[1]}/{name}.ply", "w") as o:
+        o.write(f"ply\\nformat ascii 1.0\\nelement vertex {len(v)}\\nproperty float x\\nproperty float y\\nproperty float z\\nelement face {len(f)}\\nproperty list uchar int vertex_indices\\nend_header\\n")
+        np.savetxt(o, v, "%.4f")
+        np.savetxt(o, np.c_[np.full(len(f), 3), f], "%d")
+lump("scan", [200, 800, 120], True)
+lump("hand", [95, 42, 14], False)
+to = lambda n: f"{sys.argv[1]}/{n}"
+json.dump({"scan": to("scan.ply"), "out": to("low.npz"), "triangles": 3000, "bones": {"hips": [[0, -300, 0], [0, 0, 0], None], "spine": [[0, 0, 0], [0, 500, 0], "hips"]}, "hand": {"scan": to("hand.ply"), "out": to("hand-low.npz"), "triangles": 1200}}, open(to("job.json"), "w"))
+`, root);
+      const { report } = await runBlender({ kind: 'tw_person', job: { step: 'thin', part: path.join(root, 'job.json') } }, { executable: (await blenderStatus()).executable! });
+      const made = JSON.parse(await python('-c', `
+import json, sys
+import numpy as np
+out = {}
+for name in ("low", "hand-low"):
+    a = np.load(f"{sys.argv[1]}/{name}.npz")
+    v, f, t = a["verts"], a["faces"].reshape(-1, 3), a["tex"].reshape(-1, 3, 2)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    # corners that are one in the mesh and one in the picture hold their triangles in one piece
+    _, own = np.unique(np.round(np.c_[f.ravel(), t.reshape(-1, 2) * 1e4]).astype(int), axis=0, return_inverse=True)
+    own = own.reshape(-1, 3)
+    piece = np.arange(own.max() + 1)
+    for _ in range(400):
+        low = piece[own].min(1)
+        was = piece.copy()
+        np.minimum.at(piece, own.ravel(), np.repeat(low, 3))
+        if (was == piece).all():
+            break
+    side = piece[own[:, 0]]
+    out[name] = {"triangles": len(f), "size": np.ptp(v, 0).tolist(), "inside": bool(t.min() >= 0 and t.max() <= 1), "pieces": len(set(side.tolist())), "facing": sorted(float(n[side == s][:, 2].sum() / np.abs(n[side == s][:, 2]).sum()) for s in set(side.tolist())), "weights": sorted(k for k in a.files if k.startswith("weight:"))}
+print(json.dumps(out))
+`, root)) as Record<string, { triangles: number; size: number[]; inside: boolean; pieces: number; facing: number[]; weights: string[] }>;
+      expect(made.low).toMatchObject({ triangles: (report as { triangles: number }).triangles, inside: true, weights: ['weight:hips', 'weight:spine'] });
+      expect(made.low!.triangles).toBeGreaterThan(2800);
+      expect(made.low!.triangles).toBeLessThanOrEqual(3010);
+      const hand = made['hand-low']!;
+      expect(hand).toMatchObject({ inside: true, pieces: 2, weights: [] });
+      expect(Math.abs(hand.triangles - 1200)).toBeLessThan(60);
+      expect(hand.facing[0]).toBeLessThan(-0.9);
+      expect(hand.facing[1]).toBeGreaterThan(0.9);
+      expect(hand.size[0]).toBeGreaterThan(185);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

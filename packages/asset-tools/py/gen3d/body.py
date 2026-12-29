@@ -1,6 +1,6 @@
 """A generated body under a finished head, in steps kept on disk.
 
-    python body.py folder place  body-solid.glb headfolder front.png   sized and seated by the face in its picture, its own head cut off inside the collar, joints found
+    python body.py folder place  body-solid.glb headfolder front.png   sized and seated by the face in its picture, its own head and hands cut off inside the clothes, joints found, new hands sculpted
     (then Blender: tw_person.py, "thin")                       fewer, even faces; texture layout; weights
     python body.py folder paint  look.json front=… left=… …    colours from the pictures, small forms from the scan
     python body.py folder join   headfolder out pixels [hair]  one character, ready for tw_person.py, "finish"
@@ -16,12 +16,14 @@ from PIL import Image
 
 import fit
 import gl
+import hands
 import joints
 import marks
 import raw
 import skin
 
 enc = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.clip(c, 1e-9, 1) ** (1 / 2.4) - 0.055)  # noqa: E731
+lin = hands.lin
 
 
 def edges_of(t):
@@ -170,13 +172,38 @@ def place(at, model, headfolder, front):
     bones = scanhead.bones(Path(headfolder))
     hb = {n: (np.array(a, float) - (0, floor, 0), np.array(b_, float) - (0, floor, 0), p_) for n, (a, b_, p_) in bones.items()}
     sk = joints.skeleton(found, hb)
+    # --- its own hands go too, and ours are sculpted
+    style = hands.style_of(json.loads((Path(headfolder) / "subject.json").read_text()))
+    off, about = hands.cut(F, enc(c), e, sk, spread)
+    face = np.linalg.norm(head["p"][10] - head["p"][152])  # a hand is as long as the face it can cover
+    long = float(np.clip(1.03 * face, 0.085 * np.ptp(F[:, 1]), 0.15 * np.ptp(F[:, 1]))) * style["long"]
+    print(f"hands: {long:.0f} mm long on a body of {np.ptp(F[:, 1]):.0f}")
+    T2 = T2[~off[used][T2].all(1)]
+    _, lab = connected_components(sp.csr_matrix((np.ones(len(T2) * 2), (np.r_[T2[:, 0], T2[:, 1]], np.r_[T2[:, 1], T2[:, 2]])), (len(V2),) * 2), directed=False)
+    T2 = T2[lab[T2[:, 0]] == np.bincount(lab[T2[:, 0]]).argmax()]
+    edge = np.sort(np.concatenate([T2[:, [0, 1]], T2[:, [1, 2]], T2[:, [2, 0]]]), 1)
+    ends, n = np.unique(edge, axis=0, return_counts=True)
+    ends = np.unique(ends[n == 1])
+    cuffs = {}
+    for side in ("left", "right"):
+        a_, b_ = sk[f"{side}LowerArm"][:2]
+        p = V2[ends] - (0, floor, 0)
+        cuffs[side] = p[(np.linalg.norm(p - b_, axis=1) < 130) & (np.abs((p - b_) @ hands.unit(b_ - a_)) < 75)]
+        if len(cuffs[side]) < 20:
+            raise SystemExit(f"The {side} arm of the generated body has no clean end. Try another seed.")
+    sk = hands.seat(sk, cuffs, about, long, style)
+    hv, ht = hands.build(style)
+    np.savez(at / "hand.npz", v=hv.astype("f4"), t=ht.astype("i4"))
+    own = np.median(enc(c[off]), 0)
+    (at / "hands.json").write_text(json.dumps({"style": style, "colour": "#" + "".join(f"{int(np.clip(x * 255, 0, 255)):02x}" for x in own), **about}, indent=1))
+    write_ply(at / "hand.ply", hv, ht)
     cam = gl.camera(0, 0, **gl.frame(F, 12.0, 1.03))
     b_ = mm.draw(cam, (1400, 1400))
     Image.fromarray(joints.draw_bones(shaded(b_, cam), sk, cam)).crop((350, 0, 1050, 1400)).save(at / "joints.png")
-    np.savez(at / "whole.npz", v=(V - (0, floor, 0)).astype("f4"), t=t.astype("i4"), c=c.astype("f4"), head=np.nonzero(gone[t].any(1))[0])
-    np.savez(at / "scan.npz", v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift)
+    np.savez(at / "whole.npz", v=(V - (0, floor, 0)).astype("f4"), t=t.astype("i4"), c=c.astype("f4"), head=np.nonzero(gone[t].any(1) | off[t].any(1))[0])
+    np.savez(at / "scan.npz", v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift, cuffLeft=cuffs["left"], cuffRight=cuffs["right"])
     outer(at, V2 - (0, floor, 0), T2)
-    (at / "job.json").write_text(json.dumps({"scan": str((at / "scan.ply").resolve()), "bones": {n: [list(map(float, a)), list(map(float, b_)), p_] for n, (a, b_, p_) in sk.items()}, "out": str((at / "low.npz").resolve()), "triangles": 46000}, indent=1))
+    (at / "job.json").write_text(json.dumps({"scan": str((at / "scan.ply").resolve()), "bones": {n: [list(map(float, a)), list(map(float, b_)), p_] for n, (a, b_, p_) in sk.items()}, "out": str((at / "low.npz").resolve()), "triangles": 38500, "hand": {"scan": str((at / "hand.ply").resolve()), "out": str((at / "hand-low.npz").resolve()), "triangles": 4600}}, indent=1))
 
 
 TURN = {"front": 0, "left": 90, "back": 180, "right": 270}
@@ -273,6 +300,10 @@ def paint(at, look, *pictures):
     colour = mend(atlas, colour)
     if len(d["rim"]):
         colour = hem(atlas, colour, d["rim"] - (0, floor, 0), ys, xs)
+    bare = json.loads((at / "hands.json").read_text())
+    for side in ("left", "right"):
+        if not bare[side]["bare"]:
+            colour = hem(atlas, colour, d["cuff" + side.title()], ys, xs, 48)
     near = pt.scan_normals(atlas, V, None, gl.normals(V, t), 9.0)
     n = pt.tangent_normals(atlas, near)
     n = n * np.array([look.get("relief", 1.0)] * 2 + [1.0])
@@ -351,15 +382,15 @@ def specks(v, c, reach=20.0):
     return np.where(e <= 0.04045, e / 12.92, ((e + 0.055) / 1.055) ** 2.4)
 
 
-def hem(atlas, colour, rim, ys, xs):
+def hem(atlas, colour, rim, ys, xs, wide=27):
     """Where the head was cut off, skin colour is left on the edge of the cloth: it takes the colour of the cloth next to it."""
     from scipy.spatial import cKDTree
 
     import paint as pt
 
     p = atlas.pos[ys, xs]
-    d, _ = cKDTree(rim).query(p, workers=-1, distance_upper_bound=45)
-    near, by = d < 27, (d >= 27) & (d < 44)
+    d, _ = cKDTree(rim).query(p, workers=-1, distance_upper_bound=wide + 18)
+    near, by = d < wide, (d >= wide) & (d < wide + 17)
     if not near.any() or not by.any():
         return colour
     c = colour[ys, xs]
@@ -467,23 +498,10 @@ def neck_to(part, neck_weight, rim):
     return v
 
 
-def lining(v, faces, tex, weights, neck, colour):
-    """The edge of the cut becomes a calm line, and from it a strip in the cloth's own colour goes down to the neck, so that nobody looks into
-    the hollow body."""
+def calm(v, edge, uv, colour):
+    """The edge of a cut smoothed along itself, and a place in the picture that shows plain cloth from beside it. `uv`: {corner: its place}."""
     from scipy.spatial import cKDTree
 
-    ends, uv = {}, {}
-    for f, q in zip(faces, tex):
-        for i in range(len(f)):
-            ends[(int(f[i]), int(f[(i + 1) % len(f)]))] = True
-            uv.setdefault(int(f[i]), q[i])
-    open_ = [(a, b) for a, b in ends if (b, a) not in ends]
-    if not open_:
-        return v, faces, tex, weights
-    middle = np.mean([v[a] for a, _ in open_ if v[a][1] > -260] or [np.zeros(3)], 0)
-    edge = np.array([(a, b) for a, b in open_ if min(v[a][1], v[b][1]) > -260 and np.hypot(*(v[a] - middle)[[0, 2]]) < 130])
-    if len(edge) < 8:
-        return v, faces, tex, weights
     v, rim = v.copy(), np.unique(edge)
     n = len(v)
     count = np.maximum(np.bincount(edge.ravel(), minlength=n), 1)[:, None]
@@ -502,6 +520,26 @@ def lining(v, faces, tex, weights, neck, colour):
     size = len(colour)
     seen = colour[np.clip((spots[:, 1] * size).astype(int), 0, size - 1), np.clip((spots[:, 0] * size).astype(int), 0, size - 1)].astype(float)
     spot = spots[np.linalg.norm(seen - np.median(seen, 0), axis=1).argmin()]
+    return v, rim, move, spot
+
+
+def lining(v, faces, tex, weights, neck, colour):
+    """The edge of the cut becomes a calm line, and from it a strip in the cloth's own colour goes down to the neck, so that nobody looks into
+    the hollow body."""
+    ends, uv = {}, {}
+    for f, q in zip(faces, tex):
+        for i in range(len(f)):
+            ends[(int(f[i]), int(f[(i + 1) % len(f)]))] = True
+            uv.setdefault(int(f[i]), q[i])
+    open_ = [(a, b) for a, b in ends if (b, a) not in ends]
+    if not open_:
+        return v, faces, tex, weights
+    middle = np.mean([v[a] for a, _ in open_ if v[a][1] > -260] or [np.zeros(3)], 0)
+    edge = np.array([(a, b) for a, b in open_ if min(v[a][1], v[b][1]) > -260 and np.hypot(*(v[a] - middle)[[0, 2]]) < 130])
+    if len(edge) < 8:
+        return v, faces, tex, weights
+    v, rim, move, spot = calm(v, edge, uv, colour)
+    n, size = len(v), len(colour)
     skin_ = neck.verts[neck.verts[:, 1] < -60]
     new, place = [], {}
     for a in rim.tolist():
@@ -529,6 +567,45 @@ def lining(v, faces, tex, weights, neck, colour):
     return np.concatenate([v, new]), faces, tex, {k_: np.concatenate([w_, w_[own]]) for k_, w_ in weights.items()}
 
 
+def cuffed(v, faces, tex, weights, colour, about):
+    """Sleeves are cut open where the old hands were: their edge becomes a calm line, and their own cloth goes on inside, up round the wrist."""
+    for side in ("left", "right"):
+        a = about[side]
+        if a["bare"]:
+            continue
+        wrist, along = np.array(a["wrist"]), np.array(a["frame"])[0]
+        ends, uv = set(), {}
+        for f, q in zip(faces, tex):
+            if np.linalg.norm(v[f[0]] - wrist) < 200:
+                for i in range(len(f)):
+                    ends.add((int(f[i]), int(f[(i + 1) % len(f)])))
+                    uv.setdefault(int(f[i]), q[i])
+        near = lambda i: np.linalg.norm(v[i] - wrist) < 120 and abs((v[i] - wrist) @ along) < 75  # noqa: B023, E731
+        edge = np.array([(i, j) for i, j in ends if (j, i) not in ends and near(i) and near(j)])
+        if len(edge) < 8:
+            continue
+        v, rim, move, spot = calm(v, edge, uv, colour)
+        n, new, place = len(v), [], {}
+        for i in rim.tolist():
+            place[i] = n + len(new)
+            s = (v[i] - wrist) @ along
+            out = v[i] - wrist - s * along
+            r = np.linalg.norm(out)
+            for up, thin in ((-1.0, 2.0), (6.0, 3.5), (40.0, 5.0)):  # rolled in, then up the sleeve
+                new.append(wrist + (s - up) * along + out * max(r - thin, 8) / max(r, 1e-6))
+        tiny = spot + np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * 2 / len(colour)
+        faces, tex = list(faces), list(tex)
+        for i, j in edge.tolist():
+            A, B = place[i], place[j]
+            for q in ([j, i, A, B], [B, A, A + 1, B + 1], [B + 1, A + 1, A + 2, B + 2]):
+                faces.append(np.array(q))
+                tex.append(tiny)
+        own = np.repeat(rim, 3)
+        print(f"join: the {side} cuff's edge moved by up to {np.linalg.norm(move, axis=1).max():.1f} mm and is lined, {len(edge)} edges")
+        v, weights = np.concatenate([v, new]), {k_: np.concatenate([w_, w_[own]]) for k_, w_ in weights.items()}
+    return v, faces, tex, weights
+
+
 def toned(colour, hexa, where=None, much=0.85):
     """A skin picture brought to the skin colour asked for: broad tone only, every freckle and vein stays. `where`: 0..1, what is skin."""
     e = colour.astype(np.float32)
@@ -549,6 +626,106 @@ def toned(colour, hexa, where=None, much=0.85):
     return new if where is None else e + (new - e) * (where * is_skin)[..., None]
 
 
+def bare_skin(body, pics, their, at, about, rims, floor, tone):
+    """Bare arms evened out and brought to the colour of the hands on them, and the hands' wrists to that of the arm just above. What is skin and
+    what a sleeve is told by the colour of the forearm. `their`: the hands' pictures, changed in place; returns the body's."""
+    import cv2
+    from scipy.spatial import cKDTree
+
+    import paint as pt
+
+    size = 1024
+    kind = lambda x: np.concatenate([x / (x.sum(-1, keepdims=True) + 0.05) * 2.0, x.mean(-1, keepdims=True) * 0.25], -1)  # noqa: E731
+    pics = {k: np.asarray(pics[k], np.float32) for k in ("colour", "normal", "surface")}
+    whole = pics["colour"].shape[0]
+    up = lambda x: cv2.resize(x, (whole, whole), interpolation=cv2.INTER_LINEAR)  # noqa: E731
+    v = body.verts - (0, floor, 0)
+    A = pt.Atlas(v, body.faces, body.tex, size)
+    naked = [side for side in ("left", "right") if about[side]["bare"]]
+    arm = sum(body.weights.get(side + n, 0) for side in naked for n in ("UpperArm", "LowerArm", "Hand"))
+    ys, xs = np.nonzero(A.mask)
+    on = arm[cKDTree(v).query(A.pos[ys, xs])[1]]
+    ys, xs, on = ys[on > 0.15], xs[on > 0.15], on[on > 0.15]
+    p = A.pos[ys, xs].astype(float)
+    c = lin(cv2.resize(pics["colour"], (size, size), interpolation=cv2.INTER_AREA)[ys, xs])
+    # broad colour round every place, from 9000 of them
+    few = np.random.default_rng(0).permutation(len(p))[:9000]
+
+    def broad(x, pick, reach, k=48):
+        d, i = cKDTree(p[few][pick]).query(p, k=k)
+        w = np.exp(-((d / reach) ** 2)) + 1e-6
+        return (x[few][pick][i] * w[..., None]).sum(1) / w.sum(1)[:, None]
+
+    ring = np.concatenate([rims[side] for side in naked])
+    fore = cKDTree(ring).query(p)[0] < 70
+    own = np.median(kind(enc(c[fore])), 0)
+    is_skin = 1 - np.clip((np.linalg.norm(kind(enc(broad(c, np.ones(len(few), bool), 8))) - own, axis=1) - 0.10) / 0.06, 0, 1)
+    # up the arm from the wrist it is skin all round until the sleeve begins: a dark elbow is no sleeve
+    bones = json.loads((at / "job.json").read_text())["bones"]
+    for side in naked:
+        a, b, z = (np.array(bones[side + n][0], float) for n in ("UpperArm", "LowerArm", "Hand"))
+        (d1, t1), (d2, t2) = hands.segments(p, a, b), hands.segments(p, b, z)
+        l1, l2 = np.linalg.norm(b - a), np.linalg.norm(z - b)
+        up_ = np.where(d2 < d1, (1 - t2) * l2, l2 + (1 - t1) * l1)  # millimetres from the wrist up
+        mine = np.minimum(d1, d2) < 90
+        steps = np.arange(0, l1 + l2, 8.0)
+        much_ = np.array([is_skin[q].mean() if (q := mine & (np.abs(up_ - s) < 6)).sum() > 20 else 1 for s in steps])
+        low = np.nonzero((much_ < 0.5) & (steps > 60))[0]
+        end_ = steps[low[0]] - 12 if len(low) else l1 + l2
+        is_skin = np.where(mine & (up_ < end_), 1, is_skin)
+        print(f"join: the {side} arm is bare for {end_:.0f} of {l1 + l2:.0f} mm")
+    sure = (is_skin[few] > 0.8) & (np.linalg.norm(kind(enc(c[few])) - own, axis=1) < 0.12)
+    # what the hand's own back and palm look like, past the wrist
+    hv, hf, ht, _, _, _ = hands.load(at)
+    H = pt.Atlas(hv, hf, ht, size)
+    hy, hx = np.nonzero(H.mask)
+    q = H.pos[hy, hx].astype(float)
+    hc = lin(cv2.resize(their["colour"], (size, size), interpolation=cv2.INTER_AREA)[hy, hx])
+    k = about[naked[0]]["size"]
+    edge = float(np.mean([about[side]["edge"] for side in naked])) / k
+    goal = np.median(hc[(q[:, 0] > edge + 15) & (q[:, 0] < edge + 75)], 0)
+    # an odd spot (cloth or a deep shadow that shone onto the arm) takes the colour round it, the rest only its broad tone
+    round_ = broad(c, sure, 25)
+    odd = np.maximum(np.linalg.norm(kind(enc(c)) - kind(enc(round_)), axis=1) - 0.10, 0.62 - c.mean(1) / round_.mean(1))
+    odd = np.clip(odd / 0.08, 0, 1)[:, None]
+    base = c * (1 - odd) + round_ * odd
+    close = broad(base, is_skin[few] > 0.8, 7)
+    new = base * np.clip((goal / np.maximum(round_, 1e-4)) ** 0.9 * (round_ / np.maximum(close, 1e-4)) ** 0.7, 0.3, 4.0)
+    much = (is_skin * np.clip(on * 3 - 0.45, 0, 1)).astype(np.float32)
+    full = lambda x: pt.grow(hands._onto(A, ys, xs, x.astype(np.float32)), hands._onto(A, ys, xs, np.ones(len(ys), np.float32)) > 0, 8)  # noqa: E731
+    near = cv2.dilate(hands._onto(A, ys, xs, np.ones(len(ys), np.float32)), np.ones((7, 7)))
+    m = up(full(much) * near)[..., None]
+    gain, spot, there = up(full(new / np.maximum(c, 1e-4))), up(full(odd[:, 0]))[..., None], up(full(new))
+    was = lin(pics["colour"])
+    pics["colour"] = enc(np.clip(was * (1 - m) + m * (was * np.clip(gain, 0, 4) * (1 - spot) + there * spot), 0, 1)).astype(np.float32)
+    flat = pics["normal"] * (1 - 0.6 * m) + np.float32([0.5, 0.5, 1]) * 0.6 * m
+    pics["normal"] = flat
+    half = cv2.resize(m[..., 0], pics["surface"].shape[:2])
+    pics["surface"][..., 1] = pics["surface"][..., 1] * (1 - 0.7 * half) + 0.56 * 0.7 * half
+    # the wrist: all round it, by how much the arm's end differs from it
+    turn = lambda a: np.arctan2(a[:, 1], a[:, 2])  # noqa: E731
+    spots = []
+    for side in naked:
+        a = about[side]
+        z = (p - np.array(a["wrist"])) @ np.array(a["frame"]).T
+        pick = (np.abs(z[:, 0] - a["edge"]) < 12) & (np.hypot(z[:, 1], z[:, 2]) < 60) & (much > 0.5)
+        spots.append((turn(z[pick]), new[pick]))
+    t_arm, c_arm = np.concatenate([s[0] for s in spots]), np.concatenate([s[1] for s in spots])
+    end = (q[:, 0] > edge) & (q[:, 0] < edge + 14)
+    mid = np.linspace(-np.pi, np.pi, 24, endpoint=False)
+    about_ = lambda t, x: np.stack([(x * (w := np.exp(-((((t - g + np.pi) % (2 * np.pi) - np.pi) / 0.45) ** 2)))[:, None]).sum(0) / max(w.sum(), 1e-6) for g in mid])  # noqa: E731
+    ratio = np.clip(about_(t_arm, c_arm) / np.maximum(about_(turn(q[end]), hc[end]), 1e-4), 0.4, 2.5)
+    at_ = turn(q)
+    ratio = np.stack([np.interp(at_, np.r_[mid, np.pi], np.r_[ratio[:, j], ratio[0, j]]) for j in range(3)], 1)
+    fade = np.clip(1 - (q[:, 0] - edge) / 60, 0, 1)
+    fade = (fade * fade * (3 - 2 * fade))[:, None]
+    g = pt.grow(hands._onto(H, hy, hx, (ratio**fade).astype(np.float32)), H.mask, 8)
+    side_ = their["colour"].shape[0]
+    their["colour"] = enc(np.clip(lin(their["colour"]) * cv2.resize(g, (side_, side_)), 0, 1)).astype(np.float32)
+    print(f"join: bare arms {enc(np.median(c[much > 0.5], 0)).round(2)} brought to the hands' {enc(goal).round(2)}, {(much > 0.5).mean() * 100:.0f}% of the arm is skin; wrists by {ratio[end].min(0).round(2)} to {ratio[end].max(0).round(2)}")
+    return pics
+
+
 def join(at, headfolder, out, pixels="4096", hairfolder=None):
     from face import store
     from face.contract import Look, Part
@@ -563,6 +740,20 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     face.verts = neck_to(face, nw, d["rim"])
     v, faces, tex, weights = low_mesh(at)
     pics = np.load(at / "pictures.npz")
+    rims = {"left": d["cuffLeft"], "right": d["cuffRight"]}
+    about_hands = json.loads((at / "hands.json").read_text())
+    v, faces, tex, weights = hands.bared(v, faces, tex, weights, rims, about_hands)
+    gloves, looks_of_hands, seams = hands.parts(at, rims)
+    hands.met(v, rims, seams)
+    motion = {**hang(v, weights, json.loads((at / "job.json").read_text())["bones"]), "plumb": 1.0, "gather": 1.0}
+    v, faces, tex, weights = cuffed(v, faces, tex, weights, pics["colour"], about_hands)
+    # nothing of the old hands is left for the hands' bones to hold: a sleeve goes with the arm, a bare wrist also with the hand
+    for side in ("left", "right"):
+        old = sum(weights.pop(n) for n in [n for n in weights if n.startswith(side) and any(q in n for q in ("Hand", "Thumb", "Index", "Middle", "Ring", "Little"))])
+        a = about_hands[side]
+        share = hands.held((v - a["wrist"]) @ np.array(a["frame"])[0] / a["size"]) if a["bare"] else 0
+        both = old + weights[f"{side}LowerArm"]
+        weights[f"{side}LowerArm"], weights[f"{side}Hand"] = both * (1 - share), both * share
     v, faces, tex, weights = lining(v + (0, floor, 0), faces, tex, weights, face, pics["colour"])
     body = Part("body", v, faces, tex, "body")
     # four bones a corner at most, as games hold them
@@ -572,33 +763,10 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
     body.weights = {n: w[:, j] for j, n in enumerate(names)}
     tone = json.loads((Path(headfolder) / "look.json").read_text()).get("tone")
-    if tone:  # face and hands to one skin colour
-        import cv2
-
-        import paint as pt
-
+    if tone:  # face, arms and hands to one skin colour
         looks["skin"].pictures["colour"] = toned(looks["skin"].pictures["colour"], tone)
-        A = pt.Atlas(v, faces, tex, 1024)
-        hand = sum(weights[n] for n in weights if any(k in n for k in ("Hand", "Thumb", "Index", "Middle", "Ring", "Little")))
-        from scipy.spatial import cKDTree
-
-        ys, xs = np.nonzero(A.mask)
-        m = np.zeros((1024, 1024), np.float32)
-        m[ys, xs] = np.clip(hand[cKDTree(v).query(A.pos[ys, xs])[1]] * 2 - 0.4, 0, 1)
-        m = cv2.resize(cv2.dilate(m, np.ones((5, 5))), pics["colour"].shape[:2])
-        # cloth that shone onto a hand, or was painted into its palm: warm skin is never blue
-        skin_ = pics["colour"].astype(np.float32)
-        warm = int(tone[1:3], 16) - int(tone[5:7], 16) > 25  # not an alien's
-        blue = (np.clip((skin_[..., 2] - skin_[..., 0] + 0.10) / 0.08, 0, 1) * m * warm)[..., None]
-        lum, sure = skin_.mean(2, keepdims=True), (m > 0.9) & (blue[..., 0] == 0)
-        ref = np.median(skin_[sure], 0) if sure.any() else np.array([int(tone[j : j + 2], 16) / 255 for j in (1, 3, 5)], np.float32)
-        skin_ = skin_ * (1 - blue) + blue * ref * np.clip(lum / ref.mean(), 0.75, 1.15)
-        # shade between the fingers that a picture held as brown: the lamp's work, taken most of the way out. Green or grey cloth is not touched
-        bare = m[..., None] * np.clip((skin_[..., :1] - skin_[..., 1:2] - 0.02) / 0.05, 0, 1) * 0.7
-        lum = skin_.mean(2, keepdims=True)
-        skin_ = skin_ * (1 - bare) + bare * ref * np.clip(lum / ref.mean(), 0.2, 1.8) ** 0.4
-        pics = {k_: skin_ if k_ == "colour" else pics[k_] for k_ in pics.files}
-        looks["body"] = Look(two_sided=True, ior=1.45, pictures={k_: toned(pics[k_].astype(np.float32), tone, m) if k_ == "colour" else pics[k_].astype(np.float32) for k_ in pics}, name="body")
+    if tone and any(about_hands[side]["bare"] for side in ("left", "right")):  # bare arms and the hands on them
+        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone)
     if hairfolder:
         import strands
 
@@ -608,8 +776,11 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         looks["skin"].pictures["colour"] = strands.roots(Path(hairfolder), looks["skin"].pictures["colour"].astype(np.float32), whole_face)
         parts += more
         looks.update(their)
-    parts.append(body)
-    looks["body"] = looks.get("body") or Look(two_sided=True, ior=1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in pics.files}, name="body")
+    parts += [body, gloves]
+    gloves.verts = gloves.verts + (0, floor, 0)
+    skin_like = {} if about_hands["style"]["gloved"] else {"subsurface": looks["skin"].subsurface, "ior": looks["skin"].ior}
+    looks["hands"] = Look(pictures=looks_of_hands, name="hands", **skin_like)
+    looks["body"] = Look(two_sided=True, ior=1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}, name="body")
     half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4  # noqa: E731
     for name, k_ in [(n, k_) for n, q in looks.items() if q.pictures for k_ in q.pictures]:  # shine and shade need no more than 2048
         x = looks[name].pictures[k_]
@@ -623,8 +794,34 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         p.verts = (p.verts - (0, floor, 0)) * size
         p.shapes = {k_: s * size for k_, s in p.shapes.items()}
     marks_ = {k_: (np.array(m, float) - (0, floor, 0)) * size for k_, m in about["marks"].items()}
-    store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion={"flare": 9.0})
+    store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion=motion)
     print(f"join: {sum(p.triangles() for p in parts)} triangles, {len(bones)} bones, {tall / 10:.0f} cm")
+
+
+def hang(v, weights, bones):
+    """How this body's arms hang at rest: as near to it as the clothes let them (cloth gives way a little), the forearm straight down again. Degrees, for face/motion.py."""
+    trunk = sum(weights[n] for n in ("hips", "spine", "chest", "upperChest", "leftUpperLeg", "rightUpperLeg")) > 0.6
+    out = []
+    for side, s in (("left", 1), ("right", -1)):
+        a, b, c = (np.array(bones[side + n][0]) for n in ("UpperArm", "LowerArm", "Hand"))
+        near = trunk & (v[:, 0] * s > 0) & (np.abs(v[:, 2] - a[2]) < 90)
+        level = np.arange(0, a[1] + 100, 20.0)
+        edge = np.array([np.percentile(q, 80) if len(q := v[near & (np.abs(v[:, 1] - y) < 15), 0] * s) > 4 else 0 for y in level])
+        beside = lambda y: np.interp(y, level, edge)  # noqa: B023, E731
+        thick = []
+        for name, p, q in (("UpperArm", a, b), ("LowerArm", b, c)):
+            far, t = hands.segments(v[weights[side + name] > 0.6], p, q)
+            thick.append([np.percentile(far[np.abs(t - f) < 0.12], 75) if (np.abs(t - f) < 0.12).any() else 40 for f in (0.6, 0.8, 1.0)])
+        l1, l2, x = np.linalg.norm(b - a), np.linalg.norm(c - b), a[0] * s
+        way = lambda d: np.array([np.sin(np.radians(d)), -np.cos(np.radians(d))])  # noqa: E731
+        top = np.array([x, a[1]])
+        upper = next((d for d in np.arange(4, 26, 0.5) if all(((p := top + way(d) * l1 * f)[0] - 0.62 * r) >= beside(p[1]) for f, r in zip((0.6, 0.8, 1.0), thick[0]))), 26)
+        elbow = top + way(upper) * l1
+        lower = next((d for d in np.arange(-4, upper, 0.5) if all(((p := elbow + way(d) * l2 * f)[0] - 0.75 * r) >= beside(p[1]) for f, r in zip((0.6, 0.8, 1.0, 1.35), (*thick[1], 32)))), upper)
+        out.append((float(upper), float(lower)))
+    upper, lower = np.max(out, 0)
+    print(f"join: the arms hang {upper:.0f} degrees out, the forearms {lower:.0f}")
+    return {"flare": upper - 7, "hang": upper - lower, "elbow": 6.0, "pronate": 16.0}
 
 
 def outer(at, v, t):
