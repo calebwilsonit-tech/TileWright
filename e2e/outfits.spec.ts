@@ -36,7 +36,7 @@ interface Seen {
 /** What the engine shows of the character's clothes. */
 const seen = (page: Page): Promise<Seen | null> =>
   page.evaluate(() => {
-    type Obj = { isSkinnedMesh?: boolean; geometry?: { index?: { count: number }; attributes: Record<string, unknown> }; material?: { type: string; name: string }; traverse(f: (o: Obj) => void): void };
+    type Obj = { isSkinnedMesh?: boolean; geometry?: { index?: { count: number }; drawRange: { count: number }; attributes: Record<string, unknown> }; material?: { type: string; name: string }; traverse(f: (o: Obj) => void): void };
     const r = (window as unknown as { __viewport3d: { renderer3d: { nodes: Map<number, { lodHigh?: Obj; outfit?: { state: { worn: string[]; missing: unknown[]; busy: boolean } } }> } } }).__viewport3d.renderer3d;
     for (const n of r.nodes.values()) {
       if (!n.outfit || !n.lodHigh) continue;
@@ -46,7 +46,7 @@ const seen = (page: Page): Promise<Seen | null> =>
         if ('_edge' in o.geometry.attributes) {
           out.meshes++;
           out.toon ||= o.material?.type === 'MeshToonMaterial';
-        } else out.body += (o.geometry.index?.count ?? 0) / 3;
+        } else out.body += Math.min(o.geometry.index?.count ?? 0, o.geometry.drawRange.count) / 3;
       });
       return out;
     }

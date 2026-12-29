@@ -1790,6 +1790,8 @@ export class Renderer3D {
         const node = this.nodes.get(entityId);
         if (!node?.lodHigh) return;
         node.tierTris.high = countObjectTriangles(node.lodHigh);
+        if (node.lodMedium) node.tierTris.medium = countObjectTriangles(node.lodMedium);
+        if (node.lodLow) node.tierTris.low = countObjectTriangles(node.lodLow);
         if (this.bakedModelLods) return;
         // without baked copies the lighter tiers of a model with bones are the same meshes again, and those would stand there undressed
         for (const o of [node.lodMedium, node.lodLow]) if (o) node.group.remove(o);
@@ -1881,7 +1883,7 @@ export class Renderer3D {
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
       const clothes = this.dresses(entityId, assetPath, rootObj, meshMat);
       node.outfit = clothes;
-      clothes?.wear(outfit());
+      clothes?.wear(outfit(), true);
       if (levels.length && this.loadAssetBytes) {
         node.follow = {};
         const read = this.loadAssetBytes;
@@ -1907,12 +1909,13 @@ export class Renderer3D {
                 m.castShadow = m.receiveShadow = true;
                 if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
               });
+              await clothes?.addLevel(i + 1, group).catch(() => undefined); // dressed before anybody sees it
+              if (!current()) { disposeObject3D(group); return; }
               const tier = i ? 'low' : 'medium';
               node.follow![tier] = followPose(rootObj, group);
               node.tierTris[tier] = countObjectTriangles(group);
               if (i) node.lodLow = group;
               else node.lodMedium = group;
-              clothes?.addLevel(i + 1, group);
               group.visible = false;
               node.group.add(group);
             } catch { /* An unreadable level falls back to the nearest available one. */ }
@@ -2465,9 +2468,10 @@ export class Renderer3D {
 
       node.follow?.[tier]?.();
       node.activeTier = tier;
-      if (node.lodHigh) node.lodHigh.visible = tier === 'high';
-      if (node.lodMedium) node.lodMedium.visible = tier === 'medium';
-      if (node.lodLow) node.lodLow.visible = tier === 'low';
+      const shown = !node.outfit?.waiting;
+      if (node.lodHigh) node.lodHigh.visible = shown && tier === 'high';
+      if (node.lodMedium) node.lodMedium.visible = shown && tier === 'medium';
+      if (node.lodLow) node.lodLow.visible = shown && tier === 'low';
 
       lodCounts[tier]++;
       renderedTris += node.tierTris[tier];

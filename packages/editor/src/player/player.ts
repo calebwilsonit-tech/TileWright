@@ -9,6 +9,7 @@ import { GameManifestSchema, ScriptsBundleSchema, type GameManifest } from '@til
 import { api, joinPath } from '../renderer/project/api';
 import { assetFs } from '../renderer/project/assetFs';
 import { loadScene, openProject } from '../renderer/project/io';
+import { listGarments } from '../renderer/project/garments';
 import { loadAllPrefabs } from '../renderer/project/prefabs';
 import { loadComponents, loadCustomBehaviors, loadTables } from '../renderer/project/blocks';
 import { loadCutscenes, loadData, loadDialogues, loadProjectInput, loadSkins, loadUiDoc, loadUiLayout, loadWorldMap } from '../renderer/project/story';
@@ -226,6 +227,7 @@ async function boot(): Promise<void> {
     /* optional mocap clips */
   }
 
+  await listGarments(root); // scripts and events must know which slot a garment is for before anybody changes clothes
   for (const p of await loadProjectFonts(assetFs, root)) console.warn(p);
 
   const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d || e.components.sprite3d));
@@ -311,7 +313,7 @@ async function boot(): Promise<void> {
     };
     requestAnimationFrame(renderLoop);
   }
-  if (info.testMode) (window as unknown as { __game: { session: PlaySession } }).__game = { session: s };
+  if (info.testMode) (window as unknown as { __game: { session: PlaySession; renderer3d: Renderer3D | null } }).__game = { session: s, renderer3d };
 }
 
 boot().catch((e) => {

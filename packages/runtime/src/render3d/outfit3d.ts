@@ -42,12 +42,30 @@ interface Hung {
   much: Float32Array;
 }
 
+/** One of the body's own meshes, and what it is undressed. */
+interface Own {
+  mesh: THREE.SkinnedMesh;
+  position: Attribute;
+  index: THREE.BufferAttribute;
+  skinIndex: Attribute;
+  skinWeight: Attribute;
+  /**
+   * What is drawn instead once clothes have changed it, written again with every change. three.js frees the buffers a geometry has when
+   * it is disposed of and no others, so a new one for every change would stay on the graphics card for good.
+   */
+  live?: { position: THREE.BufferAttribute; index: THREE.BufferAttribute; skinIndex: THREE.BufferAttribute; skinWeight: THREE.BufferAttribute };
+}
+
 interface Level {
   root: THREE.Object3D;
-  /** The body's own meshes and what they looked like undressed. */
-  own: { mesh: THREE.SkinnedMesh; position: Attribute; index: THREE.BufferAttribute; skinIndex: Attribute; skinWeight: Attribute }[];
+  own: Own[];
   added: THREE.Object3D[];
+  /** How high it stands barefoot. */
   rest: number;
+  /** What it was last dressed in. */
+  wears?: readonly Piece[];
+  /** It is being dressed. */
+  turn?: Promise<void>;
 }
 
 const pause = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
@@ -78,19 +96,86 @@ export function jointsOf(root: THREE.Object3D): Record<string, [number, number, 
 
 interface Change {
   mesh: THREE.SkinnedMesh;
+  /** Said of the body's own meshes only. */
+  own?: Own;
   tucked?: Tucked;
   hung?: Hung;
 }
 
+function write(to: THREE.BufferAttribute, from: ArrayLike<number>): void {
+  to.array.set(from);
+  to.needsUpdate = true;
+}
+
+/** The buffers of a body's mesh that clothes may change. */
+function live(own: Own): NonNullable<Own['live']> {
+  if (own.live) return own.live;
+  const { geometry } = own.mesh;
+  geometry.dispose(); // where it has been drawn already: its own buffers are not drawn any more. What stays is sent again.
+  own.live = {
+    position: new THREE.BufferAttribute(Float32Array.from(numbers(own.position)), 3),
+    index: new THREE.BufferAttribute(own.index.array.slice(), 1),
+    skinIndex: new THREE.BufferAttribute(Uint16Array.from(numbers(own.skinIndex)), 4),
+    skinWeight: new THREE.BufferAttribute(Float32Array.from(numbers(own.skinWeight)), 4),
+  };
+  geometry.setAttribute('position', own.live.position);
+  geometry.setAttribute('skinIndex', own.live.skinIndex);
+  geometry.setAttribute('skinWeight', own.live.skinWeight);
+  geometry.setIndex(own.live.index);
+  return own.live;
+}
+
+/** As it is undressed. */
+function bare(own: Own): void {
+  if (!own.live) return;
+  write(own.live.position, numbers(own.position));
+  write(own.live.index, own.index.array);
+  write(own.live.skinIndex, numbers(own.skinIndex));
+  write(own.live.skinWeight, numbers(own.skinWeight));
+  own.mesh.geometry.setDrawRange(0, Infinity);
+}
+
+/** Free a garment's model: one that was taken off, or that was never put on. */
+function discard(model: THREE.Object3D): void {
+  model.parent?.remove(model);
+  model.traverse((x) => {
+    const m = x as THREE.SkinnedMesh;
+    if (!m.isMesh) return;
+    if (!isInkLine3D(m)) m.geometry.dispose();
+    if (m.isSkinnedMesh) m.skeleton.dispose();
+    for (const mat of [m.material].flat()) {
+      for (const v of Object.values(mat)) if ((v as THREE.Texture | null)?.isTexture && !(v as THREE.DataTexture).isDataTexture) (v as THREE.Texture).dispose();
+      mat.dispose();
+    }
+  });
+}
+
 /** Draw a mesh with some corners moved, fewer triangles, or hung on other bones. Its geometry stays the same one, so its face shapes and the ink round it do too. */
-function reshape({ mesh, tucked: t, hung }: Change, all: Map<string, number>): void {
+function reshape({ mesh, own: body, tucked: t, hung }: Change, all: Map<string, number>): void {
   const { geometry } = mesh;
+  const boned = (h: Hung): Uint16Array => {
+    const own = new Uint16Array(all.size);
+    mesh.skeleton.bones.forEach((b, i) => (own[all.get(b.name)!] = i));
+    return h.bones.map((b) => own[b]!);
+  };
+  if (body) {
+    const to = live(body);
+    if (t?.moved) write(to.position, t.position);
+    if (t) {
+      write(to.index, t.index);
+      geometry.setDrawRange(0, t.index.length);
+    }
+    if (hung) {
+      write(to.skinIndex, boned(hung));
+      write(to.skinWeight, hung.much);
+    }
+    return;
+  }
+  // a garment is new, and nothing of it has been drawn yet
   if (t?.moved) geometry.setAttribute('position', new THREE.BufferAttribute(t.position, 3));
   if (t) geometry.setIndex(new THREE.BufferAttribute(t.index, 1));
   if (!hung) return;
-  const own = new Uint16Array(all.size);
-  mesh.skeleton.bones.forEach((b, i) => (own[all.get(b.name)!] = i));
-  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(hung.bones.map((b) => own[b]!), 4));
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(boned(hung), 4));
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(hung.much, 4));
 }
 
@@ -148,10 +233,14 @@ export function bindGarment(garment: THREE.Object3D, body: THREE.SkinnedMesh): T
 export class Outfit3D {
   private readonly levels: Level[] = [];
   private wanted: readonly string[] = [];
-  private signature = '';
+  private signature = '[]';
   private run = 0;
+  /** The last change of clothes, until it is done. */
+  private running: Promise<void> = Promise.resolve();
   private gone = false;
-  private pieces: Piece[] = [];
+  /** What the body wears; the lighter copies follow it. */
+  private pieces: readonly Piece[] = [];
+  private arriving = false;
   private readonly joints: Record<string, [number, number, number]>;
   readonly state: OutfitState = { worn: [], missing: [], busy: false };
 
@@ -164,21 +253,32 @@ export class Outfit3D {
     this.levels.push(this.level(root));
   }
 
-  /** A lighter copy of the body has arrived; it is dressed like the first. `tier`: 1 or 2. */
-  addLevel(tier: number, root: THREE.Object3D): void {
-    this.levels[tier] = this.level(root);
-    const run = this.run;
-    // while it is being dressed anyway, its turn comes
-    if (!this.state.busy && this.pieces.length) void this.dressLevel(tier, this.pieces, () => !this.gone && run === this.run);
+  /** True until somebody who arrived with clothes has them on: they should not be seen before. */
+  get waiting(): boolean {
+    return this.arriving;
   }
 
-  /** Ask as often as you like: nothing happens until the list changes. */
-  wear(outfit: readonly string[] | undefined): void {
+  /** A lighter copy of the body has arrived. It wears what the first does once this is done, and should not be seen before. `tier`: 1 or 2. */
+  async addLevel(tier: number, root: THREE.Object3D): Promise<void> {
+    const level = this.level(root);
+    // it was put where the first stands now, which may be on the soles of boots
+    level.root.position.y = level.rest = this.levels[0]!.rest;
+    this.levels[tier] = level;
+    for (let run = -1; run !== this.run && !this.gone; ) {
+      run = this.run;
+      await this.running;
+      await this.follow(level);
+    }
+  }
+
+  /** Ask as often as you like: nothing happens until the list changes. `arriving`: whoever wears it has not been seen yet. */
+  wear(outfit: readonly string[] | undefined, arriving = false): void {
     const list = [...new Set(outfit ?? [])];
     const signature = JSON.stringify(list);
     if (signature === this.signature) return;
     this.signature = signature;
     this.wanted = list;
+    this.arriving ||= arriving;
     this.start();
   }
 
@@ -205,34 +305,17 @@ export class Outfit3D {
   private start(): void {
     const run = ++this.run;
     this.state.busy = true;
-    void this.dress(run).catch((e: unknown) => {
+    this.running = this.dress(run).catch((e: unknown) => {
       if (run === this.run) console.warn(`The outfit could not be put on: ${e instanceof Error ? e.message : String(e)}`);
     }).finally(() => {
-      if (run === this.run) this.state.busy = false;
+      if (run === this.run) this.state.busy = this.arriving = false;
     });
   }
 
   private strip(level: Level): void {
-    for (const o of level.added) {
-      o.parent?.remove(o);
-      o.traverse((x) => {
-        const m = x as THREE.SkinnedMesh;
-        if (!m.isMesh) return;
-        if (!isInkLine3D(m)) m.geometry.dispose();
-        if (m.isSkinnedMesh) m.skeleton.dispose();
-        for (const mat of [m.material].flat()) {
-          for (const v of Object.values(mat)) if ((v as THREE.Texture | null)?.isTexture && !(v as THREE.DataTexture).isDataTexture) (v as THREE.Texture).dispose();
-          mat.dispose();
-        }
-      });
-    }
+    level.added.forEach(discard);
     level.added = [];
-    for (const { mesh, position, index, skinIndex, skinWeight } of level.own) {
-      mesh.geometry.setAttribute('position', position);
-      mesh.geometry.setAttribute('skinIndex', skinIndex);
-      mesh.geometry.setAttribute('skinWeight', skinWeight);
-      mesh.geometry.setIndex(index);
-    }
+    level.own.forEach(bare);
     level.root.position.y = level.rest;
   }
 
@@ -255,31 +338,59 @@ export class Outfit3D {
       if (fit) pieces.push({ path, data, fit });
       else missing.push({ garment: path, why: `${data.name} was not made for this body. Make it fit with fit_garment.` });
     }
-    for (let i = 0; i < 3 && current(); i++) {
-      const loaded = await this.dressLevel(i, pieces, current, i ? undefined : missing);
-      if (i || !loaded || !current()) continue;
-      this.pieces = pieces;
-      this.state.worn = loaded;
-      this.state.missing = missing;
-      for (const m of missing) console.warn(`${m.garment}: ${m.why}`);
-      this.host.changed?.();
-    }
+    const worn = await this.dressLevel(0, this.levels[0]!, pieces, current, missing);
+    if (!worn || !current()) return;
+    this.pieces = pieces;
+    this.arriving = false;
+    this.state.worn = worn;
+    this.state.missing = missing;
+    for (const m of missing) console.warn(`${m.garment}: ${m.why}`);
+    this.host.changed?.();
+    // one that arrives from now on sees to itself
+    for (const level of this.levels.slice(1)) if (level && current()) await this.follow(level);
+  }
+
+  /** Dress a lighter copy like the body, and again if that changes meanwhile. */
+  private follow(level: Level): Promise<void> {
+    return (level.turn ??= (async () => {
+      await null; // `turn` is set by now, also when there is nothing to do
+      try {
+        while (!this.gone && level.wears !== this.pieces) {
+          const pieces = this.pieces;
+          if (pieces.length || level.added.length) {
+            await this.dressLevel(this.levels.indexOf(level), level, pieces, () => !this.gone && pieces === this.pieces);
+            if (pieces !== this.pieces) continue;
+            this.host.changed?.();
+          }
+          level.wears = pieces;
+        }
+      } finally {
+        level.turn = undefined; // in one go with the last look at what is worn, so that no change falls between
+      }
+    })());
   }
 
   /** What is worn on it afterwards, or null when it was not dressed. */
-  private async dressLevel(i: number, pieces: Piece[], current: () => boolean, missing?: OutfitState['missing']): Promise<string[] | null> {
-    const level = this.levels[i];
-    if (!level) return null;
+  private async dressLevel(i: number, level: Level, pieces: readonly Piece[], current: () => boolean, missing?: OutfitState['missing']): Promise<string[] | null> {
     const loaded: Loaded[] = [];
-    for (const p of pieces) {
-      const file = i && p.fit.levels >= i ? p.fit.model.replace(/\.glb$/i, `-lod${i}.glb`) : p.fit.model;
-      const bytes = await this.host.read(file).catch(() => null);
-      const gltf = bytes && (await this.host.parse(bytes).catch(() => null));
-      if (gltf) loaded.push({ ...p, model: gltf.scene });
-      else missing?.push({ garment: p.path, why: `Its model ${file} cannot be read.` });
+    let worn: string[] | null = null;
+    try {
+      for (const p of pieces) {
+        let model: THREE.Object3D | undefined;
+        // without its lighter copy it is worn as it is: better than not at all
+        for (const file of [...(i && p.fit.levels >= i ? [p.fit.model.replace(/\.glb$/i, `-lod${i}.glb`)] : []), p.fit.model]) {
+          if (model || !current()) continue;
+          const bytes = await this.host.read(file).catch(() => null);
+          if (bytes && current()) model = (await this.host.parse(bytes).catch(() => null))?.scene;
+        }
+        if (model) loaded.push({ ...p, model });
+        if (!current()) return null;
+        if (!model) missing?.push({ garment: p.path, why: `Its model ${p.fit.model} cannot be read.` });
+      }
+      return (worn = await this.put(level, loaded, current, missing));
+    } finally {
+      if (!worn) for (const l of loaded) discard(l.model);
     }
-    if (!current()) return null;
-    return this.put(level, loaded, current, missing);
   }
 
   /** Dress one level in what was loaded for it, all in one go once everything is worked out. */
@@ -300,8 +411,10 @@ export class Outfit3D {
     };
     const worn = pieces.flatMap((p) => {
       const meshes = bindGarment(p.model, first);
-      if (!meshes) missing?.push({ garment: p.path, why: `${p.data.name} has bones this body lacks.` });
-      return meshes ? [{ p, meshes }] : [];
+      if (meshes) return [{ p, meshes }];
+      missing?.push({ garment: p.path, why: `${p.data.name} has bones this body lacks.` });
+      discard(p.model);
+      return [];
     });
     // one size for all distances: a small creature's clothes lie nearer to it
     const j = this.joints;
@@ -339,12 +452,13 @@ export class Outfit3D {
     }
     const over = layers.flat();
     if (over.length) {
-      for (const { mesh, position, index, skinIndex, skinWeight } of level.own) {
+      for (const own of level.own) {
+        const { mesh, position, index, skinIndex, skinWeight } = own;
         const t = await finish(tuckUnder({ position: numbers(position), normal: numbers(mesh.geometry.attributes.normal!), index: index.array }, over.map((o) => o.surface), 0.006, size));
         if (!t) return null;
         if (!t.moved && !t.hidden && !t.cling.length) continue;
         const knows = mesh.skeleton.bones.length === all.size && mesh.skeleton.bones.every((b) => all.has(b.name));
-        changes.push({ mesh, tucked: t, hung: t.cling.length && knows ? along(hungOn(mesh, skinIndex, skinWeight, all), t.cling, over.map((o) => o.hung)) : undefined });
+        changes.push({ mesh, own, tucked: t, hung: t.cling.length && knows ? along(hungOn(mesh, skinIndex, skinWeight, all), t.cling, over.map((o) => o.hung)) : undefined });
       }
     }
     if (!current()) return null;

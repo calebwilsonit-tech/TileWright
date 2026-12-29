@@ -3,6 +3,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ClothSurface, restOn, tuckUnder, type Cling } from './cloth-layers';
 import { fitFor, readGarment, resolveOutfit, wearing, without } from './garment';
+import { countGeometryTriangles } from './optimize';
 import { Outfit3D, type OutfitHost } from './outfit3d';
 
 const JOINTS: Record<string, [number, number, number]> = { hips: [0, 0.9, 0], neck: [0, 1.5, 0], leftUpperArm: [0.19, 1.4, 0], leftLowerArm: [0.3, 1.15, 0], leftHand: [0.4, 0.92, 0], leftUpperLeg: [0.1, 0.9, 0], leftLowerLeg: [0.1, 0.48, 0], leftFoot: [0.1, 0.11, 0] };
@@ -265,12 +266,13 @@ describe('an outfit', () => {
   const dressed = () => {
     const body = model(tube(0.18, 0, 1.7, 69), 'body', false);
     const mesh = body.children.at(-1) as THREE.SkinnedMesh;
-    return { body, mesh, before: mesh.geometry.index!, ...wardrobe(FILES) };
+    return { body, mesh, before: Array.from(mesh.geometry.index!.array), ...wardrobe(FILES) };
   };
 
   it('is put on the body\'s own bones, hides what it covers, and comes off again without a trace', async () => {
     const { body, mesh, before, host } = dressed();
-    const { position, skinWeight: hung } = mesh.geometry.attributes;
+    const look = () => [mesh.geometry.attributes.position!, mesh.geometry.attributes.skinIndex!, mesh.geometry.attributes.skinWeight!].map((a) => Array.from(a.array));
+    const undressed = look();
     const worn = new Outfit3D('assets/models/man.glb', body, host);
     worn.wear(['g/jacket.garment.json', 'g/tee.garment.json', 'g/boots.garment.json']);
     await settled(worn);
@@ -278,19 +280,73 @@ describe('an outfit', () => {
     const on = garments(body);
     expect(on).toHaveLength(3);
     for (const g of on) expect(g.skeleton.bones[0]).toBe(mesh.skeleton.bones[0]);
-    expect(mesh.geometry.index!.count).toBeLessThan(before.count);
+    expect(mesh.geometry.drawRange.count).toBeLessThan(before.length);
+    expect(countGeometryTriangles(mesh.geometry)).toBe(mesh.geometry.drawRange.count / 3);
     expect(body.position.y).toBeCloseTo(0.02);
     // the tee is a little wider than the jacket: it goes under it, and most of it is not drawn
     const tee = on[1]!.geometry;
     expect(tee.index!.count).toBeLessThan(tube(0.2, 0.9, 1.4).index.length);
-    expect(mesh.geometry.attributes.skinWeight).not.toBe(hung);
+    expect((mesh.geometry.attributes.skinWeight as THREE.BufferAttribute).version).toBeGreaterThan(0); // and the skin beside the clothes goes along with them
     worn.wear([]);
     await settled(worn);
     expect(garments(body)).toHaveLength(0);
-    expect(mesh.geometry.index).toBe(before);
-    expect(mesh.geometry.attributes.position).toBe(position);
-    expect(mesh.geometry.attributes.skinWeight).toBe(hung);
+    expect(Array.from(mesh.geometry.index!.array)).toEqual(before);
+    expect(mesh.geometry.drawRange).toEqual({ start: 0, count: Infinity });
+    expect(look()).toEqual(undressed);
     expect(body.position.y).toBe(0);
+  });
+
+  it('draws the body from one set of buffers however often clothes are changed, and frees the ones it had before', async () => {
+    const { body, mesh, host } = dressed();
+    const { geometry } = mesh;
+    const buffers = () => [geometry.index!, ...['position', 'skinIndex', 'skinWeight'].map((n) => geometry.attributes[n]!)];
+    const old = buffers();
+    // three frees what a geometry has at the moment it is disposed of
+    const freed: unknown[] = [];
+    geometry.addEventListener('dispose', () => freed.push(...buffers()));
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear(['g/jacket.garment.json']);
+    await settled(worn);
+    expect(freed).toEqual(old);
+    const own = buffers();
+    for (const list of [['g/tee.garment.json'], [], ['g/boots.garment.json', 'g/tee.garment.json'], ['g/jacket.garment.json']]) {
+      worn.wear(list);
+      await settled(worn);
+      buffers().forEach((b, i) => expect(b).toBe(own[i]));
+    }
+    worn.dispose();
+    buffers().forEach((b, i) => expect(b).toBe(own[i])); // so that disposing of the body frees them
+    expect(freed).toHaveLength(4);
+  });
+
+  it('frees garments that were loaded and never worn', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { body, host } = dressed();
+    const made: THREE.SkinnedMesh[] = [], gone = new Set<THREE.BufferGeometry>();
+    const { parse } = host;
+    host.parse = async (bytes) => {
+      const gltf = await parse(bytes);
+      for (const m of garments(gltf.scene)) {
+        made.push(m);
+        m.geometry.addEventListener('dispose', () => gone.add(m.geometry));
+      }
+      return gltf;
+    };
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear(['g/tee.garment.json', 'g/odd.garment.json', 'g/boots.garment.json']); // somebody else's bones: it cannot be worn
+    await settled(worn);
+    const on = garments(body).map((g) => g.geometry);
+    expect(made.filter((m) => !gone.has(m.geometry)).map((m) => m.geometry).sort()).toEqual(on.sort());
+    // a change that is overtaken after its files were read, at every point on the way
+    for (let steps = 0; steps < 14; steps++) {
+      worn.wear(['g/jacket.garment.json', 'g/tee.garment.json']);
+      for (let i = 0; i < steps; i++) await (i % 3 ? null : new Promise((r) => setTimeout(r, 0)));
+      worn.wear(['g/boots.garment.json']);
+      await settled(worn);
+    }
+    expect(made.length).toBeGreaterThan(12);
+    expect(made.filter((m) => !gone.has(m.geometry)).map((m) => m.geometry)).toEqual(garments(body).map((g) => g.geometry));
+    vi.restoreAllMocks();
   });
 
   it('swaps within a slot, keeps the old clothes until the new ones are ready, and does nothing when asked for the same again', async () => {
@@ -335,18 +391,89 @@ describe('an outfit', () => {
     warn.mockRestore();
   });
 
+  const light = (): THREE.Group => model(tube(0.18, 0, 1.7, 40), 'body', false);
+
+  it('lifts lighter copies by the soles once, and puts them down again', async () => {
+    const { body, host } = dressed();
+    body.position.y = 0.5;
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear(['g/boots.garment.json']);
+    await settled(worn);
+    const copies = [light(), light()];
+    for (const [i, copy] of copies.entries()) {
+      copy.position.copy(body.position); // where the renderer puts it: on the soles already
+      await worn.addLevel(i + 1, copy);
+      expect(copy.position.y).toBeCloseTo(0.52);
+    }
+    for (const [list, y] of [[[], 0.5], [['g/boots.garment.json'], 0.52], [['g/tee.garment.json'], 0.5]] as const) {
+      worn.wear(list);
+      await settled(worn);
+      for (const root of [body, ...copies]) expect(root.position.y).toBeCloseTo(y);
+    }
+  });
+
+  it('has a lighter copy dressed when it says so, whenever it arrives and whatever is changed meanwhile', async () => {
+    for (let steps = 0; steps < 16; steps++) {
+      const { body, host } = dressed();
+      const worn = new Outfit3D('assets/models/man.glb', body, host);
+      worn.wear(['g/tee.garment.json', 'g/jacket.garment.json']);
+      for (let i = 0; i < steps; i++) await (i % 2 ? null : new Promise((r) => setTimeout(r, 0)));
+      const copies = [light(), light()];
+      const arrived = Promise.all(copies.map((c, i) => worn.addLevel(i + 1, c).then(() => expect(garments(c).length, `after ${steps} steps`).toBeGreaterThan(0))));
+      if (steps % 4 === 3) worn.wear(['g/boots.garment.json']);
+      await arrived;
+      await settled(worn);
+      for (const c of copies) expect(garments(c)).toHaveLength(worn.state.worn.length);
+      worn.wear([]);
+      await settled(worn);
+      for (const c of copies) expect(garments(c)).toHaveLength(0);
+    }
+  });
+
+  it('wears a garment as it is on a lighter copy where the garment\'s own is missing', async () => {
+    const { body, host } = dressed();
+    const { host: files } = wardrobe({ ...FILES, 'g/tee.garment.json': raw({ fits: [fit('tee', { levels: 2 })] }) });
+    host.read = files.read;
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear(['g/tee.garment.json']);
+    const copy = light();
+    await worn.addLevel(1, copy);
+    expect(garments(copy)).toHaveLength(1);
+  });
+
+  it('is not to be seen before the clothes somebody arrives in are on, but goes on being seen while they change', async () => {
+    const { body, host } = dressed();
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear([], true);
+    expect(worn.waiting).toBe(false);
+    expect(host.changed).not.toHaveBeenCalled(); // nobody wears anything: nothing was changed
+    worn.wear(['g/tee.garment.json'], true);
+    expect(worn.waiting).toBe(true);
+    await vi.waitFor(() => expect(worn.waiting).toBe(false));
+    expect(garments(body)).toHaveLength(1);
+    await settled(worn);
+    worn.wear(['g/boots.garment.json']);
+    expect(worn.waiting).toBe(false);
+    await settled(worn);
+    const other = new Outfit3D('assets/models/orc.glb', dressed().body, { ...host, read: async () => { throw new Error('no disk'); } });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    other.wear(['g/tee.garment.json'], true);
+    await vi.waitFor(() => expect(other.waiting).toBe(false)); // clothes that cannot be had hide nobody for good
+    vi.restoreAllMocks();
+  });
+
   it('dresses a lighter copy that arrives later, and is gone with its body', async () => {
     const { body, host } = dressed();
     const worn = new Outfit3D('assets/models/man.glb', body, host);
     worn.wear(['g/tee.garment.json']);
     await settled(worn);
-    const light = model(tube(0.18, 0, 1.7, 40), 'body', false);
-    worn.addLevel(1, light);
-    await vi.waitFor(() => expect(garments(light)).toHaveLength(1));
+    const copy = light();
+    await worn.addLevel(1, copy);
+    expect(garments(copy)).toHaveLength(1);
     worn.wear(['g/boots.garment.json']);
     worn.dispose();
     await new Promise((r) => setTimeout(r, 30));
     expect(garments(body)).toHaveLength(0);
-    expect(garments(light)).toHaveLength(0);
+    expect(garments(copy)).toHaveLength(0);
   });
 });
