@@ -256,6 +256,24 @@ def apart_from_sleeves(verts, faces, sleeve, weights, pose, trunk, rounds=4, gap
     return verts + out
 
 
+def uncrushed(verts, grown, faces, rounds=30):
+    """Cloth crushed into itself, in an armpit above all, eased flat: folds that deep are only a crumple, and show their inside when the arm moves.
+    What hangs in ordinary folds stays."""
+    pairs = sdf.neighbours(faces, len(verts))
+    long = lambda v: np.linalg.norm(v[pairs[:, 0]] - v[pairs[:, 1]], axis=1)  # noqa: E731
+    a = np.array([f[:3] for f in faces])
+    up = vertex_normals(verts, a)
+    # its own neighbours face the other way, or have come much too near
+    count = np.maximum(np.bincount(pairs[:, 0], minlength=len(verts)), 1)
+    turned = np.bincount(pairs[:, 0], (up[pairs[:, 0]] * up[pairs[:, 1]]).sum(1) < 0.2, len(verts)) / count
+    near = np.bincount(pairs[:, 0], long(verts) / np.maximum(long(grown), 1e-6), len(verts)) / count
+    bad = ((turned > 0.2) | (near < 0.55)).astype(float)
+    much = np.clip(sdf.smooth(np.column_stack([bad] * 3), pairs, 6, 0.5)[:, :1] * 3, 0, 1)
+    for _ in range(rounds):
+        verts = verts + (sdf.smooth(verts, pairs, 1, 0.5) - verts) * much
+    return verts
+
+
 class Garment:
     def __init__(self, fitting, kind, options, seed=1, log=print):
         self.fit, self.kind, self.how, self.options, self.seed = fitting, kind, KINDS[kind], options, seed
@@ -310,6 +328,8 @@ class Garment:
             if not np.isfinite(fallen).all() or np.linalg.norm(fallen - grown, axis=1).max() > 900:
                 raise SystemExit("The cloth would not come to rest on this body.")
             fallen = sdf.smooth(fallen, sdf.neighbours(faces, len(fallen)), style.cloth["calm"], 0.4)
+            if not legs:
+                fallen = uncrushed(fallen, grown, faces)
             log("hung")
         fallen = pressed(fallen, faces)
         if kind != "boots" and not legs:
