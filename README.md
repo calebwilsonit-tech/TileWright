@@ -24,6 +24,10 @@ With the optional local models installed, the engine also makes whole characters
 
 ![A character made locally by Tilewright, seen from four sides](docs/images/local-character.jpg)
 
+Clothes go on and come off in the editor and in a running game:
+
+![A dressed character in the Tilewright engine, standing, turning and walking](docs/images/outfits.jpg)
+
 ---
 
 ## Highlights
