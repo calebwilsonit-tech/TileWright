@@ -57,6 +57,33 @@ def sized(front, ours, trust):
     return tall * np.sqrt((w @ b**2).sum() / (w @ a**2).sum()), (top + tall - eyes) / tall
 
 
+def bumps(v, e, gone):
+    """What still stands over the collar behind and beside the neck after the cut: its own nape or an ear in the collar's shade. Nothing there
+    is narrower than a sixth of the way round and yet part of the collar."""
+    from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
+
+    cut = np.unique(e[gone[e[:, 0]] != gone[e[:, 1]]])
+    cut = cut[~gone[cut] & (v[cut, 1] > -260)]
+    if len(cut) < 50:
+        return np.zeros(len(v), bool)
+    x, z = (np.percentile(v[cut, j], 5) / 2 + np.percentile(v[cut, j], 95) / 2 for j in (0, 2))
+    turn = lambda q: np.degrees(np.arctan2(q[:, 0] - x, q[:, 2] - z)) % 360  # noqa: E731
+    bins = 72
+    top = np.full(bins, -np.inf)
+    np.maximum.at(top, (turn(v[cut]) / 360 * bins).astype(int) % bins, v[cut, 1])
+    have, all_ = np.nonzero(np.isfinite(top))[0], np.arange(bins)
+    top = np.interp(all_, have, top[have], period=bins)
+    calm = maximum_filter1d(minimum_filter1d(top, 13, mode="wrap"), 13, mode="wrap")
+    calm = gaussian_filter1d(calm, 2.0, mode="wrap")
+    a = turn(v)
+    high = np.interp(a / 360 * bins - 0.5, all_, calm, period=bins)
+    side = np.clip((np.cos(np.radians(a)) + 0.45) / 0.45, 0, 1)  # beside the neck it fades out, or the cut would end in a tear
+    high, behind = high + 60 * side**2, side < 1
+    out = behind & (v[:, 1] > high) & (np.hypot(v[:, 0] - x, v[:, 2] - z) < 130) & ~gone
+    print(f"body: the collar's edge stood up to {(top - calm)[np.cos(np.radians((all_ + 0.5) * 360 / bins)) < -0.1].max():.0f} mm over its line, {out.sum()} corners cut")
+    return out
+
+
 def place(at, model, headfolder, front):
     v, t, c = raw.load(model, True)
     c = np.clip(c, 0, 1)
@@ -108,6 +135,7 @@ def place(at, model, headfolder, front):
     _, lab = connected_components(sp.csr_matrix((np.ones(ok.sum()), (e[ok, 0], e[ok, 1])), (len(v),) * 2), directed=False)
     gone = (lab == lab[np.argmax(y)]).astype(float)
     gone = spread(gone, e, len(v), 40) > 0.5  # a calm edge, whatever the colours did
+    gone |= bumps(V, e, gone)
     stay = ~gone[t].all(1)
     used = np.unique(t[stay])
     back = np.full(len(v), -1)
@@ -201,6 +229,7 @@ def paint(at, look, *pictures):
     base = np.zeros((size, size, 3), np.float32)
     base[ys, xs] = (C[i] * (w / w.sum(1, keepdims=True))[..., None]).sum(1)
     base = np.clip(base, 0.002, 1)
+    del C, tree, dist, i, w
     a = np.load(at / "whole.npz")
     whole = gl.Mesh(a["v"].astype(float), a["t"], colour=pt.enc(a["c"].astype(float)))
     hat = gl.Mesh(a["v"].astype(float), a["t"][a["head"]], colour=pt.enc(a["c"].astype(float)))
@@ -238,6 +267,8 @@ def paint(at, look, *pictures):
         proof.append(np.concatenate([light, bent[..., :3]], 0)[::4, ::4])
     if proof:
         Image.fromarray(np.concatenate(proof, 1)).save(at / "match.png")
+    whole.free()
+    del a, whole
     colour = pt.unlight(pt.blend(atlas, seen, base)[0], base, atlas, 0.35) if seen else base
     colour = mend(atlas, colour)
     if len(d["rim"]):

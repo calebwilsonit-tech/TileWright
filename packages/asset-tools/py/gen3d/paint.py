@@ -285,17 +285,18 @@ def scan_normals(atlas, verts, tris, norm, reach):
     """The generated surface's own normal at every texel (nearest place that faces the same way), for tangent_normals()."""
     from scipy.spatial import cKDTree
 
-    ys, xs = np.nonzero(atlas.mask)
-    p, n = atlas.pos[ys, xs], atlas.nrm[ys, xs]
-    d, i = cKDTree(verts).query(p, k=6, distance_upper_bound=reach, workers=-1)
-    i = np.minimum(i, len(verts) - 1)
-    same = np.einsum("ijk,ik->ij", norm[i], n)
-    w = np.where(np.isfinite(d) & (same > 0.3), 1 / (d + 0.05 * reach) ** 2, 0)
-    total = w.sum(1)
-    out = np.einsum("ijk,ij->ik", norm[i], w) / np.maximum(total, 1e-9)[:, None]
-    out = np.where((total > 0)[:, None], out, n)
-    full = atlas.nrm.copy()
-    full[ys, xs] = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    rows, cols = np.nonzero(atlas.mask)
+    tree, full = cKDTree(verts), atlas.nrm.copy()
+    for a in range(0, len(rows), 1 << 20):  # a piece at a time: all at once is several gigabytes
+        ys, xs = rows[a : a + (1 << 20)], cols[a : a + (1 << 20)]
+        n = atlas.nrm[ys, xs]
+        d, i = tree.query(atlas.pos[ys, xs], k=6, distance_upper_bound=reach, workers=-1)
+        near = norm[np.minimum(i, len(verts) - 1)]
+        w = np.where(np.isfinite(d) & (np.einsum("ijk,ik->ij", near, n) > 0.3), 1 / (d + 0.05 * reach) ** 2, 0)
+        total = w.sum(1)
+        out = np.einsum("ijk,ij->ik", near, w) / np.maximum(total, 1e-9)[:, None]
+        out = np.where((total > 0)[:, None], out, n)
+        full[ys, xs] = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
     return full
 
 

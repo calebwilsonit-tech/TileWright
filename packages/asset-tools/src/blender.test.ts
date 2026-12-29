@@ -213,7 +213,7 @@ print("TW: masked", len(masks))
   };
   const recipe = (module: string): Promise<string> => python('-m', module);
 
-  it('finishes a generated head from its stored parts, and turns its face sliders afterwards', async () => {
+  it('finishes a generated head from its stored parts, turns its face sliders afterwards, and keeps the hair whole in a lighter level', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-generated-'));
     try {
       const stored = path.join(root, 'stored');
@@ -228,6 +228,17 @@ pack = lambda a: base64.b64encode(np.asarray(a, "<f4").tobytes()).decode()
 eyes = [[[x * s if i == 0 else x for i, x in enumerate(c.marks["leftEye"])]] * 3 for s in (1, -1)]
 eyes = [[a, 12, b, 1, [0, 0, 0]] for a, b, _ in eyes]
 carried = {"at": pack([[0, 0, 0], [50, 0, 0], [0, 50, 0], [0, 0, 50]]), "by": pack(np.zeros((8, 3))), "eyes": eyes}
+# 900 strips of hair, each with its own place in the picture; every tenth shows nothing
+from face.contract import Look, Part
+across, n = 30, 900
+seat = np.stack([np.arange(n) % across, np.arange(n) // across], 1)
+root = np.stack([seat[:, 0] * 5 - 75, np.full(n, 130.0), seat[:, 1] * 5 - 150], 1)
+verts = (root[:, None, None] + np.array([[[-2, 0, 9 * k], [2, 0, 9 * k]] for k in range(4)])[None]).reshape(-1, 3)
+faces = [[8 * i + 2 * k + j for j in (0, 1, 3, 2)] for i in range(n) for k in range(3)]
+tex = [(seat[i] + [[0.1, 0.1 + 0.26 * k], [0.9, 0.1 + 0.26 * k], [0.9, 0.36 + 0.26 * k], [0.1, 0.36 + 0.26 * k]]) / across for i in range(n) for k in range(3)]
+alpha = np.kron((np.arange(n).reshape(across, across) % 10 > 0), np.tile([0, 1, 1, 0, 1, 1, 0, 1, 1, 0], (10, 1))).astype("f4")
+c.parts.append(Part("hair volume", verts, faces, tex, "hair volume"))
+c.looks["hair volume"] = Look(two_sided=True, pictures={"colour": np.full((300, 300, 3), 0.3, "f4"), "alpha": np.repeat(alpha[..., None], 3, 2)}, name="hair volume")
 store.save(sys.argv[1], c.parts, c.looks, c.bones, c.marks, c.checks, {**{k: c.made_from[k] for k in ("face", "skin")}, "carried": carried, "size": 1.0, "floor": 0.0}, bottom=c.bottom, stand=c.stand)
 `, stored);
       const models = path.join(root, 'assets/models');
@@ -255,6 +266,12 @@ print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITIO
       expect(moved.face).toBeGreaterThan(2);
       expect(moved.face).toBeLessThan(15);
       expect(moved.lashes).toBeGreaterThan(0.5);
+      await runAssetTool('reduce_model', { model: 'assets/models/ann.glb', name: 'far', kind: 'character', triangles: 9000, texture: 512, lods: [1] }, { root });
+      const slim = JSON.parse(await fs.readFile(path.join(models, 'far-slim.json'), 'utf8')) as { lods: { ways: Record<string, string>; parts: Record<string, number> }[] };
+      expect(slim.lods[0]!.ways['hair volume']).toBe('ribbons');
+      expect(slim.lods[0]!.parts['hair volume']).toBeGreaterThan(300);
+      expect(slim.lods[0]!.parts['hair volume']! % 2).toBe(0);
+      await whole(path.join(models, 'far.glb'), 'far');
       await expect(runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/no setting "face.neck"/);
     } finally {
       await fs.rm(root, { recursive: true, force: true });

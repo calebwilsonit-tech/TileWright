@@ -400,6 +400,10 @@ def grow(at, headfolder, front, front_green):
         T += (w * clear)[:, None, None] * along[:, :, None] * along[:, None, :]
     seen = W > 0.03
     hair = np.where(seen, M / np.maximum(W, 1e-6), 0)
+    # the form was made from the front picture: the skin that one sees is bare, whatever a picture drawn later puts over it
+    xy, w = spots[0]
+    plain = w > 0.35
+    hair[plain] = np.minimum(hair[plain], step(0.05, 0.6, views[0].read(views[0].mask, xy[plain])))
     # what no picture shows (under locks, behind ears) is as its neighbours are, if they are near
     near, i = cKDTree(p[seen]).query(p, k=8, workers=-1)
     gone = near[:, 0] > 5 * k
