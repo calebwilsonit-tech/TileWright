@@ -45,14 +45,34 @@ def navel(front, bones):
     return float(x[i]), float(y[i])
 
 
-def settled(v, tris, limb, bones, free):
+def shaped(v, tris, much, build):
+    """How far the muscles stand out, all over the body, in place: what is as large as a muscle, between what is as small as a wart and the limb as a whole,
+    is made more of, or less. `much`: where, 0..1, `build`: -1 (soft) .. 1 (a bodybuilder), 0 leaves everything as it is."""
+    from neck import levelled
+
+    if not build:
+        return
+    fine, broad = v.copy(), v.copy()
+    levelled(fine, tris, much, reach=9, times=2)
+    levelled(broad, tris, much, reach=27, times=3)
+    form = fine - broad
+    far = np.linalg.norm(form, axis=1, keepdims=True)
+    form *= np.minimum(1, 5.0 / np.maximum(far, 1e-9))  # a fold is no muscle
+    v += (much * (0.55 * build if build > 0 else 0.65 * build))[:, None] * form
+
+
+def settled(v, tris, limb, bones, free, build=0.0, heavy=False):
     """Folds, warts and overhang taken off, in place. `limb`: how much of each corner is arm, `free`: how much of it is bare skin that may be changed at all,
-    both 0..1. Returns the navel's middle and the way right, up and out there (None: it is under cloth), for `sunk` to paint."""
+    both 0..1. `build`: how far the muscles stand out, -1 (soft) .. 1 (a bodybuilder), 0 the plain default; `heavy`: a belly may hang over. Returns the navel's middle and the way right, up and out there (None: it is under cloth), for `sunk` to paint."""
     from face.maths import vertex_normals
     from neck import eased, levelled, smooth
 
+    more, less = max(build, 0.0), max(-build, 0.0)
     ankle = max(bones["leftFoot"][1], bones["rightFoot"][1])
-    levelled(v, tris, 0.6 * free * smooth(ankle + 20, ankle + 90, v[:, 1]), reach=16, times=2)
+    clear = free * smooth(ankle + 20, ankle + 90, v[:, 1])
+    breast = (1 - limb) * smooth(bones["chest"][1] - 60, bones["chest"][1], v[:, 1]) * smooth(0, 40, v[:, 2] - bones["chest"][2])
+    shaped(v, tris, clear * (1 - (build > 0) * breast), build)  # a chest made more of only hangs
+    levelled(v, tris, 0.6 * (1 - 0.7 * more) * clear, reach=16, times=2)
     low, high = bones["hips"][1], (bones["leftUpperArm"][1] + bones["rightUpperArm"][1]) / 2
     wide, back = bones["leftUpperArm"][0] - bones["rightUpperArm"][0], bones["chest"][2]
     trunk = np.array(tris)[limb[np.array(tris)].mean(1) < 0.5]
@@ -60,11 +80,11 @@ def settled(v, tris, limb, bones, free):
     broad, mid = front.soft(42), front.soft(13)
     gy, gx = np.mgrid[: front.shape[0], : front.shape[1]] * STEP
     chest = smooth(bones["chest"][1], bones["chest"][1] + 45, gy + front.y0)  # the belly keeps more of its muscles than the chest
-    z = broad + (1.1 - 0.35 * chest) * (mid - broad) + (0.85 - 0.5 * chest) * (front.soft(5) - mid)
-    drop = STEEP * STEP
+    z = broad + (1.1 - 0.35 * chest + (0.2 + 0.05 * chest) * more - 0.4 * less) * (mid - broad) + (0.85 - 0.5 * chest + (0.25 + 0.35 * chest) * more - 0.35 * less) * (front.soft(5) - mid)
+    drop = (STEEP + 0.1 * more + 0.6 * heavy) * STEP
     for i in range(len(z) - 2, -1, -1):
         z[i] = np.where(front.known[i + 1], np.maximum(z[i], z[i + 1] - drop), z[i])
-    z = front.soft(7, z)
+    z = front.soft(7 - 2.5 * more + 3 * less, z)
     # the navel: what there is goes, and the skin round it dips gently towards the new one
     x, y = navel(front, bones)
     far = np.hypot(gx + front.x0 - x, (gy + front.y0 - y) / 1.15)

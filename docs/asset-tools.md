@@ -63,6 +63,32 @@ shoulders is cut short, and the hands stay open and empty. Look at the hairline,
 use a character close up. Hair that lies on the neck in the picture of the whole figure counts as a collar there. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails, nothing is saved; try
 another `--seed`.
 
+#### Build and skin, in your own words
+
+A body follows these words. They are read before “wearing”, and only where they are about the body: “a strong jaw” and “an old
+scar” do not make it strong or old, and “no freckles” makes none.
+
+| Say | What changes |
+| --- | --- |
+| soft, flabby, plump, chubby, fat, overweight; heavy, stout, belly | Muscles are smoothed away, a heavy belly may hang over |
+| nothing | The calm default: muscles are there, but gentle |
+| lean, fit, strong, toned, athletic | A little more definition |
+| muscular, defined, burly, powerful | Clear chest, belly, arm, back and leg muscles |
+| very muscular, ripped, shredded, hulking, bodybuilder | As big and as sharply cut as it goes |
+| slightly, somewhat / very, extremely | Less or more of any of these |
+| freckles, moles | Scattered over the body, freckles most where the sun gets |
+| scar, birthmark, one mole, with a place | There: chest, shoulder, arm, forearm, back, belly, side, thigh, knee, shin or calf, left or right. Without a place, or with one on the face, it is up to the portrait |
+| scarred, many scars | Three to eight, over the whole body |
+| an age over 50, wrinkled, weathered | Lines and looser skin, and spots from about 65 |
+| leathery, rough, scaly, warty | Relief and colour of the skin, for people and creatures |
+| spotted, mottled, striped | Patterns in the skin's own colour, darker |
+| tattoo | Whatever the pictures show. What it looks like cannot be promised, nor that it goes on round an arm |
+
+How big somebody is, and everything on the face, comes from the generated pictures. On a base body the definition of the muscles and
+the marks on the skin are then laid over the surface itself (`py/gen3d/asked.py`, `torso.py`, `skinmarks.py`), so they do not
+depend on the seed. A character with clothes is as its pictures show it: the words are told to every picture, and what they ask for
+is no longer evened out on bare arms. Other words, such as a face shape, still reach the pictures but nothing checks them.
+
 #### Base bodies, to put clothes on
 
 `base: true` (`--base` on the command line) makes the default figure of a game: a standing adult in plain, tight, slate-grey

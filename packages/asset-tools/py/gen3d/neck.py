@@ -396,7 +396,7 @@ def plainer(pics, atlas, ys, xs, p, c, much, even=0.0):
 def tones(pics, body, ring, face, skin, mid, high, wide=130.0, size=1024, bare=None):
     """The body's skin takes the shade the head's neck has at the ring, all round it, and keeps it less and less further down, and
     its shine. `pics`, `skin`: the pictures of body and head; `ring`: the ring's corners; `bare`: where the body is bare, if that is known (a picture, 0..1).
-    Changes the body's pictures."""
+    Changes the body's pictures; returns how much of the head's own was made plain (a picture, 0..1), if any was."""
     import cv2
     from scipy.spatial import cKDTree
 
@@ -413,11 +413,13 @@ def tones(pics, body, ring, face, skin, mid, high, wide=130.0, size=1024, bare=N
         beside = (d > 1) & (d < 14) & (np.hypot(p[:, 0] - mid[0], p[:, 2] - mid[1]) < 110)
         got.append((A, ys, xs, p, shrink(picture)[ys, xs], beside))
     (H, hy, hx, ph, ch, bh), (A, ys, xs, p, c, b) = got
+    wiped = None
     if bare is not None:  # the last of the head's skin grows plain towards the ring: its spots and lines would stop there all at once
         back = smooth(1.6, 2.4, np.abs(turn(ph, mid)))
         up_ = ph[:, 1] - level(turn(ph, mid))
         much = 0.9 * (1 - smooth(8, 62 + 50 * back, up_)) * (up_ > -40) * (np.hypot(ph[:, 0] - mid[0], ph[:, 2] - mid[1]) < 110)
         ch = plainer(skin, H, hy, hx, ph, ch, much, even=0.7)
+        wiped = pt.grow(hands._onto(H, hy, hx, much.astype(np.float32)), H.mask, 8)
     mean = lambda q, x: np.stack([np.median(x[near], 0) if (near := np.abs((q - g + np.pi) % (2 * np.pi) - np.pi) < 0.25).sum() > 5 else np.full(3, np.nan) for g in ROUND])  # noqa: E731
     enc = pt.enc
     d = cKDTree(ring).query(p)[0]
@@ -494,13 +496,32 @@ def tones(pics, body, ring, face, skin, mid, high, wide=130.0, size=1024, bare=N
     round_ = cv2.GaussianBlur(new.astype(np.float32), (0, 0), whole / 1400)
     plain, much = full(plain) * np.clip(new / np.maximum(round_, 1e-4), 0.93, 1.07), full(much[:, None]) * (1 if bare is None else m)
     pics["colour"] = enc(np.clip(new * (1 - much) + plain * much, 0, 1)).astype(np.float32)
+    return wiped
 
 
-def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=1024):
+def inked(even, plain, p, up, bones, at, dot):
+    """Where a tattoo is, 0..1: what is much darker than the skin, with some width, where it was said to be. None: nowhere."""
+    import cv2
+
+    from skinmarks import region
+
+    at = [q for q in at if q[0] not in ("face", "hand")]
+    if not at:
+        return None
+    here = np.max([region(p, bones, *q) for q in at], 0)
+    dark = np.log(np.maximum((even @ np.float32([0.3, 0.6, 0.1])), 1e-3) / float(plain @ np.array([0.3, 0.6, 0.1])))
+    ink = smooth(0.35, 0.75, -dark).astype(np.float32)
+    ink = ink * smooth(0.25, 0.5, cv2.GaussianBlur(ink, (0, 0), 1.6 / dot))  # a hair is none
+    ink = cv2.GaussianBlur(cv2.dilate(ink, np.ones((3, 3), np.uint8), iterations=max(1, round(1.2 / dot))), (0, 0), 0.6 / dot) * up(here)
+    print(f"skin: tattoos over {(ink > 0.5).mean() * 100:.1f}% of the picture")
+    return ink[..., None]
+
+
+def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=1024, wish=None):
     """The skin of a base body in one plain tone, the head's: each side of it was painted from a picture with its own light. And its underwear
     with clean edges (wear.py), under which the body is smoothed. `goal`: the colour asked for, `cloth`: that of the underwear (None: there is
     none), both sRGB 0..1; `bones`: where they start, `top`: where the neck ends, `chest`: the underwear has
-    an upper part too. Without it the body is refused: people are never made bare. Changes `pics` and the body's corners; returns where it is bare."""
+    an upper part too. `wish`: what was asked for of build and skin (asked.py). Without it the body is refused: people are never made bare. Changes `pics` and the body's corners; returns where it is bare."""
     import cv2
     from scipy.spatial import cKDTree
 
@@ -513,6 +534,9 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     hue = lambda x: x / (x.sum(-1, keepdims=True) + 0.05)  # noqa: E731
     colour = pics["colour"]
     whole = colour.shape[0]
+    wish = wish or {"build": 0.0, "round": False, "marks": {}}
+    build, marks = wish["build"], wish["marks"]
+    formed = max([marks[k]["much"] for k in ("leathery", "rough", "scaly", "warty", "wrinkles") if k in marks], default=0.0)  # skin with a relief: the picture's is kept too
     A = pt.Atlas(body.verts, body.faces, body.tex, size)
     ys, xs = np.nonzero(A.mask)
     p = A.pos[ys, xs].astype(float)
@@ -526,6 +550,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     if cloth is None:
         v, tris = body.verts, np.array(body.faces)
         plain = blank(v, arms(v, vertex_normals(v, tris), bones), bones)
+        torso.shaped(v, tris, (1 - plain) * smooth(0, 25, top - v[:, 1]) * smooth(20, 90, v[:, 1] - max(bones["leftFoot"][1], bones["rightFoot"][1])), build)
         eased(v, tris, 0.6 * plain, 40)
         levelled(v, tris, plain * smooth(bones["hips"][1], bones["spine"][1], v[:, 1]))
     else:
@@ -548,7 +573,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
             raise SystemExit("The generated body does not clearly wear its plain underwear, and people are never made without. Try another seed.")
         # the seams and straps the generated body has of its own go
         limb = arms(v, vertex_normals(v, tris), bones)
-        pit = torso.settled(v, tris, limb, bones, (1 - smooth(-14, -2, wear.inside(v, limb))) * smooth(0, 25, top - v[:, 1]))
+        pit = torso.settled(v, tris, limb, bones, (1 - smooth(-14, -2, wear.inside(v, limb))) * smooth(0, 25, top - v[:, 1]), build, wish["round"])
         if pit and torso.unfolded(body.tex, v, tris, *pit):  # its layout changed there: read the pictures again
             A = pt.Atlas(v, body.faces, body.tex, size)
             ys, xs = np.nonzero(A.mask)
@@ -616,8 +641,12 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     print(f"skin: {(deep < 0).mean() * 100:.0f}% of the body is bare")
     light, tint = (0.03, 0.02) if wear is None else (0.012, 0.008)  # what the pictures hold beyond that is their light, their seams and blotches
     was, f, own = hands.lin(colour), bare[..., None], skin(colour)[..., None]
-    new = f * calm(own * was * up(np.clip(gain, 0.3, 4)) + (1 - own) * plain, plain, tint, light)
+    gain = up(np.clip(gain, 0.3, 4))
+    new = f * calm(own * was * gain + (1 - own) * plain, plain, tint, light)
+    if "tattoos" in marks and (ink := inked(even := was * gain, plain, p, up, bones, marks["tattoos"]["at"], dot)) is not None:
+        new = new * (1 - ink) + f * ink * np.minimum(even, plain * 1.1)  # nobody but the pictures knows what it looks like
     flat = np.float32(0.94) if wear else up(np.maximum(0.85, 0.95 * blank(p, arms(p, A.nrm[ys, xs], bones), bones)))[..., None]  # a creature may keep a little
+    flat = flat * np.float32((1 - 0.5 * max(build, 0)) * (1 - 0.45 * formed))  # carved deep is what was asked for
     if wear is not None:
         cloths = np.median(c[(is_skin < 0.1) & (deep > 8)], 0)
         new += (1 - f) * calm((1 - own) * was + own * cloths, cloths, 0.008, 0.02) * (1 - line[..., None])
@@ -634,5 +663,5 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     half = cv2.resize(bare, pics["surface"].shape[1::-1])
     own = 0.4 * (1 - half)  # skin shines alike all over, and the folds that shaded it are gone
     pics["surface"][..., 1] = pics["surface"][..., 1] * own + (1 - own) * (0.52 * half + 0.9 * (1 - half))
-    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 - 0.7 * half)
+    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 - 0.7 * (1 - 0.5 * max(build, 0)) * half)
     return bare

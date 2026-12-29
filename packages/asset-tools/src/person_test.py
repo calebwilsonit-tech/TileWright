@@ -15,6 +15,7 @@ fakes = {"numpy": {}, "PIL": {"Image": None}, "strands": {"GREEN": "paint the ha
 for name, inside in fakes.items():
     sys.modules[name] = types.ModuleType(name)
     vars(sys.modules[name]).update(inside)
+import asked as wish  # noqa: E402
 import base_body  # noqa: E402
 import person  # noqa: E402
 
@@ -71,6 +72,36 @@ with tempfile.TemporaryDirectory() as tmp:
         for j in asked[-1]:
             if Path(j["out"]).stem in ("portrait", "bald", "front", "back"):
                 assert "a fully grown adult with a mature adult face and adult proportions, 40 years old" in j["prompt"], j
+
+# the words are followed: how strong, what on the skin, where, and what is said not to be there
+build = lambda text: wish.read(text)["build"]  # noqa: E731
+at = lambda text, kind="realistic": {k: [tuple(q) for q in m["at"]] for k, m in wish.read(text, kind)["marks"].items()}  # noqa: E731
+scale = [build(f"a {w} man") for w in ("fat", "heavy", "tall", "athletic", "muscular", "very muscular")]
+assert scale == sorted(scale) and len(set(scale)) == 6 and scale[2] == 0 and scale[0] == -1 and scale[-1] == 1, scale
+assert build("a lean, muscular man") > build("a muscular man") > build("a slightly muscular man") > build("a lean man") > 0
+for text in ("a man with a strong jaw and thin lips", "a woman with soft brown hair", "a man, not muscular", "a man wearing a heavy coat", "a man with a soft and gentle face"):
+    assert build(text) == 0, (text, build(text))
+assert at("a man with freckles and a scar on his left shoulder, no tattoos") == {"freckles": [("body", None)], "scars": [("shoulder", "left")]}
+assert at("a woman with a scar on her left cheek and shoulder") == {"scars": [("face", "left"), ("shoulder", "left")]}
+assert at("a man with a scarred face and tattooed forearms") == {"scars": [("face", None)], "tattoos": [("forearm", None)]}
+assert at("a woman without freckles or scars, with a mole on her chin") == {"moles": [("face", None)]}
+assert at("a scaly, leathery orc", "orc") == {"scaly": [("body", None)], "leathery": [("body", None)]}
+assert not at("a man wearing scaly leathery armour") and not at("a woman with smooth skin, 60 years old") and not at("a 300 year old elf man", "elf") and not at("a man in a rough cloak")
+assert wish.read("a man of 80")["marks"]["wrinkles"]["much"] > wish.read("a man of 55")["marks"]["wrinkles"]["much"] > 0 and not at("a man of 40")
+much = lambda text, k: wish.read(text)["marks"][k]["much"]  # noqa: E731
+assert much("a very muscular man with freckles", "freckles") == 0.75 and much("a man covered in freckles", "freckles") == 1 == much("a man with lots of scars", "scars") and much("a man with a few scars", "scars") < 0.5
+# and every picture is told
+asked_ = []
+person.draw = lambda label, folder, jobs: asked_.append({Path(j["out"]).stem: j["prompt"] for j in jobs})
+for prompt in ("a tall man", "a very muscular man with freckles and a scar on his chest, black hair", "a wrinkled orc wearing a cloak"):
+    person.pictures(Path("/nowhere"), {"prompt": prompt, "base": "cloak" not in prompt}, person.subject(prompt, False, "cloak" not in prompt))
+plain, strong, old = asked_
+assert "every muscle, collarbone" in plain["front-clay"] and "no wrinkles beyond" in plain["bald-clay"] and "Clearly" not in plain["front"]
+assert "every single muscle" in strong["back-clay"] and "very muscular" in strong["back"] and "freckles" in strong["front"] and "scar on the chest" in strong["front"]
+assert "scar" not in strong["portrait"] and "freckles" in strong["portrait"] and "black hair" in strong["portrait"], strong["portrait"]
+assert "every wrinkle" in old["bald-clay"]
+s = person.subject("a very muscular man with freckles wearing a vest")
+assert "very muscular" in person.clothes(s) and "freckles" in person.clothes(s) and person.clothes(s).endswith("wearing a vest, bare hands")
 
 # a character with clothes is as it was
 s = person.subject("a woman with an orc scar wearing a red coat")

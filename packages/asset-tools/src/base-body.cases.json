@@ -24,7 +24,13 @@
     ["a goblin, female", 35, "woman", "goblin", false],
     ["a green goblin with big ears", 35, null, "goblin", true],
     ["a tall, broad and strong orc with two tusks", 35, null, "orc", true],
-    ["an alien 190 cm tall, blue skin", 35, null, "alien", true]
+    ["an alien 190 cm tall, blue skin", 35, null, "alien", true],
+    ["a very muscular man, ripped, with sharply defined muscles", 35, "man", "realistic", false],
+    ["a female bodybuilder", 35, "woman", "realistic", false],
+    ["a man with freckles and a scar on his left shoulder, no moles", 35, "man", "realistic", false],
+    ["a woman with an old scar across her upper chest and tattooed forearms", 35, "woman", "realistic", false],
+    ["a man covered in scars", 35, "man", "realistic", false],
+    ["a striped alien with leathery skin, covered with scales", 35, null, "alien", true]
   ],
   "refused": {
     "adults only": [
@@ -33,7 +39,7 @@
     ],
     "plain, neutral": ["a naked man", "a nude woman", "a sexy woman", "a woman in lingerie", "a topless man", "a goblin with genitals", "a bare woman", "an undressed man", "an unclothed woman", "a bare-chested man", "a woman stripped to the skin"],
     "Leave the clothes out": ["a man wearing a coat", "a woman in a bikini", "a man in a red shirt", "a woman dressed as a nurse", "a woman wearing no garments", "a woman without garments", "a woman without any clothes", "a man clad in nothing", "a woman with no underwear", "a man free of clothing"],
-    "is not a word": ["a woman in nothing", "a woman with nothing on", "a woman au naturel", "a woman in the buff", "a man as nature made him", "a woman in her birthsuit", "a woman, uncoverd", "a woman with her chest showing", "a g\u0456rl-like woman", "a woman half of 30 years old", "a freshman woman", "a woman with pigtails", "a woman who looks like a famous actress"],
+    "is not a word": ["a woman in nothing", "a woman covered in nothing", "a woman covered with her hands", "a woman with a big chest", "a woman with a scar and a chest", "a woman with her hands on her chest", "a woman with nothing on", "a woman au naturel", "a woman in the buff", "a man as nature made him", "a woman in her birthsuit", "a woman, uncoverd", "a woman with her chest showing", "a g\u0456rl-like woman", "a woman half of 30 years old", "a freshman woman", "a woman with pigtails", "a woman who looks like a famous actress"],
     "one person": ["a man and a woman"],
     "man or a woman": ["a tall figure with short hair", "an elf with silver hair", "a goblin with human skin", "an orc with her hair braided", "an orc scar", "a person with an orc scar", "an adult"],
     "Say in a few words": ["", "   "]

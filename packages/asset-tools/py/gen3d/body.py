@@ -648,16 +648,18 @@ def toned(colour, hexa, where=None, much=0.85, most=1.8):
     return new if where is None else e + (new - e) * (where * is_skin)[..., None]
 
 
-def bare_skin(body, pics, their, at, about, rims, floor, tone, plain=False):
+def bare_skin(body, pics, their, at, about, rims, floor, tone, plain=False, wish=None):
     """Bare arms evened out and brought to the colour of the hands on them, and the hands' wrists to that of the arm just above. What is skin and
     what a sleeve is told by the colour of the forearm. `their`: the hands' pictures, changed in place; returns the body's. `plain`: the arms are
-    even already (a base body's): only the wrists change."""
+    even already (a base body's): only the wrists change. `wish`: what was asked for of build and skin (asked.py): it is not evened out."""
     import cv2
     from scipy.spatial import cKDTree
 
     import paint as pt
 
-    size = 1024
+    size, marks, build = 1024, (wish or {}).get("marks", {}), (wish or {}).get("build", 0)
+    drawn = any(k in marks for k in ("tattoos", "spotted", "striped", "mottled", "birthmark"))  # colours of the skin's own, as broad as a stain of the picture
+    carved = 0.6 * (1 - 0.6 * max(build, 0)) * (1 - 0.7 * max([marks[k]["much"] for k in ("leathery", "rough", "scaly", "warty", "wrinkles", "scars") if k in marks], default=0))
     kind = lambda x: np.concatenate([x / (x.sum(-1, keepdims=True) + 0.05) * 2.0, x.mean(-1, keepdims=True) * 0.25], -1)  # noqa: E731
     pics = {k: np.asarray(pics[k], np.float32) for k in ("colour", "normal", "surface")}
     whole = pics["colour"].shape[0]
@@ -710,10 +712,10 @@ def bare_skin(body, pics, their, at, about, rims, floor, tone, plain=False):
     # an odd spot (cloth or a deep shadow that shone onto the arm) takes the colour round it, the rest only its broad tone
     round_ = broad(c, sure, 25)
     odd = np.maximum(np.linalg.norm(kind(enc(c)) - kind(enc(round_)), axis=1) - 0.10, 0.62 - c.mean(1) / round_.mean(1))
-    odd = np.clip(odd / 0.08, 0, 1)[:, None]
+    odd = np.clip(odd / 0.08, 0, 1)[:, None] * (not drawn)
     base = c * (1 - odd) + round_ * odd
     close = broad(base, is_skin[few] > 0.8, 7)
-    new = base * np.clip((goal / np.maximum(round_, 1e-4)) ** 0.9 * (round_ / np.maximum(close, 1e-4)) ** 0.7, 0.3, 4.0)
+    new = base * np.clip((goal / np.maximum(round_, 1e-4)) ** 0.9 * (round_ / np.maximum(close, 1e-4)) ** (0 if drawn else 0.7), 0.3, 4.0)
     much = (is_skin * np.clip(on * 3 - 0.45, 0, 1)).astype(np.float32)
     if plain:
         new, much = c, (on > 0.5).astype(np.float32)
@@ -724,7 +726,7 @@ def bare_skin(body, pics, their, at, about, rims, floor, tone, plain=False):
         gain, spot, there = up(full(new / np.maximum(c, 1e-4))), up(full(odd[:, 0]))[..., None], up(full(new))
         was = lin(pics["colour"])
         pics["colour"] = enc(np.clip(was * (1 - m) + m * (was * np.clip(gain, 0, 4) * (1 - spot) + there * spot), 0, 1)).astype(np.float32)
-        flat = pics["normal"] * (1 - 0.6 * m) + np.float32([0.5, 0.5, 1]) * 0.6 * m
+        flat = pics["normal"] * (1 - carved * m) + np.float32([0.5, 0.5, 1]) * carved * m
         pics["normal"] = flat
         half = cv2.resize(m[..., 0], pics["surface"].shape[:2])
         pics["surface"][..., 1] = pics["surface"][..., 1] * (1 - 0.7 * half) + 0.56 * 0.7 * half
@@ -787,7 +789,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         both = old + weights[f"{side}LowerArm"]
         weights[f"{side}LowerArm"], weights[f"{side}Hand"] = both * (1 - share), both * share
     subject = json.loads((Path(headfolder) / "subject.json").read_text())
-    base = subject.get("base")
+    base, wish = subject.get("base"), subject.get("asked")
     if bare:
         v, faces, tex, weights, ring = necks.joined(face, v + (0, floor, 0), faces, tex, weights, *bare, naked=bool(base))
     else:
@@ -807,10 +809,10 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         rgb = lambda h: [int(h[j : j + 2], 16) / 255 for j in (1, 3, 5)]  # noqa: E731
         pics = {k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}
         starts = {n: np.array(q[0]) + (0, floor, 0) for n, q in json.loads((at / "job.json").read_text())["bones"].items()}
-        naked = necks.evened(pics, body, rgb(tone), rgb(base) if isinstance(base, str) else None, starts, v[ring][:, 1].min() if bare else 0.0, chest=" bra " in subject["worn"])
+        naked = necks.evened(pics, body, rgb(tone), rgb(base) if isinstance(base, str) else None, starts, v[ring][:, 1].min() if bare else 0.0, chest=" bra " in subject["worn"], wish=wish)
     if tone and any(about_hands[side]["bare"] for side in ("left", "right")):  # bare arms and the hands on them
         was = pics["colour"], pics["surface"]
-        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone, plain=bool(base))
+        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone, plain=bool(base), wish=wish)
         if naked is not None:  # underwear close to an arm is none of it
             pics = dict(pics)
             for k_, x in zip(("colour", "surface"), was):
@@ -818,7 +820,9 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
                 pics[k_] = np.asarray(pics[k_], np.float32) * m[..., None] + x * (1 - m[..., None])
     if bare:
         pics = {k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}
-        necks.tones(pics, body, v[ring], whole_face, looks["skin"].pictures, *bare, bare=naked)
+        wiped = necks.tones(pics, body, v[ring], whole_face, looks["skin"].pictures, *bare, bare=naked)
+    if naked is not None and wish and wish["marks"]:
+        marked(wish["marks"], pics, body, looks["skin"].pictures, whole_face, wiped if bare else None, looks_of_hands, at, about_hands, starts, naked)
     if hairfolder:
         import strands
 
@@ -848,6 +852,33 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     marks_ = {k_: (np.array(m, float) - (0, floor, 0)) * size for k_, m in about["marks"].items()}
     store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion=motion, ring=[int(i) for i in ring] if bare else [])
     print(f"join: {sum(p.triangles() for p in parts)} triangles, {len(bones)} bones, {tall / 10:.0f} cm")
+
+
+def marked(marks, pics, body, head, face, wiped, their, at, about, bones, naked):
+    """Freckles, scars, scales, the lines of age and all the rest that was asked for: over the body where it is bare, over the last of the neck where the head's
+    own was wiped off, and over the hands."""
+    import skinmarks
+
+    from face.maths import triangles
+
+    tris = triangles(body.faces)
+    skin = skinmarks.Skin(np.concatenate([body.verts, face.verts]), np.concatenate([tris, triangles(face.faces) + len(body.verts)]), marks, bones)
+    if skin.any():
+        skinmarks.painted(pics, body.verts, body.faces, body.tex, skin, naked)
+        if wiped is not None:
+            skinmarks.painted(head, face.verts, face.faces, face.tex, skin, wiped)
+    print("skin: asked for: " + ", ".join(f"{k} {m['much']}" for k, m in marks.items()))
+    if not about["style"]["gloved"]:
+        hv, hf, ht, _, _, _ = hands.load(at)
+        hv = np.asarray(hv, float) * float(np.mean([about[side]["size"] for side in ("left", "right")]))
+        skin = skinmarks.Skin(hv, triangles(hf), marks)
+        if skin.any():
+            skinmarks.painted(their, hv, hf, ht, skin, 0.6)
+    uv = np.array(body.tex, float)
+    room = (np.clip(uv, 0, 1 - 1e-6) * len(naked)).astype(int)
+    free = np.zeros(len(body.verts))
+    np.maximum.at(free, tris.ravel(), naked[room[..., 1], room[..., 0]].ravel())
+    skinmarks.placed(pics, body, marks, bones, naked, free)
 
 
 def hang(v, weights, bones):

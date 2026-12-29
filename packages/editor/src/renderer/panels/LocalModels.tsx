@@ -96,13 +96,14 @@ export function LocalModels() {
       {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
       {method === 'local' && kind === 'character' && <>
         <div>Makes a person with a generated face, hair and body, ready to walk and talk. {base ? 'Say only who it is: age, build, skin, face and hair.' : 'Say who it is, then “wearing” and the clothes.'} Leave the budget on Automatic to keep the face sliders in the Inspector.</div>
+        <div>Build: soft, heavy, lean, athletic, muscular, very muscular. Skin: freckles, moles, scars or tattoos, with a place if you like (“a scar on his left shoulder”), wrinkled, leathery, rough, scaly, warty, spotted, mottled, striped.</div>
         <label><input type="checkbox" checked={baseBody} onChange={e => setBaseBody(e.target.checked)} /> Base body: an adult in plain underwear, or a smooth creature, to put clothes on later</label>
       </>}
       {method === 'code' && kind === 'character' && <details>
         <summary>Use a custom drawn character sheet</summary>
         <textarea aria-label="Character sheet JSON" style={{ width: '100%' }} rows={5} value={sheet} onChange={e => setSheet(e.target.value)} placeholder="Paste a character_guide sheet with a body. The sheet takes precedence over the description." />
       </details>}
-      <textarea disabled={written} aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder={base ? 'a 40 year old man of stocky build with short grey hair' : 'Describe the model, or leave blank to use just the drawing'} />
+      <textarea disabled={written} aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder={base ? 'a muscular 40 year old man with short grey hair, freckles and a scar on his left shoulder' : 'Describe the model, or leave blank to use just the drawing'} />
       {problem && <div role="alert">{problem}</div>}
       <label>Project drawing <input disabled={base} style={{ width: '55%' }} value={drawing} onChange={e => setDrawing(e.target.value)} placeholder="art/sketch.png" /> {base ? 'Not used: a base body is made from words only.' : 'With text, sets the style.'}</label>
     </>}
