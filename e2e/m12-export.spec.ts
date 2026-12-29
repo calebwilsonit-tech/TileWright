@@ -129,15 +129,18 @@ test('M12: export a game from the editor, run it with no editor, see its script 
       return { tick: s.tick, player: { x: t('Player').x, y: t('Player').y }, crateFacing: t('Crate').facing };
     });
   const a = await state();
-  await g.page.waitForTimeout(1200);
+  await expect.poll(async () => (await state()).tick).toBeGreaterThan(a.tick + 30); // the game is running
+  await expect.poll(async () => (await state()).crateFacing).not.toBe(a.crateFacing); // and the script made the crate turn
   const b = await state();
-  expect(b.tick).toBeGreaterThan(a.tick + 30); // the game is running
-  expect(b.crateFacing).not.toBe(a.crateFacing); // and the script made the crate turn
   await g.page.keyboard.down('ArrowRight');
-  await g.page.waitForTimeout(700);
-  await g.page.keyboard.up('ArrowRight');
-  const c = await state();
-  expect(Math.hypot(c.player.x - b.player.x, c.player.y - b.player.y)).toBeGreaterThan(0.5); // the real keyboard moves the player
+  try {
+    await expect.poll(async () => {
+      const { player } = await state();
+      return Math.hypot(player.x - b.player.x, player.y - b.player.y);
+    }).toBeGreaterThan(0.5); // the real keyboard moves the player
+  } finally {
+    await g.page.keyboard.up('ArrowRight');
+  }
   await g.page.screenshot({ path: shot('m12-exported-game.png') });
 
   // the pause menu's video settings: a game in its own window can go full screen (the editor's Play cannot offer that)

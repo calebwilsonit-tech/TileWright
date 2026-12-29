@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, shot, waitForGameTicks } from './helpers';
 import { ASPECTS, add, fakePad, fitGame, noBrowserControls, outline, outsideBy, padStick, padTap, scrollY, setText } from './ui-helpers';
 
 /**
@@ -100,6 +100,7 @@ test('Add-on: a settings screen longer than the window, a custom scrollbar, keyb
     // the keyboard: down through everything; each row is wholly in view when it has the focus
     for (let i = 0; i < 14; i++) {
       await page.keyboard.press('ArrowDown');
+      await waitForGameTicks(page, 2);
       await page.waitForTimeout(260);
       const focused = await page.evaluate(() => document.querySelector('[data-focus="1"]')?.getAttribute('data-testid') ?? '');
       if (focused === 'tw-ui-Row') expect(await outsideBy(page, 'tw-ui-Row', 'tw-ui-Options'), `${shape.id}: row on key press ${i}`).toBeLessThanOrEqual(2);

@@ -68,6 +68,31 @@ export async function createProjectViaUi(page: Page, name: string, template: str
   await page.waitForTimeout(400);
 }
 
+/** Let the live game sample input even when the runner takes longer than usual to draw a frame. */
+export async function waitForGameTicks(page: Page, ticks = 1): Promise<void> {
+  const target = (await page.evaluate(() => window.__play!.sim.tick)) + ticks;
+  await page.waitForFunction((tick) => (window.__play?.sim.tick ?? -1) >= tick, target);
+}
+
+/** Wait for a render after changing game state by hand, including while the simulation is paused. */
+export async function waitForGameFrame(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+/** Match the Linux reference canvas height across desktop fonts with different toolbar heights. */
+export async function fitSnapshotViewport(page: Page): Promise<void> {
+  if (process.platform !== 'linux') return;
+  const canvas = page.getByTestId('viewport').locator('canvas');
+  const height = 618;
+  const viewport = page.viewportSize()!;
+  const canvasHeight = () => canvas.evaluate((el) => el.clientHeight);
+  const current = await canvasHeight();
+  if (current !== height) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height + height - current });
+    await expect.poll(canvasHeight).toBe(height);
+  }
+}
+
 /** Page coordinates of a cell centre. */
 export async function cellXY(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
   return page.evaluate(([cx, cy]) => window.__viewport!.cellToClient(cx!, cy!), [x, y]);

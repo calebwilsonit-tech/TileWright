@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, launchElectron, pickTool, screenLayer, shot, ui } from './helpers';
+import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, fitSnapshotViewport, launchEditor, launchElectron, pickTool, screenLayer, shot, ui } from './helpers';
 import { newSliceGame, nodeFs, playSlice } from './slice-bot';
 import { newPlaythrough, replayPlaythrough } from '@tilewright/playbot';
 import { serializeGame } from '@tilewright/runtime';
@@ -330,6 +330,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   await page.keyboard.press('Control+s');
   await expect.poll(() => fs.existsSync(path.join(projectDir, 'scenes', 'dungeon.scene.json'))).toBe(true);
   await page.evaluate(() => window.__store!.select([]));
+  await fitSnapshotViewport(page);
   await page.evaluate(() => window.__viewport!.frameMap());
   await page.waitForTimeout(400);
   await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot('dungeon-built.png', { maxDiffPixelRatio: 0.02 }); // a golden picture: drawing changes show up here
@@ -438,6 +439,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
     });
   await hub();
   await page.evaluate(() => window.__store!.select([]));
+  await fitSnapshotViewport(page);
   await page.evaluate(() => window.__viewport!.frameMap());
   await page.waitForTimeout(400);
   await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot('hub-built.png', { maxDiffPixelRatio: 0.02 });

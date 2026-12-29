@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { UiDocSchema, newWidget, type UiNode } from '@tilewright/runtime';
-import { createProjectViaUi, launchEditor, shot, ui } from './helpers';
+import { createProjectViaUi, launchEditor, shot, ui, waitForGameTicks } from './helpers';
 
 let n = 0;
 const w = (type: Parameters<typeof newWidget>[0], patch: Partial<UiNode> = {}): UiNode => ({ ...newWidget(type, `w${++n}`), ...patch }) as UiNode;
@@ -96,7 +96,7 @@ test('Phase 4 smoke: keys drive the slider, the drop-down, the field and the lis
   const press = async (k: string, times = 1): Promise<void> => {
     for (let i = 0; i < times; i++) {
       await page.keyboard.press(k);
-      await page.waitForTimeout(90);
+      await waitForGameTicks(page, 2);
     }
   };
   await page.waitForTimeout(400);

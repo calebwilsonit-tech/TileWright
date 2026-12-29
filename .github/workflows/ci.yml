@@ -44,6 +44,11 @@ jobs:
       - run: npm ci
       - name: Install Electron before launching test workers
         run: npx --no-install install-electron
+      - name: Install the Linux software renderer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dri
       - name: E2E (Linux needs a virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum npm run test:e2e -- --shard=${{ matrix.shard }}/4
@@ -70,6 +75,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx --no-install install-electron
+      - name: Install the Linux software renderer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dri
       - run: npm run build -w @tilewright/editor
       - run: xvfb-run --auto-servernum npx playwright test e2e/compat-screens.spec.ts --update-snapshots
         env:

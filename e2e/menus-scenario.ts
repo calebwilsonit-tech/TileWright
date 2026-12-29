@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { waitForGameFrame } from './helpers';
 
 /**
  * Round 2, item 3.2: the game's own menus before and after they became designer screens. The same presses are played in two
@@ -105,7 +106,7 @@ export class Recorder {
       },
       [snapshot, ticks] as const,
     );
-    await this.page.waitForTimeout(90);
+    await waitForGameFrame(this.page);
   }
 
   /** One press of a button: let go first, press, let go. */

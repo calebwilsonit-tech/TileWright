@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, screenLayer, shot, ui } from './helpers';
+import { createProjectViaUi, launchEditor, screenLayer, shot, ui, waitForGameTicks } from './helpers';
 
 /**
  * Round 2, section 9: the Parchment UI kit is the real thing, built with the designer's general tools: a binder inventory, a parchment
@@ -12,6 +12,7 @@ test('Round 2: the Parchment UI kit plays - binder, map, pause with its pages, t
   const key = async (k: string): Promise<void> => {
     await page.waitForTimeout(250);
     await page.keyboard.press(k);
+    await waitForGameTicks(page, 2);
   };
   await createProjectViaUi(page, 'Paper', 'empty');
   await page.evaluate(() => window.__store!.updateProjectSettings({ plugins: ['inventory', 'parchment'] }));
