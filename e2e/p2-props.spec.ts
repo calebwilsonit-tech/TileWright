@@ -54,7 +54,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await page.getByTestId('ts-other-side').click();
   await expect.poll(() => page.evaluate(() => window.__studio!.assets.has('window_right'))).toBe(true);
   await page.getByTestId('studio-save').click();
-  expect(await page.evaluate(() => window.__studio!.assets.get('window')!.meta!.otherSide)).toBe('window_right');
+  await expect.poll(() => page.evaluate(() => window.__studio!.assets.get('window')!.meta!.otherSide)).toBe('window_right');
 
   // ---- place a tree: the footprint is aligned to the grid, and it blocks only its trunk ----
   await page.getByTestId('btn-ws-world').click();
