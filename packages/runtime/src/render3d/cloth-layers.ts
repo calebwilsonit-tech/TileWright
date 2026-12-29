@@ -2,14 +2,17 @@
  * What lies over what: clothes worn on top of each other and on a body, worked out once when they are put on, in the pose they were made in.
  * Plain arrays only, so that it can be tested without a screen. Metres.
  *
+ * - Near an opening, where the lower layer shows, it is told what of the cloth it lies under, to move along with it (`Tucked.cling`).
  * - `tuckUnder` moves whatever would stick out through the cloth over it to just under it, and leaves out the triangles nobody can see: skin
  *   and shirts deep under a jacket. What is not drawn cannot come through, however the body moves.
  */
 
 /** How much of the under layer is kept inside an opening: a sleeve's, a collar's. */
-const KEEP = 0.03;
+const KEEP = 0.04;
 /** How far one layer lies under the next. */
 const GAP = 0.0035;
+/** Whatever lies this near under the cloth, or nearer, is under it, whichever way it faces: the skin of a crotch, an armpit. */
+const CLOSE = 0.045;
 const LEAF = 6;
 
 export interface Hit {
@@ -23,11 +26,16 @@ export interface Hit {
   nz: number;
   /** How far it is from there to the nearest opening of the garment. */
   edge: number;
+  /** The three corners round it, and how near it is to each, 1 in all. */
+  corners: [number, number, number];
+  shares: [number, number, number];
 }
 
 /** The outside of a garment, ready to be asked about. `edge`: for each corner, how far it is to the garment's nearest opening; below nought on the hem turned inside. */
 export class ClothSurface {
   private readonly tri: Uint32Array;
+  /** Which way each triangle faces. */
+  private readonly face: Float32Array;
   /** Six numbers a node: its box. A leaf has its triangles at `from`, `count`; a branch its second child at `from`, its first right behind it. */
   private readonly box: Float32Array;
   private readonly from: Uint32Array;
@@ -58,6 +66,15 @@ export class ClothSurface {
     this.count = new Uint16Array(most);
     if (n) this.build(order, 0, n, keep, mid);
     order.forEach((t, i) => this.tri.set([keep[t * 3]!, keep[t * 3 + 1]!, keep[t * 3 + 2]!], i * 3));
+    this.face = new Float32Array(n * 3);
+    for (let t = 0; t < n; t++) {
+      const [a, b, c] = [this.tri[t * 3]! * 3, this.tri[t * 3 + 1]! * 3, this.tri[t * 3 + 2]! * 3];
+      const ex = p[b]! - p[a]!, ey = p[b + 1]! - p[a + 1]!, ez = p[b + 2]! - p[a + 2]!;
+      const fx = p[c]! - p[a]!, fy = p[c + 1]! - p[a + 1]!, fz = p[c + 2]! - p[a + 2]!;
+      const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      this.face.set([nx / l, ny / l, nz / l], t * 3);
+    }
     for (let k = 0; k < 3; k++) {
       this.low[k] = n ? this.box[k]! : Infinity;
       this.high[k] = n ? this.box[k + 3]! : -Infinity;
@@ -100,10 +117,10 @@ export class ClothSurface {
     return me;
   }
 
-  /** The nearest place on it within `reach`. */
-  nearest(x: number, y: number, z: number, reach: number): Hit | null {
+  /** The nearest place on it within `reach`. `facing`: only cloth that faces about this way, so not the sleeve beside the ribs. */
+  nearest(x: number, y: number, z: number, reach: number, facing?: readonly [number, number, number]): Hit | null {
     if (!this.nodes) return null;
-    const { p, tri, box, from, count } = this;
+    const { p, tri, face, box, from, count } = this;
     let best = reach * reach;
     let at = -1, u = 0, v = 0, w = 0;
     const stack = [0];
@@ -118,6 +135,7 @@ export class ClothSurface {
         continue;
       }
       for (let t = from[n]!; t < from[n]! + count[n]!; t++) {
+        if (facing && face[t * 3]! * facing[0] + face[t * 3 + 1]! * facing[1] + face[t * 3 + 2]! * facing[2] <= 0.2) continue;
         const a = tri[t * 3]! * 3, b = tri[t * 3 + 1]! * 3, c = tri[t * 3 + 2]! * 3;
         // the nearest point of a triangle (Ericson, Real-Time Collision Detection, 5.1.5)
         const ax = p[a]!, ay = p[a + 1]!, az = p[a + 2]!;
@@ -149,12 +167,12 @@ export class ClothSurface {
     return at < 0 ? null : this.hit(at, u, v, w, Math.sqrt(best));
   }
 
-  /** Where a line from here (its direction one long) first comes out through the cloth, seen from the inside. */
+  /** Where a line from here (its direction one long) comes out through the cloth. Null when it goes in first: then it began outside. */
   out(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): Hit | null {
     if (!this.nodes) return null;
     const { p, tri, box, from, count } = this;
     const ix = 1 / (dx || 1e-12), iy = 1 / (dy || 1e-12), iz = 1 / (dz || 1e-12);
-    let best = reach;
+    let best = reach, into = Infinity;
     let at = -1, u = 0, v = 0, w = 0;
     const stack = [0];
     while (stack.length) {
@@ -173,7 +191,7 @@ export class ClothSurface {
         const fx = p[c]! - ax, fy = p[c + 1]! - ay, fz = p[c + 2]! - az;
         const hx = dy * fz - dz * fy, hy = dz * fx - dx * fz, hz = dx * fy - dy * fx;
         const det = ex * hx + ey * hy + ez * hz;
-        if (det > -1e-14) continue; // from outside, or along it
+        if (Math.abs(det) < 1e-14) continue; // along it
         const k = 1 / det, sx = x - ax, sy = y - ay, sz = z - az;
         const s = k * (sx * hx + sy * hy + sz * hz);
         if (s < -1e-5 || s > 1.00001) continue; // a line through a seam between two triangles goes through one of them
@@ -181,10 +199,12 @@ export class ClothSurface {
         const r = k * (dx * qx + dy * qy + dz * qz);
         if (r < -1e-5 || s + r > 1.00001) continue;
         const d = k * (fx * qx + fy * qy + fz * qz);
-        if (d >= 0 && d < best) (best = d), (at = t), (v = s), (w = r), (u = 1 - s - r);
+        if (d < 0) continue;
+        if (det > 0) into = Math.min(into, d);
+        else if (d < best) (best = d), (at = t), (v = s), (w = r), (u = 1 - s - r);
       }
     }
-    return at < 0 ? null : this.hit(at, u, v, w, best);
+    return at < 0 || into < best ? null : this.hit(at, u, v, w, best);
   }
 
   private away(n: number, x: number, y: number, z: number): number {
@@ -194,22 +214,20 @@ export class ClothSurface {
   }
 
   private hit(t: number, u: number, v: number, w: number, distance: number): Hit {
-    const { p, tri, edge } = this;
+    const { p, tri, face, edge } = this;
     const i = tri[t * 3]!, j = tri[t * 3 + 1]!, k = tri[t * 3 + 2]!;
-    const a = i * 3, b = j * 3, c = k * 3;
-    const ex = p[b]! - p[a]!, ey = p[b + 1]! - p[a + 1]!, ez = p[b + 2]! - p[a + 2]!;
-    const fx = p[c]! - p[a]!, fy = p[c + 1]! - p[a + 1]!, fz = p[c + 2]! - p[a + 2]!;
-    const nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
-    const l = Math.hypot(nx, ny, nz) || 1;
+    const at = (c: number): number => p[i * 3 + c]! * u + p[j * 3 + c]! * v + p[k * 3 + c]! * w;
     return {
       distance,
-      x: p[a]! * u + p[b]! * v + p[c]! * w,
-      y: p[a + 1]! * u + p[b + 1]! * v + p[c + 1]! * w,
-      z: p[a + 2]! * u + p[b + 2]! * v + p[c + 2]! * w,
-      nx: nx / l,
-      ny: ny / l,
-      nz: nz / l,
+      x: at(0),
+      y: at(1),
+      z: at(2),
+      nx: face[t * 3]!,
+      ny: face[t * 3 + 1]!,
+      nz: face[t * 3 + 2]!,
       edge: edge ? edge[i]! * u + edge[j]! * v + edge[k]! * w : 1,
+      corners: [i, j, k],
+      shares: [u, v, w],
     };
   }
 }
@@ -228,39 +246,88 @@ export interface Tucked {
   /** How many corners were moved, and how many triangles are left out. */
   moved: number;
   hidden: number;
+  /** What moves along with the cloth over it. */
+  cling: Cling[];
+}
+
+/** A corner that goes, `much` of it (0 to 1), with a place on another layer. */
+export interface Cling {
+  corner: number;
+  much: number;
+  /** Which of the garments it was given. */
+  cloth: number;
+  corners: Hit['corners'];
+  shares: Hit['shares'];
+}
+
+const ease = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+/** The hem of a garment that hangs over another without lying under it, such as a trouser leg on a boot: its last hand's breadth goes with that one. */
+export function* restOn(layer: Layer, on: readonly ClothSurface[], scale = 1): Generator<void, Cling[]> {
+  const out: Cling[] = [];
+  const { position: p, edge } = layer;
+  const band = 0.08 * scale, reach = 0.07 * scale;
+  for (let i = 0; edge && i < p.length / 3; i++) {
+    if (i % 400 === 399) yield;
+    if (edge[i]! >= band) continue;
+    const x = p[i * 3]!, y = p[i * 3 + 1]!, z = p[i * 3 + 2]!;
+    let best: Cling | undefined;
+    for (const [cloth, c] of on.entries()) {
+      if (x < c.low[0] - reach || y < c.low[1] - reach || z < c.low[2] - reach || x > c.high[0] + reach || y > c.high[1] + reach || z > c.high[2] + reach) continue;
+      const at = c.nearest(x, y, z, reach);
+      const much = at ? ease(1.3 * (1 - Math.max(edge[i]!, 0) / band)) * ease(2 * (1 - at.distance / reach)) : 0;
+      if (at && much > (best?.much ?? 0.02)) best = { corner: i, much, cloth, corners: at.corners, shares: at.shares };
+    }
+    if (best) out.push(best);
+  }
+  return out;
 }
 
 /**
  * One layer under all the garments that lie over it. A generator, so that a game can spread the work over a few frames: every step is a few
  * hundred corners. `most`: how far through the cloth a corner may stick and still belong under it: a hand beside a pocket does not.
  */
-export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0.03, scale = 1): Generator<void, Tucked> {
+export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0.05, scale = 1): Generator<void, Tucked> {
   const n = layer.position.length / 3;
   const position = Float32Array.from(layer.position);
   const covered = new Uint8Array(n);
+  /** Not known to be covered, but beside the middle of a garment: in a fold, where an arm meets the ribs. */
+  const beside = new Uint8Array(n);
+  const cling: Cling[] = [];
   let moved = 0;
   // sizes are a person's; a small creature's clothes are nearer to it
-  const keep = KEEP * scale, gap = GAP * scale, reach = 0.14 * scale, deepest = most * scale;
+  const keep = KEEP * scale, gap = GAP * scale, reach = 0.14 * scale, deepest = most * scale, close = Math.max(CLOSE * scale, deepest + gap);
   for (let i = 0; i < n; i++) {
     if (i % 400 === 399) yield;
     const o = i * 3;
     const inside = layer.edge && layer.edge[i]! < 0 ? -1 : 1; // a hem turned in faces the body
     const nx = layer.normal[o]! * inside, ny = layer.normal[o + 1]! * inside, nz = layer.normal[o + 2]! * inside;
-    for (const cloth of over) {
+    let held: Cling | undefined;
+    for (const [which, cloth] of over.entries()) {
       let x = position[o]!, y = position[o + 1]!, z = position[o + 2]!;
       const { low, high } = cloth;
-      if (x < low[0] - deepest || y < low[1] - deepest || z < low[2] - deepest || x > high[0] + deepest || y > high[1] + deepest || z > high[2] + deepest) continue;
-      const at = cloth.nearest(x, y, z, deepest + gap);
-      if (at && at.nx * nx + at.ny * ny + at.nz * nz > 0.2) {
+      if (x < low[0] - close || y < low[1] - close || z < low[2] - close || x > high[0] + close || y > high[1] + close || z > high[2] + close) continue;
+      const at = cloth.nearest(x, y, z, close, [nx, ny, nz]);
+      if (at) {
         const off = (x - at.x) * at.nx + (y - at.y) * at.ny + (z - at.z) * at.nz;
-        // beyond the opening's edge it is free to be where it is; inside, it goes under gently
-        const under = Math.min(1, at.edge / (0.012 * scale));
+        // past the opening's edge it comes out from under it again, over a few fingers' breadth
+        const under = ease(1 - Math.sqrt(Math.max(at.distance * at.distance - off * off, 0)) / (0.03 * scale));
         if (under > 0 && off > -gap && off < deepest) {
           const by = (off + gap) * under;
           position[o] = x -= at.nx * by;
           position[o + 1] = y -= at.ny * by;
           position[o + 2] = z -= at.nz * by;
           moved++;
+        }
+        const much = off < deepest ? under * ease(1.8 * (1 - Math.abs(off) / close)) : 0;
+        if (much > (held?.much ?? 0.02)) held = { corner: i, much, cloth: which, corners: at.corners, shares: at.shares };
+      }
+      const by = cloth.nearest(x, y, z, close);
+      if (by && by.edge > keep) {
+        beside[i] = 1;
+        if ((x - by.x) * by.nx + (y - by.y) * by.ny + (z - by.z) * by.nz <= -0.4 * by.distance) {
+          covered[i] = 1;
+          break;
         }
       }
       const back = 0.002 * scale;
@@ -270,14 +337,30 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
         break;
       }
     }
+    if (held) cling.push(held);
+  }
+  yield;
+  // a few corners left over in such a fold go with those around them
+  const { index } = layer;
+  for (let round = 0; round < 4; round++) {
+    const near = new Uint16Array(n), under = new Uint16Array(n);
+    for (let i = 0; i + 2 < index.length; i += 3) {
+      const sum = covered[index[i]!]! + covered[index[i + 1]!]! + covered[index[i + 2]!]!;
+      for (let k = 0; k < 3; k++) {
+        const v = index[i + k]!;
+        near[v]! += 2;
+        under[v]! += sum - covered[v]!;
+      }
+    }
+    for (let i = 0; i < n; i++) if (beside[i] && !covered[i] && under[i]! > near[i]! * 0.6) covered[i] = 1;
   }
   yield;
   const left: number[] = [];
   let hidden = 0;
-  for (let i = 0; i + 2 < layer.index.length; i += 3) {
-    const a = layer.index[i]!, b = layer.index[i + 1]!, c = layer.index[i + 2]!;
+  for (let i = 0; i + 2 < index.length; i += 3) {
+    const a = index[i]!, b = index[i + 1]!, c = index[i + 2]!;
     if (covered[a] && covered[b] && covered[c]) hidden++;
     else left.push(a, b, c);
   }
-  return { position, index: Uint32Array.from(left), moved, hidden };
+  return { position, index: Uint32Array.from(left), moved, hidden, cling };
 }

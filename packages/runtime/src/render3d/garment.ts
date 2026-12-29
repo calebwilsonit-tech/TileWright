@@ -34,6 +34,9 @@ export interface GarmentData {
   recipe?: Record<string, unknown>;
 }
 
+/** The joints that tell one body from another. */
+export const GARMENT_JOINTS: readonly string[] = ['hips', 'neck', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'];
+
 export const isGarmentPath = (path: string): boolean => /\.garment\.json$/i.test(path);
 
 const safe = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 400 && !/^[/\\]|(^|[\\/])\.\.([\\/]|$)|:/.test(v);
@@ -78,10 +81,12 @@ export function wearing(outfit: readonly string[] | undefined, garment: string, 
   return [...(outfit ?? []).filter((x) => x !== garment && (!slot || slotOf(x) !== slot)), garment];
 }
 
-/** An outfit without a garment, named by its path, its file name, its name or its slot. */
+/** An outfit without a garment, named by its path, its name or its slot. What it had taken the place of in that slot goes too, not back on. */
 export function without(outfit: readonly string[] | undefined, what: string, slotOf: (path: string) => string | undefined = garmentSlot): string[] {
   const name = (p: string): string => p.split('/').pop()!.replace(/\.garment\.json$/i, '');
-  return (outfit ?? []).filter((x) => x !== what && name(x) !== name(what) && slotOf(x) !== what);
+  const gone = (outfit ?? []).filter((x) => x === what || name(x) === name(what) || slotOf(x) === what);
+  const slots = new Set(gone.flatMap((x) => slotOf(x) ?? []));
+  return (outfit ?? []).filter((x) => !gone.includes(x) && !slots.has(slotOf(x) ?? ''));
 }
 
 /** What is really worn: of two garments in one slot the one put on last. */

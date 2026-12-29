@@ -21,8 +21,15 @@ def mesh(name, verts, faces):
     return ob
 
 
-def hang(verts, faces, body, body_faces, still, settle, cloth, pinned=None, log=print):
-    """`body(k)`: the skin with the limbs `k` (1..0) of the way apart. `cloth`: the solver's settings. Returns the fallen corners."""
+def _curves(data):
+    """The animation curves of a data-block, in the layers Blender keeps them in."""
+    action = data.animation_data.action
+    return [c for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves]
+
+
+def hang(verts, faces, body, body_faces, still, settle, cloth, pinned=None, along=None, log=print):
+    """`body(k)`: the skin with the limbs `k` (1..0) of the way apart. `cloth`: the solver's settings. `pinned`: how firmly each corner is led, 1 is
+    held fast; `along(k)`: where it is led to, or it stays where it was cut. Returns the fallen corners."""
     scene = bpy.context.scene
     wall = mesh("body", body(1.0), body_faces)
     wall.modifiers.new("hit", "COLLISION")
@@ -33,6 +40,19 @@ def hang(verts, faces, body, body_faces, still, settle, cloth, pinned=None, log=
         group = ob.vertex_groups.new(name="pin")
         for i in np.nonzero(pinned > 0.01)[0]:
             group.add([int(i)], float(pinned[i]), "REPLACE")
+    down = lambda f: 1 - (lambda t: t * t * (3 - 2 * t))(np.clip((f - 4) / max(still - 4, 1), 0, 1))  # noqa: E731
+    if along is not None:
+        ob.shape_key_add(name="cut", from_mix=False)
+        stops = np.linspace(4, still, 8)
+        for i, f in enumerate(stops[1:], 1):
+            key = ob.shape_key_add(name=f"at {i}", from_mix=False)
+            key.data.foreach_set("co", to_blender(along(down(f))).ravel())
+            for at, value in ((stops[i - 1], 0.0), (f, 1.0), *(((stops[i + 1], 0.0),) if i + 1 < len(stops) else ())):
+                key.value = value
+                key.keyframe_insert("value", frame=float(at))
+        for curve in _curves(ob.data.shape_keys):
+            for k in curve.keyframe_points:
+                k.interpolation = "LINEAR"
     m = ob.modifiers.new("cloth", "CLOTH")
     s = m.settings
     s.quality, s.mass, s.air_damping = cloth.get("steps", 8), cloth["mass"], cloth.get("air", 1.5)
@@ -50,8 +70,7 @@ def hang(verts, faces, body, body_faces, still, settle, cloth, pinned=None, log=
     m.point_cache.frame_start, m.point_cache.frame_end = 1, last
     scene.frame_start, scene.frame_end = 1, last
     for f in range(1, last + 1):
-        t = np.clip((f - 4) / max(still - 4, 1), 0, 1)
-        wall.data.vertices.foreach_set("co", to_blender(body(1 - t * t * (3 - 2 * t))).ravel())
+        wall.data.vertices.foreach_set("co", to_blender(body(down(f))).ravel())
         wall.data.update()
         scene.frame_set(f)
     done = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()

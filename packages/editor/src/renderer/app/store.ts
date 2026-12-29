@@ -44,6 +44,7 @@ import {
   saveMocapClip as saveMocapClipFile,
   saveModel3DBytes,
 } from '../project/mocap';
+import { listGarments, type ProjectGarment } from '../project/garments';
 import { EditorDoc } from '../model/doc';
 import { isWallTile } from '../model/layers';
 import { cubeSlot, type HotbarSlot } from '../tools/block-edit';
@@ -295,6 +296,8 @@ export interface AppState {
   mocapClips: string[];
   /** Imported 3D models (.glb/.gltf/.vrm) in assets/models/. */
   models3d: string[];
+  /** The clothes in assets/garments/. A new list each time they are looked at, so that whoever wears one is dressed again. */
+  garments: ProjectGarment[];
   /** Voice / monologue audio files in assets/audio/. */
   audioAssets: string[];
 }
@@ -373,6 +376,7 @@ const initial: AppState = {
   gizmoSpace: 'world',
   mocapClips: [],
   models3d: [],
+  garments: [],
   audioAssets: [],
 };
 
@@ -602,7 +606,7 @@ class AppStore {
       return;
     }
 
-    if (rel.startsWith('assets/models/') || rel.startsWith('assets/mocap/') || rel.startsWith('assets/audio/')) {
+    if (rel.startsWith('assets/models/') || rel.startsWith('assets/garments/') || rel.startsWith('assets/mocap/') || rel.startsWith('assets/audio/')) {
       await this.loadMocapAssets();
       this.notify('info', `Live reload: updated ${rel} from disk.`);
       return;
@@ -1816,13 +1820,14 @@ class AppStore {
     const p = this.state.project;
     if (!p) return;
     mocapHub.setAudioResolver((relPath) => resolveProjectAudioUrl(p.dir, relPath));
-    const [clips, models, audio] = await Promise.all([
+    const [clips, models, audio, garments] = await Promise.all([
       loadMocapClipFiles(p.dir),
       listModels3D(p.dir),
       listAudioAssets(p.dir),
+      listGarments(p.dir),
     ]);
     mocapHub.setClips(clips);
-    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio });
+    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio, garments });
   }
 
   async saveMocapAudio(clipName: string, blob: Blob): Promise<string | null> {

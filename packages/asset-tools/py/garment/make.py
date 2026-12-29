@@ -158,11 +158,16 @@ def panels(kind, t, grown, faces, extra):
     sleeve = paint.armhole(t, mid) > 0
     out = np.where(sleeve, 10, front.astype(int))
     for s, x in t.figure.sides.items():
-        a, u = t.arm[s].at(0.5)
-        # a sleeve is one piece, sewn up along its underside
-        across = np.cross(u, [0, 0, 1.0])
-        under = (mid - a) @ (across * np.sign(-across[1]))
-        out = np.where(sleeve & (mid[:, 0] * x > 0), 10 + 2 * (x > 0) + ((under > 0) & (mid[:, 2] < t.arm[s].points[1][2])), out)
+        # a sleeve is two pieces, an upper and an under one, all the way down the bent arm
+        points, far, under = t.arm[s].points, np.full(len(mid), np.inf), np.zeros(len(mid), bool)
+        for a, b in zip(points, points[1:]):
+            u = b - a
+            k = np.clip((mid - a) @ u / (u @ u), 0, 1)
+            d = np.linalg.norm(mid - a - k[:, None] * u, axis=1)
+            across = np.cross(u, [0, 0, 1.0])
+            under = np.where(d < far, (mid - a) @ (across * np.sign(-across[1])) > 0, under)
+            far = np.minimum(far, d)
+        out = np.where(sleeve & (mid[:, 0] * x > 0), 10 + 2 * (x > 0) + under, out)
     if kind == "jacket":
         out = np.where(~sleeve & front, np.where(mid[:, 0] > 0, 1, 2), out)
     return out
@@ -216,12 +221,24 @@ class Garment:
             grown, faces = cut(t, kind, options)
             log(f"cut {len(grown)} corners")
             legs = kind in ("trousers", "shorts")
-            allowed = every("hips", "spine", "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg") if legs else every("hips", "spine", "chest", "upperChest", "neck", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftUpperLeg", "rightUpperLeg")
+            allowed = every("hips", "spine", "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot") if legs else every("hips", "spine", "chest", "upperChest", "neck", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftUpperLeg", "rightUpperLeg")
             pinned = np.clip((grown[:, 1] - (t.waist - 52)) / 14, 0, 1) if legs else None
+            if kind == "jacket":  # it is open in front: unless the yoke stays where it was put, it slips off the shoulders
+                pinned = np.clip((grown[:, 1] - (t.shoulder - 25)) / 30, 0, 1) * np.clip((150 - np.abs(grown[:, 0])) / 40, 0, 1)
+            along = None
+            if not legs and options.get("sleeves", 0.36 if kind == "t-shirt" else 1.0) > 0.5:
+                # a long sleeve is led down with the arm, loosely: on its own it may be left behind
+                share = np.max([np.where(grown[:, 0] * x > 0, t.arm[s].along(grown)[0], 0) for s, x in f.sides.items()], 0)
+                led = 0.5 * np.clip((share - 0.1) / 0.3, 0, 1) * (paint.armhole(t, grown) > 0)
+                pinned = led if pinned is None else np.maximum(pinned, led)
+                with_arm = finish.held(grown, f, fitting.spread, allowed, 6, faces)
+                still = np.linalg.inv(np.einsum("nb,bij->nij", with_arm, f.apart(1.0)))
+                flat = np.einsum("nij,nj->ni", still, np.column_stack([grown, np.ones(len(grown))]))[:, :3]
+                along = lambda k: glb.moved(flat, with_arm, f.apart(k))  # noqa: E731
             cell = style.cloth["cell"] / 10
             h = self.how
             soft = dict(gap=h["gap"], mass=h["mass"] * cell**2, tension=h["tension"], bend=h["bend"] * style.cloth["stiff"], loose=h["loose"], steps=6, care=3)
-            fallen = hang.hang(grown, faces, fitting.skinned, f.tris, 30, 22, soft, pinned)
+            fallen = hang.hang(grown, faces, fitting.skinned, f.tris, 30, 22, soft, pinned, along)
             if not np.isfinite(fallen).all() or np.linalg.norm(fallen - grown, axis=1).max() > 900:
                 raise SystemExit("The cloth would not come to rest on this body.")
             fallen = sdf.smooth(fallen, sdf.neighbours(faces, len(fallen)), style.cloth["calm"], 0.4)
@@ -266,6 +283,13 @@ class Garment:
         for mine, skin in self.groups(grown):
             if mine.any():
                 w[mine] = finish.held(verts[mine], f, f.verts, allowed, 0, [], f.tris[skin])
+        if self.how["slot"] == "legs":  # a hem rests on the instep and is lifted by it, but does not turn with the foot like a shoe
+            for s in f.sides:
+                foot, leg = f.body.index[s + "Foot"], f.body.index[s + "LowerLeg"]
+                front = np.clip((verts[:, 2] - f.head[s + "Foot"][2] + 10) / 40, 0, 1)
+                share = 0.35 + 0.6 * front * front * (3 - 2 * front)
+                w[:, leg] += (1 - share) * w[:, foot]
+                w[:, foot] *= share
         pairs = sdf.neighbours(faces, len(verts))
         return finish.four(sdf.smooth(w, pairs, 2, 0.5)), finish.four(sdf.smooth(w, pairs, 10, 0.5))
 
@@ -275,6 +299,12 @@ class Garment:
         poses = []
         for pose, skin in self.fit.moments():
             poses.append((pose, [(np.nonzero(mine)[0], BVHTree.FromPolygons(skin.tolist(), f.tris[of].tolist())) for mine, of in self.groups(grown) if mine.any()]))
+        # a boot goes between a hem and the instep: there the cloth has to stay off the skin as far as it does at rest
+        room = np.zeros(len(verts))
+        if self.how["slot"] == "legs":
+            low = max(f.head["leftFoot"][1], f.head["rightFoot"][1]) + 40
+            for i in np.nonzero(verts[:, 1] < low)[0]:
+                room[i] = 0.75 * min(self.fit.rest.find_nearest(verts[i].tolist())[3] or 0.0, 16.0)
         much, seen = np.zeros(len(verts)), []
         for turn in range(3):
             w = finish.four(soft * (1 - much[:, None]) + close * much[:, None])
@@ -285,7 +315,7 @@ class Garment:
                     for i in mine:
                         p = now[i]
                         at, n, _, d = tree.find_nearest(p, 45.0)
-                        if at is not None and d > 1.5 and (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2] < 0:
+                        if at is not None and (d > 1.5 or room[i]) and (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2] < room[i]:
                             bad[i] = True
             seen.append(int(bad.sum()))
             if turn == 2 or not bad.any():
@@ -322,7 +352,8 @@ class Garment:
         part = g.Part("garment", grown, faces, uvs)
         columns = {"p": grown, **extra, "ao": ao[: len(verts)]}
         d = paint.Dye(self.t, part, columns, size, self.seed, style)
-        colour = style.dyed(self.options.get("colour") or h["colour"], bool(self.options.get("colour")))
+        plain = "#3b2a20" if self.options.get("fabric") == "leather" else h["colour"]
+        colour = style.dyed(self.options.get("colour") or plain, bool(self.options.get("colour")))
         worn = float(self.options.get("worn", 0.5))
         if self.kind in ("t-shirt", "shirt"):
             paint.tee(d, colour)
@@ -361,7 +392,7 @@ class Garment:
             (verts, faces, uvs, weights, edge), (colour, normal, orm) = self.level(share, pixels)
             if i == 0:
                 covered = self.covers(verts, faces)
-            pictures, m = [], {"name": self.kind, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": style.rough if style.rough is not None else 0.85}}
+            pictures, m = [], {"name": self.kind, "doubleSided": True, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": style.rough if style.rough is not None else 0.85}}
             flat = style.kind == "facets"
 
             def add(tag, data, is_colour):

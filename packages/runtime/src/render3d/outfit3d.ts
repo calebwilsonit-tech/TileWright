@@ -1,11 +1,9 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { ClothSurface, tuckUnder, type Tucked } from './cloth-layers';
-import { fitFor, readGarment, rememberGarment, resolveOutfit, type GarmentData, type GarmentFit } from './garment';
+import { ClothSurface, restOn, tuckUnder, type Cling, type Layer, type Tucked } from './cloth-layers';
+import { GARMENT_JOINTS, fitFor, readGarment, rememberGarment, resolveOutfit, type GarmentData, type GarmentFit } from './garment';
 import { applyLooks3D, isInkLine3D } from './looks3d';
 
-/** The joints that tell one body from another. */
-const JOINTS = ['hips', 'neck', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot'];
 /** What of a frame may go into dressing somebody, in milliseconds: nobody should see a hitch when clothes are changed. */
 const SLICE = 5;
 
@@ -35,10 +33,18 @@ interface Piece {
 
 type Loaded = Piece & { model: THREE.Object3D };
 
+type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+
+/** The four bones of every corner, by the body's bones, and how much it goes with each. */
+interface Hung {
+  bones: Uint16Array;
+  much: Float32Array;
+}
+
 interface Level {
   root: THREE.Object3D;
   /** The body's own meshes and what they looked like undressed. */
-  own: { mesh: THREE.SkinnedMesh; position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; index: THREE.BufferAttribute }[];
+  own: { mesh: THREE.SkinnedMesh; position: Attribute; index: THREE.BufferAttribute; skinIndex: Attribute; skinWeight: Attribute }[];
   added: THREE.Object3D[];
   rest: number;
 }
@@ -61,7 +67,7 @@ export function jointsOf(root: THREE.Object3D): Record<string, [number, number, 
   for (const mesh of skinnedIn(root)) {
     mesh.skeleton.bones.forEach((bone, i) => {
       const inverse = mesh.skeleton.boneInverses[i];
-      if (!inverse || out[bone.name] || !JOINTS.includes(bone.name)) return;
+      if (!inverse || out[bone.name] || !GARMENT_JOINTS.includes(bone.name)) return;
       const e = m.copy(inverse).invert().elements;
       out[bone.name] = [e[12]! * 1000, e[13]! * 1000, e[14]! * 1000];
     });
@@ -69,14 +75,53 @@ export function jointsOf(root: THREE.Object3D): Record<string, [number, number, 
   return out;
 }
 
-/** Draw a mesh with some corners moved and fewer triangles. Its geometry stays the same one, so its face shapes, the ink round it and its skin weights do too. */
-function reshape(geometry: THREE.BufferGeometry, t: Tucked): void {
-  if (t.moved) geometry.setAttribute('position', new THREE.BufferAttribute(t.position, 3));
-  geometry.setIndex(new THREE.BufferAttribute(t.index, 1));
+interface Change {
+  mesh: THREE.SkinnedMesh;
+  tucked?: Tucked;
+  hung?: Hung;
+}
+
+/** Draw a mesh with some corners moved, fewer triangles, or hung on other bones. Its geometry stays the same one, so its face shapes and the ink round it do too. */
+function reshape({ mesh, tucked: t, hung }: Change, all: Map<string, number>): void {
+  const { geometry } = mesh;
+  if (t?.moved) geometry.setAttribute('position', new THREE.BufferAttribute(t.position, 3));
+  if (t) geometry.setIndex(new THREE.BufferAttribute(t.index, 1));
+  if (!hung) return;
+  const own = new Uint16Array(all.size);
+  mesh.skeleton.bones.forEach((b, i) => (own[all.get(b.name)!] = i));
+  geometry.setAttribute('skinIndex', new THREE.BufferAttribute(hung.bones.map((b) => own[b]!), 4));
+  geometry.setAttribute('skinWeight', new THREE.BufferAttribute(hung.much, 4));
+}
+
+/** What a mesh hangs on, counted by the names of the body's bones. */
+function hungOn(mesh: THREE.SkinnedMesh, skinIndex: Attribute, skinWeight: Attribute, all: Map<string, number>): Hung {
+  const names = mesh.skeleton.bones.map((b) => all.get(b.name) ?? 0);
+  return { bones: Uint16Array.from(numbers(skinIndex), (i) => names[i] ?? 0), much: Float32Array.from(numbers(skinWeight)) };
+}
+
+/** The same with some corners going along with what they cling to: the four bones that count most. */
+function along(hung: Hung, cling: readonly Cling[], cloth: readonly Hung[]): Hung {
+  const bones = hung.bones.slice(), much = hung.much.slice();
+  const sum = new Map<number, number>();
+  for (const c of cling) {
+    sum.clear();
+    const add = (from: Hung, corner: number, share: number): void => {
+      for (let k = corner * 4; k < corner * 4 + 4; k++) if (from.much[k]! > 0) sum.set(from.bones[k]!, (sum.get(from.bones[k]!) ?? 0) + from.much[k]! * share);
+    };
+    add(hung, c.corner, 1 - c.much);
+    for (let k = 0; k < 3; k++) add(cloth[c.cloth]!, c.corners[k]!, c.much * c.shares[k]!);
+    const most = [...sum].sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const total = most.reduce((n, [, w]) => n + w, 0) || 1;
+    for (let k = 0; k < 4; k++) {
+      bones[c.corner * 4 + k] = most[k]?.[0] ?? 0;
+      much[c.corner * 4 + k] = (most[k]?.[1] ?? 0) / total;
+    }
+  }
+  return { bones, much };
 }
 
 /** Plain numbers of an attribute, whatever it is stored as. */
-function numbers(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): ArrayLike<number> {
+function numbers(a: Attribute): ArrayLike<number> {
   if ((a as THREE.BufferAttribute).isBufferAttribute && !a.normalized && a.array instanceof Float32Array) return a.array;
   const out = new Float32Array(a.count * a.itemSize);
   for (let i = 0; i < a.count; i++) for (let k = 0; k < a.itemSize; k++) out[i * a.itemSize + k] = a.getComponent(i, k);
@@ -149,7 +194,11 @@ export class Outfit3D {
   }
 
   private level(root: THREE.Object3D): Level {
-    return { root, own: skinnedIn(root).map((mesh) => ({ mesh, position: mesh.geometry.attributes.position!, index: mesh.geometry.index! })), added: [], rest: root.position.y };
+    const own = skinnedIn(root).map((mesh) => {
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+      return { mesh, position: position!, index: mesh.geometry.index!, skinIndex: skinIndex!, skinWeight: skinWeight! };
+    });
+    return { root, own, added: [], rest: root.position.y };
   }
 
   private start(): void {
@@ -177,8 +226,10 @@ export class Outfit3D {
       });
     }
     level.added = [];
-    for (const { mesh, position, index } of level.own) {
+    for (const { mesh, position, index, skinIndex, skinWeight } of level.own) {
       mesh.geometry.setAttribute('position', position);
+      mesh.geometry.setAttribute('skinIndex', skinIndex);
+      mesh.geometry.setAttribute('skinWeight', skinWeight);
       mesh.geometry.setIndex(index);
     }
     level.root.position.y = level.rest;
@@ -235,7 +286,7 @@ export class Outfit3D {
     const first = level.own[0]?.mesh;
     if (!first) return null;
     let clock = performance.now();
-    const finish = async (steps: Generator<void, Tucked>): Promise<Tucked | null> => {
+    const finish = async <T>(steps: Generator<void, T>): Promise<T | null> => {
       for (;;) {
         const { value, done } = steps.next();
         if (done) return value;
@@ -254,39 +305,50 @@ export class Outfit3D {
     // one size for all distances: a small creature's clothes lie nearer to it
     const j = this.joints;
     const size = j.leftUpperArm && j.leftUpperLeg ? Math.min(Math.max((j.leftUpperArm[1] - j.leftUpperLeg[1]) / 502, 0.05), 4) : 1;
-    const surfaces: ClothSurface[][] = [];
-    for (const { meshes } of worn) {
-      surfaces.push(meshes.map(({ geometry: g }) => new ClothSurface(numbers(g.attributes.position!), g.index!.array, g.attributes._edge && numbers(g.attributes._edge))));
-      if (performance.now() - clock > SLICE) {
-        await pause();
-        clock = performance.now();
-      }
+    const all = new Map(first.skeleton.bones.map((b, i) => [b.name, i]));
+    /** A garment's mesh as it is so far: moved under what lies over it, hung on what it clings to. */
+    const layers = worn.map(({ p, meshes }) => meshes.map((mesh) => {
+      const { position, normal, _edge, skinIndex, skinWeight } = mesh.geometry.attributes;
+      const layer: Layer = { position: numbers(position!), normal: numbers(normal!), index: mesh.geometry.index!.array, edge: _edge && numbers(_edge) };
+      return { mesh, slot: p.data.slot, layer, surface: new ClothSurface(layer.position, layer.index, layer.edge), hung: hungOn(mesh, skinIndex!, skinWeight!, all) };
+    }));
+    await pause();
+    clock = performance.now();
+    // a trouser leg rests on the boot under it, before anything goes along with the trousers
+    const feet = layers.flat().filter((l) => l.slot === 'feet');
+    const changes: Change[] = [];
+    for (const l of feet.length ? layers.flat() : []) {
+      if (l.slot !== 'legs') continue;
+      const cling = await finish(restOn(l.layer, feet.map((f) => f.surface), size));
+      if (!cling) return null;
+      l.hung = along(l.hung, cling, feet.map((f) => f.hung));
+      changes.push({ mesh: l.mesh, hung: l.hung });
     }
     // from the outside in: a shirt goes under the jacket first, and what is left of it over the trousers
-    const changes: [THREE.BufferGeometry, Tucked][] = [];
-    for (let i = worn.length - 2; i >= 0; i--) {
-      const over = surfaces.slice(i + 1).flat();
-      for (const [k, mesh] of worn[i]!.meshes.entries()) {
-        const g = mesh.geometry;
-        const edge = g.attributes._edge && numbers(g.attributes._edge);
-        const t = await finish(tuckUnder({ position: numbers(g.attributes.position!), normal: numbers(g.attributes.normal!), index: g.index!.array, edge }, over, 0.03, size));
+    for (let i = layers.length - 2; i >= 0; i--) {
+      const over = layers.slice(i + 1).flat();
+      for (const l of layers[i]!) {
+        const t = await finish(tuckUnder(l.layer, over.map((o) => o.surface), 0.05, size));
         if (!t) return null;
-        if (t.moved) surfaces[i]![k] = new ClothSurface(t.position, g.index!.array, edge);
-        if (t.moved || t.hidden) changes.push([g, t]);
+        if (t.moved) l.surface = new ClothSurface(t.position, l.layer.index, l.layer.edge);
+        // a boot is stiff: it goes with nothing but the foot
+        if (l.slot !== 'feet' && t.cling.length) l.hung = along(l.hung, t.cling, over.map((o) => o.hung));
+        changes.push({ mesh: l.mesh, tucked: t, hung: l.hung });
       }
     }
-    const all = surfaces.flat();
-    if (all.length) {
-      for (const { mesh, position, index } of level.own) {
-        const g = mesh.geometry;
-        const t = await finish(tuckUnder({ position: numbers(position), normal: numbers(g.attributes.normal!), index: index.array }, all, 0.006, size));
+    const over = layers.flat();
+    if (over.length) {
+      for (const { mesh, position, index, skinIndex, skinWeight } of level.own) {
+        const t = await finish(tuckUnder({ position: numbers(position), normal: numbers(mesh.geometry.attributes.normal!), index: index.array }, over.map((o) => o.surface), 0.006, size));
         if (!t) return null;
-        if (t.moved || t.hidden) changes.push([g, t]);
+        if (!t.moved && !t.hidden && !t.cling.length) continue;
+        const knows = mesh.skeleton.bones.length === all.size && mesh.skeleton.bones.every((b) => all.has(b.name));
+        changes.push({ mesh, tucked: t, hung: t.cling.length && knows ? along(hungOn(mesh, skinIndex, skinWeight, all), t.cling, over.map((o) => o.hung)) : undefined });
       }
     }
     if (!current()) return null;
     this.strip(level);
-    for (const [g, t] of changes) reshape(g, t);
+    for (const c of changes) reshape(c, all);
     for (const { meshes } of worn) {
       for (const m of meshes) {
         m.removeFromParent();

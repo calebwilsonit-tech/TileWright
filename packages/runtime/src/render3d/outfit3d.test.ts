@@ -70,7 +70,8 @@ describe('one layer under another', () => {
         expect(r).toBeLessThan(0.2);
         under++;
       }
-      if (y < 0.29 || y > 0.71) expect(r).toBeCloseTo(0.206, 4);
+      if (y > 0.3 && y < 0.7) expect(r).toBeLessThan(0.2); // right up to the hem, or the hem would look torn
+      if (y < 0.27 || y > 0.73) expect(r).toBeCloseTo(0.206, 4); // and a few fingers' breadth further it is where it was
     }
     expect(under).toBeGreaterThan(50);
   });

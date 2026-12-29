@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fitFor, readGarment, type GarmentData, type GarmentFit } from '../../runtime/src/render3d/garment';
 import { commitFiles, type Write } from './commit';
-import { garmentSettings, type GarmentKind } from './garment-specs';
+import { GARMENT_SPECS, garmentSettings, type GarmentKind } from './garment-specs';
 import type { BlenderJob, RunResult } from './run';
 import type { AssetResult, ToolkitOptions } from './toolkit';
 
@@ -114,6 +114,7 @@ export async function garmentTool(tool: string, value: Json, opts: ToolkitOption
     if (file !== fileOf(name)) throw new Error(`Garments are kept in ${GARMENTS_DIR}.`);
     const { recipe } = g;
     if (!recipe || !Object.hasOwn(recipe, 'kind')) throw new Error(`${file} does not say what it was made from, so it cannot be made for another body.`);
+    if (!GARMENT_SPECS[0]!.schema.safeParse({ ...recipe, name, bodies: value.bodies }).success) throw new Error(`What ${file} says it was made from is not valid.`);
     return fitTo(name, { ...cleaned(recipe), ...(value.textureSize ? { textureSize: value.textureSize as number } : {}) }, value.bodies as string[], g, opts, help);
   }
   const { name, bodies, replace, ...rest } = value as { name: string; bodies: string[]; replace?: boolean } & Json;

@@ -90,6 +90,15 @@ export interface ScriptEntity {
   animate(clip: string): void;
   /** Set face shapes by name, 0 to 1, like { jawOpen: 0.6, mouthSmileLeft: 1 }. Shapes left out keep their value. */
   face(weights: Record<string, number>): void;
+  /**
+   * Put a garment on this 3D character, by its file: "assets/garments/jacket.garment.json", or just "jacket". It takes the place of what was
+   * worn in the same slot (top, legs, outer, feet). It has to be made to fit this character first.
+   */
+  wear(garment: string): void;
+  /** Take a garment off again, by its file, its name, or its slot ("outer"). */
+  takeOff(what: string): void;
+  /** The garments it wears, as files. Assign a list to change the whole outfit at once; [] takes everything off. Underwear is part of the body and stays. */
+  outfit: string[];
 
   /** How dirty this 3D object is, 0 (clean) to 1 (caked). Shows on models that have a dirt mask. Assigning it gives the object the Dirt part if it has none. */
   dirt: number;

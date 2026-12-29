@@ -6,6 +6,8 @@ import measured from '../py/face/measured/settings.json' with { type: 'json' };
 
 import { isDeviceName } from '../../assistant/src/path-rules';
 
+export { GARMENT_KINDS, type GarmentKind } from './garment-specs';
+
 /**
  * The asset tools, described once. The built-in assistant offers these to its model, the command line offers them to people and to
  * outside AIs, and both run them through `runAssetTool`. No Node here: the editor's window imports this file.

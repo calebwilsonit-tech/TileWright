@@ -20,6 +20,7 @@ import {
   makeBody3D,
   makeCollider3D,
   moveAndSlide3D,
+  isGarmentPath,
   mocapHub,
   nav3dHub,
   entitiesInTrigger3D,
@@ -27,6 +28,8 @@ import {
   sceneLook3d,
   spatialAudio3d,
   teleportBody,
+  wearing,
+  without,
   type Body,
   type Body3D,
   type Collider3D,
@@ -276,6 +279,21 @@ class EntityView implements ScriptEntity {
     const now = this.entity.get<Face3D>(C3D.Face3D);
     this.entity.set(C3D.Face3D, { ...now, weights: { ...now?.weights, ...weights } });
   }
+  wear(garment: string): void {
+    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (m) m.outfit = wearing(m.outfit, garmentFile(garment));
+  }
+  takeOff(what: string): void {
+    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (m) m.outfit = without(m.outfit, String(what));
+  }
+  get outfit(): string[] {
+    return [...(this.entity.get<Mesh3D>(C3D.Mesh3D)?.outfit ?? [])];
+  }
+  set outfit(list: string[]) {
+    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (m && Array.isArray(list)) m.outfit = list.map(garmentFile);
+  }
   get dirt(): number {
     return this.entity.get<Dirt3D>(DIRT3D)?.amount ?? 0;
   }
@@ -291,6 +309,9 @@ class EntityView implements ScriptEntity {
     return this.behaviourId;
   }
 }
+
+/** "jacket" is assets/garments/jacket.garment.json. */
+const garmentFile = (garment: string): string => (isGarmentPath(String(garment)) ? String(garment) : `assets/garments/${String(garment)}.garment.json`);
 
 // ---------- the game, as a script sees it ----------
 

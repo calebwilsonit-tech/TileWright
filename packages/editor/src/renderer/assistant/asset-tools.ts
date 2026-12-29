@@ -132,6 +132,7 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
     };
     return made;
   }
+  if (name === 'make_garment' || name === 'fit_garment') return garmentCard(dir, name, input);
   if (name === 'make_humanoid' || name === 'edit_model') return characterCard(dir, name, input);
   if (name !== 'run_model_script') return null;
   const model = String(input.name);
@@ -192,6 +193,36 @@ export async function prepareAssetAction(name: string, input: Record<string, unk
     },
   };
   return card;
+}
+
+/** A garment, or one there is made for more bodies. */
+function garmentCard(dir: string, name: 'make_garment' | 'fit_garment', input: Record<string, unknown>): Proposal {
+  const { name: called, kind, bodies, garment, replace, style, drawing, ...rest } = input;
+  const settings = listed(rest);
+  const who = (bodies as string[]).join(', ');
+  const making = name === 'make_garment';
+  return {
+    tool: name,
+    title: making ? `Make the ${String(kind)} "${String(called)}"` : `Make ${String(garment).split('/').pop()} fit ${who}`,
+    lines: [
+      making ? `Cuts and sews it in Blender and writes assets/garments/${String(called)}.garment.json${replace ? ', in place of the one there is' : ''}.` : 'Makes it again from its own settings, for these bodies.',
+      `For ${who}, about a minute each.`,
+      ...(settings ? [`Settings: ${settings}.`] : []),
+      ...(style ? [`Style: ${typeof style === 'string' ? style : 'written out'}.`] : []),
+      ...(drawing ? [`Colours and ink from ${String(drawing)}.`] : []),
+    ],
+    async apply() {
+      if (store.state.project?.dir !== dir) throw new ToolProblem('This was proposed for another project than the one open now, so nothing was written.');
+      const stop = api().assets.onProgress((line) => store.notify('info', line));
+      try {
+        const { text } = await run(dir, name, input);
+        await store.loadMocapAssets();
+        return text;
+      } finally {
+        stop();
+      }
+    },
+  };
 }
 
 /** A character made or changed from settings alone: no script, so the card just says what it will be. */

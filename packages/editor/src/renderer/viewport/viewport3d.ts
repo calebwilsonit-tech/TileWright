@@ -267,6 +267,8 @@ export class Viewport3DController {
     this.raf = requestAnimationFrame(tick);
   }
 
+  private garments = store.state.garments;
+
   private tilesetFor(): TileSet | undefined {
     const list = store.state.project?.project.tileset;
     return list && list.length > 0 ? tilesetFromList(list) : undefined;
@@ -300,6 +302,10 @@ export class Viewport3DController {
   private onStoreChange(): void {
     if (store.doc !== this.doc) this.setDoc(store.doc);
     this.renderer3d.setBakedModelLods(bakedModelLods());
+    if (store.state.garments !== this.garments) {
+      this.garments = store.state.garments;
+      this.renderer3d.refreshOutfits();
+    }
     this.syncGizmoState();
     this.editDirty = true;
   }

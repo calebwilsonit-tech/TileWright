@@ -113,7 +113,12 @@ def armhole(t, p):
         u = limb.at(0.1)[1]
         turn = np.arctan2(-u[1], u[0] * x) - np.radians(28)  # the seam stands steeper than the sleeve is cut
         n = np.array([np.cos(turn) * x, -np.sin(turn), 0])
-        d = np.linalg.norm(np.cross(p - limb.points[0], u), axis=1)
+        d = np.full(len(p), np.inf)  # from the arm, bent as it is, and its line on past both ends
+        last = len(limb.points) - 2
+        for i in range(last + 1):
+            a, v = limb.points[i], limb.points[i + 1] - limb.points[i]
+            k = np.clip((p - a) @ v / (v @ v), -np.inf if i == 0 else 0, np.inf if i == last else 1)
+            d = np.minimum(d, np.linalg.norm(p - a - k[:, None] * v, axis=1))
         out = np.maximum(out, np.where(p[:, 0] * x > 0, sdf.smin((p - limb.points[0] - 6 * n) @ n, t.thick[s] + 42 - d, 30.0), -1e3))
     return out
 
