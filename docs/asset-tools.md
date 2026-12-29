@@ -73,7 +73,7 @@ and hashed binary wheels, and loads only safetensors weights. BiRefNet includes 
 ComfyUI runs as a separate program bound to loopback with external API and custom nodes disabled, except one small
 step of ours that saves memory (`comfy_views.py`). Inference is offline. Linux workers share a file lock, so heavy jobs
 run one at a time, each in a systemd unit of its own. The unit leaves 3 GiB of the free RAM alone and is capped at
-14 GiB of RAM and 4 GiB of swap. A character needs about 14 GiB of the two together for moments. Have 14 GiB free, or it
+14 GiB of RAM and 4 GiB of swap. A character needs about 15 GiB of the two together for moments. Have 14 GiB free, or it
 will not start. A job that asks for more than its cap is stopped, and nothing else on the computer with it. Close programs
 that use much graphics memory too.
 

@@ -271,7 +271,8 @@ print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITIO
       expect(slim.lods[0]!.ways['hair volume']).toBe('ribbons');
       expect(slim.lods[0]!.parts['hair volume']).toBeGreaterThan(300);
       expect(slim.lods[0]!.parts['hair volume']! % 2).toBe(0);
-      await whole(path.join(models, 'far.glb'), 'far');
+      const far = await glb(path.join(models, 'far.glb'));
+      expect(new Set(far.meshes.flatMap((m) => m.extras?.targetNames ?? [])).size).toBe(52);
       await expect(runAssetTool('edit_model', { model: 'assets/models/ann.glb', changes: { 'face.neck': 1.3 } }, { root })).rejects.toThrow(/no setting "face.neck"/);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
