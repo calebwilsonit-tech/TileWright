@@ -3,6 +3,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { ClothSurface, restOn, tuckUnder, type Cling, type Layer, type Tucked } from './cloth-layers';
 import { GARMENT_JOINTS, fitFor, readGarment, rememberGarment, resolveOutfit, type GarmentData, type GarmentFit } from './garment';
 import { applyLooks3D, isInkLine3D } from './looks3d';
+import { applyLining3D } from './realism3d';
 
 /** What of a frame may go into dressing somebody, in milliseconds: nobody should see a hitch when clothes are changed. */
 const SLICE = 5;
@@ -356,6 +357,7 @@ export class Outfit3D {
         first.parent!.add(m);
         level.added.push(m);
         applyLooks3D(m);
+        m.traverse((o) => { for (const mat of [(o as THREE.Mesh).material ?? []].flat()) applyLining3D(mat); });
         this.host.prepare(m);
       }
     }

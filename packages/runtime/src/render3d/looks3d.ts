@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyMaterialRealism3D } from './realism3d';
+import { applyHairLight3D, applyMaterialRealism3D } from './realism3d';
 
 /**
  * How a model asks to be drawn. glTF materials can only describe real surfaces, so the asset tools write the rest into a material's extras
@@ -8,7 +8,8 @@ import { applyMaterialRealism3D } from './realism3d';
  * - `tw_shading`: "toon" (light in steps) or "unlit" (the plain colour); `tw_bands` how many steps, `tw_shade` the darkest one's tint (#hex)
  * - `tw_outline`: an ink line round the shape, in metres; `tw_ink` its colour (#hex)
  * - `tw_subsurface`: how much light goes into it, 0 to 1
- * - `tilewrightShading`: "hair" for cards of hair, whose edges are then soft
+ * - `tilewrightShading`: "hair" for cards of hair, whose edges are then soft and whose strands are lit as strands. Cut-out cards of a
+ *   material whose name begins with "hair" are drawn so as well: hair made before the extra was written, or by another program
  *
  * Any GLB may use them, whoever made it.
  */
@@ -117,6 +118,22 @@ function outlined(mesh: THREE.Mesh, ink: THREE.Material): THREE.Mesh {
 /** Whether a mesh is only the ink round another one: it throws no shadow and has no surface of its own. */
 export const isInkLine3D = (mesh: THREE.Mesh): boolean => !Array.isArray(mesh.material) && mesh.material?.name === INK;
 
+/** Cards of hair: said so by the model, or cut out of a picture and called hair. */
+function isHair(m: THREE.Material): boolean {
+  const x = m.userData as Record<string, unknown>;
+  return x.tilewrightShading === 'hair' || (x.tw_shading === undefined && x.tilewrightShading === undefined && m.alphaTest > 0 && /^hair\b/i.test(m.name));
+}
+
+/** Edges as soft as the picture's many samples allow. The canvas itself must stay opaque there, or the page behind it shines through as bright dots. */
+function softEdges(m: THREE.Material): void {
+  m.alphaToCoverage = true;
+  m.blending = THREE.CustomBlending;
+  m.blendSrc = THREE.OneFactor;
+  m.blendDst = THREE.ZeroFactor;
+  m.blendSrcAlpha = THREE.OneFactor;
+  m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+}
+
 /** Draw a loaded model the way its materials ask for. Returns how many meshes were changed. */
 export function applyLooks3D(root: THREE.Object3D): number {
   const done = new Map<THREE.Material, THREE.Material>();
@@ -132,9 +149,13 @@ export function applyLooks3D(root: THREE.Object3D): number {
       if (x.tw_shading === 'toon' || x.tw_shading === 'unlit') {
         to = redrawn(mat as THREE.MeshStandardMaterial);
         mat.dispose();
+        if (x.tilewrightShading === 'hair') softEdges(to);
       } else if (amount(x.tw_subsurface, 1)) {
-        // the engine's effect adds its light to the skin's own, whatever the skin's colour is: a fifth of it already warms the shadow side
-        applyMaterialRealism3D(mat, { subsurface: amount(x.tw_subsurface, 1) * 0.2, subsurfaceColor: 0xff6a4a });
+        // a fifth of the engine's effect already warms the shadow side; it takes the skin's own colour along, or painted stubble would glow red
+        applyMaterialRealism3D(mat, { subsurface: amount(x.tw_subsurface, 1) * 0.2, subsurfaceColor: 0xff6a4a }, true);
+      } else if (isHair(mat)) {
+        softEdges(mat);
+        applyHairLight3D(mat);
       }
     }
     done.set(mat, to);
@@ -145,10 +166,9 @@ export function applyLooks3D(root: THREE.Object3D): number {
     if (!mesh.isMesh) return;
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const x = (list[0]?.userData ?? {}) as Record<string, unknown>;
-    if (!list.some((m) => m && Object.keys(m.userData).some((k) => k.startsWith('tw_') || k === 'tilewrightShading'))) return;
+    if (!list.some((m) => m && (isHair(m) || Object.keys(m.userData).some((k) => k.startsWith('tw_') || k === 'tilewrightShading')))) return;
     changed++;
     mesh.material = Array.isArray(mesh.material) ? list.map(look) : look(list[0]!);
-    for (const m of [mesh.material].flat()) if ((m.userData as Record<string, unknown>).tilewrightShading === 'hair') m.alphaToCoverage = true;
     const width = amount(x.tw_outline, 1);
     if (!width) return;
     const colour = hex(x.tw_ink, '#000000');

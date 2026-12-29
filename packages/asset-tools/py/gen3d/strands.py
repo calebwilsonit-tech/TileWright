@@ -728,7 +728,7 @@ def parts(at):
     a, pics = np.load(at / "cards.npz"), np.load(at / "pictures.npz")
     cut = np.cumsum(a["count"])[:-1]
     part = Part("hair volume", a["verts"], np.split(a["faces"], cut), np.split(a["tex"], cut), "hair volume")
-    return [part], {"hair volume": Look(two_sided=True, ior=1.36, rough=0.62, pictures={k: pics[k].astype(np.float32) for k in pics.files}, name="hair volume")}
+    return [part], {"hair volume": Look(shading="hair", two_sided=True, ior=1.36, rough=0.62, pictures={k: pics[k].astype(np.float32) for k in pics.files}, name="hair volume")}
 
 
 if __name__ == "__main__":

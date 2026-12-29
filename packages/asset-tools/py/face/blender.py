@@ -52,7 +52,9 @@ def _material(name, look, folder):
     # What glTF has no words for goes in the material's extras, for renderers that can show it: the engine, and render_model.
     if look.subsurface:
         m["tw_subsurface"] = look.subsurface
-    if look.shading != "pbr":
+    if look.shading == "hair":
+        m["tilewrightShading"] = "hair"
+    elif look.shading != "pbr":
         m["tw_shading"] = look.shading
         if look.shading == "toon":
             m["tw_bands"] = int(look.bands)

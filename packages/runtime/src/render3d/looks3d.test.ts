@@ -105,4 +105,41 @@ describe('looks a model asks for in its material extras', () => {
     expect(() => applyLooks3D(mesh)).not.toThrow();
     expect(mesh.children).toHaveLength(0);
   });
+
+  const cards = (extras: Record<string, unknown>, more: THREE.MeshStandardMaterialParameters): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> => {
+    const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.5, map: new THREE.Texture(), ...more });
+    mat.userData = extras;
+    return new THREE.Mesh(new THREE.PlaneGeometry(), mat);
+  };
+  const standard = (mat: THREE.Material): { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> } => {
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    mat.onBeforeCompile(shader as never, undefined as never);
+    return shader;
+  };
+
+  it('lights cards of hair as strands, whether the model says so or only calls them hair', () => {
+    for (const mesh of [cards({ tilewrightShading: 'hair' }, { name: 'x' }), cards({}, { name: 'hair volume-1024-packed' })]) {
+      expect(applyLooks3D(mesh)).toBe(1);
+      expect(mesh.material.alphaToCoverage).toBe(true);
+      // soft edges must not make holes in the canvas, or the page behind it shines through them
+      expect(mesh.material).toMatchObject({ blending: THREE.CustomBlending, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
+      const s = standard(mesh.material);
+      // every place it needs in the installed three.js
+      for (const part of ['#define RE_Direct RE_Direct_Hair', 'float twCover', 'float faceDirection = 1.0;', 'twStrand = normalize(']) expect(s.fragmentShader).toContain(part);
+      expect(s.fragmentShader).not.toContain('#include <normal_fragment_begin>');
+      expect(s.vertexShader).toContain('worldPosition.xyz += ');
+    }
+  });
+
+  it('leaves alone what is called hair but is no card, and other cards', () => {
+    for (const mesh of [cards({}, { name: 'hair', alphaTest: 0 }), cards({}, { name: 'leaves' }), cards({}, { name: 'chair' })]) expect(applyLooks3D(mesh)).toBe(0);
+  });
+
+  it('lets light into skin in the colour the skin has there', () => {
+    const mesh = face({ tw_subsurface: 1 });
+    applyLooks3D(mesh);
+    const s = standard(mesh.material as THREE.Material);
+    expect((s.uniforms.uSss!.value as THREE.Vector2).y).toBe(1);
+    expect(s.fragmentShader).toContain('min(diffuseColor.rgb * 2.0');
+  });
 });
