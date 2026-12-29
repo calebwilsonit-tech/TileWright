@@ -349,7 +349,11 @@ class Garment:
             trunk = BVHTree.FromPolygons(skin.tolist(), f.tris[self.groups(grown)[-1][1]].tolist())
             arm = f.share(f.weights, *(s + b for s in f.sides for b in ("LowerArm", "Hand", *FINGERS))) + 0.6 * f.share(f.weights, *(s + "UpperArm" for s in f.sides))
             fallen = apart_from_arms(fallen, faces, paint.armhole(t, grown) > 0, hung, pose, trunk, (skin, f.tris[(arm > 0.55)[f.tris].all(1)]), 28.0 if kind == "jacket" else 4.0)
-        fallen = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0), [] if kind == "boots" else self.groups(grown))
+        clear = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0), [] if kind == "boots" else self.groups(grown))
+        if kind == "boots":  # but the toe cap keeps its shape: what is in it is hidden, and toes would dent it from inside
+            toe = np.select([self.extra["side"] * x > 0 for x in f.sides.values()], [paint.S(0.5, 0.6, t.last[s]["inside"](grown)[0]) for s in f.sides])[:, None]
+            clear += (fallen - clear) * toe
+        fallen = clear
         if kind != "boots":
             weights = self.worn_in(fallen, grown, *self.hung_on(fallen, grown, allowed, faces), faces, log)
         self.edges = named_edges(kind, t, grown, faces)
@@ -454,7 +458,8 @@ class Garment:
         if style.real:
             folded = finish.folds(verts, uvs, faces, self.high, self.high_faces, size) if self.kind != "boots" else None
         whole, all_faces, all_uvs, source = finish.turned(verts, faces, uvs, near, thick, h["wide"])
-        ao = finish.shade(whole, all_faces, f.verts, f.tris) if not flat else np.ones(len(whole))
+        under = f.tris[f.share(f.weights, *(s + b for s in f.sides for b in ("Foot", "Toes")))[f.tris].max(1) < 0.3] if self.kind == "boots" else f.tris  # a foot in a boot shades nothing
+        ao = finish.shade(whole, all_faces, f.verts, under) if not flat else np.ones(len(whole))
         ao = sdf.smooth(ao, sdf.neighbours(all_faces, len(whole)), 2, 0.5)
         part = g.Part("garment", grown, faces, uvs)
         columns = {"p": grown, **extra, "ao": ao[: len(verts)]}
@@ -489,6 +494,12 @@ class Garment:
                 continue
             v, q, which = made
             w, still = near.read(v, self.weights, self.high - self.grown)
+            # as far from the leather as it was laid, also where that was moved off the skin since
+            was, now = (BVHTree.FromPolygons(c.tolist(), upper) for c in (self.grown, self.high))
+            for i, p in enumerate(v):
+                far = was.find_nearest(p.tolist())[3]
+                at, n, _, _ = now.find_nearest((p + still[i]).tolist())
+                still[i] += n * (far - (p + still[i] - np.array(at)) @ np.array(n))
             faces = [*faces, *([i + len(verts) for i in f] for f in q)]
             panel = np.concatenate([panel, 1000 * (2 + x) + which])
             verts, grown, weights = np.concatenate([verts, v + still]), np.concatenate([grown, v]), np.concatenate([weights, finish.four(w)])

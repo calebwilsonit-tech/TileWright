@@ -334,7 +334,7 @@ class Tailor:
             half[ends], mid[ends] = np.maximum(half[ends], half[keep]), mid[keep] + 0.5 * (mid[ends] - mid[keep])
             half[-1 if b == 1.0 else 0] = half[keep]
         # over the toes no lower than a cap is, then rising to the instep without a dent
-        cap = 0.33 * ball + room
+        cap = 0.31 * ball + room
         high = np.maximum(calm(rows[:, 2], 3) + room + 1.5, cap)
         high = np.minimum(np.maximum.accumulate(high[::-1])[::-1], foot + 60)
         high = np.where(at > 0.55, np.minimum(high, cap + (0.93 - at).clip(0) * 0.80 * long), high)
@@ -349,20 +349,27 @@ class Tailor:
             """How far outside the outline on the ground: nearly a distance."""
             a, off, wide = inside(p)
             wide = np.maximum(wide + more, 1.0)
-            toe, heel_ = 0.56 * ball + more, 0.32 * ball + more
+            toe, heel_ = (0.56 + 0.08 * held) * ball + more, 0.32 * ball + more
             along = np.where(a > 0.5, a * long - (long + more - toe), (heel_ - more) - a * long)
             reach = np.where(a > 0.5, toe, heel_)
             k = np.where(a > 0.5, 2.15, 2.4)
             near = (np.abs(off) / wide) ** k + (np.clip(along, 0, None) / reach) ** k
             return np.where(along > 0, (np.maximum(near, 1e-9) ** (1 / k) - 1) * np.minimum(wide, reach), np.abs(off) - wide)
 
+        # bare toes spread; a boot holds them together, as far as they still have room in it
+        loose = half
+        for held in (1.0, 0.7, 0.4, 0.0):
+            half = loose * (1 - 0.13 * held * S(0.58, 0.86, at))
+            if print_(low).max() < 7:
+                break
+
         legs = self.verts[self.legged[side] > 0.5]
         ring = Tube(legs[legs[:, 1] > ankle[1] - 15], self.leg[side].points[::-1], ankle[1] - 10, top + 30, lambda y: room + 1.5 + 3.0 * S(top - 30, top - 8, y), 0.35, taut=0.25)
         x = self.figure.sides[side]
 
         def upper(p):
-            own = np.where(p[:, 0] * x > 0, self.skin(p) - room, 1e3)
             a, off, wide = inside(p)
+            own = np.where(p[:, 0] * x > 0, self.skin(p) - room, 1e3) + 12 * held * S(0.5, 0.66, a)
             y = p[:, 1] - floor
             # a vault over the foot: upright beside the sole, round on top, and leaning in a little
             tall = np.interp(a, at, high)

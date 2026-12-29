@@ -458,7 +458,13 @@ def laces(last, verts, faces):
     at = lambda s: np.array([np.interp(s, far, line[:, k]) for k in range(3)])  # noqa: E731
 
     def on(s, q, lift):
-        p, n, _, _ = tree.find_nearest((at(s) + side * q).tolist())
+        """A place on the leather, `q` to the side of the lacing: stepped off along it, for a narrow ankle turns away under a straight line."""
+        p, n, _, _ = tree.find_nearest(at(s).tolist())
+        go = side * np.sign(q)
+        for _ in range(int(np.ceil(abs(q) / 3))):
+            go = go - np.array(n) * (go @ np.array(n))
+            go /= max(np.linalg.norm(go), 1e-6)
+            p, n, _, _ = tree.find_nearest((np.array(p) + go * abs(q) / np.ceil(abs(q) / 3)).tolist())
         return np.array(p) + np.array(n) * lift, np.array(n)
 
     rows, strands = eyelets(last), []
@@ -474,11 +480,9 @@ def laces(last, verts, faces):
         loop = [(0, 0, 0), (9, 1, 3), (20, 9, 4), (26, 20, 3), (21, 27, 2.4), (13, 20, 2.6), (6, 9, 2.8), (0, 1, 1)]
         tail = [(0, 0, 0.5), (4, 9, 2.6), (8, 20, 2.0), (9, 33, 1.6), (12, 44, 1.4)]
         for shape in (loop, tail):
-            pts = []
-            for q, s, lift in shape:
-                p, n = on(rows[0] + s, sign * q, lift + 1.4 + 0.09 * q)
-                pts.append((p, n))
-            strands.append(pts)
+            k = np.linspace(0, len(shape) - 1, 4 * len(shape) - 3)  # close enough together not to cut through a narrow ankle
+            q, s, lift = (np.interp(k, np.arange(len(shape)), c) for c in np.array(shape, float).T)
+            strands.append([on(rows[0] + b, sign * a, c + 1.6 + 0.04 * a) for a, b, c in zip(q, s, lift)])
     strands.append([(knot + side * x, out) for x in (-4.5, -1.5, 1.5, 4.5)])
     v, f, which, total = [], [], [], 0
     for i, pts in enumerate(strands):
