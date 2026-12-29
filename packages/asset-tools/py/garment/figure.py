@@ -79,8 +79,10 @@ class Figure:
                 used, new = np.unique(mine, return_inverse=True)
                 if not self.bare and np.linalg.norm(np.ptp(verts[used], axis=0)) * self.unit < 110 and weights[used][:, tips].sum(1).mean() < 0.5:
                     continue  # a button, a buckle
-                new = new.reshape(-1, 3)
-                self.pieces.append((at + new, closed(new)))
+                new, shut = new.reshape(-1, 3), closed(new)
+                if shut and np.einsum("ij,ij->", verts[used][new[:, 0]], np.cross(verts[used][new[:, 1]], verts[used][new[:, 2]])) < 0:
+                    new = new[:, ::-1]  # it was built inside out
+                self.pieces.append((at + new, shut))
                 v.append(verts[used]), t.append(at + new), w.append(weights[used])
                 at += len(used)
         if not v:

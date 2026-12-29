@@ -14,7 +14,7 @@ CLOTH = {
     "smooth": dict(cell=13.0, stiff=5.0, calm=6, share=0.55, size=0.5),
     "toon": dict(cell=13.0, stiff=5.0, calm=6, share=0.55, size=0.5),
     "flat": dict(cell=13.0, stiff=5.0, calm=6, share=0.55, size=0.5),
-    "facets": dict(cell=18.0, stiff=12.0, calm=2, share=0.07, size=0.25),
+    "facets": dict(cell=18.0, stiff=12.0, calm=2, share=0.11, size=0.25),
 }
 
 

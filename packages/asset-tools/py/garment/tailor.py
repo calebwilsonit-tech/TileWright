@@ -157,6 +157,19 @@ class Tailor:
             out[s] = t, S(self.thick[s] + 75, self.thick[s] + 25, d) * (p[:, 0] * self.figure.sides[s] > 0)
         return out
 
+    def cuff(self, s, sleeve):
+        """How far down the arm a sleeve may go, and how thick the arm is there if the hand has to be left out of it: a long one ends where the hand
+        begins, which on a drawn hand like a ball is above the wrist."""
+        limb, mine = self.arm[s], self.verts[self.armed[s] > 0.6]
+        t, d = limb.along(mine)
+        t, wide = t * limb.long.sum(), lambda lo, hi: float(np.percentile(d[q], 90)) if (q := (t > lo) & (t < hi)).sum() > 5 else 0.0
+        end = sleeve * limb.long.sum()
+        least = min(end, limb.long[0] + 0.45 * limb.long[1])
+        while end > least and wide(end, end + 34) > 1.25 * max(wide(end - 80, end - 40), 1.0):
+            end -= 6
+        ball = end < sleeve * limb.long.sum()
+        return max(end, least) / limb.long.sum(), wide(end - 70, end - 25) if ball else None
+
     def neckline(self, wide, drop):
         """A slanting cut round the root of the neck: from the nape down to the pit of the throat, `drop` further down in front, `wide` lower all round."""
         n, (rx, rz) = self.neck, self.neck_wide
@@ -179,6 +192,7 @@ class Tailor:
         """A shirt, or a jacket. `hem`: millimetres below the hip joints. `sleeve`: how far down the arm. `stand`: the height of a collar that
         stands up, in place of a neckline. `slit`: (at the hem, at the neck), half the gap it is open in front."""
         low = max(self.hip - hem, self.floor + 60)
+        far = {s: self.cuff(s, sleeve) if sleeve > 0.8 else (sleeve, None) for s in self.arm}
         tube = Tube(self.trunk, self.spine, low - 40, self.shoulder - 40, lambda y: ease, gather)
         top = self.shoulder - 95
 
@@ -188,12 +202,21 @@ class Tailor:
             for t, on in self.sleeve_at(p).values():
                 wide_ = sleeve_ease[0] + (sleeve_ease[1] - sleeve_ease[0]) * np.clip(t / max(sleeve, 0.05), 0, 1.2)
                 more = more + (wide_ - close) * on * S(0.02, 0.16, t)
-            return sdf.smin(self.skin(p) - more, hang, 34.0)
+            skin = self.skin(p)
+            for s, x in self.figure.sides.items():
+                end, thick = far[s]
+                if thick:  # a hand like a ball would make a bell of the cuff: there it is cut to the arm alone
+                    t, d = self.arm[s].along(p)
+                    past = (t - end) * self.arm[s].long.sum()
+                    skin = np.where(p[:, 0] * x > 0, skin + (d - thick - skin) * S(-75, -35, past) * (d < self.thick[s] + 150), skin)
+            return sdf.smin(skin - more, hang, 34.0)
 
         lo, hi = self.verts.min(0) - 50, self.verts.max(0) + 50
-        lo[1], hi[1] = low - 50, self.neck[1] + (60 if stand is None else stand + 50)
+        # long arms reach below the hem: their sleeves go on there, and the hem is not cut across them
+        ends = [self.arm[s].at(far[s][0])[0][1] - self.thick[s] for s in self.arm]
+        lo[1], hi[1] = min(low, *ends) - 50, self.neck[1] + (60 if stand is None else stand + 50)
         verts, faces = self.shell(field, lo, hi)
-        cuts = [Cut((0, low, 0), (0, -1.0, 0))]
+        cuts = [Cut((0, low, 0), (0, -1.0, 0), lambda p: (np.max([on for _, on in self.sleeve_at(p).values()], 0) < 0.4) | (tube(p) < 30))]
         if stand is None:
             cuts.append(self.neckline(wide, drop))
         else:
@@ -210,8 +233,9 @@ class Tailor:
             cuts.append(Hole(open_))
             self.slit = lambda p: -open_(p)
         for s, x in self.figure.sides.items():
-            a, u = self.arm[s].at(sleeve)
-            cuts.append(Cut(a, u, lambda p, s=s, x=x: (p[:, 0] * x > 0) & (self.arm[s].along(p)[0] > 0.12) & (self.arm[s].along(p)[1] < self.thick[s] + 70)))
+            a, u = self.arm[s].at(far[s][0])
+            wide_hand = max(self.thick[s], float(np.percentile(self.arm[s].along(self.verts[self.armed[s] > 0.6])[1], 99)))
+            cuts.append(Cut(a, u, lambda p, s=s, x=x, w=wide_hand: (p[:, 0] * x > 0) & (self.arm[s].along(p)[0] > 0.12) & (self.arm[s].along(p)[1] < w + 70)))
         self.low = low
         return largest(*cut(verts, faces, cuts), share=0.5)
 

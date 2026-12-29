@@ -93,7 +93,7 @@ def cut(t, kind, options):
         return t.top(ease=ease, sleeve=long, hem=o.get("hem", 10), close=5, sleeve_ease=(8, 20 if long < 0.6 else 14), wide=8 + 12 * o.get("neck", 0.3), drop=6 + 50 * o.get("neck", 0.3) ** 2)
     if kind in ("trousers", "shorts"):
         return t.trousers(ease=10 + 10 * o.get("loose", 0), length=1.0 if kind == "trousers" else o.get("length", 0.42), hem=68.0 if kind == "trousers" else 0.0)
-    return t.top(ease=28 + 12 * o.get("loose", 0), sleeve=o.get("sleeves", 0.99), hem=o.get("hem", 45), close=15, sleeve_ease=(17, 22), stand=46, slit=(13, 13 + 48 * o.get("open", 1.0)))
+    return t.top(ease=28 + 12 * o.get("loose", 0), sleeve=o.get("sleeves", 0.99), hem=o.get("hem", 45), close=15, sleeve_ease=(17, 22), stand=46, slit=(1.3 * t.voxel, 1.3 * t.voxel + 48 * o.get("open", 1.0)))  # coarse cloth needs a wider gap, or its two edges touch
 
 
 def pressed(verts, faces, wide=26.0, rounds=14):
@@ -194,6 +194,42 @@ def tidy(faces, panel, rounds=3):
     return panel
 
 
+def apart_from_sleeves(verts, faces, sleeve, weights, pose, rounds=4, gap=4.0):
+    """The body of a jacket pushed in from its sleeves where the arms hang down into it: cloth does not go through cloth, and a wide skirt would
+    come out on the other side of the arm. `pose`: how the arms really hang."""
+    now = glb.moved(verts, weights, pose)
+    pairs, out = sdf.neighbours(faces, len(verts)), np.zeros((len(verts), 3))
+    whole = sleeve[np.array([f[0] for f in faces])] & sleeve[np.array([f[1] for f in faces])] & sleeve[np.array([f[2] for f in faces])]
+    for side in (1, -1):
+        mine = [list(f) for f, w in zip(faces, whole) if w and now[f[0], 0] * side > 0]
+        if not mine:
+            continue
+        arm = now[np.unique(np.concatenate(mine))]
+        tree = BVHTree.FromPolygons(now.tolist(), mine)
+        near = np.nonzero(~sleeve & (now[:, 0] * side > 0) & (now[:, 1] < arm[:, 1].max() - 0.3 * np.ptp(arm[:, 1])) & (now[:, 1] > arm[:, 1].min() - 20))[0]
+        for _ in range(rounds):
+            need = np.zeros(len(verts))
+            for i in near:
+                p = now[i] + out[i]
+                far, at = 0.0, p.copy()
+                for _ in range(6):  # through both walls of the sleeve, and every fold of it
+                    hit = tree.ray_cast(at.tolist(), (-side, 0.0, 0.0), 260.0)
+                    if hit[0] is None:
+                        break
+                    far = abs(hit[0][0] - p[0]) + gap
+                    at = np.array(hit[0]) - np.array([side * 0.5, 0, 0])
+                need[i] = far if far <= 170 and p[0] * side - far > 0 else 0
+            if need.max() < 0.5:
+                break
+            # those around go with them, less and less
+            calm = need
+            for _ in range(8):
+                calm = np.maximum(need, sdf.smooth(np.column_stack([calm, calm, calm]), pairs, 3, 0.5)[:, 0])
+            calm[sleeve] = 0
+            out[:, 0] -= side * calm
+    return verts + out
+
+
 class Garment:
     def __init__(self, fitting, kind, options, seed=1, log=print):
         self.fit, self.kind, self.how, self.options, self.seed = fitting, kind, KINDS[kind], options, seed
@@ -244,6 +280,11 @@ class Garment:
             fallen = sdf.smooth(fallen, sdf.neighbours(faces, len(fallen)), style.cloth["calm"], 0.4)
             log("hung")
         fallen = pressed(fallen, faces)
+        if kind != "boots" and not legs:
+            clip = next((c for c in fitting.body.clips if c.lower().split("_")[0] == "idle"), None)
+            pose = f.sized(fitting.body.moment(clip, 0)) if clip else f.apart(0.0)
+            hung = self.hung_on(fallen, grown, allowed, faces)[1]
+            fallen = apart_from_sleeves(fallen, faces, paint.armhole(t, grown) > 0, hung, pose)
         fallen = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0))
         if kind != "boots":
             weights = self.worn_in(fallen, grown, *self.hung_on(fallen, grown, allowed, faces), faces, log)
@@ -366,8 +407,10 @@ class Garment:
         pictures = list(d.done())
         if folded is not None:
             pictures[1] = finish.together(folded, pictures[1])
-        if flat:  # one colour to each face: that of its middle
-            all_uvs = [np.repeat(np.asarray(u).mean(0)[None], len(u), 0) for u in all_uvs]
+        if flat:  # one colour to each face: that of its middle. A band along an opening is narrower than a face, and would give it spikes: cloth
+            # takes its colour from the corner that lies furthest in
+            deep = [None] * len(all_faces) if self.kind == "boots" else [int(np.argmax(near[source[list(q)]])) for q in all_faces]
+            all_uvs = [np.repeat((np.asarray(u).mean(0) * (1.0 if k is None else 0.15) + (0 if k is None else np.asarray(u)[k] * 0.85))[None], len(u), 0) for u, k in zip(all_uvs, deep)]
         return (whole, all_faces, all_uvs, weights[source], np.concatenate([near, np.full(len(whole) - len(verts), -1.0)])), pictures
 
     def covers(self, verts, faces):

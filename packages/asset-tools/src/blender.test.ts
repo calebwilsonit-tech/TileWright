@@ -191,6 +191,59 @@ print("TW: masked", len(masks))
     }
   }, 600_000);
 
+  it('sews clothes for a drawn body: on its own bones, drawn as it is, whole, and with sleeves that long arms do not lose at the hem', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-wardrobe-'));
+    try {
+      const sheet = JSON.parse(await fs.readFile(new URL('../py/face/drawn/examples/ferry-captain.json', import.meta.url), 'utf8')) as Record<string, never> & { neck: Record<string, unknown>; body: { torso: Record<string, unknown>; arms: Record<string, unknown>; pieces?: unknown } };
+      sheet.neck.colour = 'skin';
+      sheet.body.torso.colour = 'skin';
+      // arms that reach further down than the jacket does
+      sheet.body.arms = { ...sheet.body.arms, colour: 'skin', cuff: false, path: [[29, -14], [48, -50], [56, -94]] };
+      delete sheet.body.pieces;
+      await runAssetTool('make_character', { name: 'captain', sheet }, { root });
+      const body = 'assets/models/captain.glb';
+      const { text } = await runAssetTool('make_garment', { name: 'coat', kind: 'jacket', bodies: [body], textureSize: 512 }, { root });
+      expect(text).toMatch(/covers .*torso.*toon, as its wearer/);
+      const garment = JSON.parse(await fs.readFile(path.join(root, 'assets/garments/coat.garment.json'), 'utf8')) as { slot: string; layer: number; fits: { body: string; levels: number }[] };
+      expect(garment).toMatchObject({ slot: 'outer', layer: 40, fits: [{ body, levels: 2 }] });
+      for (const level of ['', '-lod1', '-lod2']) {
+        const bytes = await fs.readFile(path.join(root, `assets/garments/coat.captain${level}.glb`));
+        const long = bytes.readUInt32LE(12), bin = 28 + long;
+        const j = JSON.parse(bytes.subarray(20, 20 + long).toString()) as { nodes: { name: string }[]; skins: { joints: number[] }[]; materials: { extras?: Record<string, unknown> }[]; meshes: { primitives: { indices: number; attributes: Record<string, number> }[] }[]; accessors: { bufferView: number; byteOffset?: number; count: number; componentType: number }[]; bufferViews: { byteOffset?: number }[] };
+        expect(j.skins[0]!.joints.every((b) => /^(hips|spine|chest|upperChest|neck|head|jaw|(left|right)[A-Z]\w+)$/.test(j.nodes[b]!.name)), level).toBe(true);
+        expect(j.materials[0]!.extras).toMatchObject({ tw_shading: 'toon' });
+        const from = (a: number): number => bin + (j.bufferViews[j.accessors[a]!.bufferView]!.byteOffset ?? 0) + (j.accessors[a]!.byteOffset ?? 0);
+        const { indices, attributes } = j.meshes[0]!.primitives[0]!;
+        const at = (i: number, k: number): number => bytes.readFloatLE(from(attributes.POSITION!) + i * 12 + k * 4);
+        const same = (i: number): string => [0, 1, 2].map((k) => Math.round(at(i, k) * 1e4)).join();
+        const { count, componentType } = j.accessors[indices]!;
+        const corner = (n: number): number => (componentType === 5125 ? bytes.readUInt32LE(from(indices) + n * 4) : bytes.readUInt16LE(from(indices) + n * 2));
+        // the openings: sides of triangles that no other triangle has
+        const sides = new Map<string, [string, string]>();
+        for (let t = 0; t < count; t += 3) {
+          const c = [0, 1, 2].map((k) => same(corner(t + k)));
+          for (let k = 0; k < 3; k++) {
+            const a = c[k]!, b = c[(k + 1) % 3]!;
+            if (a !== b && !sides.delete(`${b} ${a}`)) sides.set(`${a} ${b}`, [a, b]);
+          }
+        }
+        const open = new Map<string, string>();
+        const ring = (x: string): string => (open.get(x) === x || !open.has(x) ? x : ring(open.get(x)!));
+        for (const [a, b] of sides.values()) {
+          for (const x of [a, b]) if (!open.has(x)) open.set(x, x);
+          open.set(ring(a), ring(b));
+        }
+        const rings = new Map<string, number>();
+        for (const x of open.keys()) rings.set(ring(x), (rings.get(ring(x)) ?? 0) + 1);
+        expect([...rings.values()].filter((n) => n > 5).length, `openings${level}: the front with hem and collar, and two cuffs`).toBe(3);
+        const heights = [...open.keys()].map((x) => Number(x.split(',')[1]) / 1e4);
+        expect(Math.min(...heights), level).toBeGreaterThan(0);
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 300_000);
+
   it('refuses a style that says something the recipe does not know, and names the place', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-style-'));
     try {
