@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isDeviceName } from '../../assistant/src/path-rules';
 import type { AssetToolSpec } from './specs';
 
 /** The kinds of garment there are, where each is worn, and what can be set on it. py/garment/make.py has the same kinds. */
@@ -39,7 +40,7 @@ export const GARMENT_SPECS: AssetToolSpec[] = [
     permission: 'write',
     description: `Make a garment that characters can put on, take off and swap while the game runs, for one or several bodies. Kinds: ${Object.entries(GARMENT_KINDS).map(([k, v]) => `${k} (${v.what}; slot ${v.slot})`).join(', ')}. It is cut to each body's own shape and dropped onto it as real cloth, so every body gets its own fit: a man, a woman, somebody heavier or taller, a goblin, a drawn character. It hangs on that body's own bones, with two lighter copies. It is drawn the way its wearer is drawn (toon steps, ink lines, flat faces, or realistic cloth); "style" or "drawing" says otherwise. Best on a base body (generate_asset with "base"). Saves assets/garments/<name>.garment.json. Takes about a minute for each body. Put it on with the object's mesh.outfit, or in a script with api.self.wear(...). Afterwards look at it with render_model.`,
     schema: z.object({
-      name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/).describe('Its file name: letters, numbers, - and _.'),
+      name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/).refine((n) => !isDeviceName(n), 'That name is a device on Windows (like CON or COM1), so it cannot be a file.').describe('Its file name: letters, numbers, - and _.'),
       kind: z.enum(Object.keys(GARMENT_KINDS) as [GarmentKind, ...GarmentKind[]]),
       bodies: bodies.describe('The characters it is for, like ["assets/models/hero.glb"]. Each needs the engine\'s humanoid skeleton.'),
       ...garmentSettings,

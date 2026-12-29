@@ -117,8 +117,9 @@ describe('looks a model asks for in its material extras', () => {
     return shader;
   };
 
-  it('lights cards of hair as strands, whether the model says so or only calls them hair', () => {
-    for (const mesh of [cards({ tilewrightShading: 'hair' }, { name: 'x' }), cards({}, { name: 'hair volume-1024-packed' })]) {
+  it('lights cards of hair as strands when the model was made to be seen so', () => {
+    {
+      const mesh = cards({ tilewrightShading: 'hair', tw_look: 2 }, { name: 'x' });
       expect(applyLooks3D(mesh)).toBe(1);
       expect(mesh.material.alphaToCoverage).toBe(true);
       // soft edges must not make holes in the canvas, or the page behind it shines through them
@@ -131,15 +132,29 @@ describe('looks a model asks for in its material extras', () => {
     }
   });
 
-  it('leaves alone what is called hair but is no card, and other cards', () => {
-    for (const mesh of [cards({}, { name: 'hair', alphaTest: 0 }), cards({}, { name: 'leaves' }), cards({}, { name: 'chair' })]) expect(applyLooks3D(mesh)).toBe(0);
+  it('draws hair made before, blended hair and hair of other programs as it always did', () => {
+    const before = (mesh: ReturnType<typeof cards>) => ({ patch: mesh.material.onBeforeCompile, blending: mesh.material.blending, transparent: mesh.material.transparent });
+    for (const [mesh, soft] of [
+      [cards({}, { name: 'hair volume-1024-packed' }), false], // only called hair
+      [cards({ tilewrightShading: 'hair' }, { name: 'hair' }), true], // the engine's own characters before the new look
+      [cards({ tilewrightShading: 'hair', tw_look: 2 }, { name: 'hair', alphaTest: 0, transparent: true }), true], // see-through strands need their own blending
+    ] as const) {
+      const was = before(mesh);
+      applyLooks3D(mesh);
+      expect(before(mesh)).toEqual(was);
+      expect(mesh.material.alphaToCoverage).toBe(soft);
+    }
   });
 
-  it('lets light into skin in the colour the skin has there', () => {
-    const mesh = face({ tw_subsurface: 1 });
-    applyLooks3D(mesh);
-    const s = standard(mesh.material as THREE.Material);
-    expect((s.uniforms.uSss!.value as THREE.Vector2).y).toBe(1);
-    expect(s.fragmentShader).toContain('min(diffuseColor.rgb * 2.0');
+  it('lets light into skin in the colour the skin has there, but not into skin made before', () => {
+    const own = (extras: object): number => {
+      const mesh = face({ tw_subsurface: 1, ...extras });
+      applyLooks3D(mesh);
+      const s = standard(mesh.material as THREE.Material);
+      expect(s.fragmentShader).toContain('min(diffuseColor.rgb * 2.0');
+      return (s.uniforms.uSss!.value as THREE.Vector2).y;
+    };
+    expect(own({ tw_look: 2 })).toBe(1);
+    expect(own({})).toBe(0);
   });
 });

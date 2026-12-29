@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readGarment } from '../../runtime/src/render3d/garment';
 import { cli, type CliIo } from './cli';
 import type { BlenderJob } from './run';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
@@ -62,6 +63,39 @@ describe('garments', () => {
     // its file is data somebody else may have written
     await fs.writeFile(path.join(root, tee), JSON.stringify({ ...(await kept()), recipe: { kind: 'boom' } }));
     await expect(run('fit_garment', { garment: tee, bodies: [man] })).rejects.toThrow(/not valid/);
+  });
+
+  it('are kept without any path of this computer, however their files were named', async () => {
+    await fs.mkdir(path.join(root, 'art'));
+    await fs.writeFile(path.join(root, 'art', 'tee.png'), 'x');
+    await run('make_garment', { name: 'tee', kind: 't-shirt', bodies: [path.join(root, 'assets', 'models', 'man.glb'), man], drawing: path.join(root, 'art', 'tee.png') });
+    await run('fit_garment', { garment: path.join(root, 'assets', 'garments', 'tee.garment.json'), bodies: [path.join(root, 'assets', 'models', 'woman.glb')] });
+    const text = await fs.readFile(path.join(root, tee), 'utf8');
+    expect(text).not.toContain(path.basename(root));
+    // and it can be worn: the runtime takes nothing but paths inside the project
+    expect(readGarment(JSON.parse(text))!.fits.map((f) => f.body)).toEqual([man, woman]);
+    expect((await kept()).recipe.drawing).toBe('art/tee.png');
+  });
+
+  it('say what is wrong with their name or their file before Blender is started', async () => {
+    for (const name of ['CON', 'nul', 'Com1']) await expect(run('make_garment', { name, kind: 't-shirt', bodies: [man] }), name).rejects.toThrow(/Windows/);
+    await fs.mkdir(path.join(root, 'assets/garments'));
+    await fs.writeFile(path.join(root, tee), '{ "garment": 1, ');
+    await expect(run('make_garment', { name: 'tee', kind: 't-shirt', bodies: [man] })).rejects.toThrow(/not a readable garment.*replace/);
+    await fs.mkdir(path.join(root, 'assets/garments/coat.garment.json')); // there, but no file
+    await expect(run('make_garment', { name: 'coat', kind: 'jacket', bodies: [man], replace: true })).rejects.toThrow(/cannot be read/);
+    expect(jobs).toEqual([]);
+    await run('make_garment', { name: 'tee', kind: 't-shirt', bodies: [man], replace: true });
+    expect((await kept()).fits).toHaveLength(1);
+    await fs.rm(path.join(root, 'assets/garments'), { recursive: true });
+    const away = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-garments-away-'));
+    try {
+      await fs.symlink(away, path.join(root, 'assets/garments'), 'junction');
+      await expect(run('make_garment', { name: 'tee', kind: 't-shirt', bodies: [man] })).rejects.toThrow(/outside/);
+      expect(jobs).toHaveLength(1);
+    } finally {
+      await fs.rm(away, { recursive: true, force: true });
+    }
   });
 
   it('are refused where something is wrong, and then nothing is written', async () => {

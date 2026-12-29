@@ -4,6 +4,8 @@
 import bpy
 import numpy as np
 
+from face.contract import LOOK
+
 from . import geometry as g
 from . import textures
 
@@ -66,8 +68,10 @@ def material(name, base=None, normal=None, orm=None, roughness=0.5, colour=None,
     # what glTF has no words for, as extras the engine reads
     if shading == "skin":
         mat["tw_subsurface"] = 1.0
+        mat["tw_look"] = LOOK
     elif shading == "hair":
         mat["tilewrightShading"] = "hair"
+        mat["tw_look"] = LOOK
     if alpha is not None:
         mat.surface_render_method = "BLENDED" if alpha == "blend" else "DITHERED"
     return mat

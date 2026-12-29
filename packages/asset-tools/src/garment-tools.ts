@@ -40,32 +40,44 @@ const answer = (text: string, more: Partial<AssetResult> = {}): AssetResult => (
 const slashed = (p: string): string => p.split(path.sep).join('/');
 const fileOf = (name: string): string => `${GARMENTS_DIR}/${name}.garment.json`;
 
+class Damaged extends Error {}
+
 async function read(help: GarmentHelp, file: string): Promise<GarmentData | null> {
-  const text = await fs.readFile(await help.projectPath(file), 'utf8').catch(() => null);
+  const text = await fs.readFile(await help.projectPath(file), 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw new Error(`${file} cannot be read (${e.code ?? e.message}).`);
+  });
   if (text === null) return null;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch { /* said below */ }
   const g = readGarment(raw);
-  if (!g) throw new Error(`${file} is not a readable garment.`);
+  if (!g) throw new Damaged(`${file} is not a readable garment.`);
   return g;
 }
 
 /** Make it for these bodies, one after the other, and write everything at once when all of them went well. */
-async function fitTo(name: string, recipe: Recipe, bodies: string[], before: GarmentData | null, opts: ToolkitOptions, help: GarmentHelp): Promise<AssetResult> {
-  const { kind, style, drawing, seed, textureSize, ...settings } = recipe;
+async function fitTo(name: string, told: Recipe, bodies: string[], before: GarmentData | null, opts: ToolkitOptions, help: GarmentHelp): Promise<AssetResult> {
+  const root = await fs.realpath(path.resolve(opts.root));
+  // a file may be named by its full path; what is kept says where it is in the project, or the garment would be of use on this computer only
+  const within = (full: string): string => slashed(path.relative(root, full));
+  const drawn = told.drawing ? await help.drawing(told.drawing) : undefined;
+  const recipe: Recipe = drawn ? { ...told, drawing: within(drawn) } : told;
+  const { kind, style, drawing: _, seed, textureSize, ...settings } = recipe;
+  const wanted = new Map<string, string>();
+  for (const b of bodies) {
+    const full = await help.model(b);
+    wanted.set(within(full), full);
+  }
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-garment-'));
   try {
     const fits = [...(before?.fits ?? [])];
     const writes: Write[] = [];
     const lines: string[] = [];
     let last: Made['garments'][number] | undefined;
-    const wanted = [...new Set(bodies.map((b) => slashed(path.normalize(b))))];
-    const drawn = drawing ? await help.drawing(drawing) : undefined;
     const said = typeof style === 'string' ? await help.style(style) : style;
-    for (const body of wanted) {
-      const full = await help.model(body);
+    for (const [body, full] of wanted) {
       const plain = path.basename(body).replace(/\.glb$/i, '').replace(/[^A-Za-z0-9_-]/g, '_');
       const own = fits.find((f) => f.body === body);
       // two bodies of one file name in different folders
@@ -86,7 +98,6 @@ async function fitTo(name: string, recipe: Recipe, bodies: string[], before: Gar
     const data: GarmentData = { garment: 1, name: before?.name ?? name, kind, layer: last!.layer, slot: last!.slot, fits, recipe };
     writes.push({ to: await help.projectPath(fileOf(name)), text: `${JSON.stringify(data, null, 2)}\n` });
     const committed = await commitFiles(opts.root, writes, name);
-    const root = await fs.realpath(path.resolve(opts.root));
     return answer([`Made ${fileOf(name)}, a ${kind} for the slot "${last!.slot}".`, ...lines, `Put it on: add "${fileOf(name)}" to the outfit of the object's mesh.`].join('\n'), {
       files: writes.map((w) => slashed(path.relative(root, w.to))),
       backup: committed.id,
@@ -107,7 +118,7 @@ export async function garmentTool(tool: string, value: Json, opts: ToolkitOption
     return answer(lines.length ? lines.join('\n') : 'There are no garments yet. make_garment makes one.');
   }
   if (tool === 'fit_garment') {
-    const file = slashed(path.normalize(String(value.garment)));
+    const file = slashed(path.relative(await fs.realpath(path.resolve(opts.root)), await help.projectPath(String(value.garment))));
     const g = await read(help, file);
     if (!g) throw new Error(`There is no garment "${file}".`);
     const name = path.posix.basename(file).replace(/\.garment\.json$/i, '');
@@ -118,7 +129,12 @@ export async function garmentTool(tool: string, value: Json, opts: ToolkitOption
     return fitTo(name, { ...cleaned(recipe), ...(value.textureSize ? { textureSize: value.textureSize as number } : {}) }, value.bodies as string[], g, opts, help);
   }
   const { name, bodies, replace, ...rest } = value as { name: string; bodies: string[]; replace?: boolean } & Json;
-  const before = await read(help, fileOf(name)).catch(() => null);
+  // before Blender's long work: what is wrong with the file is said now, and only a damaged one may be made again over
+  const before = await read(help, fileOf(name)).catch((e: unknown) => {
+    if (!(e instanceof Damaged)) throw e;
+    if (!replace) throw new Error(`${e.message} Say "replace" to make it again.`);
+    return null;
+  });
   if (before && !replace) throw new Error(`There is already a garment called "${name}". Say "replace" to make it again, or make it fit another body with fit_garment.`);
   // made again it is another garment: fits for bodies that are not named now would still be the old one
   return fitTo(name, cleaned(rest), bodies, null, opts, help);
