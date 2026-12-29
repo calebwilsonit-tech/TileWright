@@ -96,8 +96,8 @@ def subject(prompt, drawing=False, base=False):
         seen = re.sub(rf"(?i)(?:,? (?:and|with)|,)? ?{re.escape(part.removeprefix('with ').removeprefix('and '))}( and (?=[a-z]))?", lambda m: " with " if m[1] else "", seen, count=1)
     skin = asked.marks(wish, face=True)
     return {
-        "asked": wish, "seen": re.sub(" +", " ", seen),
-        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "grown": grown, "bald": bald, "drawn": drawn, "who": who, "text": text or who, "worn": worn[0] if worn else "",
+        "asked": wish, "seen": asked.pictured(re.sub(" +", " ", seen)),
+        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "grown": grown, "bald": bald, "drawn": drawn, "who": who, "text": asked.pictured(text or who) if wish["marks"] else text or who, "worn": worn[0] if worn else "",
         "hair": hair or "hair", "photograph": "3D character render" if drawn else "photograph",
         "skin": ("Clean skin in the character's own style" if drawn else "Real human skin with pores, fine lines, subtle redness" if kind == "realistic" else f"Real {kind} skin with pores and fine lines in its own colour") + (f", with {', '.join(skin)} exactly as in the render," if skin else ""),
         "scalp": "closely shaved head with a trace of short stubble" if bald and noun == "man" and kind == "realistic" else "smooth bald head of bare skin without any stubble",
@@ -136,7 +136,7 @@ def pictures(at, job, s):
         bust = bust.replace("no wrinkles beyond the gentle natural ones", "every wrinkle and fold of the face as deep as in the photograph")
     if any(q[0] in ("face", "body") for k in FORMED for q in s["asked"]["marks"].get(k, {"at": []})["at"]):
         bust = bust.replace("Clean, smooth, freshly sculpted", "Freshly sculpted").replace("no moles, no spots, no pits, no cracks, ", "the skin's own relief carved as in the photograph, ")
-    shown = f" Clearly to be seen on it: {', '.join(lines)}." if (lines := asked.marks(s["asked"], face=False)) else ""
+    shown = f" Clearly to be seen on it: {asked.pictured(', '.join(lines))}." if (lines := asked.marks(s["asked"], face=False)) else ""
     if s["base"] and level in BEHIND:
         shown = f" The body has {asked.build(s['asked'])}.{shown}"
     p = at / "pictures"

@@ -79,7 +79,7 @@ scar” do not make it strong or old, and “no freckles” makes none.
 | freckles, moles | Scattered over the body, freckles most where the sun gets |
 | scar, birthmark, one mole, with a place | There: chest, shoulder, arm, forearm, back, belly, side, thigh, knee, shin or calf, left or right. Without a place, or with one on the face, it is up to the portrait |
 | scarred, many scars | Three to eight, over the whole body |
-| an age over 50, wrinkled, weathered | Lines and looser skin, and spots from about 65 |
+| an age over 50, wrinkled, weathered | Lines and looser skin, and spots from the sixties on |
 | leathery, rough, scaly, warty | Relief and colour of the skin, for people and creatures |
 | spotted, mottled, striped | Patterns in the skin's own colour, darker |
 | tattoo | Whatever the pictures show. What it looks like cannot be promised, nor that it goes on round an arm |

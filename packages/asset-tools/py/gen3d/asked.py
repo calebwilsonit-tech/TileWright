@@ -135,6 +135,16 @@ def _age(text, human):
     return next((age for word, age in r["looks"].items() if re.search(rf"\b{word}\b(?! (?:scars?|tattoos?|coat|cloak|boots|hat|armou?r)\b)", text)), None)
 
 
+def pictured(text):
+    """The words as the picture model has to hear them: its left is the picture's, not the person's, and a scar told to it plainly is a fresh wound."""
+    other = {"left": "right", "right": "left"}
+    places = "|".join(sorted((FACE | set(PLACES)) - {"skin", "body", "side", "head"}, key=len, reverse=True))
+    at = lambda what, side: f"{what} on the {other[side.lower()]} side of the picture"  # noqa: E731
+    text = re.sub(rf"(?i)\b(left|right) ((?:{places}) and (?:(?:his|her|their|the) )?(?:{places}))\b", lambda m: at(m[2], m[1]), text)
+    text = re.sub(rf"(?i)\b(left|right) ({places})\b", lambda m: at(m[2], m[1]), text)
+    return re.sub(r"(?i)(?<!healed )(?<!old )\bscar(s?)\b", r"pale healed scar\1", text)
+
+
 def level(asked):
     k = asked["build"]
     return "soft" if k <= -0.45 else "very muscular" if k >= 0.9 else "muscular" if k >= 0.55 else "athletic" if k >= 0.2 else ""
@@ -160,7 +170,7 @@ def marks(asked, face=None):
         at = [q for q in m["at"] if face is None or (q[0] in ("face", "body") if face else q[0] != "face")]
         if key == "wrinkles" and m["much"] < 0.2 or not at:
             continue
-        place = " and ".join(dict.fromkeys(f"the {s + ' ' if s else ''}{p}" for p, s in at if p != "body"))
+        place = " and ".join(dict.fromkeys(f"the {s + ' ' if s and p != 'face' else ''}{p}" for p, s in at if p != "body"))
         name = {"scars": "a scar", "moles": "a mole", "tattoos": "a tattoo"}.get(key, SAID[key]) if m["one"] else SAID[key]
         out.append(name + (f" on {place}" if place else ""))
     return out

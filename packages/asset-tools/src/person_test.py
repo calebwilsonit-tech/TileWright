@@ -103,6 +103,10 @@ assert "every wrinkle" in old["bald-clay"]
 s = person.subject("a very muscular man with freckles wearing a vest")
 assert "very muscular" in person.clothes(s) and "freckles" in person.clothes(s) and person.clothes(s).endswith("wearing a vest, bare hands")
 
+assert wish.pictured("a scar on her left cheek and a mole") == "a pale healed scar on her cheek on the right side of the picture and a mole"
+assert wish.pictured("an old scar on the right shoulder") == "an old scar on the shoulder on the left side of the picture"
+assert wish.pictured("a man with short hair, left-handed") == "a man with short hair, left-handed"
+
 # a character with clothes is as it was
 s = person.subject("a woman with an orc scar wearing a red coat")
 assert s["base"] is False and s["worn"] == "a red coat" and "grown" not in s["text"]
