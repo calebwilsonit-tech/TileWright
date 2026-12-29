@@ -260,6 +260,9 @@ def apart_from_arms(verts, faces, sleeve, weights, pose, trunk, arms, room, roun
             for _ in range(8):
                 calm = np.maximum(need, sdf.smooth(np.column_stack([calm, calm, calm]), pairs, 3, 0.5)[:, 0])
             calm[sleeve] = 0
+            for i in np.nonzero(calm > 0.5)[0]:  # nobody into the ribs, those that only go along neither: an arm that lies against them leaves no room
+                hit = trunk.ray_cast((now[i] + out[i]).tolist(), (-side, 0.0, 0.0), 300.0)
+                calm[i] = min(calm[i], max(hit[3] - room, 0.0)) if hit[0] is not None else 0.0 if need[i] < 0.5 else calm[i]
             out[:, 0] -= side * calm
     return verts + out
 

@@ -102,7 +102,7 @@ go on another: `fit` makes it for the new one from the same settings, and the ed
 
 **Style.** A garment is drawn as its wearer is: toon steps and ink lines on a toon character, flat faces on a faceted one, painted
 cloth with weave, seams and wear on a realistic one. `style` (a drawn style by name, or written out) or `drawing` (a picture in the
-project, for its colours and ink) says otherwise. Only the drawing carries over, not the cut: a jacket is the same jacket on everybody,
+project, for its colours and ink) says otherwise. Laces are cords on a realistic boot and painted on a drawn one. Only the drawing carries over, not the cut: a jacket is the same jacket on everybody,
 with fewer and rounder shapes on a drawn body, and a drawing does not say what the garment looks like.
 
 **In a game.** A character wears at most one garment a slot. The engine hides the skin under each garment, tucks the lower layer

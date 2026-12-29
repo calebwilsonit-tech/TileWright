@@ -15,6 +15,8 @@ const GAP = 0.0035;
 const DEEPER = 0.2;
 /** Whatever lies this near under the cloth, or nearer, is under it, whichever way it faces: the skin of a crotch, an armpit. */
 const CLOSE = 0.045;
+/** An opening shows what lies this many times deeper inside it than the cloth stands off: from the side one looks far in. */
+const SLANT = 4;
 const LEAF = 6;
 
 export interface Hit {
@@ -400,7 +402,7 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
         if (much > (holds?.much ?? 0.02)) holds = { corner: i, much, cloth: which, corners: at.corners, shares: at.shares };
       }
       const by = cloth.nearest(x, y, z, close);
-      if (by && by.edge > keep + 2 * by.distance) {
+      if (by && by.edge > keep + SLANT * by.distance) {
         beside[i] = 1;
         if ((x - by.x) * by.nx + (y - by.y) * by.ny + (z - by.z) * by.nz <= -0.4 * by.distance) {
           covered[i] = 1;
@@ -409,7 +411,7 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
       }
       const back = 0.002 * scale;
       const up = cloth.out(x - nx * back, y - ny * back, z - nz * back, nx, ny, nz, reach);
-      if (up && up.edge > keep + 2 * up.distance) {
+      if (up && up.edge > keep + SLANT * up.distance) {
         covered[i] = 1;
         break;
       }

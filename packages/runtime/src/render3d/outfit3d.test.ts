@@ -56,8 +56,14 @@ describe('one layer under another', () => {
     expect(seen).toContain(0);
     expect(seen).toContain(1);
     expect(seen).toContain(0.3); // the hem's own height, and a little inside it
-    expect(seen.some((y) => y > 0.4 && y < 0.6)).toBe(false);
+    expect(seen.some((y) => y > 0.45 && y < 0.55)).toBe(false); // 4 cm, and four times the 2 cm between them
     expect(run(tuckUnder(body, [])).hidden).toBe(0);
+  });
+
+  it('keeps more inside an opening the further the cloth stands off, for one looks in under it', () => {
+    const body = tube(0.15, 0, 1);
+    const deepest = (radius: number): number => Math.max(...heights(body, run(tuckUnder(body, [surface(tube(radius, 0.1, 1.2))])).index).filter((y) => y < 0.6));
+    expect(deepest(0.2)).toBeGreaterThan(deepest(0.16) + 0.08);
   });
 
   it('brings what sticks out through a garment under it, but nothing beyond its openings', () => {
