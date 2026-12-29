@@ -390,8 +390,9 @@ function createWindow(): BrowserWindow {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'Tilewright 3D',
-    backgroundColor: '#1b1d23',
+    title: 'Tilewright',
+    backgroundColor: '#14161b',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
