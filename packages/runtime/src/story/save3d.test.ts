@@ -72,6 +72,18 @@ describe('saving what a 3D player wears', () => {
     expect(loaded(dressed(), dressed())).toBeUndefined();
   });
 
+  it('keeps the clothes of somebody else who is tagged persistent', () => {
+    const cast = (outfit: string[]): Simulation => {
+      const s = new Simulation();
+      const meta = { schemaVersion: CURRENT_SCHEMA_VERSION, name: 'T', map: tileMapToRows(new TileMap(4, 4)), regions: [], wires: [], variables: [], events: [] };
+      loadScene(s, { ...meta, entities: [{ id: 'k', name: 'Keeper', tags: ['persistent'], components: { transform: { x: 1, y: 1, h: 0, facing: 2 }, mesh3d: makeMesh3D({ outfit }) } }] } as never, { scene: 'a' });
+      return s;
+    };
+    const b = cast(['a.garment.json']);
+    applySave(b, parseSave(JSON.stringify(serializeGame(cast(['b.garment.json']), { stamp: 's' }))));
+    expect(b.world.withTag('persistent')[0]!.get<Mesh3D>(C3D.Mesh3D)!.outfit).toEqual(['b.garment.json']);
+  });
+
   it('leaves the clothes of the scene on for a save made before clothes were kept', () => {
     expect(loaded(game(), dressed(['assets/garments/tee.garment.json']))).toEqual(['assets/garments/tee.garment.json']);
   });

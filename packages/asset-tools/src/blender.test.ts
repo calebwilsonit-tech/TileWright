@@ -50,6 +50,13 @@ describe.skipIf(!installed)('with a real Blender', () => {
         return names;
       };
       expect(await shapes('traveller')).toEqual(await shapes('traveller-lod1'));
+      // what tells the engine to draw them the new way, in the lighter copy too
+      for (const name of ['traveller', 'traveller-lod1']) {
+        const { materials } = await glb(path.join(root, 'assets/models', name + '.glb')) as unknown as { materials: { extras?: Record<string, unknown> }[] };
+        const looks = materials.map((m) => m.extras ?? {}).filter((x) => x.tw_subsurface || x.tilewrightShading === 'hair');
+        expect(looks.length, name).toBeGreaterThan(0);
+        for (const x of looks) expect(x.tw_look, name).toBe(2);
+      }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

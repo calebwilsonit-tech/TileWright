@@ -52,7 +52,9 @@ const ready = (page: Page) => page.waitForFunction(() => (window as unknown as P
 async function changesClothes(page: Page): Promise<void> {
   await wears(page, 'boots', 'tee');
   await tell(page, 'wear shirt');
-  await wears(page, 'boots', 'shirt'); // instead of the tee, not over it
+  await wears(page, 'boots', 'shirt');
+  // instead of the tee, not over it: only a game that knows both are tops before it has seen the shirt can tell
+  expect(await page.evaluate(() => (window as unknown as Win).__game.session.sim.world.withTag('player')[0]!.get<{ outfit: string[] }>('mesh3d').outfit)).toEqual([garment('boots'), garment('shirt')]);
   await tell(page, 'wear coat');
   await wears(page, 'boots', 'shirt', 'coat');
   await tell(page, 'off outer');

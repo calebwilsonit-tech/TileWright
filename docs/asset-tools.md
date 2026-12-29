@@ -113,6 +113,8 @@ the new outfit is ready.
 - In event rows: **Put clothes on a 3D character** and **Take clothes off a 3D character**.
 - On the node: `mesh.outfit`, a list of `.garment.json` files.
 
+A saved game keeps what the player wears. For anybody else, tag the object `persistent`, as with everything else about them.
+
 Underwear is painted into the base bodies and is not a garment, so nothing can take it off. A character that was made with clothes on
 keeps those under whatever it puts on.
 
@@ -254,6 +256,8 @@ engine reads from any GLB, whoever made it:
 | `tw_bands`, `tw_shade` | how many steps, and the tint of the darkest (`#rrggbb`) |
 | `tw_outline`, `tw_ink` | an ink line of this many metres, and its colour |
 | `tw_subsurface` | light under skin, 0 to 1 |
+| `tilewrightShading` | `"hair"`: cards of hair, with softer edges |
+| `tw_look` | `2`: hair that is cut out of its picture is lit strand by strand, and light under skin keeps the skin's own colour. Characters made before this was there lack it and look as they did |
 
 ## Realistic heads
 
@@ -387,6 +391,6 @@ usual bone names, whatever pose it was modelled in.
 
 Materials may carry what glTF cannot say, in their extras, and the engine draws it: `tw_shading: "toon"` with `tw_bands`
 and `tw_shade` (the darkest band's tint), or `tw_shading: "unlit"`, and `tw_outline` (metres) with `tw_ink`.
-`tw_subsurface` is kept but not drawn yet.
+The whole list is in [Characters](#characters).
 
 Keep games and their models in the game's own folder, never in the engine repository.
