@@ -245,7 +245,6 @@ def detail_height(colour, atlas, fine=1.2, coarse=7.0, depth=0.05):
 
 def tangent_normals(atlas, detail_nrm):
     """World-space normals of a finer surface as a tangent-space picture for this mesh (+Y up)."""
-    pos, n = atlas.pos.astype(np.float64), atlas.nrm.astype(np.float64)
     # tangents from the texture's own layout, per triangle, then drawn like any colour
     v, uv = atlas.verts[atlas.tris], atlas.uv.reshape(-1, 3, 2)
     e1, e2, d1, d2 = v[:, 1] - v[:, 0], v[:, 2] - v[:, 0], uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
@@ -261,18 +260,24 @@ def tangent_normals(atlas, detail_nrm):
     per = np.where((acc[atlas.tris] * t[:, None]).sum(2, keepdims=True) > 0, acc[atlas.tris], t[:, None])
     m = gl.Mesh(atlas.verts, atlas.tris, None, atlas.uv, (per / np.maximum(np.linalg.norm(per, axis=2, keepdims=True), 1e-9)).reshape(-1, 3))
     b = m.draw(None, (atlas.size, atlas.size))
-    T = b["col"].astype(np.float64)
+    T_ = b["col"]
     m.free()
     m = gl.Mesh(atlas.verts, atlas.tris, None, atlas.uv, np.repeat(np.stack([hand, hand, hand], 1), 3, 0))
-    H = np.sign(m.draw(None, (atlas.size, atlas.size))["col"][..., :1])
+    H_ = np.sign(m.draw(None, (atlas.size, atlas.size))["col"][..., :1])
     m.free()
-    T -= (T * n).sum(2, keepdims=True) * n
-    T /= np.maximum(np.linalg.norm(T, axis=2, keepdims=True), 1e-9)
-    B = np.cross(n, T) * H
-    out = np.stack([(detail_nrm * T).sum(2), (detail_nrm * B).sum(2), (detail_nrm * n).sum(2)], 2)
-    out[..., 2] = np.maximum(out[..., 2], 0.2)
-    out /= np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-9)
-    return np.where(atlas.mask[..., None], out, (0, 0, 1)).astype(np.float32)
+    full = np.zeros((atlas.size, atlas.size, 3), np.float32)
+    full[..., 2] = 1
+    rows, cols = np.nonzero(atlas.mask)
+    for a in range(0, len(rows), 1 << 20):  # a piece at a time: in double precision the whole picture is several gigabytes
+        on = rows[a : a + (1 << 20)], cols[a : a + (1 << 20)]
+        n, T, fine = atlas.nrm[on].astype(np.float64), T_[on].astype(np.float64), detail_nrm[on]
+        T -= (T * n).sum(1, keepdims=True) * n
+        T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
+        B = np.cross(n, T) * H_[on]
+        out = np.stack([(fine * T).sum(1), (fine * B).sum(1), (fine * n).sum(1)], 1)
+        out[:, 2] = np.maximum(out[:, 2], 0.2)
+        full[on] = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    return full
 
 
 def add_normals(a, b):

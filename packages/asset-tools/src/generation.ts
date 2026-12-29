@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { baseBodyProblem } from './base-body';
 import { commitFiles, type Write } from './commit';
 import { allowedPath, projectDeny } from './guard';
 import { localHome, worker } from './local';
@@ -22,6 +23,7 @@ interface Request {
   use?: string;
   lods?: number[];
   texture?: number;
+  base?: boolean;
 }
 
 interface Reduction {
@@ -59,6 +61,8 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
   if (method === 'code' && !character && (kind !== 'prop' || (prompt && !/\b(vase|bottle|pot|planter|vessel)\b/i.test(prompt)))) {
     throw new Error('Code supports humanoids and turned props (vase, bottle, pot, planter or a drawing profile). For other forms use Local or run_model_script.');
   }
+  const problem = request.base && baseBodyProblem(request);
+  if (problem) throw new Error(problem);
   const check = async (file: string) => allowedPath(opts.root, file, [...(opts.deny ?? []), ...(await projectDeny(opts.root))]);
   const drawing = request.drawing ? await check(request.drawing) : undefined;
   if (drawing && !/\.(png|jpe?g|webp)$/i.test(drawing)) throw new Error('Give a PNG, JPEG or WebP drawing in the project.');
@@ -85,7 +89,7 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
     };
     if (local) {
       const job = file('job.json');
-      await fs.writeFile(job, JSON.stringify(character ? { ...common, texture, out: file('person'), glb: source } : { ...common, out: source }));
+      await fs.writeFile(job, JSON.stringify(character ? { ...common, base: request.base, texture, out: file('person'), glb: source } : { ...common, out: source }));
       if (character) person = await makePerson(job, file('person'), source, opts, run);
       else await worker(['pipeline.py', job], opts);
     } else if (method === 'code') {
@@ -147,11 +151,11 @@ async function makePerson(job: string, folder: string, glb: string, opts: Toolki
 }
 
 /** What it was made from, and the face sliders that can still be turned: edit_model makes a new version from the first one. */
-export function personRecipe({ name, kind, method, prompt, drawing, seed, texture }: Request, { face }: Person): Recipe {
+export function personRecipe({ name, kind, method, prompt, drawing, seed, texture, base }: Request, { face }: Person): Recipe {
   const fields = faceFields()
     .filter((field) => field.key.startsWith('face.') && !['face.neck', 'face.neckWidth'].includes(field.key)) // the neck is fitted to the collar
     .map((field) => ({ ...field, default: face[field.key.slice(5)] ?? field.default }));
-  return { tool: 'generate_asset', input: { name, kind, method, prompt, drawing, seed, texture, model: name + '.glb', face: {} }, fields };
+  return { tool: 'generate_asset', input: { name, kind, method, prompt, drawing, seed, texture, base, model: name + '.glb', face: {} }, fields };
 }
 
 /** The same generated person with other face settings, as a new model beside it. Always from the first one, so changes do not add up. */

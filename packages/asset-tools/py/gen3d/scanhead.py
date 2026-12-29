@@ -51,6 +51,8 @@ def scan(at, model):
     keep = (ours[:, 1] > -235) & (np.abs(ours[:, 0]) < 130)
     ours, n, c = ours[keep], n[keep], c[keep]
     p = (p - middle) / k
+    out = outward(ours, n, p[152][1])
+    ours, n, c = ours[out], n[out], c[out]
     # one picture from the front says little of how deep a head is: behind the face it takes the proportions its kind has
     like = fit.head(fit.resolve(json.loads((at / "subject.json").read_text())["kind"])[0])["skin"]
     of = long(like, -119.0)
@@ -62,6 +64,21 @@ def scan(at, model):
     p = fit.deepen(p, start, by)
     np.savez(at / "scan.npz", v=ours.astype("f4"), n=n.astype("f4"), c=c.astype("f4"), p=p, w=w, middle=middle, k=k, deepen=(start, by))
     print(f"scan: {len(v)} corners became {len(ours)} clean points, one unit is {1 / k:.0f} mm, points trusted {w.mean():.2f}")
+
+
+def outward(v, n, chin):
+    """Which points of the neck are its outside. A bust is open at the bottom, and whoever looks into it from below sees the throat from within:
+    skin that faces the neck's own middle. Our nape would be laid onto that."""
+    ok = np.ones(len(v), bool)
+    for y in np.arange(chin - 5, v[:, 1].min() - 6, -6.0):
+        here = np.nonzero(np.abs(v[:, 1] - y + 3) <= 3)[0]
+        middle_ = here[np.abs(v[here, 0]) < 20]
+        if len(middle_) < 20:
+            continue
+        way = v[here][:, [0, 2]] - (0, (v[middle_, 2].min() + v[middle_, 2].max()) / 2)
+        ok[here] = (n[here][:, [0, 2]] * way).sum(1) > -0.25 * np.linalg.norm(way, axis=1)
+    print(f"scan: {(~ok).sum()} points of the neck were its inside and are left out")
+    return ok
 
 
 def long(v, chin):

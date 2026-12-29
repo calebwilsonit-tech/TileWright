@@ -95,7 +95,8 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models. Code uses humanoid presets (human, elf, orc, alien, goblin), colours or turned vessel profiles. For the drawn code method supply a full sheet from character_guide. Characters keep 55 bones, 52 shapes and idle/walk/run. A Local character gets a generated face, hair and body from its description: say who it is, then "wearing" and the clothes. It takes about an hour. Its face sliders are turned afterwards with edit_model (read_model_recipe lists them), unless triangles or use reduced it. Poll local_3d_status in the editor.',
     schema: z.strictObject({ ...output, texture: textureSize(1024).describe('Pixels across the baked pictures. Default 1024; a Local character keeps 4096.'), method: z.enum(['code', 'local']),
       sheet: part.optional().describe('Optional full drawn character sheet including body. Code method only.'),
-      prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
+      prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(),
+      base: z.boolean().optional().describe('A base body to put clothes on later. Local characters only, from words only: say who it is (an adult man or woman, or an orc, goblin or alien) and nothing about clothes. People get plain tight underwear, creatures one smooth blank surface.'), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
   },
   {
     name: 'reduce_model', permission: 'write',

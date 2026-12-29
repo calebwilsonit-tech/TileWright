@@ -296,6 +296,12 @@ print(json.dumps({m["name"]: far(a.get(m["primitives"][0]["attributes"]["POSITIO
     }
   }, 600_000);
 
+  it('lays the open neck of a thinned body back onto the head, so that no gap shows', async () => {
+    const script = fileURLToPath(new URL('shut_test.py', import.meta.url));
+    const { stdout } = await promisify(execFile)((await blenderStatus()).executable!, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', script]);
+    expect(stdout).toContain('shut: ok');
+  }, 120_000);
+
   it('covers a head with a tenth of its strips of hair, and paints the scalp under them', async () => {
     const found = JSON.parse(await python('-c', `
 import json

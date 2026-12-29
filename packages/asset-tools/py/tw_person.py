@@ -227,6 +227,37 @@ def strands(looks):
                 m.node_tree.links.new(cut.outputs[0], m.node_tree.nodes["Principled BSDF"].inputs["Alpha"])
 
 
+def meet(objects, parts, ring, reach=0.045):
+    """Light falls alike on both sides of the line where a bare neck goes into the body: there the body leans as the head's skin does,
+    and further down more and more as it does itself. `ring`: the body's corners on that line."""
+    if not len(ring):
+        return
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    from mathutils.kdtree import KDTree
+
+    head, body = (next(ob.data for ob, p in zip(objects, parts) if p.name == name) for name in ("face", "body"))
+    faces = [tuple(p.vertices) for p in head.polygons]
+    tree = BVHTree.FromPolygons([v.co for v in head.vertices], faces)
+    line, lean = KDTree(len(ring)), []
+    for n, i in enumerate(ring):
+        at, _, face, _ = tree.find_nearest(body.vertices[i].co)
+        shares = poly_3d_calc([head.vertices[j].co for j in faces[face]], at)
+        lean.append(sum((head.vertices[j].normal * s for j, s in zip(faces[face], shares)), Vector()).normalized())
+        line.insert(body.vertices[i].co, n)
+    line.balance()
+    normals = [v.normal.copy() for v in body.vertices]
+    for v in body.vertices:
+        near = line.find_n(v.co, 6)
+        if near[0][2] >= reach:
+            continue
+        t = near[0][2] / reach
+        much = 1 - t * t * (3 - 2 * t)
+        theirs = sum((lean[n] / (d + 1e-4) for _, n, d in near), Vector()).normalized()
+        normals[v.index] = (normals[v.index] * (1 - much) + theirs * much).normalized()
+    body.normals_split_custom_set_from_vertices(normals)
+
+
 def finish(job):
     from face import blender, store
     from face.contract import Character
@@ -238,6 +269,7 @@ def finish(job):
     c.checks.setdefault("wrong", [])
     made = blender.put(c, tempfile.mkdtemp())
     strands(looks)
+    meet(made["objects"], parts, about.get("ring") or [])
     for ob, part in zip(made["objects"], parts):  # which corner of its part each of the file's is: the face sliders find them by it
         mine = ob.data.attributes.new("_TW_SOURCE", "FLOAT", "POINT")
         mine.data.foreach_set("value", np.arange(len(part.verts), dtype=np.float32))

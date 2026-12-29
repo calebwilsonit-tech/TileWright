@@ -31,7 +31,8 @@ wool coat and black boots”. A drawing sets the face, colours and style, with o
    generated one, and is then laid onto its surface. Eyes, lids, teeth, tongue, brows, lashes and the 52 face
    shapes go through the same movement, so a closed lid still lies on its eye.
 3. Head and body are painted from the pictures and from new pictures of their other sides. The body is sized by the
-   face in its own picture, and goes round the neck; the neck keeps its shape.
+   face in its own picture, and goes round the neck; the neck keeps its shape. Where no collar covers it, the body's
+   skin is laid onto the head's neck in one clean ring, takes its colour and shine there, and flows into it.
 4. The hair is laid as about 5,000 small cards of single strands, in four layers. Ten pictures of the hair, each also
    drawn with the hair in flat green, say where it grows, which way it lies and what colour it has. It thins out at the
    hairline and the nape.
@@ -57,9 +58,21 @@ collar. A `--triangles` target or a `--use` preset reduces the model itself, and
 
 Give the face two visible eyes, a nose and a mouth. Hats, helmets, masks and glasses are left off, hair below the
 shoulders is cut short, and the hands stay open and empty. Look at the hairline, the collar and the wrists before you
-use a character close up. A collar hides best where the head meets the body: round a wide or low neckline the seam can
-show. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails, nothing is saved; try
+use a character close up. Hair that lies on the neck in the picture of the whole figure counts as a collar there. The likeness to a drawing is not guaranteed. When a face cannot be read or a pose fails, nothing is saved; try
 another `--seed`.
+
+#### Base bodies, to put clothes on
+
+`base: true` (`--base` on the command line) makes the default figure of a game: a standing adult in plain, tight, slate-grey
+underwear (boxer briefs, or a bra and briefs), or a creature (orc, goblin, alien) with one smooth, blank surface. It has the
+same skeleton, face, hands, sliders and clips as every local character. It is asked for in words alone, and only says who it
+is: “a 40 year old man of stocky build with short grey hair”. The underwear is always worded by the engine. Requests for
+anybody under 18, for nudity, or with clothes in them are refused, and so are drawings and photos, so nobody's picture can be
+undressed. Its edges are laid out by measure, the same left and right, not taken from the generated pictures, which never quite
+agree; a body on which it cannot be found is refused. The figure is drawn with a shaved head, so that no hair hides the shoulders; the hair comes from the portrait.
+
+There is no clothing system yet. A garment for these bodies will have to be a mesh of its own, tied to the same 55 bones,
+and say which parts of the body it covers, so that those can be hidden and never show through.
 
 ### Optional installation
 
@@ -95,6 +108,7 @@ tilewright-assets local install
 tilewright-assets generate ranger --method code --kind character --prompt "green elf"
 tilewright-assets generate jar --method local --kind prop --prompt "blue porcelain jar" --drawing art/style.png
 tilewright-assets generate ann --method local --kind character --prompt "a woman of forty with short red hair, wearing a green coat"
+tilewright-assets generate base-man --method local --kind character --base --prompt "a 35 year old man of athletic build with short dark hair"
 tilewright-assets call edit_model '{"model":"assets/models/ann.glb","changes":{"face.jawWidth":1.05}}'
 tilewright-assets reduce assets/models/jar.glb --name jar-small --kind prop --triangles 4000 --lods 1,0.4,0.12
 tilewright-assets local uninstall

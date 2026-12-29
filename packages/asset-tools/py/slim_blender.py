@@ -999,6 +999,51 @@ def bending(o, target):
     return n, 0.0
 
 
+def rim(me, most=0.15):
+    """The corners on a mesh's open edges, a neck, a wrist, a hem. None if more than `most` of all are: that is loose strips."""
+    p = coords(me)
+    _, same = np.unique(np.round(p / max(float(np.ptp(p, 0).max()) * 2e-6, 1e-12)).astype(np.int64), axis=0, return_inverse=True)  # split along the layout is not open
+    t = same.ravel()[tris(me)]
+    e, many = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    ends = np.unique(e[(many == 1) & (e[:, 0] != e[:, 1])])
+    return np.flatnonzero(np.isin(same.ravel(), ends)) if len(ends) < most * len(np.unique(same)) else np.array([], int)
+
+
+def shut(bent):
+    """Parts that touched along an open edge (a body's neck round a head's) touch again: thinned each by itself, a gap can open between them that
+    shows what is inside. The edge is laid back onto the other part, a hair's breadth into it. `bent`: (original, thinned) pairs."""
+    place = lambda o: (lambda m, p: p @ m[:3, :3].T + m[:3, 3])(np.array(o.matrix_world), coords(o.data))  # noqa: E731
+    solid = [(o, n) for o, n in bent if not any(see_through(m) for m in o.data.materials)]
+    size = max((float(np.ptp(place(o), 0).max()) for o, _ in solid), default=1.0)
+    for o, n in solid:
+        was, now = rim(o.data), rim(n.data, 1.1)
+        if not len(was) or not len(now) or n.get("slim_way") != "collapse":
+            continue
+        old, new = place(o)[was], place(n)
+        edge = KDTree(len(old))
+        for i, p in enumerate(old):
+            edge.insert(p, i)
+        edge.balance()
+        for a, b in solid:
+            if a == o:
+                continue
+            before = BVHTree.FromPolygons(place(a).tolist(), tris(a.data).tolist())
+            touched = [before.find_nearest(Vector(p), 0.001 * size)[0] is not None for p in old]
+            if np.mean(touched) < 0.1:
+                continue
+            after, moved = BVHTree.FromPolygons(place(b).tolist(), tris(b.data).tolist()), []
+            for i in now:
+                q, way, _, d = after.find_nearest(Vector(new[i]), 0.012 * size)
+                if q is not None and touched[edge.find(new[i])[1]]:
+                    new[i] = q - way * 0.0004 * size
+                    moved.append(d)
+            if moved:
+                print(f"SLIM {o.name}: {len(moved)} corners of its edge laid back onto {a.name}, up to {max(moved) / size * 100:.2f}% away")
+        back = np.linalg.inv(np.array(n.matrix_world))
+        n.data.vertices.foreach_set("co", (new @ back[:3, :3].T + back[:3, 3]).astype(np.float32).ravel())
+        n.data.update()
+
+
 def stand_in(o, most=400000):
     """A raw generated surface has millions of triangles. The thinning works on a light copy (its error is far below what the budget costs);
     colour and small forms are still read off the original, and the result is measured against the original."""
@@ -1215,6 +1260,7 @@ def main(job):
             n, hair = ribbons(o, share_, size) or (bending(o, share_)[0], None)
             hairs += [hair] if hair else []
             bent.append((o, n))
+        shut(bent)
         lap(f"level {level}: thinned to {sum(count(n.data) * share.get(o.name, 1) for o, n in pairs) + sum(count(n.data) for n in made) + sum(count(n.data) for _, n in bent)}")
         # bent parts that kept no layout of their own get a new one and their own pictures; hair and other cut-out sheets keep theirs
         fresh = [(o, n) for o, n in bent if n.get("slim_way") == "collapse" and count(n.data) < count(o.data) and not any(see_through(m) for m in o.data.materials)]

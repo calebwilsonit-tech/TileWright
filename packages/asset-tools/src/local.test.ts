@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
 import { cli } from './cli';
+import { localHome } from './local';
 import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
 
 let root: string;
@@ -62,6 +64,14 @@ it('checks hardware, shows the terms, resumes a failed install and removes only 
 
 it.skipIf(process.platform !== 'linux')('resumes, restarts and checks downloads with a fake publisher', () => {
   execFileSync('python3', ['-I', '-B', fileURLToPath(new URL('./download_test.py', import.meta.url))]);
+});
+
+const gen3d = path.join(localHome({ root: '' }), 'venv/bin/python');
+it.skipIf(!existsSync(gen3d))('joins a bare neck to bare shoulders in one clean ring, and leaves a collar alone (needs the installed Local method)', () => {
+  expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./neck_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('neck: ok');
+});
+it.skipIf(!existsSync(gen3d))('ends the underwear of a base body in clean, even lines, and knows when there is none (needs the installed Local method)', () => {
+  expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./wear_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('wear: ok');
 });
 
 it('explains the unavailable method and refuses denied inputs before generation', async () => {
@@ -136,6 +146,7 @@ describe('a local character', () => {
   const facts = { triangles: 100319, bones: 55, shapes: 52, clips: ['idle', 'walk', 'run'], mouthPoses: 710, mouthPokes: 0, wrong: [] as string[], face: { jawWidth: 1.04, neck: 1.1 } };
   const input = { name: 'ann', kind: 'character', method: 'local', prompt: 'a woman with short hair, wearing a coat', seed: 7 };
   let done: string[];
+  let prompt: string;
 
   /** The worker's three goes and Blender's jobs, faked: they only leave the files the next one needs. */
   const person = async (given: Partial<typeof facts> = {}): Promise<ToolkitOptions> => {
@@ -143,10 +154,11 @@ describe('a local character', () => {
     opts.local!.ask = async () => true;
     await runAssetTool('install_local_3d', {}, opts);
     done = [];
+    prompt = input.prompt;
     opts.local!.worker = async ([script, stage, job]) => {
       done.push(`${script} ${stage}`);
       const spec = JSON.parse(await fs.readFile(job!, 'utf8')) as { out: string; prompt: string; seed: number };
-      expect(spec).toMatchObject({ prompt: input.prompt, seed: 7 });
+      expect(spec).toMatchObject({ prompt, seed: 7 });
       if (stage === 'forms') {
         await fs.mkdir(path.join(spec.out, 'body'), { recursive: true });
         await fs.writeFile(path.join(spec.out, 'body/job.json'), '{}');
@@ -194,6 +206,26 @@ describe('a local character', () => {
     expect(await cli([...args, '--triangles', '20000'], io), String(io.err.mock.calls)).toBe(0);
     expect(done.at(-1)).toBe('slim_blender');
     expect((await fs.readdir(path.join(root, 'assets/models'))).sort()).toEqual(['ann-slim.json', 'ann.glb']);
+  });
+
+  it('makes a base body from words only, through the tool and the CLI, and remembers that it is one', async () => {
+    const opts = await person();
+    const seen: unknown[] = [];
+    const worker = opts.local!.worker!;
+    opts.local!.worker = async (args, more) => {
+      seen.push(JSON.parse(await fs.readFile(args[2]!, 'utf8')).base);
+      await worker(args, more);
+    };
+    await expect(runAssetTool('generate_asset', { ...input, base: true }, opts)).rejects.toThrow(/Leave the clothes out/);
+    await expect(runAssetTool('generate_asset', { ...input, prompt: 'a 16 year old man', base: true }, opts)).rejects.toThrow(/adults only/);
+    await fs.writeFile(path.join(root, 'photo.png'), 'fixture');
+    await expect(runAssetTool('generate_asset', { ...input, prompt: 'a man', drawing: 'photo.png', base: true }, opts)).rejects.toThrow(/words only/);
+    expect(seen).toEqual([]);
+    prompt = 'a 40 year old woman with short hair';
+    const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: { ...opts, timeoutMs: undefined } };
+    expect(await cli(['generate', 'ann', '--kind', 'character', '--method', 'local', '--prompt', prompt, '--seed', '7', '--lods', '1', '--base'], io), String(io.err.mock.calls)).toBe(0);
+    expect(seen).toEqual([true, true, true]);
+    expect(JSON.parse(await fs.readFile(models('ann.recipe.json'), 'utf8')).input).toMatchObject({ prompt, base: true });
   });
 
   it('saves nothing when a mouth pose pokes through', async () => {

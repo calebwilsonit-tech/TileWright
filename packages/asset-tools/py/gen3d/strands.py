@@ -458,6 +458,9 @@ def grow(at, headfolder, front, front_green):
         hair = hair * step(1.5, 4.5, by) * ~((by < 14) & (by < 0.6 * high))
     # a fringe that stands off the forehead has an underside, which grows nothing
     under = dot(nn, fm) < -0.05
+    sunk = under & (high < 2) & (q[:, 1] > 20)  # but a dent of the form that goes under the scalp is only a dent
+    under &= ~sunk
+    nn = np.where(sunk[:, None], fm, nn)
     near, i = cKDTree(q).query(q, k=9, workers=-1)
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import connected_components
@@ -477,6 +480,19 @@ def grow(at, headfolder, front, front_green):
     a, b = np.nonzero(grown[:, None] & grown[i] & (near < 2.5))
     _, lump = connected_components(csr_matrix((np.ones(len(a)), (a, i[a, b])), (len(q),) * 2), directed=False)
     hair[grown & (np.bincount(lump)[lump] < 0.02 * grown.sum())] = 0
+    # a bare spot of a few centimetres with hair all round it is one the pictures disagree about
+    open_ = (hair < 0.5) & ~under & (cKDTree(face[ear]).query(q)[0] > 14 if ear.any() else True)
+    a, b = np.nonzero(open_[:, None] & open_[i] & (near < 2.5))
+    _, lump = connected_components(csr_matrix((np.ones(len(a)), (a, i[a, b])), (len(q),) * 2), directed=False)
+    size = np.bincount(lump)[lump]
+    spot = open_ & (size < 0.008 * len(q)) & (q[:, 1] > 20)
+    if spot.any() and (hair > 0.6).any():
+        rest = ~spot & (~under | (fm[:, 1] < 0.6))
+        about_ = cKDTree(q[rest]).query(q[spot], k=24, workers=-1)[1]
+        closed = np.bincount(lump[spot], ((hair > 0.5) & ~under)[rest][about_].mean(1), lump.max() + 1) / np.maximum(np.bincount(lump[spot], minlength=lump.max() + 1), 1)
+        spot &= closed[lump] > np.where(size < 150, 0.6, 0.8)  # the underside of a fringe is no hair: the forehead just below it stays bare
+        hair = np.where(spot, 0.9, hair)
+        say(f"{len(np.unique(lump[spot]))} bare spots inside the hair closed")
     # how thick it grows: thin at the edge, and at the nape it takes a finger's breadth to get full
     inside = cKDTree(q[(hair < 0.35) & ~under]).query(q)[0] if (hair < 0.35).any() else np.full(len(q), 99.0)
     if ear.any():

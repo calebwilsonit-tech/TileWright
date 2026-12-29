@@ -158,8 +158,9 @@ def segments(p, a, b):
     return np.linalg.norm(p - a - t[:, None] * ab, axis=1), t
 
 
-def cut(v, c, e, bones, spread):
-    """Which corners of the scan are its hands, and for each side what lies above the cut: {"bare": skin goes on up the arm}. `c` as pictures hold it."""
+def cut(v, c, e, bones, spread, skin=(), naked=False):
+    """Which corners of the scan are its hands, and for each side what lies above the cut: {"bare": skin goes on up the arm}. `c` as pictures hold it.
+    `skin`: what the skin of neck and cheeks looks like; hands may be redder. `naked`: there are no sleeves."""
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
 
@@ -177,7 +178,7 @@ def cut(v, c, e, bones, spread):
         if hand.sum() < 50 or arm.sum() < 50:
             raise SystemExit(f"The {side} hand of the generated body could not be found. Try another seed.")
         H, A = kind(np.median(c[mine][hand], 0)), kind(np.median(c[mine][arm], 0))
-        bare = bool(np.linalg.norm(H - A) < 0.11)
+        bare = naked or bool(np.linalg.norm(H - A) < 0.11 or any(np.linalg.norm(kind(np.asarray(x)) - A) < 0.09 for x in skin))
         back = np.full(len(v), -1)
         back[mine] = np.arange(len(mine))
         E = back[e[(back[e] >= 0).all(1)]]

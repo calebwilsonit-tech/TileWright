@@ -19,6 +19,7 @@ import gl
 import hands
 import joints
 import marks
+import neck as necks
 import raw
 import skin
 
@@ -129,15 +130,30 @@ def place(at, model, headfolder, front):
     cloth = kmeans2(enc(c[low[:: max(1, len(low) // 20000)]]), 5, seed=1, minit="++")[0]
     soft = np.stack([spread(enc(c[:, j]), e, len(v), 4) for j in range(3)], 1)
     like = np.linalg.norm(soft[:, None] - own[None], axis=2).min(1) < np.linalg.norm(soft[:, None] - cloth[None], axis=2).min(1)
+    # what the skin of neck and cheeks is nearer to than any cloth; all of it, when there is no cloth
+    skin_ = own[[0, 2]]
+    other = cloth[np.linalg.norm(cloth[:, None] - skin_[None], axis=2).min(1) > 0.12]
+    skinny = np.linalg.norm(soft[:, None] - skin_[None], axis=2).min(1)
+    skinny = skinny < (np.linalg.norm(soft[:, None] - np.concatenate([other, own[1:2]])[None], axis=2).min(1) if len(other) else 1.0)
+    import scanhead
+
+    our_head = scanhead.parts_of(Path(headfolder))[0]
+    if json.loads((Path(headfolder) / "subject.json").read_text()).get("base"):
+        skinny[:] = True  # there is no cloth at a base body's neck, whatever shade a side of it has
+    bare = necks.line(V, skinny, our_head.verts, our_head.faces)
     may = (y > -75) | (like & (y > -260))
+    if bare:
+        over = y - necks.around(bare[1])(necks.turn(V + (0, 0, bare[2]), bare[0]))
+        may = (over > 14) & (np.hypot(V[:, 0] - bare[0][0], V[:, 2] + bare[2] - bare[0][1]) < 170)
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
 
     ok = may[e].all(1)
     _, lab = connected_components(sp.csr_matrix((np.ones(ok.sum()), (e[ok, 0], e[ok, 1])), (len(v),) * 2), directed=False)
     gone = (lab == lab[np.argmax(y)]).astype(float)
-    gone = spread(gone, e, len(v), 40) > 0.5  # a calm edge, whatever the colours did
-    gone |= bumps(V, e, gone)
+    gone = may if bare else spread(gone, e, len(v), 40) > 0.5  # a calm edge, whatever the colours did
+    if not bare:
+        gone |= bumps(V, e, gone)
     stay = ~gone[t].all(1)
     used = np.unique(t[stay])
     back = np.full(len(v), -1)
@@ -151,15 +167,13 @@ def place(at, model, headfolder, front):
     _, first, n = np.unique(edge, axis=0, return_index=True, return_counts=True)
     rim = V2[np.unique(edge[first[n == 1]])]
     # the opening goes round our neck: the body moves, not the neck
-    import scanhead
-
-    ours = scanhead.parts_of(Path(headfolder))[0].verts
+    ours = our_head.verts
     ends = []
     for y, side in ((rim[:, 1].max() - 6, -1), (rim[:, 1].min() + 6, 1)):
         a_, b_ = (q[(np.abs(q[:, 0]) < 30) & (np.abs(q[:, 1] - y) < 9), 2] * side for q in (ours, rim))
         if len(a_) and len(b_):
             ends.append((a_.max() - np.percentile(b_, 90)) * side)
-    back_ = np.array([0, 0, np.clip(np.mean(ends), -25, 25) if ends else 0.0])
+    back_ = np.array([0, 0, bare[2] if bare else np.clip(np.mean(ends), -25, 25) if ends else 0.0])
     V, V2, rim, shift = V + back_, V2 + back_, rim + back_, shift + back_
     print(f"body: moved {back_[2]:.0f} mm forward, so that its opening goes round our neck")
     print(f"body: head cut off, the opening runs from {rim[:, 1].min():.0f} to {rim[:, 1].max():.0f} mm (0 is between the eyes), {len(T2)} triangles left")
@@ -173,8 +187,9 @@ def place(at, model, headfolder, front):
     hb = {n: (np.array(a, float) - (0, floor, 0), np.array(b_, float) - (0, floor, 0), p_) for n, (a, b_, p_) in bones.items()}
     sk = joints.skeleton(found, hb)
     # --- its own hands go too, and ours are sculpted
-    style = hands.style_of(json.loads((Path(headfolder) / "subject.json").read_text()))
-    off, about = hands.cut(F, enc(c), e, sk, spread)
+    who = json.loads((Path(headfolder) / "subject.json").read_text())
+    style = hands.style_of(who)
+    off, about = hands.cut(F, enc(c), e, sk, spread, own[[0, 2]], bool(who.get("base")))
     face = np.linalg.norm(head["p"][10] - head["p"][152])  # a hand is as long as the face it can cover
     long = float(np.clip(1.03 * face, 0.085 * np.ptp(F[:, 1]), 0.15 * np.ptp(F[:, 1]))) * style["long"]
     print(f"hands: {long:.0f} mm long on a body of {np.ptp(F[:, 1]):.0f}")
@@ -201,9 +216,14 @@ def place(at, model, headfolder, front):
     b_ = mm.draw(cam, (1400, 1400))
     Image.fromarray(joints.draw_bones(shaded(b_, cam), sk, cam)).crop((350, 0, 1050, 1400)).save(at / "joints.png")
     np.savez(at / "whole.npz", v=(V - (0, floor, 0)).astype("f4"), t=t.astype("i4"), c=c.astype("f4"), head=np.nonzero(gone[t].any(1) | off[t].any(1))[0])
-    np.savez(at / "scan.npz", v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, floor=floor, k=k, shift=shift, cuffLeft=cuffs["left"], cuffRight=cuffs["right"])
+    np.savez(at / "scan.npz", v=V2.astype("f4"), t=T2.astype("i4"), c=C2.astype("f4"), rim=rim, neck=np.r_[bare[0], bare[1]] if bare else [], floor=floor, k=k, shift=shift, cuffLeft=cuffs["left"], cuffRight=cuffs["right"])
     outer(at, V2 - (0, floor, 0), T2)
     (at / "job.json").write_text(json.dumps({"scan": str((at / "scan.ply").resolve()), "bones": {n: [list(map(float, a)), list(map(float, b_)), p_] for n, (a, b_, p_) in sk.items()}, "out": str((at / "low.npz").resolve()), "triangles": 38500, "hand": {"scan": str((at / "hand.ply").resolve()), "out": str((at / "hand-low.npz").resolve()), "triangles": 4600}}, indent=1))
+
+
+def bared_neck(d):
+    """The middle and the line at which body and head are joined, when the neck is bare (neck.py)."""
+    return (d["neck"][:2], d["neck"][2:]) if "neck" in d.files and len(d["neck"]) else None
 
 
 TURN = {"front": 0, "left": 90, "back": 180, "right": 270}
@@ -297,8 +317,9 @@ def paint(at, look, *pictures):
     whole.free()
     del a, whole
     colour = pt.unlight(pt.blend(atlas, seen, base)[0], base, atlas, 0.35) if seen else base
+    del seen, base, base_seen
     colour = mend(atlas, colour)
-    if len(d["rim"]):
+    if len(d["rim"]) and not bared_neck(d):
         colour = hem(atlas, colour, d["rim"] - (0, floor, 0), ys, xs)
     bare = json.loads((at / "hands.json").read_text())
     for side in ("left", "right"):
@@ -320,8 +341,9 @@ def paint(at, look, *pictures):
     if pal:
         ref = np.array([[int(h_[j : j + 2], 16) / 255 for j in (1, 3, 5)] for h_, _ in pal])
         kind = lambda x: np.concatenate([x / (x.sum(1, keepdims=True) + 0.05) * 2.0, x.mean(1, keepdims=True) * 0.5], 1)  # noqa: E731  what colour it is, more than how bright
-        q = kind(soft[ys, xs])
-        rough[ys, xs] = np.array([r for _, r in pal])[np.linalg.norm(q[:, None] - kind(ref)[None], axis=2).argmin(1)]
+        for a in range(0, len(ys), 1 << 19):  # a piece at a time: all at once is five gigabytes
+            some = ys[a : a + (1 << 19)], xs[a : a + (1 << 19)]
+            rough[some] = np.array([r for _, r in pal])[np.linalg.norm(kind(soft[some])[:, None] - kind(ref)[None], axis=2).argmin(1)]
         rough = cv2.GaussianBlur(rough, (0, 0), 5)
     y = colour @ np.array([0.2126, 0.7152, 0.0722])
     rough = np.clip(rough - 0.10 * np.clip(h / 0.12, -1, 1), 0.25, 1)
@@ -737,7 +759,9 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     face = parts[0]
     whole_face = Part("face", face.verts.copy(), face.faces, face.tex, "skin")
     nw = face.weights.get("neck", np.zeros(len(face.verts)))
-    face.verts = neck_to(face, nw, d["rim"])
+    bare = bared_neck(d)
+    if not bare:
+        face.verts = neck_to(face, nw, d["rim"])
     v, faces, tex, weights = low_mesh(at)
     pics = np.load(at / "pictures.npz")
     rims = {"left": d["cuffLeft"], "right": d["cuffRight"]}
@@ -754,7 +778,12 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         share = hands.held((v - a["wrist"]) @ np.array(a["frame"])[0] / a["size"]) if a["bare"] else 0
         both = old + weights[f"{side}LowerArm"]
         weights[f"{side}LowerArm"], weights[f"{side}Hand"] = both * (1 - share), both * share
-    v, faces, tex, weights = lining(v + (0, floor, 0), faces, tex, weights, face, pics["colour"])
+    subject = json.loads((Path(headfolder) / "subject.json").read_text())
+    base = subject.get("base")
+    if bare:
+        v, faces, tex, weights, ring = necks.joined(face, v + (0, floor, 0), faces, tex, weights, *bare, naked=bool(base))
+    else:
+        v, faces, tex, weights = lining(v + (0, floor, 0), faces, tex, weights, face, pics["colour"])
     body = Part("body", v, faces, tex, "body")
     # four bones a corner at most, as games hold them
     names = list(weights)
@@ -765,8 +794,23 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     tone = json.loads((Path(headfolder) / "look.json").read_text()).get("tone")
     if tone:  # face, arms and hands to one skin colour
         looks["skin"].pictures["colour"] = toned(looks["skin"].pictures["colour"], tone)
+    naked = None
+    if tone and base:
+        rgb = lambda h: [int(h[j : j + 2], 16) / 255 for j in (1, 3, 5)]  # noqa: E731
+        pics = {k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}
+        starts = {n: np.array(q[0]) + (0, floor, 0) for n, q in json.loads((at / "job.json").read_text())["bones"].items()}
+        naked = necks.evened(pics, body, rgb(tone), rgb(base) if isinstance(base, str) else None, starts, v[ring][:, 1].min() if bare else 0.0, chest=" bra " in subject["worn"])
     if tone and any(about_hands[side]["bare"] for side in ("left", "right")):  # bare arms and the hands on them
+        was = pics["colour"], pics["surface"]
         pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone)
+        if naked is not None:  # underwear close to an arm is none of it
+            pics = dict(pics)
+            for k_, x in zip(("colour", "surface"), was):
+                m = naked if len(x) == len(naked) else naked[:: len(naked) // len(x), :: len(naked) // len(x)]
+                pics[k_] = np.asarray(pics[k_], np.float32) * m[..., None] + x * (1 - m[..., None])
+    if bare:
+        pics = {k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}
+        necks.tones(pics, body, v[ring], whole_face, looks["skin"].pictures, *bare, bare=naked)
     if hairfolder:
         import strands
 
@@ -780,7 +824,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     gloves.verts = gloves.verts + (0, floor, 0)
     skin_like = {} if about_hands["style"]["gloved"] else {"subsurface": looks["skin"].subsurface, "ior": looks["skin"].ior}
     looks["hands"] = Look(pictures=looks_of_hands, name="hands", **skin_like)
-    looks["body"] = Look(two_sided=True, ior=1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}, name="body")
+    looks["body"] = Look(two_sided=True, ior=looks["skin"].ior if base else 1.45, pictures={k_: pics[k_].astype(np.float32) for k_ in ("colour", "normal", "surface")}, name="body")
     half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4  # noqa: E731
     for name, k_ in [(n, k_) for n, q in looks.items() if q.pictures for k_ in q.pictures]:  # shine and shade need no more than 2048
         x = looks[name].pictures[k_]
@@ -794,7 +838,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         p.verts = (p.verts - (0, floor, 0)) * size
         p.shapes = {k_: s * size for k_, s in p.shapes.items()}
     marks_ = {k_: (np.array(m, float) - (0, floor, 0)) * size for k_, m in about["marks"].items()}
-    store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion=motion)
+    store.save(out, parts, looks, bones, marks_, about["checks"], {**about["made_from"], "size": size, "floor": floor}, bottom=0.0, stand=-0.08, motion=motion, ring=[int(i) for i in ring] if bare else [])
     print(f"join: {sum(p.triangles() for p in parts)} triangles, {len(bones)} bones, {tall / 10:.0f} cm")
 
 
