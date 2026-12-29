@@ -14,7 +14,7 @@ Tilewright 3D is a free, open-source game engine and all-in-one studio for **Win
 
 ## Work in progress: assets made by the engine
 
-The aim is for Tilewright and its AI to build game-ready assets themselves, with no downloaded models. The first one is a rally car, modelled entirely by a script. The asset tools are still in development on the [`feat/assets`](https://github.com/calebwilsonit-tech/TileWright/tree/feat/assets) branch.
+The aim is for Tilewright and its AI to build game-ready assets themselves, with no downloaded models. The first one is a rally car, modelled entirely by a script. The asset tools are still being improved.
 
 ![Studio render of the rally car](docs/images/rally-car-studio.jpg)
 
