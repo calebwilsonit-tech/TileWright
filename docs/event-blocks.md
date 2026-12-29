@@ -4,7 +4,7 @@
 
 An event sheet is a list of rows, each reading like a line of instructions: **when** its conditions hold, **do** its actions. Rows can have sub-events that run only while the row holds. Objects are chosen as "the player", "anything tagged ...", or a particular object. See [logic.md](logic.md).
 
-There are 37 conditions and 85 actions.
+There are 37 conditions and 87 actions.
 
 ## Conditions
 
@@ -894,6 +894,24 @@ Id: `setColor3d`.
 | --- | --- | --- | --- | --- |
 | Object | `target` | entity | "player" |  |
 | Hex colour (e.g. #38bdf8) | `color` | text | "#38bdf8" |  |
+
+#### Put clothes on a 3D character
+
+Id: `wearGarment3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Garment (e.g. jacket) | `garment` | text | (empty) |  |
+
+#### Take clothes off a 3D character
+
+Id: `takeOffGarment3d`.
+
+| Parameter | Key | Kind | Starts as | Choices and notes |
+| --- | --- | --- | --- | --- |
+| Object | `target` | entity | "player" |  |
+| Garment or slot (top, legs, outer, feet; empty: all) | `garment` | text | "outer" |  |
 
 #### Set 3D light intensity
 

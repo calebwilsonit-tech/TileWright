@@ -114,7 +114,7 @@ print("TW: hello")
       const pairs = [['hand', 'shoe'], ['fingers', 'boot'], ['mitten', 'bare'], ['ball', 'foot'], ['none', 'none']] as const;
       await abreast([...pairs], async ([hand, foot]) => {
         const body = {
-          torso: { front: { ellipse: [0, -45, 22, 39] } },
+          torso: { colour: '#6b7f94', front: { ellipse: [0, -45, 22, 39] } },
           arms: { path: [[20, -14], [34, -40], [46, -64]], wide: [9, 7, 6], end: { kind: hand } },
           legs: { path: [[11, -80], [12, -108], [12, -136]], wide: [11, 9, 7], end: { kind: foot } },
         };
@@ -215,6 +215,10 @@ print("TW: masked", len(masks))
         const from = (a: number): number => bin + (j.bufferViews[j.accessors[a]!.bufferView]!.byteOffset ?? 0) + (j.accessors[a]!.byteOffset ?? 0);
         const { indices, attributes } = j.meshes[0]!.primitives[0]!;
         const at = (i: number, k: number): number => bytes.readFloatLE(from(attributes.POSITION!) + i * 12 + k * 4);
+        const number = (a: number, i: number, k: number): number => {
+          const type = j.accessors[a]!.componentType, wide = type === 5126 ? 4 : type === 5123 ? 2 : 1, o = from(a) + (i * 4 + k) * wide;
+          return wide === 4 ? bytes.readFloatLE(o) : wide === 2 ? bytes.readUInt16LE(o) : bytes[o]!;
+        };
         const same = (i: number): string => [0, 1, 2].map((k) => Math.round(at(i, k) * 1e4)).join();
         const { count, componentType } = j.accessors[indices]!;
         const corner = (n: number): number => (componentType === 5125 ? bytes.readUInt32LE(from(indices) + n * 4) : bytes.readUInt16LE(from(indices) + n * 2));
@@ -238,6 +242,21 @@ print("TW: masked", len(masks))
         expect([...rings.values()].filter((n) => n > 5).length, `openings${level}: the front with hem and collar, and two cuffs`).toBe(3);
         const heights = [...open.keys()].map((x) => Number(x.split(',')[1]) / 1e4);
         expect(Math.min(...heights), level).toBeGreaterThan(0);
+        // where a sleeve lies against the side, no corner of the one hangs on the bones of the other: it would fly off with the arm
+        const arms = new Set(j.skins[0]!.joints.flatMap((b, i) => (/(Arm|Hand)$/.test(j.nodes[b]!.name) ? [i] : [])));
+        const byArm = (i: number): number => {
+          let arm = 0, all = 0;
+          for (let k = 0; k < 4; k++) {
+            const w = number(attributes.WEIGHTS_0!, i, k);
+            all += w;
+            if (arms.has(number(attributes.JOINTS_0!, i, k))) arm += w;
+          }
+          return arm / all;
+        };
+        for (let t = 0; t < count && level !== '-lod2'; t += 3) {
+          const of = [0, 1, 2].map((k) => byArm(corner(t + k)));
+          expect(Math.max(...of) - Math.min(...of), `${level} triangle ${t / 3}`).toBeLessThan(0.98);
+        }
       }
     } finally {
       await fs.rm(root, { recursive: true, force: true });

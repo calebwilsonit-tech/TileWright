@@ -5,28 +5,9 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
-import { createProjectViaUi, launchEditor, root } from './helpers';
+import { createProjectViaUi, launchEditor } from './helpers';
+import { MCP_FLAGS as flags, approve, call, connect, parse, pending, sessionFile, words } from './mcp-client';
 import { MockAnthropic } from './mock-anthropic';
-
-const flags = ['--enable-mcp', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
-const cli = path.join(root, 'packages/editor/dist/main/tilewright-mcp.cjs');
-const words = (result: CallToolResult): string => result.content.flatMap((c) => c.type === 'text' ? [c.text] : []).join('\n');
-const parse = (result: CallToolResult) => {
-  expect(result.isError, words(result)).toBeFalsy();
-  return JSON.parse(words(result));
-};
-const call = (client: Client, name: string, args: Record<string, unknown> = {}, signal?: AbortSignal) =>
-  client.callTool({ name, arguments: args }, undefined, { timeout: 90_000, signal }) as Promise<CallToolResult>;
-
-async function connect(args: string[]): Promise<Client> {
-  const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, ...args] }));
-  return client;
-}
-
-function sessionFile(app: ElectronApplication, profile: string): string {
-  return path.join(profile, 'mcp', `session-${app.process().pid}.json`);
-}
 
 async function create3D(page: Page): Promise<void> {
   await page.getByTestId('btn-new-project').click();
@@ -35,18 +16,6 @@ async function create3D(page: Page): Promise<void> {
   await page.getByTestId('btn-create-project').click();
   await expect(page.getByTestId('editor-shell')).toBeVisible();
   await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible();
-}
-
-function pending(page: Page, title: string) {
-  return page.locator('[data-testid="proposal"][data-status="pending"]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
-}
-
-async function approve(client: Client, page: Page, name: string, args: Record<string, unknown>, title: string): Promise<CallToolResult> {
-  const result = call(client, name, args);
-  await pending(page, title).getByTestId('proposal-apply').click();
-  const output = await result;
-  expect(output.isError, words(output)).toBeFalsy();
-  return output;
 }
 
 function png(result: CallToolResult): Buffer {
@@ -195,6 +164,20 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
     });
     expect(escapedModel.isError).toBe(true);
     expect(words(escapedModel)).toContain('inside the project');
+
+    // what somebody wears is checked the same way, and is part of the node
+    await approve(client, page, 'create_3d_node', { name: 'Wearer', mesh: { shape: 'box' } }, 'Create 3D node "Wearer"');
+    expect(words(await call(client, 'list_garments'))).toContain('no garments yet');
+    for (const [outfit, why] of [['../outside/x.garment.json', 'inside the project'], ['project.json', 'is not a garment']] as const) {
+      const refused = await call(client, 'update_3d_node', { target: 'Wearer', mesh: { outfit: [outfit] } });
+      expect(refused.isError).toBe(true);
+      expect(words(refused)).toContain(why);
+    }
+    await mkdir(path.join(dir, 'assets/garments'), { recursive: true });
+    await writeFile(path.join(dir, 'assets/garments/cape.garment.json'), JSON.stringify({ garment: 1, name: 'cape', kind: 'jacket', layer: 40, slot: 'outer', fits: [] }));
+    expect(words(await call(client, 'list_garments'))).toContain('slot outer');
+    await approve(client, page, 'update_3d_node', { target: 'Wearer', mesh: { outfit: ['assets/garments/cape.garment.json'] } }, 'Edit 3D node "Wearer"');
+    expect(parse(await call(client, 'list_3d_nodes', { target: 'Wearer' })).mesh.outfit).toEqual(['assets/garments/cape.garment.json']);
 
     const source = 'export default defineScript({ name: "MCP Check", update(me) { me.notInEngine(); } });\n';
     const write = call(client, 'write_script', { name: 'MCP Check', source });

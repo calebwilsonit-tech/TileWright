@@ -102,7 +102,8 @@ go on another: `fit` makes it for the new one from the same settings, and the ed
 
 **Style.** A garment is drawn as its wearer is: toon steps and ink lines on a toon character, flat faces on a faceted one, painted
 cloth with weave, seams and wear on a realistic one. `style` (a drawn style by name, or written out) or `drawing` (a picture in the
-project, for its colours and ink) says otherwise.
+project, for its colours and ink) says otherwise. Only the drawing carries over, not the cut: a jacket is the same jacket on everybody,
+with fewer and rounder shapes on a drawn body, and a drawing does not say what the garment looks like.
 
 **In a game.** A character wears at most one garment a slot. The engine hides the skin under each garment, tucks the lower layer
 under the upper one, and lets trouser hems rest on boots. That work is spread over several frames; what was worn stays on until
@@ -112,7 +113,11 @@ the new outfit is ready.
 - In event rows: **Put clothes on a 3D character** and **Take clothes off a 3D character**.
 - On the node: `mesh.outfit`, a list of `.garment.json` files.
 
-Underwear is painted into the base bodies and is not a garment, so nothing can take it off.
+Underwear is painted into the base bodies and is not a garment, so nothing can take it off. A character that was made with clothes on
+keeps those under whatever it puts on.
+
+A garment is cut to the way its body stands and moves in its own idle, walk and run clips. In other poses (a deep squat, arms straight
+up) cloth can still cut into cloth, mostly in the armpits. It moves with the skeleton: nothing swings or blows while the game runs.
 
 ### Optional installation
 
