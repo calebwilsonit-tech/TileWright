@@ -9,10 +9,11 @@ from mathutils.bvhtree import BVHTree
 
 from character import geometry as g
 from character import sdf, textures
+from face.maths import triangles, vertex_normals
 
 from . import finish, glb, hang, paint
 from . import style as styles
-from .figure import FINGERS, Figure, Skin
+from .figure import FINGERS, Figure, Skin, outside
 from .tailor import Tailor
 
 # layer: what lies over what. slot: two garments of one slot cannot be worn together. gap: how far it stays off the skin while it falls.
@@ -53,7 +54,7 @@ class Fitting:
         self.skinned = lambda k: glb.moved(f.verts, f.weights, f.apart(k))  # noqa: E731
         self.spread = self.skinned(1.0)
         self.skin = Skin(self.spread, f.pieces, self.spread.min(0) - 60, self.spread.max(0) + 60)
-        self.poses = None
+        self.poses = self.clear = None
         self.rest = BVHTree.FromPolygons(f.verts.tolist(), f.tris.tolist())
 
     def moments(self):
@@ -71,16 +72,38 @@ class Fitting:
         t = Tailor(self.figure, self.figure.apart(1.0), self.skin, self.spread, self.style.cloth["cell"])
         return t
 
-    def off(self, points, least):
-        """No corner nearer to the skin than `least`."""
-        out = points.copy()
-        for i, p in enumerate(points.tolist()):
-            at, n, _, d = self.rest.find_nearest(p, 60.0)
-            if at is None:
-                continue
-            side = (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2]
-            if side < 0 or d < least:
-                out[i] = np.array(at) + np.array(n) * least if side < 0 or d < 1e-6 else np.array(at) + (points[i] - np.array(at)) * (least / d)
+    def arms_clear(self, room=90.0):
+        """How far apart the arms stay while cloth is hung; 0 is as they are at rest. Between a stout body's elbows and flanks there is no room for a
+        sleeve and a jacket's side as well, and the arms would pinch it."""
+        if self.clear is None:
+            f = self.figure
+            arm = f.share(f.weights, *(s + b for s in f.sides for b in ("LowerArm", "Hand", *FINGERS)))
+            upper = f.share(f.weights, *(s + "UpperArm" for s in f.sides))
+            mine, trunk = np.nonzero(arm > 0.5)[0][::5], f.tris[(arm + upper)[f.tris].max(1) < 0.3]
+
+            def between(k):
+                skin = self.skinned(k)
+                tree = BVHTree.FromPolygons(skin.tolist(), trunk.tolist())
+                return np.percentile([tree.find_nearest(p)[3] for p in skin[mine].tolist()], 1)
+
+            self.clear = next((k for k in (0.0, 0.1, 0.2, 0.3, 0.4) if between(k) >= room), 0.5) if len(mine) and len(trunk) else 0.0
+        return self.clear
+
+    def off(self, points, least, groups=()):
+        """No corner nearer to the skin than `least`. `groups`: what each corner goes with, as in Garment.groups. That skin has the last word: cloth
+        that a thick arm presses on would be pushed out of the arm and into the hip."""
+        f, out = self.figure, points.copy()
+        around = [(None, self.rest, f.tris), *((mine, BVHTree.FromPolygons(f.verts.tolist(), f.tris[of].tolist()), f.tris[of]) for mine, of in groups if mine.any())]
+        for mine, tree, tris in around:
+            tri = f.verts[tris]
+            for i in range(len(points)) if mine is None else np.nonzero(mine)[0]:
+                p = out[i].tolist()
+                at, n, _, d = tree.find_nearest(p, 60.0)
+                if at is None:
+                    continue
+                side = outside(tree, tri, p, at, n, d)
+                if side < 0 or d < least:
+                    out[i] = np.array(at) + np.array(n) * least if side < 0 or d < 1e-6 else np.array(at) + (out[i] - np.array(at)) * (least / d)
         return out
 
 
@@ -194,9 +217,9 @@ def tidy(faces, panel, rounds=3):
     return panel
 
 
-def apart_from_sleeves(verts, faces, sleeve, weights, pose, rounds=4, gap=4.0):
+def apart_from_sleeves(verts, faces, sleeve, weights, pose, trunk, rounds=4, gap=4.0):
     """The body of a jacket pushed in from its sleeves where the arms hang down into it: cloth does not go through cloth, and a wide skirt would
-    come out on the other side of the arm. `pose`: how the arms really hang."""
+    come out on the other side of the arm. `pose`: how the arms really hang. `trunk`: the skin under it then; short of that there has to be room for a shirt."""
     now = glb.moved(verts, weights, pose)
     pairs, out = sdf.neighbours(faces, len(verts)), np.zeros((len(verts), 3))
     whole = sleeve[np.array([f[0] for f in faces])] & sleeve[np.array([f[1] for f in faces])] & sleeve[np.array([f[2] for f in faces])]
@@ -218,7 +241,10 @@ def apart_from_sleeves(verts, faces, sleeve, weights, pose, rounds=4, gap=4.0):
                         break
                     far = abs(hit[0][0] - p[0]) + gap
                     at = np.array(hit[0]) - np.array([side * 0.5, 0, 0])
-                need[i] = far if far <= 170 and p[0] * side - far > 0 else 0
+                if far:
+                    skin = trunk.ray_cast(p.tolist(), (-side, 0.0, 0.0), 300.0)
+                    far = min(far, max(skin[3] - 7 * gap, 0.0)) if skin[0] is not None else 0.0 if p[0] * side - far <= 0 else far
+                need[i] = far if far <= 170 else 0
             if need.max() < 0.5:
                 break
             # those around go with them, less and less
@@ -274,7 +300,13 @@ class Garment:
             cell = style.cloth["cell"] / 10
             h = self.how
             soft = dict(gap=h["gap"], mass=h["mass"] * cell**2, tension=h["tension"], bend=h["bend"] * style.cloth["stiff"], loose=h["loose"], steps=6, care=3)
-            fallen = hang.hang(grown, faces, fitting.skinned, f.tris, 30, 22, soft, pinned, along)
+            low = 0.0 if legs else fitting.arms_clear()
+            down = lambda k: low + (1 - low) * k  # noqa: E731
+            fallen = hang.hang(grown, faces, lambda k: fitting.skinned(down(k)), f.tris, 30, 22, soft, pinned, along and (lambda k: along(down(k))))
+            if low:
+                log(f"hung with the arms {low:.1f} of the way apart, to have room beside the trunk")
+                back = np.linalg.inv(np.einsum("nb,bij->nij", finish.held(grown, f, fitting.spread, allowed, 6, faces), f.apart(low)))
+                fallen = np.einsum("nij,nj->ni", back, np.column_stack([fallen, np.ones(len(fallen))]))[:, :3]
             if not np.isfinite(fallen).all() or np.linalg.norm(fallen - grown, axis=1).max() > 900:
                 raise SystemExit("The cloth would not come to rest on this body.")
             fallen = sdf.smooth(fallen, sdf.neighbours(faces, len(fallen)), style.cloth["calm"], 0.4)
@@ -284,8 +316,9 @@ class Garment:
             clip = next((c for c in fitting.body.clips if c.lower().split("_")[0] == "idle"), None)
             pose = f.sized(fitting.body.moment(clip, 0)) if clip else f.apart(0.0)
             hung = self.hung_on(fallen, grown, allowed, faces)[1]
-            fallen = apart_from_sleeves(fallen, faces, paint.armhole(t, grown) > 0, hung, pose)
-        fallen = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0))
+            trunk = BVHTree.FromPolygons(glb.moved(f.verts, f.weights, pose).tolist(), f.tris[self.groups(grown)[-1][1]].tolist())
+            fallen = apart_from_sleeves(fallen, faces, paint.armhole(t, grown) > 0, hung, pose, trunk)
+        fallen = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0), [] if kind == "boots" else self.groups(grown))
         if kind != "boots":
             weights = self.worn_in(fallen, grown, *self.hung_on(fallen, grown, allowed, faces), faces, log)
         self.edges = named_edges(kind, t, grown, faces)
@@ -339,7 +372,7 @@ class Garment:
         f, pairs = self.fit.figure, sdf.neighbours(faces, len(verts))
         poses = []
         for pose, skin in self.fit.moments():
-            poses.append((pose, [(np.nonzero(mine)[0], BVHTree.FromPolygons(skin.tolist(), f.tris[of].tolist())) for mine, of in self.groups(grown) if mine.any()]))
+            poses.append((pose, [(np.nonzero(mine)[0], BVHTree.FromPolygons(skin.tolist(), f.tris[of].tolist()), skin[f.tris[of]]) for mine, of in self.groups(grown) if mine.any()]))
         # a boot goes between a hem and the instep: there the cloth has to stay off the skin as far as it does at rest
         room = np.zeros(len(verts))
         if self.how["slot"] == "legs":
@@ -352,11 +385,11 @@ class Garment:
             bad = np.zeros(len(verts), bool)
             for pose, parts in poses:
                 now = glb.moved(verts, w, pose).tolist()
-                for mine, tree in parts:
+                for mine, tree, tri in parts:
                     for i in mine:
                         p = now[i]
                         at, n, _, d = tree.find_nearest(p, 45.0)
-                        if at is not None and (d > 1.5 or room[i]) and (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2] < room[i]:
+                        if at is not None and (d > 1.5 or room[i]) and outside(tree, tri, p, at, n, d) < room[i]:
                             bad[i] = True
             seen.append(int(bad.sum()))
             if turn == 2 or not bad.any():
@@ -372,10 +405,10 @@ class Garment:
         verts, faces = finish.reduce(self.high, self.high_faces, many)
         # flat things that a cut left are no use to anybody
         faces = [q for q in faces if len(set(q)) == len(q)]
-        grown, known = finish.Nearest(self.high, self.high_faces).read(verts, self.high_grown, self.high_known)
+        grown, known = finish.Nearest(self.high, self.high_faces).read(verts, self.high_grown, self.high_known, facing=vertex_normals(verts, triangles(faces)))
         weights = finish.four(np.maximum(finish.Nearest(self.grown, self.faces).read(grown, self.weights)[0], 0))
         if self.kind != "boots":
-            verts = self.fit.off(verts, max(h["gap"] * 0.6, 1.8))
+            verts = self.fit.off(verts, max(h["gap"] * 0.6, 1.8), self.groups(grown))
         extra = {n: known[:, i] for i, n in enumerate(self.names)}
         panel = tidy(faces, panels(self.kind, self.t, grown, faces, extra))
         flat = style.kind == "facets"

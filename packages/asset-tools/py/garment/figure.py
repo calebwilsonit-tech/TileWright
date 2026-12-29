@@ -141,6 +141,22 @@ class Figure:
         return (pose[i] @ np.append(self.head[name], 1))[:3]
 
 
+def outside(tree, tri, p, at, n, d):
+    """How far off the skin a point lies, below nought inside, from what tree.find_nearest said of it. Nearest to an edge or a corner, any one of the
+    faces that meet there may look the wrong way; all of them together, each by how much of the round it takes, do not."""
+    away = (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2]
+    if abs(away) < 0.98 * d:
+        away = 0.0
+        for _, n, f, _ in tree.find_nearest_range(at, 1e-3):
+            to = tri[f] - np.array(at)
+            far = np.linalg.norm(to, axis=1)
+            k = int(far.argmin())
+            a, b = to[k - 1], to[k - 2]
+            turn = np.arccos(np.clip(a @ b / max(far[k - 1] * far[k - 2], 1e-9), -1, 1)) if far[k] < 2e-3 else np.pi
+            away += turn * ((p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2])
+    return d if away >= 0 else -d
+
+
 def field(verts, tris, lo, count, step, band):
     """Distance to one sheet of skin on a grid, negative inside; only near the skin is it measured."""
     tree = BVHTree.FromPolygons(verts.tolist(), tris.tolist())
@@ -170,7 +186,7 @@ def field(verts, tris, lo, count, step, band):
     find, values = tree.find_nearest, np.empty(len(where))
     for i, p in enumerate((lo + where * step).tolist()):
         at, n, _, d = find(p)
-        values[i] = d if (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2] >= 0 else -d
+        values[i] = outside(tree, tri, p, at, n, d)
     out[tuple(where.T)] = values
     # beside a sharp corner the nearest triangle may face the wrong way: a place well off the skin is on the side its neighbours are on
     for _ in range(4):

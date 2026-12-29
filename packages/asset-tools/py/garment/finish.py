@@ -70,10 +70,15 @@ class Nearest:
         self.verts, self.faces = verts, [list(map(int, f)) for f in faces]
         self.tree = BVHTree.FromPolygons(verts.tolist(), self.faces)
 
-    def read(self, points, *values):
+    def read(self, points, *values, facing=None, reach=40.0):
+        """`facing`: which way the mesh at each point looks. Where a sleeve lies against the trunk the nearest cloth can be the other one's."""
         out = [np.zeros((len(points),) + v.shape[1:]) for v in values]
         for i, p in enumerate(points):
-            at, _, f, _ = self.tree.find_nearest(p)
+            at, n, f, _ = self.tree.find_nearest(p)
+            if facing is not None and n.dot(facing[i].tolist()) < 0.2:
+                alike = [hit for hit in self.tree.find_nearest_range(p, reach) if hit[1].dot(facing[i].tolist()) > 0.4]
+                if alike:
+                    at, _, f, _ = min(alike, key=lambda hit: hit[3])
             ids = self.faces[f]
             w = np.array(poly_3d_calc([self.verts[j].tolist() for j in ids], at))
             for o, v in zip(out, values):

@@ -235,7 +235,12 @@ class Tailor:
         for s, x in self.figure.sides.items():
             a, u = self.arm[s].at(far[s][0])
             wide_hand = max(self.thick[s], float(np.percentile(self.arm[s].along(self.verts[self.armed[s] > 0.6])[1], 99)))
-            cuts.append(Cut(a, u, lambda p, s=s, x=x, w=wide_hand: (p[:, 0] * x > 0) & (self.arm[s].along(p)[0] > 0.12) & (self.arm[s].along(p)[1] < w + 70)))
+
+            def its_own(p, s=s, x=x, w=wide_hand):  # and nothing of the flank, which a thick arm is as near to as to its sleeve
+                t, d = self.arm[s].along(p)
+                return (p[:, 0] * x > 0) & (t > 0.12) & (d < w + 70) & (d < w - 8 + np.maximum(tube(p), 0))
+
+            cuts.append(Cut(a, u, its_own))
         self.low = low
         return largest(*cut(verts, faces, cuts), share=0.5)
 
