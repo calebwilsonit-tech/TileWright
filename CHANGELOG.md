@@ -14,6 +14,7 @@
 - **Bare necks without a seam**: where no collar covers it, a generated body now flows into the head's neck in shape, colour and shine. Painting a body needs 6 GB of memory instead of 17.
 - **Full hair in lighter levels**: strips of hair that stay take in the strands of those that go, lie in one smooth layer, and the scalp under them carries the whole hair's picture, so no bald patches show.
 - **No gap at the neck in lighter levels**: the open neck and wrists of a thinned body are laid back onto the head and hands.
+- **Local objects from multiple views** use front, side and rear references for the shape and project reference colours onto the finished mesh. A GPU memory error at high resolution triggers a retry at the model's native 512 stage.
 - **Sliders for generated characters**: select one in the editor and change its shape, colours, style or walk; it is made again as a new version, and Undo goes back.
 - **No tongue or tooth through a lip**: tongue and teeth are fitted to each head's own lips, every head is tested in 710 added-up poses, and one that pokes through is refused.
 - **Models can say how they are drawn**: toon light with a tinted shade, ink outlines, plain unlit colour and skin light, from a GLB's material extras.

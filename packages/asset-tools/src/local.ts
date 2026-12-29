@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
 import { bounded } from './heavy';
@@ -74,6 +75,32 @@ async function finders(scripts: string): Promise<string> {
   throw new Error('The face finder (mediapipe/models) is missing from this build.');
 }
 
+export function workerDiagnostics() {
+  const limit = 6000;
+  const utf8 = new StringDecoder('utf8');
+  let pending = '';
+  let log = '';
+  const keep = (record: string) => {
+    const line = record.trimEnd();
+    const progress = /^\s*(?:[^:]+:\s*)?\d{1,3}%\|[^|]*\|\s*\d+\/\d+\s*\[[^\]]*\]$/.test(line);
+    if (line && !progress && !/^(?:INFO|WARNING)[: ]/.test(line)) {
+      log = (log + line + '\n').slice(-limit);
+    }
+  };
+  return {
+    write(data: Buffer) {
+      // tqdm redraws with carriage returns. Stream chunks can split both the redraws and UTF-8 characters.
+      const records = (pending + utf8.write(data)).split(/[\r\n]/);
+      pending = (records.pop() ?? '').slice(-limit);
+      records.forEach(keep);
+    },
+    finish() {
+      keep(pending + utf8.end());
+      return log.trimEnd();
+    },
+  };
+}
+
 /** A clean, temporary directory also works in an Electron archive. Never execute project files. */
 export async function worker(args: string[], opts: ToolkitOptions): Promise<void> {
   if (opts.local?.worker) return opts.local.worker(args, opts);
@@ -92,22 +119,21 @@ export async function worker(args: string[], opts: ToolkitOptions): Promise<void
     const [exe, argv] = bounded(python, ['-E', '-s', '-u', ...args], env, true);
     await new Promise<void>((resolve, reject) => {
       const child = spawn(exe, argv, { cwd: work, env: { ...blenderEnv(env, work), TW_GEN3D: home, TW_FINDERS: path.join(work, 'finders'), TMPDIR: work, XDG_CACHE_HOME: path.join(home, 'cache'), HF_HOME: path.join(work, 'hf'), HF_HUB_OFFLINE: '1' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      let log = '';
+      const diagnostics = workerDiagnostics();
       const abort = () => { if (child.pid) killTree(child.pid); };
       const timer = setTimeout(abort, opts.timeoutMs ?? 12 * 3600_000);
       opts.signal?.addEventListener('abort', abort, { once: true });
       if (opts.signal?.aborted) abort();
       child.stdout.on('data', (data: Buffer) => opts.onProgress?.(data.toString().trim().slice(-500)));
       child.stderr.on('data', (data: Buffer) => {
-        // progress bars and start-up notes would push out what went wrong
-        const said = data.toString().split('\n').filter(line => !/%\||^(INFO|WARNING)[: ]|^\s*$/.test(line)).join('\n');
-        if (said) log = (log + said + '\n').slice(-2400);
+        diagnostics.write(data);
         if (args[0] === 'install.py' && /Downloading|Installed/.test(data.toString())) opts.onProgress?.(data.toString().trim().slice(-160));
       });
       child.on('error', reject);
       child.on('close', (code, signal) => {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', abort);
+        const log = diagnostics.finish();
         if (opts.signal?.aborted) reject(new Error('Cancelled. Partial downloads can be resumed.'));
         else if (signal === 'SIGKILL' || signal === 'SIGTERM') reject(new Error('The local models ran out of memory, so nothing was saved. Close other programs and try again. ' + log));
         else if (code !== 0) reject(new Error('Local worker stopped (' + code + '). Check memory, CUDA and Python 3.12+. ' + log));

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
 import { cli } from './cli';
-import { localHome } from './local';
+import { localHome, workerDiagnostics } from './local';
 import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
 
 let root: string;
@@ -33,6 +33,38 @@ it('pins all model files and uses only safetensors for weights', () => {
     expect(item.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(item.path).toMatch(/\.(safetensors|json|py|md|txt|jinja)$/);
   }
+});
+
+it('keeps worker errors after a carriage-return progress redraw, across chunks', () => {
+  const log = workerDiagnostics();
+  log.write(Buffer.from('Loading:  78%|██████  | 78/100 [00:06<00:01, 12it/s]\rLoading: 100%|'));
+  const error = Buffer.from('██████████| 100/100 [00:08<00:00, 12it/s]\rComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory');
+  const split = error.indexOf(Buffer.from('—')) + 1;
+  log.write(error.subarray(0, split));
+  log.write(error.subarray(split));
+  expect(log.finish()).toBe('ComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory');
+});
+
+it('routes vehicle generation through the object pipeline and publishes the reduced levels', async () => {
+  const opts = options();
+  opts.local!.ask = async () => true;
+  await runAssetTool('install_local_3d', {}, opts);
+  opts.local!.worker = async ([script, job]) => {
+    expect(script).toBe('pipeline.py');
+    const spec = JSON.parse(await fs.readFile(job!, 'utf8')) as { out: string };
+    expect(spec).toMatchObject({ kind: 'vehicle', prompt: 'bronze pickup', seed: 13 });
+    await fs.writeFile(spec.out, 'vehicle');
+  };
+  opts.run = async ({ kind, job }) => {
+    expect(kind).toBe('slim_blender');
+    expect(await fs.readFile(String(job.model), 'utf8')).toBe('vehicle');
+    expect(job.lods).toEqual([1]);
+    await fs.writeFile(path.join(String(job.out), 'pickup-lod0.glb'), 'level');
+    return { report: { before: 100, budget: 40, lods: [{ triangles: 40 }] }, log: '' };
+  };
+  const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: opts };
+  expect(await cli(['generate', 'pickup', '--method', 'local', '--kind', 'vehicle', '--seed', '13', '--lods', '1', '--prompt', 'bronze pickup'], io)).toBe(0);
+  expect(await fs.readFile(path.join(root, 'assets/models/pickup.glb'), 'utf8')).toBe('level');
 });
 
 it('never takes acceptance from tool arguments or --allow-download', async () => {
@@ -76,6 +108,9 @@ it.skipIf(!existsSync(gen3d))('joins a bare neck to bare shoulders in one clean 
 });
 it.skipIf(!existsSync(gen3d))('ends the underwear of a base body in clean, even lines, and knows when there is none (needs the installed Local method)', () => {
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./wear_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('wear: ok');
+});
+it.skipIf(!existsSync(gen3d))('prepares object views, falls back when the graphics memory runs out, and paints only what a view sees (needs the installed Local method)', () => {
+  execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./local_pipeline_test.py', import.meta.url))], { stdio: 'pipe' });
 });
 it.skipIf(!existsSync(gen3d))('draws the example drawing again, pixel for pixel, from the script beside it (needs the installed Local method)', async () => {
   const from = fileURLToPath(new URL('../py/face/drawn/examples/', import.meta.url));

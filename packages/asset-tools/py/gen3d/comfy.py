@@ -55,6 +55,15 @@ class Step:
         return Out([self.name, i])
 
 
+class ComfyJobError(SystemExit):
+    def __init__(self, errors):
+        self.summary = "\n".join(f"{e.get('node_type')}: {e.get('exception_message') or e.get('exception_type')}" for e in errors)
+        self.gpu_oom = any("OutOfMemoryError" in (e.get("exception_type") or "") or
+                           "out of memory" in (e.get("exception_message") or "").lower() for e in errors)
+        trace = "\n".join("".join(e.get("traceback") or [])[-1200:] for e in errors)
+        super().__init__("ComfyUI failed: " + (self.summary or "no node error reported") + "\n" + trace)
+
+
 class Comfy:
     def __init__(self, log=None):
         for d in ("input/3d", "output", "temp", "user", "page", "nodes"):
@@ -131,7 +140,7 @@ class Comfy:
             done.set()
         if got["status"]["status_str"] != "success":
             what = [m[1] for m in got["status"]["messages"] if m[0] == "execution_error"]
-            raise SystemExit("ComfyUI failed: " + "\n".join(f"{w.get('node_type')}: {w.get('exception_message')}\n{''.join(w.get('traceback', []))[-1800:]}" for w in what))
+            raise ComfyJobError(what)
         files = {}
         for node, out in got["outputs"].items():
             for items in out.values():

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from comfy import Comfy, Graph
+from comfy import Comfy, ComfyJobError, Graph
 
 SIDES = ("front", "left", "back", "right")
 
@@ -26,6 +26,8 @@ def squared(path, folder, side=1024, room=1.1, clear=False):
     """The cut-outs of one set of views are put in equal squares with the same scale, which the coarse model needs."""
     ims = {k: Image.open(p).convert("RGBA") for k, p in path.items()}
     boxes = {k: im.getchannel("A").point(lambda a: 255 * (a > 8)).getbbox() for k, im in ims.items()}
+    if missing := [k for k, box in boxes.items() if not box]:
+        raise ValueError("No foreground in the " + ", ".join(missing) + " reference image")
     out = {}
     tall = max(b[3] - b[1] for b in boxes.values())
     for k, im in ims.items():
@@ -62,13 +64,15 @@ def coarse(g, c, views, seed, up=1024, colour=False):
     sample = lambda m, p, n, l, steps, cfg, sch, s: g.KSampler(model=m, positive=p, negative=n, latent_image=l, seed=s, steps=steps, cfg=cfg, sampler_name="euler", scheduler=sch, denoise=1.0)  # noqa: E731
     blocks = g.VaeDecodeStructureTrellis2(samples=sample(first, seen[0], seen[1], g.EmptyTrellis2LatentStructure(batch_size=1), 12, 7.5, "normal", seed), vae=vae, resolution="32")
     a = g.Trellis2ShapeStage(positive=seen[0], negative=seen[1], voxel=blocks)
-    low = sample(shape, a[0], a[1], a[2], 20, 7.5, "normal", seed + 1)
-    b = g.Trellis2UpsampleStage(positive=a[0], negative=a[1], shape_latent=low, vae=vae, target_resolution=str(up))
-    high = sample(shape, b[0], b[1], b[2], 12, 7.5, "simple", seed + 1)
-    mesh = g.VaeDecodeShapeTrellis(samples=high, vae=vae)
+    condition = a
+    latent = sample(shape, a[0], a[1], a[2], 20, 7.5, "normal", seed + 1)
+    if up > 512:
+        condition = g.Trellis2UpsampleStage(positive=a[0], negative=a[1], shape_latent=latent, vae=vae, target_resolution=up)
+        latent = sample(shape, condition[0], condition[1], condition[2], 12, 7.5, "simple", seed + 1)
+    mesh = g.VaeDecodeShapeTrellis(samples=latent, vae=vae)
     paint = None
     if colour:
-        t = g.Trellis2TextureStage(positive=b[0], negative=b[1], shape_latent=high)
+        t = g.Trellis2TextureStage(positive=condition[0], negative=condition[1], shape_latent=latent)
         paint = g.VaeDecodeTextureTrellis(samples=sample(model, t[0], t[1], t[2], 12, 1.0, "normal", seed + 2), vae=g.VAELoader(vae_name="trellis_2_texture_vae_bf16.safetensors"), shape_subdivides=mesh[1])
     return mesh[0], paint
 
@@ -93,25 +97,48 @@ def fine(g, c, mesh, cutouts, seed, top=1024, steps=15, cfg=4.0):
     return g.Direct3DV3Decode(samples=latent)
 
 
-def make(out, views, relief=None, rough=None, top=1024, seed=1, colour=False, up=1024, c=None):
+def with_decode_fallback(resolution, build):
+    """Reopen the model process on retry so the failed GPU allocations and cache are released."""
+    try:
+        return build(resolution), resolution
+    except ComfyJobError as err:
+        if not err.gpu_oom or resolution <= 512:
+            raise
+        print(f"{err.summary.splitlines()[0]}\nRetrying at the native 512 stage with the same references and seed.", flush=True)
+    return build(512), 512
+
+
+def make(out, views, relief=None, rough=None, top=1024, seed=1, colour=False, up=1024):
     out, facts = Path(out), {}
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp, (c or Comfy()) as c:
-        if rough is None:
-            g = Graph()
-            mesh, paint = coarse(g, c, squared(views, tmp), seed, up, colour)
-            if paint:
-                mesh = g.PaintMesh(mesh=mesh, voxel_colors=paint)
-            keep = g.SaveGLB(mesh=mesh, filename_prefix="coarse")
-            files, facts["coarse"] = c.run(g)
-            rough = out.with_name(out.stem + "-coarse.glb")
-            shutil.copyfile(files[keep.name][0], rough)
-        if top:
-            g = Graph()
-            mesh = g.Get3DComponents(model_3d=g.Load3DAdvanced(model_file=c.give(rough, "3d/"), viewport_state={}, width=512, height=512))
-            keep = g.SaveGLB(mesh=fine(g, c, closed(g, mesh), relief or views, seed, top), filename_prefix="fine")
-            files, facts["fine"] = c.run(g)
-            shutil.copyfile(files[keep.name][0], out)
+    if rough is None:
+        rough = out.with_name(out.stem + "-coarse.glb")
+        with tempfile.TemporaryDirectory() as tmp:
+            framed = squared(views, tmp)
+
+            def build(resolution):
+                with Comfy() as c:
+                    g = Graph()
+                    mesh, paint = coarse(g, c, framed, seed, resolution, colour)
+                    if paint:
+                        mesh = g.PaintMesh(mesh=mesh, voxel_colors=paint)
+                    keep = g.SaveGLB(mesh=mesh, filename_prefix="coarse")
+                    files, info = c.run(g)
+                    shutil.copyfile(files[keep.name][0], rough)
+                    return info
+
+            facts["coarse"], up = with_decode_fallback(up, build)
+    if top:
+        def refine(resolution):
+            with Comfy() as c:
+                g = Graph()
+                mesh = g.Get3DComponents(model_3d=g.Load3DAdvanced(model_file=c.give(rough, "3d/"), viewport_state={}, width=512, height=512))
+                keep = g.SaveGLB(mesh=fine(g, c, closed(g, mesh), relief or views, seed, resolution), filename_prefix="fine")
+                files, info = c.run(g)
+                shutil.copyfile(files[keep.name][0], out)
+                return info
+
+        facts["fine"], top = with_decode_fallback(top, refine)
     out.with_suffix(".json").write_text(json.dumps({"views": {k: str(v) for k, v in views.items()}, "relief": {k: str(v) for k, v in (relief or {}).items()}, "seed": seed, "top": top, "up": up, **facts}, indent=1))
     return facts
 
@@ -121,7 +148,9 @@ if __name__ == "__main__":
     p.add_argument("out")
     for s in SIDES:
         p.add_argument(f"--{s}"), p.add_argument(f"--relief-{s}")
-    p.add_argument("--coarse"), p.add_argument("--fine", type=int, default=1024), p.add_argument("--seed", type=int, default=1), p.add_argument("--colour", action="store_true"), p.add_argument("--up", type=int, default=1024)
+    p.add_argument("--coarse"), p.add_argument("--fine", type=int, choices=(0, 512, 1024, 1536), default=1024)
+    p.add_argument("--seed", type=int, default=1), p.add_argument("--colour", action="store_true")
+    p.add_argument("--up", type=int, choices=(512, *range(1024, 2049, 128)), default=1024)
     a = vars(p.parse_args())
     pick = lambda pre: {s: a[f"{pre}{s}"] for s in SIDES if a.get(f"{pre}{s}")}  # noqa: E731
     print(make(a["out"], pick(""), pick("relief_") or None, a["coarse"], a["fine"], a["seed"], a["colour"], a["up"]))
