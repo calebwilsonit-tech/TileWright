@@ -76,6 +76,25 @@ describe('one layer under another', () => {
     expect(under).toBeGreaterThan(50);
   });
 
+  it('goes under a fold of the cloth between its own corners too, or specks of it would show there', () => {
+    const trousers = tube(0.203, 0, 0.5, 11, 48), shirt = tube(0.2, 0.3, 0.7, 161, 96);
+    const fold = (y: number): number => 0.2 + 0.006 * Math.cos((y / 0.05) * 2 * Math.PI); // innermost halfway between two rows of the trousers
+    for (let i = 0; i < shirt.position.length; i += 3) {
+      const k = fold(shirt.position[i + 1]!) / 0.2;
+      shirt.position[i]! *= k;
+      shirt.position[i + 2]! *= k;
+    }
+    const { position: p, index } = run(tuckUnder(trousers, [surface(shirt)]));
+    let looked = 0;
+    for (let t = 0; t < index.length; t += 3) {
+      const [x, y, z] = [0, 1, 2].map((k) => (p[index[t]! * 3 + k]! + p[index[t + 1]! * 3 + k]! + p[index[t + 2]! * 3 + k]!) / 3) as [number, number, number];
+      if (y < 0.301) continue;
+      looked++;
+      expect(Math.hypot(x, z), `at ${y.toFixed(3)}`).toBeLessThan(fold(y));
+    }
+    expect(looked).toBeGreaterThan(40);
+  });
+
   it('does not pull a hand into the trousers it hangs beside', () => {
     const leg = tube(0.08, 0, 1);
     const hand = tube(0.02, 0.4, 0.6, 9, 12);

@@ -9,8 +9,10 @@
 
 /** How much of the under layer is kept inside an opening: a sleeve's, a collar's. */
 const KEEP = 0.04;
-/** How far one layer lies under the next. */
+/** How far one layer lies under the next, at the opening of the one above. */
 const GAP = 0.0035;
+/** And how much more for each metre further in, where nobody sees how far: there the folds of the cloth above have room to dip. */
+const DEEPER = 0.2;
 /** Whatever lies this near under the cloth, or nearer, is under it, whichever way it faces: the skin of a crotch, an armpit. */
 const CLOSE = 0.045;
 const LEAF = 6;
@@ -288,6 +290,8 @@ export interface Cling {
   shares: Hit['shares'];
 }
 
+/** Where in a triangle it is looked at: its middle, and those of its sides. */
+const SPOTS = [[1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]] as const;
 const ease = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 /** The hem of a garment that hangs over another without lying under it, such as a trouser leg on a boot: its last hand's breadth goes with that one. */
@@ -321,10 +325,13 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
   const covered = new Uint8Array(n);
   /** Not known to be covered, but beside the middle of a garment: in a fold, where an arm meets the ribs. */
   const beside = new Uint8Array(n);
+  /** There is cloth over it, or just next to it. */
+  const near = new Uint8Array(n);
   const cling: Cling[] = [];
   let moved = 0;
   // sizes are a person's; a small creature's clothes are nearer to it
   const keep = KEEP * scale, gap = GAP * scale, reach = 0.14 * scale, deepest = most * scale, close = Math.max(CLOSE * scale, deepest + gap);
+  const room = (edge: number): number => gap + DEEPER * Math.min(Math.max(edge, 0), keep);
   for (let i = 0; i < n; i++) {
     if (i % 400 === 399) yield;
     const o = i * 3;
@@ -340,8 +347,10 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
         const off = (x - at.x) * at.nx + (y - at.y) * at.ny + (z - at.z) * at.nz;
         // past the opening's edge it comes out from under it again, over a few fingers' breadth
         const under = ease(1 - Math.sqrt(Math.max(at.distance * at.distance - off * off, 0)) / (0.03 * scale));
-        if (under > 0 && off > -gap && off < deepest) {
-          const by = (off + gap) * under;
+        const lies = room(at.edge);
+        near[i] = 1;
+        if (under > 0 && off > -lies && off < deepest) {
+          const by = (off + lies) * under;
           position[o] = x -= at.nx * by;
           position[o + 1] = y -= at.ny * by;
           position[o + 2] = z -= at.nz * by;
@@ -371,16 +380,16 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
   // a few corners left over in such a fold go with those around them
   const { index } = layer;
   for (let round = 0; round < 4; round++) {
-    const near = new Uint16Array(n), under = new Uint16Array(n);
+    const around = new Uint16Array(n), under = new Uint16Array(n);
     for (let i = 0; i + 2 < index.length; i += 3) {
       const sum = covered[index[i]!]! + covered[index[i + 1]!]! + covered[index[i + 2]!]!;
       for (let k = 0; k < 3; k++) {
         const v = index[i + k]!;
-        near[v]! += 2;
+        around[v]! += 2;
         under[v]! += sum - covered[v]!;
       }
     }
-    for (let i = 0; i < n; i++) if (beside[i] && !covered[i] && under[i]! > near[i]! * 0.6) covered[i] = 1;
+    for (let i = 0; i < n; i++) if (beside[i] && !covered[i] && under[i]! > around[i]! * 0.6) covered[i] = 1;
   }
   yield;
   const left: number[] = [];
@@ -389,6 +398,43 @@ export function* tuckUnder(layer: Layer, over: readonly ClothSurface[], most = 0
     const a = index[i]!, b = index[i + 1]!, c = index[i + 2]!;
     if (covered[a] && covered[b] && covered[c]) hidden++;
     else left.push(a, b, c);
+  }
+  yield;
+  // its corners lie under the cloth; the middle of its triangles must too, where the cloth has a fold between them
+  const push = new Float32Array(n * 3), much = new Float32Array(n);
+  for (let round = 0; round < 3; round++) {
+    let any = false;
+    for (let t = 0; t < left.length; t += 3) {
+      if (t % 900 === 897) yield;
+      const [a, b, c] = [left[t]! * 3, left[t + 1]! * 3, left[t + 2]! * 3];
+      if (!near[a / 3] || !near[b / 3] || !near[c / 3] || (layer.edge && Math.min(layer.edge[a / 3]!, layer.edge[b / 3]!, layer.edge[c / 3]!) < 0)) continue;
+      const facing = [0, 1, 2].map((k) => (layer.normal[a + k]! + layer.normal[b + k]! + layer.normal[c + k]!) / 3) as [number, number, number];
+      for (const [u, v, w] of SPOTS) {
+        const x = position[a]! * u + position[b]! * v + position[c]! * w, y = position[a + 1]! * u + position[b + 1]! * v + position[c + 1]! * w, z = position[a + 2]! * u + position[b + 2]! * v + position[c + 2]! * w;
+        for (const cloth of over) {
+          const at = cloth.nearest(x, y, z, 0.02 * scale, facing);
+          if (!at) continue;
+          const off = (x - at.x) * at.nx + (y - at.y) * at.ny + (z - at.z) * at.nz;
+          const by = off + room(at.edge) * 0.7;
+          if (by <= 0 || at.distance * at.distance - off * off > 1e-6 * scale * scale) continue; // deep enough, or past the edge
+          any = true;
+          for (const o of [a, b, c]) {
+            if (by <= much[o / 3]!) continue;
+            much[o / 3] = by;
+            push[o] = at.nx * by;
+            push[o + 1] = at.ny * by;
+            push[o + 2] = at.nz * by;
+          }
+        }
+      }
+    }
+    if (!any) break;
+    for (let i = 0; i < n; i++) {
+      if (!much[i]) continue;
+      for (let k = i * 3; k < i * 3 + 3; k++) position[k]! -= push[k]!;
+      much[i] = 0;
+      moved++;
+    }
   }
   return { position, index: Uint32Array.from(left), moved, hidden, cling };
 }
