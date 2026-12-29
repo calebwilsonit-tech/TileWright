@@ -110,12 +110,8 @@ test('M6: build a two-echo puzzle room in a dark room with lanterns, entirely in
   await dragCells(page, [0, 0], [31, 31]);
   await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
   const dark = page.getByTestId('insp-darkness');
-  await dark.focus();
-  for (let i = 0; i < 16; i++) {
-    await dark.press('ArrowRight');
-    await page.waitForTimeout(40); // the slider is a controlled input: let it settle between presses
-  }
-  expect(await page.evaluate(() => window.__store!.doc!.regions[0]!.darkness)).toBeCloseTo(0.8, 5);
+  await dark.fill('0.8');
+  await expect.poll(() => page.evaluate(() => window.__store!.doc!.regions[0]!.darkness)).toBeCloseTo(0.8, 5);
   await pickTool(page, 'select');
   await expect(page.getByTestId('problem-count')).toHaveText('No problems');
   await page.keyboard.press('Control+s');

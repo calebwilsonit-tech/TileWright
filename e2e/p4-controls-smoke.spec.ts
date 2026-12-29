@@ -130,18 +130,15 @@ test('Phase 4 smoke: keys drive the slider, the drop-down, the field and the lis
   // the list: down through all thirty rows; every chosen row is inside the list's window
   await press('ArrowDown');
   for (let i = 0; i < 30; i++) {
-    await page.waitForTimeout(350); // (it eases to the new place)
-    const box = await page.evaluate(() => {
+    const inView = () => page.evaluate(() => {
       const focused = document.querySelector('[data-testid="tw-ui-Row"][data-focus="1"]');
       const list = document.querySelector('[data-testid="tw-ui-Rows"]');
-      if (!focused || !list) return null;
+      if (!focused || !list) return false;
       const f = focused.getBoundingClientRect();
       const l = list.getBoundingClientRect();
-      return { top: f.top - l.top, bottom: l.bottom - f.bottom };
+      return f.top - l.top >= -1 && l.bottom - f.bottom >= -1;
     });
-    expect(box, 'row ' + i).not.toBeNull();
-    expect(box!.top).toBeGreaterThanOrEqual(-1);
-    expect(box!.bottom).toBeGreaterThanOrEqual(-1);
+    await expect.poll(inView, { message: `row ${i} is fully inside the list after scrolling` }).toBe(true);
     await press('ArrowDown');
   }
   await page.screenshot({ path: shot('p4-controls-list-end.png') });

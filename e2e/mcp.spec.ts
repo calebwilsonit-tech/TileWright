@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
 import { createProjectViaUi, launchEditor, launchElectron, root } from './helpers';
@@ -26,6 +26,15 @@ async function connect(args: string[]): Promise<Client> {
 
 function sessionFile(app: ElectronApplication, profile: string): string {
   return path.join(profile, 'mcp', `session-${app.process().pid}.json`);
+}
+
+async function waitForSession(app: ElectronApplication, profile: string): Promise<string> {
+  const file = sessionFile(app, profile);
+  const userData = await app.evaluate(({ app }) => app.getPath('userData'));
+  await expect.poll(() => access(file).then(() => true, () => false), {
+    message: `MCP session at ${file} (Electron user data: ${userData})`,
+  }).toBe(true);
+  return file;
 }
 
 async function create3D(page: Page): Promise<void> {
@@ -68,8 +77,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = sessionFile(app, path.join(base, 'userdata'));
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     const { tools } = await client.listTools();
     for (const def of toolDefinitions()) expect(tools.find((t) => t.name === def.name)).toMatchObject({ description: def.description, inputSchema: def.input_schema });
@@ -157,8 +165,7 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = sessionFile(app, path.join(base, 'userdata'));
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     await approve(client, page, 'write_project_file', { path: 'notes/build.md', text: 'Build notes\n' }, 'Create notes/build.md');
     expect(words(await call(client, 'read_project_file', { path: 'notes/build.md' }))).toBe('Build notes\n');
@@ -166,7 +173,10 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
     await approve(client, page, 'delete_project_file', { path: 'notes/build.md' }, 'Delete notes/build.md');
     await expect(readFile(path.join(dir, 'notes/build.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     await page.getByTestId('proposal').filter({ hasText: 'Delete notes/build.md' }).getByTestId('proposal-undo').click();
-    await expect.poll(() => readFile(path.join(dir, 'notes/build.md'), 'utf8')).toBe('Build notes\n');
+    await expect.poll(() => readFile(path.join(dir, 'notes/build.md'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    })).toBe('Build notes\n');
 
     for (const file of ['../outside.txt', 'C:\\outside.txt', '.env', 'notes/stuff.txt:hidden']) {
       expect((await call(client, 'read_project_file', { path: file })).isError, file).toBe(true);
@@ -243,8 +253,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   try {
     const page = await app.firstWindow();
     await create3D(page);
-    const session = sessionFile(app, sessions);
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, sessions);
     // A fresh packaged install must discover the editor without a --session argument.
     await client.connect(transport());
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
@@ -254,8 +263,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
 
     second = await launch();
     await second.firstWindow();
-    const other = sessionFile(second, sessions);
-    await expect.poll(() => readFile(other, 'utf8').then(() => true, () => false)).toBe(true);
+    const other = await waitForSession(second, sessions);
     await expect(readFile(session, 'utf8')).resolves.toBeTruthy();
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
     await ambiguous.connect(transport());
@@ -291,7 +299,7 @@ test('MCP plan approval leaves the built-in assistant retry and rollback state i
   };
   try {
     await createProjectViaUi(page, 'Plan Isolation', 'empty-iso');
-    const session = sessionFile(app, path.join(base, 'userdata'));
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const mcp = client = await connect(['--session', session]);
     other = await connect(['--session', session]);
     await page.locator('.dv-tab', { hasText: 'Claude' }).click();
@@ -371,7 +379,7 @@ test('the viewport loads denied project assets without sharing their contents or
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const mcp = client = await connect(['--session', sessionFile(app, path.join(base, 'userdata'))]);
+    const mcp = client = await connect(['--session', await waitForSession(app, path.join(base, 'userdata'))]);
     const model = 'assets/models/exports/triangle.obj';
     await mkdir(path.join(dir, 'assets/models/exports'), { recursive: true });
     await writeFile(path.join(dir, model), 'o triangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
@@ -413,7 +421,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
   let mcp: Client | undefined;
   try {
     await create3D(page);
-    const session = sessionFile(app, path.join(base, 'userdata'));
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     const status = async () => words(await call(client, 'local_3d_status'));
     expect(await status()).toContain('not installed');

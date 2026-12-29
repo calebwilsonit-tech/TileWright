@@ -162,6 +162,7 @@ test('M8: build a small story (items, a conversation, a cutscene, a lantern, a p
   await field(page, 'bf-spawn', '15.5,17.5');
   await page.keyboard.press('Control+s');
   await expect.poll(() => fs.existsSync(path.join(projectDir, 'scenes', 'cave.scene.json'))).toBe(true);
+  await expect(page.getByTestId('dirty')).toHaveText('Saved');
   await page.getByTestId('scene-select').selectOption('scenes/main.scene.json');
   await expect(page.getByTestId('scene-select')).toHaveValue('scenes/main.scene.json');
   await expect.poll(() => page.evaluate(() => window.__store!.doc?.entities.some((e) => e.name === 'Villager'))).toBe(true);

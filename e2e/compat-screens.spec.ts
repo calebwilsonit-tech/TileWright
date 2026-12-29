@@ -56,10 +56,10 @@ for (const p of projects()) {
         await page.evaluate((s) => window.__store!.openScene(s), scene);
         await page.waitForFunction((s) => window.__store!.state.scenePath === s, scene);
         await page.evaluate(() => window.__store!.select([]));
-        await fitSnapshotViewport(page);
+        const name = `${p.kind}-${p.id}-${scene.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}.png`.replace(/\s+/g, '_');
+        await fitSnapshotViewport(page, test.info().snapshotPath(name, { kind: 'screenshot' }));
         await page.evaluate(() => window.__viewport!.frameMap());
         await page.waitForTimeout(500);
-        const name = `${p.kind}-${p.id}-${scene.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}.png`.replace(/\s+/g, '_');
         await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot(name, { maxDiffPixelRatio: 0.02 });
       }
     } finally {

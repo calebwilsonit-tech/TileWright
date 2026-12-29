@@ -92,9 +92,8 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   await page.getByTestId('frame-add').click();
   await fill(page, 1);
   await page.getByTestId('ts-clip').click();
-  await page.waitForTimeout(500);
   await page.getByTestId('studio-save').click();
-  expect(await page.evaluate(() => window.__studio!.assets.get('water')!.frames.length)).toBe(2); // clipping keeps every frame
+  await expect.poll(() => page.evaluate(() => window.__studio!.assets.get('water')?.frames.length)).toBe(2); // clipping keeps every frame
   await page.getByTestId('ts-tile-name').fill('Lake water');
   await page.getByTestId('ts-tile-name').press('Enter');
   await page.getByTestId('ts-animate').check();
@@ -270,13 +269,14 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
     const t = window.__play!.sim.world.all().find((e) => e.name.startsWith('oak'))!;
     return { id: t.id, ...(t.get('transform') as { x: number; y: number }) };
   });
-  expect(await p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id)).toBeGreaterThan(0.9); // nobody is behind it
+  const canopyAlpha = () => p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id);
+  await expect.poll(async () => (await canopyAlpha()) ?? 0).toBeGreaterThan(0.9); // nobody is behind it
   await p2.evaluate((t) => {
     const me = window.__play!.sim.world.withTag('player')[0]!.get('transform') as { x: number; y: number; h: number };
     me.x = t.x - 1.4; // just beyond the 2 x 2 footprint, on the far side from the camera
     me.y = t.y - 1.4;
   }, tree);
-  await expect.poll(() => p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id)).toBeLessThan(0.5);
+  await expect.poll(async () => (await canopyAlpha()) ?? 1).toBeLessThan(0.5);
   await p2.screenshot({ path: shot('p2-showcase-canopy.png') });
   await p2.getByTestId('btn-stop').click();
 

@@ -330,7 +330,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   await page.keyboard.press('Control+s');
   await expect.poll(() => fs.existsSync(path.join(projectDir, 'scenes', 'dungeon.scene.json'))).toBe(true);
   await page.evaluate(() => window.__store!.select([]));
-  await fitSnapshotViewport(page);
+  await fitSnapshotViewport(page, test.info().snapshotPath('dungeon-built.png', { kind: 'screenshot' }));
   await page.evaluate(() => window.__viewport!.frameMap());
   await page.waitForTimeout(400);
   await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot('dungeon-built.png', { maxDiffPixelRatio: 0.02 }); // a golden picture: drawing changes show up here
@@ -439,7 +439,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
     });
   await hub();
   await page.evaluate(() => window.__store!.select([]));
-  await fitSnapshotViewport(page);
+  await fitSnapshotViewport(page, test.info().snapshotPath('hub-built.png', { kind: 'screenshot' }));
   await page.evaluate(() => window.__viewport!.frameMap());
   await page.waitForTimeout(400);
   await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot('hub-built.png', { maxDiffPixelRatio: 0.02 });

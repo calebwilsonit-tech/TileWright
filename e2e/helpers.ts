@@ -79,18 +79,25 @@ export async function waitForGameFrame(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-/** Match the Linux reference canvas height across desktop fonts with different toolbar heights. */
-export async function fitSnapshotViewport(page: Page): Promise<void> {
-  if (process.platform !== 'linux') return;
+/** Resize the editor so the scene is rendered in the same canvas area as the reference image. */
+export async function fitSnapshotViewport(page: Page, snapshot: string): Promise<void> {
+  if (!fs.existsSync(snapshot)) return;
+  const png = fs.readFileSync(snapshot);
+  // The PNG header stores the width and height in pixels.
+  const target = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
   const canvas = page.getByTestId('viewport').locator('canvas');
-  const height = 618;
-  const viewport = page.viewportSize()!;
-  const canvasHeight = () => canvas.evaluate((el) => el.clientHeight);
-  const current = await canvasHeight();
-  if (current !== height) {
-    await page.setViewportSize({ width: viewport.width, height: viewport.height + height - current });
-    await expect.poll(canvasHeight).toBe(height);
+  const canvasSize = () => canvas.evaluate((el) => ({ width: el.clientWidth, height: el.clientHeight }));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await canvasSize();
+    if (current.width === target.width && current.height === target.height) return;
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({
+      width: viewport.width + target.width - current.width,
+      height: viewport.height + target.height - current.height,
+    });
+    await waitForGameFrame(page);
   }
+  await expect.poll(canvasSize).toEqual(target);
 }
 
 /** Page coordinates of a cell centre. */
