@@ -95,6 +95,25 @@ describe('one layer under another', () => {
     expect(looked).toBeGreaterThan(40);
   });
 
+  it('leaves no crack between flat faces: corners in one place go together, whichever way each face looks', () => {
+    const round = tube(0.206, 0.2, 0.8, 7, 8), flat = { position: [] as number[], normal: [] as number[], index: [] as number[] };
+    for (let t = 0; t < round.index.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => new THREE.Vector3().fromArray(round.position, round.index[t + k]! * 3)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+      const way = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+      for (const v of [a, b, c]) {
+        flat.index.push(flat.position.length / 3);
+        flat.position.push(v.x, v.y, v.z);
+        flat.normal.push(way.x, way.y, way.z);
+      }
+    }
+    const got = run(tuckUnder(flat, [surface(tube(0.2, 0.3, 0.7))]));
+    expect(got.moved).toBeGreaterThan(0);
+    const place = (p: ArrayLike<number>, i: number): string => [0, 1, 2].map((k) => p[i * 3 + k]!.toFixed(5)).join();
+    const now = new Map<string, Set<string>>();
+    for (let i = 0; i < flat.position.length / 3; i++) now.set(place(flat.position, i), (now.get(place(flat.position, i)) ?? new Set()).add(place(got.position, i)));
+    expect([...now.values()].filter((s) => s.size > 1)).toEqual([]);
+  });
+
   it('does not pull a hand into the trousers it hangs beside', () => {
     const leg = tube(0.08, 0, 1);
     const hand = tube(0.02, 0.4, 0.6, 9, 12);
