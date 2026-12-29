@@ -32,14 +32,37 @@ export function registerSamples(deps: Deps): void {
     }
   };
 
+  const readThumb = async (id: string): Promise<string | undefined> => {
+    const candidates: [string[], string][] = [
+      [['.tilewright', 'thumbnail.jpg'], 'image/jpeg'],
+      [['.tilewright', 'thumbnail.png'], 'image/png'],
+      [['thumbnail.jpg'], 'image/jpeg'],
+      [['thumbnail.png'], 'image/png'],
+    ];
+    for (const [parts, mime] of candidates) {
+      try {
+        const buf = await fs.readFile(path.join(root, id, ...parts));
+        if (buf.byteLength > 0 && buf.byteLength <= 1024 * 1024) {
+          return `data:${mime};base64,${buf.toString('base64')}`;
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return undefined;
+  };
+
   ipcMain.handle('sample:list', async () => {
-    const out: { id: string; name: string }[] = [];
+    const out: { id: string; name: string; thumbnail?: string }[] = [];
     const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => null);
     if (!entries) return out; // a build without samples
     for (const e of entries) {
       if (!e.isDirectory() || !/^[a-z0-9-]+$/.test(e.name)) continue;
       const name = await nameOf(e.name);
-      if (name) out.push({ id: e.name, name });
+      if (name) {
+        const thumbnail = await readThumb(e.name);
+        out.push(thumbnail ? { id: e.name, name, thumbnail } : { id: e.name, name });
+      }
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   });

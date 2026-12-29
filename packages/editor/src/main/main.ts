@@ -254,7 +254,7 @@ function registerIpc(): void {
     try {
       projectWatcher = fsSync.watch(safeDir, { recursive: true }, (_eventType, filename) => {
         const rel = filename ? String(filename).replace(/\\/g, '/') : '';
-        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
+        if (!rel || rel.startsWith('.git/') || rel.startsWith('.tilewright/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
           return;
         }
         projectWatchLastRel = rel;
@@ -345,13 +345,29 @@ function registerIpc(): void {
     await fs.writeFile(userFile('settings.json'), JSON.stringify(settings, null, 2), 'utf8');
   });
 
+  const readThumbDataUrl = async (dir: string): Promise<string | undefined> => {
+    for (const [name, mime] of [['thumbnail.jpg', 'image/jpeg'], ['thumbnail.png', 'image/png']] as const) {
+      const file = path.join(dir, '.tilewright', name);
+      try {
+        const buf = await fs.readFile(file);
+        if (buf.byteLength > 0 && buf.byteLength <= 1024 * 1024) {
+          return `data:${mime};base64,${buf.toString('base64')}`;
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return undefined;
+  };
+
   ipcMain.handle('recent:list', async () => {
     const list = await readJsonFile<{ dir: string; name: string; opened: number }[]>(userFile('recent.json'), []);
-    const out: typeof list = [];
+    const out: { dir: string; name: string; opened: number; thumbnail?: string }[] = [];
     for (const r of list) {
       try {
         await fs.access(path.join(r.dir, 'project.json'));
-        out.push(r);
+        const thumbnail = await readThumbDataUrl(r.dir);
+        out.push(thumbnail ? { ...r, thumbnail } : r);
       } catch {
         /* folder was moved or deleted: drop it from the list */
       }
