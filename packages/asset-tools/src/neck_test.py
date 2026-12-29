@@ -64,4 +64,28 @@ was = skin.copy()
 neck.levelled(skin, np.concatenate([quads[:, :3], quads[:, [0, 2, 3]]]), (np.hypot(x, y) < 60).astype(float))
 assert np.ptp((skin[:, 2] - curve)[np.hypot(x, y) < 20]) < 1, np.ptp((skin[:, 2] - curve)[np.hypot(x, y) < 20])
 assert np.abs(skin[:, 2] - curve).max() < 3 and np.array_equal(skin[np.hypot(x, y) >= 60], was[np.hypot(x, y) >= 60])
+
+# a man's chest with a lump as wide as a thumb on each side, each painted dark, over a fold that stands out more: the lumps go, small flat ones are painted there
+g, h = np.arange(-200, 201, 4.0), np.arange(-700, -199, 4.0)
+x, y = [q.ravel() for q in np.meshgrid(g, h)]
+sheet = -(x**2) / 900
+lumps = [np.hypot(x - s * 130, y + 370) for s in (1, -1)]
+chest = np.stack([x, y, sheet + 12 * np.exp(-(((y + 440) / 9) ** 2)) + sum(9 * np.exp(-((d / 9) ** 2)) for d in lumps)], 1)
+at, n = np.arange(len(x)).reshape(len(h), -1), len(g)
+quads = np.stack([at[:-1, :-1], at[:-1, 1:], at[1:, 1:], at[1:, :-1]], -1).reshape(-1, 4)
+flat = np.concatenate([quads[:, :3], quads[:, [0, 2, 3]]])
+uv = np.stack([(x + 210) / 520, (y + 710) / 520], 1)
+bones = {"hips": (0, -760, -160), "chest": (0, -500, -140), "leftUpperArm": (200, -260, -160), "rightUpperArm": (-200, -260, -160)}
+paint = np.full((len(x), 3), 0.5)
+paint[np.minimum(*lumps) < 12] = 0.15
+spots = neck.nipples(chest, flat, np.zeros(len(x)), {k: np.array(q, float) for k, q in bones.items()}, chest.copy(), paint)
+assert len(spots) == 2
+for (place, _), side, d in zip(spots, (1, -1), lumps):
+    assert np.hypot(place[0] - side * 130, place[1] + 370) < 6, place
+    assert np.abs(chest[d < 12, 2] - sheet[d < 12]).max() < 1.5, np.abs(chest[d < 12, 2] - sheet[d < 12]).max()
+one = Part("body", chest, flat, [uv[t] for t in flat], "body")
+pics = {"colour": np.full((1024, 1024, 3), 0.7, np.float32), "normal": np.full((1024, 1024, 3), (0.5, 0.5, 1), np.float32)}
+neck.marked(pics, one, spots, np.ones((1024, 1024), bool))
+dark = (pics["colour"][..., 1] < 0.66).sum() * (520 / 1024) ** 2 / 2  # square millimetres, each
+assert 150 < dark < 550, dark
 print("neck: ok")

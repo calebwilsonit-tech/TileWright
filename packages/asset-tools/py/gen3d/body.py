@@ -628,7 +628,7 @@ def cuffed(v, faces, tex, weights, colour, about):
     return v, faces, tex, weights
 
 
-def toned(colour, hexa, where=None, much=0.85):
+def toned(colour, hexa, where=None, much=0.85, most=1.8):
     """A skin picture brought to the skin colour asked for: broad tone only, every freckle and vein stays. `where`: 0..1, what is skin."""
     e = colour.astype(np.float32)
     asked = np.array([int(hexa[j : j + 2], 16) / 255 for j in (1, 3, 5)])
@@ -642,7 +642,7 @@ def toned(colour, hexa, where=None, much=0.85):
         return colour
     want = lin(asked)
     have = np.median(lin(e[pick][::17]), 0)
-    gain = np.clip((want / have) ** much, 0.6, 1.8)
+    gain = np.clip((want / have) ** much, 0.6, most)
     print(f"tone: skin {enc(have).round(2)} -> {hexa}, by {gain.round(2)}")
     new = enc(np.clip(lin(e) * gain, 0, 1)).astype(np.float32)
     return new if where is None else e + (new - e) * (where * is_skin)[..., None]
@@ -793,7 +793,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
     body.weights = {n: w[:, j] for j, n in enumerate(names)}
     tone = json.loads((Path(headfolder) / "look.json").read_text()).get("tone")
     if tone:  # face, arms and hands to one skin colour
-        looks["skin"].pictures["colour"] = toned(looks["skin"].pictures["colour"], tone)
+        looks["skin"].pictures["colour"] = toned(looks["skin"].pictures["colour"], tone, **({"much": 1.0, "most": 2.4} if base else {}))  # a bare body has that very tone
     naked = None
     if tone and base:
         rgb = lambda h: [int(h[j : j + 2], 16) / 255 for j in (1, 3, 5)]  # noqa: E731

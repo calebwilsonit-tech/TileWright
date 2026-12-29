@@ -8,7 +8,7 @@
 - **Realistic people and creatures**: `make_humanoid` dresses a realistic adult, an elf, an orc, a goblin or an alien, with clothes grown from the body under them so that they fit any build.
 - **Local characters with a generated face**: `generate_asset` with the local method now makes the face and the hair too, not only the body. The engine's own head is fitted to the generated one, so the 52 face shapes, the skeleton, the face sliders and the 710-pose mouth test stay.
 - **Local characters with real hands**: the generated half fists are replaced by hands built in code, with separate fingers on the finger bones, painted for that person and matched to the face's skin. Arms hang by the body, feet stand under the hips, and hands keep their fingers in lighter levels.
-- **Base bodies**: `generate_asset` with `base` (`--base`) makes a standing adult in plain tight underwear, or a creature with a smooth blank body, for clothes to be put on later. From words only, adults only.
+- **Base bodies**: `generate_asset` with `base` (`--base`) makes a standing adult in plain tight underwear, or a creature with a smooth blank body, for clothes to be put on later. From words only, adults only. A man's chest is flat, with nipples of a real size.
 - **Bare necks without a seam**: where no collar covers it, a generated body now flows into the head's neck in shape, colour and shine. Painting a body needs 6 GB of memory instead of 17.
 - **Full hair in lighter levels**: strips of hair that stay take in the strands of those that go, lie in one smooth layer, and the scalp under them carries the whole hair's picture, so no bald patches show.
 - **No gap at the neck in lighter levels**: the open neck and wrists of a thinned body are laid back onto the head and hands.

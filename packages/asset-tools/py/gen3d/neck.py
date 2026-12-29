@@ -164,6 +164,117 @@ def blank(p, arm, bones):
     return np.maximum(chest, fork) * (1 - arm)
 
 
+def nipples(v, tris, arm, bones, p, c):
+    """A generated man's are lumps as wide as a thumb. The lumps are taken off, in place, down to the curve of the chest round them; `marked` then
+    paints flat ones of a grown man's size there. `p`, `c`: places all over the body and their colour as generated (linear). Gives, for each side, its middle and the way right, up and out."""
+    from face.maths import vertex_normals
+    from scipy.spatial import cKDTree
+
+    n, tree, spots = vertex_normals(v, tris), cKDTree(v), []
+    wide = (bones["leftUpperArm"][0] - bones["rightUpperArm"][0]) / 2
+    centre, high = (bones["leftUpperArm"][0] + bones["rightUpperArm"][0]) / 2, (bones["leftUpperArm"][1] + bones["rightUpperArm"][1]) / 2
+    tall = high - bones["hips"][1]
+
+    def curve(at, near, far):
+        """The surface round a place without what is right on it: a curved sheet through all between `near` and `far` mm away."""
+        k = np.array(tree.query_ball_point(at, far))
+        out = n[k].mean(0)
+        k, out = k[n[k] @ out > 0], out / max(np.linalg.norm(out), 1e-9)
+        right = np.cross((0, 1, 0), out)
+        right /= max(np.linalg.norm(right), 1e-9)
+        frame = np.stack([right, np.cross(out, right), out])
+        terms = lambda q: (lambda x, y: np.stack([np.ones(len(x)), x, y, x * x, x * y, y * y], 1))(*((q - at) @ frame[:2].T / far).T)  # noqa: E731
+        ring = k[(np.linalg.norm(v[k] - at, axis=1) > near) & (arm[k] < 0.5)]
+        if len(ring) < 20:
+            return None
+        fit = np.linalg.lstsq(terms(v[ring]), (v[ring] - at) @ out, rcond=None)[0]
+        return k, frame, lambda q: (q - at) @ out - terms(q) @ fit
+
+    usual = lambda q, side: np.exp(-((((q[:, 0] - centre) * side / wide - 0.65) / 0.16) ** 2) - (((high - q[:, 1]) / tall - 0.23) / 0.08) ** 2)  # noqa: E731  where they are on nearly everybody
+    for side in (1, -1):
+        # told by their colour: a small spot darker than the skin round it. A fold under a muscle stands out as much as they do
+        zone = np.flatnonzero((usual(p, side) > 0.1) & (tree.query(p, distance_upper_bound=30)[0] < 30) & (p[:, 2] > bones["chest"][2]))
+        if len(zone) < 200:
+            continue
+        q, shade = p[zone], c[zone][:, 1] + 1e-4
+        around_ = cKDTree(q)
+        some = np.arange(0, len(q), max(1, len(q) // 3000))
+        dark = np.zeros(len(some))
+        for m, i in enumerate(some):
+            k = np.array(around_.query_ball_point(q[i], 32))
+            d = np.linalg.norm(q[k] - q[i], axis=1)
+            if (d < 7).sum() > 4 and (d > 20).sum() > 20:
+                dark[m] = 1 - np.median(shade[k[d < 7]]) / np.median(shade[k[d > 20]])
+        best = int(np.argmax(dark * usual(q[some], side)))
+        at = q[some[best]].astype(float)
+        if dark[best] > 0.12:
+            k = np.array(around_.query_ball_point(at, 14))
+            w = np.maximum(1 - shade[k] / np.median(shade[around_.query_ball_point(at, 32)]), 0) + 1e-6
+            at = (q[k] * w[:, None]).sum(0) / w.sum()
+        else:  # nothing to see: where they usually are
+            at = q[int(np.argmax(usual(q, side)))].astype(float)
+        at = v[tree.query(at)[1]].copy()
+        got = curve(at, 24, 46)
+        if got is None:
+            continue
+        k, frame, above = got
+        flat = lambda: np.linalg.norm((v[k] - at) @ frame[:2].T, axis=1)  # noqa: E731
+        much, was = 1 - smooth(17, 30, flat()), above(v[k])
+        whole = np.zeros(len(v))
+        whole[k] = much
+        v[k] -= (much * was)[:, None] * frame[2]
+        eased(v, tris, 0.5 * whole, 12)  # its steep sides leave their triangles bunched up
+        v[k] -= (much * above(v[k]))[:, None] * frame[2]
+        at = at - above(at[None])[0] * frame[2]
+        print(f"skin: a lump of {was[much > 0.9].max():.1f} mm taken off the chest at {at.round()} ({dark[best] * 100:.0f}% darker there), {np.abs(above(v[k])[much > 0.9]).max():.1f} left")
+        spots.append((at, frame))
+    return spots
+
+
+def marked(pics, body, spots, taken):
+    """A man's nipples as they are: a flat oval of darker skin 26 mm by 21, and a low bud of 5 mm in it. `spots`: from `nipples`; `taken`: which dots of
+    the pictures belong to the body at all. Changes the body's pictures."""
+    import cv2
+    from scipy.spatial import cKDTree
+
+    import hands
+    import paint as pt
+
+    v, faces, whole = body.verts, np.array(body.faces), pics["colour"].shape[0]
+    for at, frame in spots:
+        near = np.flatnonzero(np.linalg.norm(v[faces] - at, axis=2).min(1) < 45)
+        A = pt.Atlas(v, faces[near], [body.tex[i] for i in near], whole)
+        ys, xs = np.nonzero(A.mask)
+        q = (A.pos[ys, xs] - at) @ frame.T
+        q, front = q[:, :2], A.nrm[ys, xs] @ frame[2] > 0.2
+        d = np.where(front & (np.abs((A.pos[ys, xs] - at) @ frame[2]) < 30), np.linalg.norm(q, axis=1), 99.0)
+        c = hands.lin(pics["colour"][ys, xs])
+        skin, clear = np.median(c[(d > 26) & (d < 40)], 0), (1 - smooth(17, 29, d))[:, None]
+        c = c * (1 - clear) + skin * np.clip(c / np.maximum(skin, 1e-4), 0.97, 1.03) * clear  # what was painted on the lump goes
+        turned = np.arctan2(q[:, 1], q[:, 0])
+        oval = np.hypot(q[:, 0] / 13, q[:, 1] / 10.5) * (1 + 0.04 * np.sin(3 * turned + 1) + 0.03 * np.sin(5 * turned))  # no edge is a drawn line
+        oval = np.where(d < 40, 1 - smooth(0.72, 1.16, oval), 0)[:, None]
+        bud = np.exp(-((d / 3.0) ** 2))
+        c = c * (1 - oval * (1 - np.array([0.80, 0.63, 0.60]))) * (1 - bud[:, None] * (1 - np.array([0.88, 0.80, 0.80])))
+        # the bud, 1 mm high, and the slightest rise of the oval, as shade: it is smaller than the body's triangles
+        slope = 1.0 * bud * 2 / 3.0**2
+        fine = A.nrm.copy()
+        lean = A.nrm[ys, xs] + slope[:, None] * (q @ frame[:2])
+        fine[ys, xs] = lean / np.maximum(np.linalg.norm(lean, axis=1, keepdims=True), 1e-9)
+        fine = pt.tangent_normals(A, fine)[ys, xs] * 0.5 + 0.5
+        touched = np.zeros((whole, whole), bool)
+        touched[ys, xs] = d < 40
+        for key, new in (("colour", pt.enc(np.clip(c, 0, 1))), ("normal", pics["normal"][ys, xs] * (1 - clear) + fine * clear)):
+            pics[key][ys, xs] = np.where((d < 40)[:, None], new, pics[key][ys, xs])
+        # past the edge of a piece of the layout the picture goes on as it is at the edge
+        rows, cols = np.nonzero(cv2.dilate(touched.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool) & ~taken)
+        on = np.stack(np.nonzero(touched), 1)
+        if len(rows):
+            i = cKDTree(on).query(np.stack([rows, cols], 1))[1]
+            for key in ("colour", "normal"):
+                pics[key][rows, cols] = pics[key][tuple(on[i].T)]
+
+
 def joined(face, v, tris, tex, weights, mid, high, naked=False, wide=85.0, lift=0.35):
     """The body cut along the line and laid onto the head's neck. `face`: the head's part, changed in place: its shapes hold still where the body
     begins, and below that it goes down inside. `naked`: no cloth anywhere near, so the skin may be made smooth there. Returns the body and
@@ -365,7 +476,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     up = lambda x: cv2.resize(pt.grow(hands._onto(A, ys, xs, x.astype(np.float32)), A.mask, 8), (whole, whole))  # noqa: E731
     is_skin, rng = np.ones(len(p), np.float32), np.random.default_rng(0)
     skin = lambda x: np.ones(x.shape[:-1], np.float32)  # noqa: E731
-    deep, bare, wear = np.full(len(p), -500.0), np.ones((whole, whole), np.float32), None
+    deep, bare, wear, spots = np.full(len(p), -500.0), np.ones((whole, whole), np.float32), None, []
     if cloth is None:
         v, tris = body.verts, np.array(body.faces)
         plain = blank(v, arms(v, vertex_normals(v, tris), bones), bones)
@@ -391,6 +502,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
             raise SystemExit("The generated body does not clearly wear its plain underwear, and people are never made without. Try another seed.")
         # the seams and straps the generated body has of its own go
         limb = arms(v, vertex_normals(v, tris), bones)
+        spots = [] if chest else nipples(v, tris, limb, bones, p, c)
         eased(v, tris, 0.55 * wear.fitted(v, limb) * smooth(0, 25, top - v[:, 1]), 14)
         A = pt.Atlas(v, body.faces, body.tex, size)
         p = A.pos[ys, xs].astype(float)
@@ -417,6 +529,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
             free = ~B.mask[y1:y2, x1:x2]
             rows[y1:y2, x1:x2][free], mask[y1:y2, x1:x2][free] = value, True
         rows = pt.grow(rows, mask, 8)
+        mask = B.mask.copy()
         bare, line = rows[..., 0], rows[..., 1]
         del B
 
@@ -448,6 +561,8 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     pics["colour"] = pt.enc(np.clip(new, 0, 1)).astype(np.float32)
     # a plain body: the generated one is carved deeper than skin is
     pics["normal"] = (pics["normal"] * (1 - flat) + np.float32([0.5, 0.5, 1]) * flat).astype(np.float32)
+    if spots:
+        marked(pics, body, spots, mask)
     half = cv2.resize(bare, pics["surface"].shape[1::-1])
     pics["surface"][..., 1] = pics["surface"][..., 1] * 0.4 + 0.6 * (0.52 * half + 0.9 * (1 - half))
     return bare

@@ -69,7 +69,8 @@ same skeleton, face, hands, sliders and clips as every local character. It is as
 is: “a 40 year old man of stocky build with short grey hair”. The underwear is always worded by the engine. Requests for
 anybody under 18, for nudity, or with clothes in them are refused, and so are drawings and photos, so nobody's picture can be
 undressed. Its edges are laid out by measure, the same left and right, not taken from the generated pictures, which never quite
-agree; a body on which it cannot be found is refused. The figure is drawn with a shaved head, so that no hair hides the shoulders; the hair comes from the portrait.
+agree; a body on which it cannot be found is refused. A man's nipples, generated as lumps, are taken off the mesh and painted
+back flat, 26 by 21 mm. The figure is drawn with a shaved head, so that no hair hides the shoulders; the hair comes from the portrait.
 
 There is no clothing system yet. A garment for these bodies will have to be a mesh of its own, tied to the same 55 bones,
 and say which parts of the body it covers, so that those can be hidden and never show through.
