@@ -208,6 +208,7 @@ export class IsoRenderer {
 
   async init(parent?: HTMLElement): Promise<void> {
     await this.app.init({
+      autoStart: false, // the editor and GameRunner already schedule frame rendering
       canvas: this.opts.canvas,
       width: this.opts.width ?? 1280,
       height: this.opts.height ?? 720,

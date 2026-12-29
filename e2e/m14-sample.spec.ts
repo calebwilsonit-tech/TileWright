@@ -16,7 +16,7 @@ test('M14: the finished sample game opens as a copy, passes every check, and its
 
   // it is a copy in the folder that was chosen, so changing it never changes the original
   const dir = await page.evaluate(() => window.__store!.state.project!.dir);
-  expect(path.dirname(dir)).toBe(workDir);
+  expect(path.dirname(dir)).toBe(fs.realpathSync(workDir));
   expect(fs.existsSync(path.join(dir, 'scenes', 'dungeon.scene.json'))).toBe(true);
   expect(await page.evaluate(() => window.__store!.state.project!.project.scenes)).toEqual(['scenes/main.scene.json', 'scenes/dungeon.scene.json']);
 
