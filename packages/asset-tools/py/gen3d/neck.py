@@ -562,7 +562,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
         deep = wear.inside(p, arm)
         # the lines themselves as sharp as the picture is
         B = pt.Atlas(v, body.faces, body.tex, whole)
-        rows, own_, mask = np.zeros((whole, whole, 2), np.float32), np.zeros((whole, whole, 3), np.float32), B.mask.copy()
+        rows, mask = np.zeros((whole, whole, 2), np.float32), B.mask.copy()
 
         def drawn(q, n):
             q = wear.inside(q, arms(q, n, bones))
@@ -571,7 +571,6 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
         for j in range(0, whole, 256):
             m = B.mask[j : j + 256]
             rows[j : j + 256][m] = drawn(B.pos[j : j + 256][m].astype(float), B.nrm[j : j + 256][m])
-            own_[j : j + 256][m] = np.stack(torso.skin(B.pos[j : j + 256][m]), 1)
         # a triangle with next to no room in the picture misses every dot of it, and would take the colour of whatever lies beside it there
         room = np.array(body.tex, float) * whole
         (x1, y1), (x2, y2) = (room[:, 1] - room[:, 0]).T, (room[:, 2] - room[:, 0]).T
@@ -585,10 +584,18 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
         rows = pt.grow(rows, mask, 8)
         mask = B.mask.copy()
         bare, line = rows[..., 0], rows[..., 1]
-        own_ = pt.grow(own_, mask, 8)
-        size_ = lambda q: np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()  # noqa: E731
-        dot = float(np.sqrt(size_(v[tris]) / size_(np.pad(room, ((0, 0), (0, 0), (0, 1))))))  # how many mm a dot of the pictures is
         del B
+
+    # what plain skin has of its own
+    B = pt.Atlas(v, body.faces, body.tex, whole)
+    own_ = np.zeros((whole, whole, 3), np.float32)
+    for j in range(0, whole, 256):
+        m = B.mask[j : j + 256]
+        own_[j : j + 256][m] = np.stack(torso.skin(B.pos[j : j + 256][m]), 1)
+    own_ = pt.grow(own_, B.mask, 8)
+    del B
+    size_ = lambda q: np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()  # noqa: E731
+    dot = float(np.sqrt(size_(v[tris]) / size_(np.pad(np.array(body.tex, float) * whole, ((0, 0), (0, 0), (0, 1))))))  # how many mm a dot of the pictures is
 
     def broad(pick, far, k, most=15000):
         """The colour round every place, of the picked ones."""
@@ -607,26 +614,25 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     near = broad(good, 60.0, 80)
     gain = plain / np.maximum(near, 1e-4) * np.clip((near / np.maximum(broad(good, 14.0, 64, 120000), 1e-4)) ** 0.55, 0.6, 1.6)
     print(f"skin: {(deep < 0).mean() * 100:.0f}% of the body is bare")
-    light, tint = (0.07, 0.035) if wear is None else (0.012, 0.008)  # what the pictures hold beyond that is their light, their seams and blotches
+    light, tint = (0.03, 0.02) if wear is None else (0.012, 0.008)  # what the pictures hold beyond that is their light, their seams and blotches
     was, f, own = hands.lin(colour), bare[..., None], skin(colour)[..., None]
     new = f * calm(own * was * up(np.clip(gain, 0.3, 4)) + (1 - own) * plain, plain, tint, light)
-    flat = np.float32(0.45) if wear else up(np.maximum(0.45, 0.95 * blank(p, arms(p, A.nrm[ys, xs], bones), bones)))[..., None]
+    flat = np.float32(0.94) if wear else up(np.maximum(0.85, 0.95 * blank(p, arms(p, A.nrm[ys, xs], bones), bones)))[..., None]  # a creature may keep a little
     if wear is not None:
         cloths = np.median(c[(is_skin < 0.1) & (deep > 8)], 0)
         new += (1 - f) * calm((1 - own) * was + own * cloths, cloths, 0.008, 0.02) * (1 - line[..., None])
-        flat = np.float32(0.94)
-        new *= np.exp((own_[..., 1:2] + own_[..., 2:] * np.float32([0.6, -0.5, -0.5])) * f)
+    new *= np.exp((own_[..., 1:2] + own_[..., 2:] * np.float32([0.6, -0.5, -0.5])) * f)
     pics["colour"] = pt.enc(np.clip(new, 0, 1)).astype(np.float32)
     # a plain body: the generated one is carved deeper than skin is
     pics["normal"] = (pics["normal"] * (1 - flat) + np.float32([0.5, 0.5, 1]) * flat).astype(np.float32)
-    if wear is not None:  # and skin's own fine lines, everywhere alike
-        gy, gx = np.gradient(own_[..., 0], dot)
-        pics["normal"][..., :2] -= 0.5 * np.stack([gx, gy], 2) * f
+    gy, gx = np.gradient(own_[..., 0], dot)  # and skin's own fine lines, everywhere alike
+    pics["normal"][..., :2] -= 0.5 * np.stack([gx, gy], 2) * f
+    if spots:
         marked(pics, body, spots, mask)
     if pit:
         drawn_on(pics, body, *pit, 34, mask, lambda q, d, c: (*torso.sunk(q, c), 1 - smooth(8, 16, d)[:, None]))
     half = cv2.resize(bare, pics["surface"].shape[1::-1])
-    own = np.float32(0.4) if wear is None else 0.4 * (1 - half)  # skin shines alike all over, and the folds that shaded it are gone
+    own = 0.4 * (1 - half)  # skin shines alike all over, and the folds that shaded it are gone
     pics["surface"][..., 1] = pics["surface"][..., 1] * own + (1 - own) * (0.52 * half + 0.9 * (1 - half))
-    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 if wear is None else 1 - 0.7 * half)
+    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 - 0.7 * half)
     return bare

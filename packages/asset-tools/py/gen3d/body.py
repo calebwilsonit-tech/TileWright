@@ -810,7 +810,7 @@ def join(at, headfolder, out, pixels="4096", hairfolder=None):
         naked = necks.evened(pics, body, rgb(tone), rgb(base) if isinstance(base, str) else None, starts, v[ring][:, 1].min() if bare else 0.0, chest=" bra " in subject["worn"])
     if tone and any(about_hands[side]["bare"] for side in ("left", "right")):  # bare arms and the hands on them
         was = pics["colour"], pics["surface"]
-        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone, plain=isinstance(base, str))
+        pics = bare_skin(body, pics, looks_of_hands, at, about_hands, rims, floor, tone, plain=bool(base))
         if naked is not None:  # underwear close to an arm is none of it
             pics = dict(pics)
             for k_, x in zip(("colour", "surface"), was):
