@@ -1,11 +1,12 @@
 import { exposeForTests } from '../project/api';
 import { useEffect, useRef, useState } from 'react';
-import { host } from '@tilewright/behaviors';
-import { bindingLabel, mocapHub, type RenderStats3D } from '@tilewright/runtime';
+import { host, playerEntity } from '@tilewright/behaviors';
+import { bindingLabel, defaultEnvironment3D, defaultTerrain3D, type RenderStats3D } from '@tilewright/runtime';
 import { useApp, store } from '../app/store';
 import { viewportRef } from '../app/commands';
 import { ViewportController } from '../viewport/controller';
 import { Viewport3DController, viewport3DRef, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
+import { Icon } from '../components/Icons';
 
 /** The keys of the buttons the plugins that are on added (", J attacks, Q dodges"). */
 function pluginKeys(): string {
@@ -27,6 +28,10 @@ export function ViewportPanel() {
   const renderMode = useApp((s) => s.renderMode);
   const gizmoMode = useApp((s) => s.gizmoMode);
   const gizmoSpace = useApp((s) => s.gizmoSpace);
+  const tool = useApp((s) => s.tool);
+  const projectDir = useApp((s) => s.project?.dir);
+  const scenePath = useApp((s) => s.scenePath);
+  useApp((s) => s.docVersion);
   const [wireframe, setWireframe] = useState(false);
   const [grid3d, setGrid3d] = useState(true);
   const [lodHeatmap, setLodHeatmap] = useState(false);
@@ -39,11 +44,11 @@ export function ViewportPanel() {
   const [openMenu, setOpenMenu] = useState<'none' | 'view' | 'add'>('none');
   const [perfStats, setPerfStats] = useState<RenderStats3D | null>(null);
   const [dropActive, setDropActive] = useState(false);
-  const [mocapStatus, setMocapStatus] = useState(mocapHub.status);
+  const [emptyDismissed, setEmptyDismissed] = useState(false);
 
   useEffect(() => {
-    return mocapHub.tracker.onStatus((s) => setMocapStatus(s));
-  }, []);
+    setEmptyDismissed(false);
+  }, [projectDir, scenePath]);
 
   useEffect(() => {
     if (renderMode !== '3d' || !showPerfHud) return;
@@ -115,6 +120,64 @@ export function ViewportPanel() {
     setOpenMenu('none');
   };
 
+  const doc = store.doc;
+  const showEmptyCta =
+    mode === 'edit' &&
+    Boolean(doc) &&
+    doc!.entities.length === 0 &&
+    !doc!.env3d?.terrain?.enabled &&
+    !doc!.history.canUndo &&
+    tool === 'select' &&
+    !emptyDismissed;
+
+  const handleEmptyAddGround = (): void => {
+    if (!doc) return;
+    if (renderMode === '3d') {
+      doc.setEnv3D({
+        ...defaultEnvironment3D(doc.env3d),
+        enabled: true,
+        terrain: { ...defaultTerrain3D(doc.env3d?.terrain), enabled: true },
+      });
+    } else {
+      const cx = Math.floor(doc.map.width / 2);
+      const cy = Math.floor(doc.map.height / 2);
+      const edits: { x: number; y: number; patch: { tile: number; height: number } }[] = [];
+      for (let y = Math.max(0, cy - 4); y <= Math.min(doc.map.height - 1, cy + 4); y++) {
+        for (let x = Math.max(0, cx - 4); x <= Math.min(doc.map.width - 1, cx + 4); x++) {
+          edits.push({ x, y, patch: { tile: 2, height: 0 } });
+        }
+      }
+      doc.paint('Add ground', edits);
+    }
+    setEmptyDismissed(true);
+  };
+
+  const handleEmptyAddCharacter = (): void => {
+    if (!doc) return;
+    if (renderMode === '3d') {
+      const created = store.add3DNode('humanoid', { name: 'Player', mocap: true });
+      if (created) {
+        doc.updateEntities([created.id], 'Tag player', (e) => {
+          if (!e.tags.includes('player')) e.tags = [...e.tags, 'player'];
+        });
+      }
+    } else {
+      const cx = Math.floor(doc.map.width / 2) + 0.5;
+      const cy = Math.floor(doc.map.height / 2) + 0.5;
+      const p = playerEntity('e1', cx, cy);
+      const { id: _ignored, ...rest } = p;
+      void _ignored;
+      const added = doc.addEntities([rest], 'Add character');
+      if (added[0]) store.select([added[0].id]);
+    }
+    setEmptyDismissed(true);
+  };
+
+  const handleEmptyMakeWithAi = (): void => {
+    setEmptyDismissed(true);
+    document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'assistant' }));
+  };
+
   return (
     <div
       className="viewport-wrap"
@@ -155,7 +218,7 @@ export function ViewportPanel() {
             gap: 6,
           }}
         >
-          <div style={{ fontSize: 30 }}>📦</div>
+          <Icon name="box" size={28} />
           <strong>Drop a 3D Model (.GLB, .GLTF, .VRM, .FBX, .OBJ, .STL, .PLY)</strong>
           <span style={{ fontSize: 12, opacity: 0.78 }}>Auto-scaled, grounded, and ready for 3D physics &amp; AI Mocap.</span>
         </div>
@@ -374,14 +437,15 @@ export function ViewportPanel() {
               )}
             </div>
 
-            {/* 4. Right-aligned Quick Add & AI Mocap */}
+            {/* 4. Right-aligned Quick Add & Models */}
             <div className="tw-pill-group vp3d-menu-anchor" style={{ marginLeft: 'auto', position: 'relative' }}>
               <button
-                className={openMenu === 'add' ? 'primary' : ''}
+                className={openMenu === 'add' ? 'primary tw-btn-icon' : 'tw-btn-icon'}
                 onClick={() => setOpenMenu((m) => (m === 'add' ? 'none' : 'add'))}
                 title="Add a 3D character, 2D sprite, model, shape, light, or camera"
               >
-                + Add ▾
+                <Icon name="plus" size={13} />
+                <span>Add</span>
               </button>
               <button
                 data-testid="btn-open-model-hub"
@@ -390,25 +454,18 @@ export function ViewportPanel() {
               >
                 Models…
               </button>
-              <button
-                className={mocapStatus === 'running' || mocapStatus === 'demo' ? 'primary' : ''}
-                onClick={() => store.set({ workspace: 'mocap' })}
-                title="Open AI Face & Body Motion Capture Studio"
-              >
-                {mocapStatus === 'running' ? '● Mocap Live' : mocapStatus === 'demo' ? '● Mocap Demo' : 'AI Mocap'}
-              </button>
 
               {openMenu === 'add' && (
                 <div className="tw-popover" style={{ right: 0, minWidth: 236 }}>
                   <div className="tw-pop-label">Characters &amp; 2D-in-3D</div>
                   <button className="tw-pop-item" onClick={() => quickAdd('humanoid')}>
-                    <span>🧍</span> 3D Mocap Avatar
+                    <Icon name="person" size={14} /> 3D Mocap Avatar
                   </button>
                   <button className="tw-pop-item" onClick={() => quickAdd('spriteRig')}>
-                    <span>🪄</span> 2D Sprite → Rigged 3D
+                    <Icon name="wand" size={14} /> 2D Sprite → Rigged 3D
                   </button>
                   <button className="tw-pop-item" onClick={() => quickAdd('sprite3d')}>
-                    <span>🖼️</span> 2D Sprite (HD-2D / 2.5D)
+                    <Icon name="image" size={14} /> 2D Sprite (HD-2D / 2.5D)
                   </button>
 
                   <div className="tw-pop-label" style={{ marginTop: 8 }}>3D Shapes</div>
@@ -450,6 +507,33 @@ export function ViewportPanel() {
         tabIndex={0}
         style={renderMode === '3d' ? { position: 'absolute', inset: 0 } : { display: 'none' }}
       />
+
+      {/* Empty Scene First-Step Prompt */}
+      {showEmptyCta && (
+        <div className="empty-scene-overlay" data-testid="empty-scene-cta">
+          <div className="empty-scene-card">
+            <button className="empty-scene-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => setEmptyDismissed(true)}>
+              <Icon name="close" size={14} />
+            </button>
+            <h2>Your scene is empty</h2>
+            <p>Pick a first step</p>
+            <div className="empty-scene-actions">
+              <button className="primary tw-btn-icon" data-testid="empty-add-ground" onClick={handleEmptyAddGround}>
+                <Icon name="cube" size={15} />
+                <span>Add ground</span>
+              </button>
+              <button className="tw-btn-icon" data-testid="empty-add-character" onClick={handleEmptyAddCharacter}>
+                <Icon name="person" size={15} />
+                <span>Add a character</span>
+              </button>
+              <button className="tw-btn-icon" data-testid="empty-make-ai" onClick={handleEmptyMakeWithAi}>
+                <Icon name="plus" size={15} />
+                <span>Make something with AI</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Single Clean Perf HUD (toggleable via View ▾) */}
       {renderMode === '3d' && showPerfHud && perfStats && (

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { AVATAR_PRESETS, C3D, makeMesh3D, type HumanoidAppearance } from '@tilewright/runtime';
 import { api } from '../project/api';
 import { store, useApp } from '../app/store';
+import { Icon } from '../components/Icons';
 
 interface MakerCard {
   name: string;
@@ -95,6 +96,15 @@ export function ModelImporterModal() {
     document.addEventListener('tw:open-model-hub', onOpen);
     return () => document.removeEventListener('tw:open-model-hub', onOpen);
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   if (!open) return null;
 
@@ -196,6 +206,8 @@ export function ModelImporterModal() {
       }}
     >
       <div
+        role="dialog"
+        aria-label="3D Models"
         style={{
           width: 'min(780px, 95vw)',
           maxHeight: '88vh',
@@ -211,32 +223,32 @@ export function ModelImporterModal() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <div>
-            <strong style={{ fontSize: 15.5 }}>🌐 3D Models &amp; Put Yourself in the Game</strong>
+            <strong className="tw-btn-icon" style={{ fontSize: 15.5 }}><Icon name="globe" size={16} /> 3D Models &amp; Put Yourself in the Game</strong>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
           </div>
-          <button onClick={() => setOpen(false)}>✕ Close</button>
+          <button className="tw-btn-icon" onClick={() => setOpen(false)}><Icon name="close" size={13} /> Close</button>
         </div>
 
         <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
           <button className={tab === 'create' ? 'primary' : ''} onClick={() => setTab('create')}>Create or optimize 3D</button>
-          <button className={tab === 'import' ? 'primary' : ''} onClick={() => setTab('import')}>
-            📥 Paste URL / Drop File
+          <button className={tab === 'import' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('import')}>
+            <Icon name="download" size={13} /> Paste URL / Drop File
           </button>
-          <button className={tab === 'ai' ? 'primary' : ''} onClick={() => setTab('ai')}>
-            🤖 AI 3D Model &amp; Selfie Makers
+          <button className={tab === 'ai' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('ai')}>
+            <Icon name="sparkles" size={13} /> AI 3D Model &amp; Selfie Makers
           </button>
-          <button className={tab === 'presets' ? 'primary' : ''} onClick={() => setTab('presets')}>
-            🎭 Built-in Stylized Avatars
+          <button className={tab === 'presets' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('presets')}>
+            <Icon name="person" size={13} /> Built-in Stylized Avatars
           </button>
           <button
-            className="primary"
+            className="primary tw-btn-icon"
             style={{ marginLeft: 'auto' }}
             onClick={() => {
               setOpen(false);
               store.set({ workspace: 'mocap' });
             }}
           >
-            📸 Put Myself In Game (Webcam Scan)
+            <Icon name="camera" size={13} /> Put Myself In Game
           </button>
         </div>
 
@@ -265,8 +277,9 @@ export function ModelImporterModal() {
                       if (e.key === 'Enter') void handleDownloadUrl();
                     }}
                   />
-                  <button data-testid="btn-download-model-url" className="primary" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
-                    {busy ? 'Downloading…' : '⬇ Import into Game'}
+                  <button data-testid="btn-download-model-url" className="primary tw-btn-icon" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
+                    <Icon name="download" size={13} />
+                    <span>{busy ? 'Downloading…' : 'Import into Game'}</span>
                   </button>
                 </div>
                 <label className="field check" style={{ margin: 0 }}>
@@ -295,7 +308,7 @@ export function ModelImporterModal() {
                   gap: 8,
                 }}
               >
-                <div style={{ fontSize: 28 }}>📦</div>
+                <Icon name="box" size={28} style={{ color: 'var(--accent-text)' }} />
                 <strong style={{ fontSize: 13.5 }}>Drag &amp; Drop any .GLB, .GLTF, or .VRM file here</strong>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                   Tilewright 3D automatically scales it to human height, grounds its feet at Y = 0, and maps its bones + face blendshapes.
@@ -313,6 +326,7 @@ export function ModelImporterModal() {
                     {models3d.map((rel) => (
                       <button
                         key={rel}
+                        className="tw-btn-icon"
                         onClick={() => {
                           store.setRenderMode('3d');
                           const created = store.add3DNode('gltf', { modelAsset: rel });
@@ -320,7 +334,7 @@ export function ModelImporterModal() {
                           setOpen(false);
                         }}
                       >
-                        🗿 Place {rel.split('/').pop()}
+                        <Icon name="cube" size={13} /> Place {rel.split('/').pop()}
                       </button>
                     ))}
                   </div>
@@ -353,8 +367,9 @@ export function ModelImporterModal() {
                   <div style={{ fontSize: 12 }}>{m.desc}</div>
                   <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{m.how}</div>
                   <div style={{ marginTop: 'auto', paddingTop: 4 }}>
-                    <button className="small primary" onClick={() => openExternal(m.url)}>
-                      Open {m.name} ↗
+                    <button className="small primary tw-btn-icon" onClick={() => openExternal(m.url)}>
+                      <span>Open {m.name}</span>
+                      <Icon name="external" size={12} />
                     </button>
                   </div>
                 </div>

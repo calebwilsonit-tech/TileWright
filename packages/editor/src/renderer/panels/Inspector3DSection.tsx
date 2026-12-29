@@ -74,7 +74,7 @@ import { Dirt3DSection } from './Dirt3DSection';
 
 const MESH_SHAPES: { value: Mesh3DShape; label: string }[] = [
   { value: 'humanoid', label: 'Articulated Humanoid (Mocap Ready)' },
-  { value: 'spriteRig', label: '🪄 2D Sprite → Rigged 3D Character' },
+  { value: 'spriteRig', label: '2D Sprite → Rigged 3D Character' },
   { value: 'gltf', label: '3D Model (.glb / .gltf / .vrm / .fbx / .obj / .stl / .ply)' },
   { value: 'box', label: 'Box' },
   { value: 'sphere', label: 'Sphere' },
@@ -228,9 +228,9 @@ export function Inspector3DSection({
                     value={rig.spriteAsset}
                     options={[
                       { value: '', label: '(Built-in Demo Pixel Hero — draw in Sprite Studio!)' },
-                      ...spriteNames.map((n) => ({ value: n, label: `🎨 ${n}` })),
+                      ...spriteNames.map((n) => ({ value: n, label: n })),
                       ...(rig.spriteAsset && !spriteNames.includes(rig.spriteAsset)
-                        ? [{ value: rig.spriteAsset, label: `🖼️ ${rig.spriteAsset.split('/').pop()}` }]
+                        ? [{ value: rig.spriteAsset, label: rig.spriteAsset.split('/').pop() ?? rig.spriteAsset }]
                         : []),
                     ]}
                     onChange={(v) => patchRig({ spriteAsset: v }, 'Pick 2D sprite for 3D rig')}
@@ -244,14 +244,14 @@ export function Inspector3DSection({
                         })
                       }
                     >
-                      🖼️ Import Transparent .PNG…
+                      Import Transparent .PNG…
                     </button>
                     <button
                       className="small primary"
                       onClick={() => void store.exportSpriteRigToGlb(entity.id)}
                       title="Export this auto-rigged 2D→3D character as a standard .glb file in assets/models/"
                     >
-                      💾 Export .GLB
+                      Export .GLB
                     </button>
                   </div>
                   <SelectField<string>
@@ -292,8 +292,8 @@ export function Inspector3DSection({
                   <CheckField label="Auto-Rig 17-Bone Skeleton (AI Mocap & 3D Animator)" value={rig.autoRig} onChange={(v) => patchRig({ autoRig: v })} />
                   <CheckField label="Chibi Proportions (larger head / shorter legs)" value={rig.chibiMode} onChange={(v) => patchRig({ chibiMode: v })} />
                   <CheckField label="Crisp Pixel Art Texture" value={rig.pixelArt} onChange={(v) => patchRig({ pixelArt: v })} />
-                  <details open style={{ padding: '6px 8px', borderRadius: 6, background: 'rgba(56, 189, 248, 0.09)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: 11.5 }}>
-                    <summary style={{ fontWeight: 600, cursor: 'pointer', color: '#7dd3fc' }}>💡 Tips for Best 2D → 3D Auto-Rig Results</summary>
+                  <details open style={{ padding: '6px 8px', borderRadius: 6, background: 'var(--panel-2)', border: '1px solid var(--line)', fontSize: 11.5 }}>
+                    <summary style={{ fontWeight: 600, cursor: 'pointer', color: 'var(--accent-text)' }}>Tips for Best 2D → 3D Auto-Rig Results</summary>
                     <ul style={{ margin: '6px 0 2px 16px', padding: 0, display: 'flex', flexDirection: 'column', gap: 4, lineHeight: 1.35 }}>
                       {SPRITE_RIG_3D_TIPS.map((tip, i) => (
                         <li key={i}>{tip}</li>
@@ -320,7 +320,7 @@ export function Inspector3DSection({
                 </label>
                 <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
                   <button onClick={() => void importAndAssignModel()}>Import File (.GLB/.VRM)…</button>
-                  <button className="primary" onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>🌐 Online / AI Model…</button>
+                  <button className="primary" onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>Online / AI Model…</button>
                 </div>
               </>
             )}
@@ -382,10 +382,10 @@ export function Inspector3DSection({
                 </div>
                 <div className="row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 4 }}>
                   <button className="primary" onClick={() => store.set({ workspace: 'mocap' })}>
-                    📸 Put Myself / Mocap Studio
+                    Put Myself / Mocap Studio
                   </button>
                   <button onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}>
-                    🌐 Online / AI Model…
+                    Online / AI Model…
                   </button>
                 </div>
               </>
@@ -439,7 +439,7 @@ export function Inspector3DSection({
                   onChange={(v) => edit('Set 3D shader preset', (x) => (ensureMesh(x).material.shaderPreset = v))}
                 />
                 <details style={{ marginTop: 4 }}>
-                  <summary style={{ fontSize: 12, cursor: 'pointer', opacity: 0.88 }}>🎨 PBR Texture Maps &amp; UV Tiling</summary>
+                  <summary style={{ fontSize: 12, cursor: 'pointer', opacity: 0.88 }}>PBR Texture Maps &amp; UV Tiling</summary>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
                     <TextField label="Albedo texture" value={mesh.material.textureAsset ?? ''} onCommit={(v) => edit('Set albedo map', (x) => (ensureMesh(x).material.textureAsset = v.trim() || undefined))} />
                     <TextField label="Normal map" value={mesh.material.normalMapAsset ?? ''} onCommit={(v) => edit('Set normal map', (x) => (ensureMesh(x).material.normalMapAsset = v.trim() || undefined))} />
@@ -827,7 +827,7 @@ export function Inspector3DSection({
       {/* GPU Instanced Scatter 3D */}
       {scatter3d && (
         <fieldset data-testid="insp-scatter3d">
-          <legend>🌿 GPU Instanced Scatter (1 Draw Call)</legend>
+          <legend>GPU Instanced Scatter (1 Draw Call)</legend>
           <CheckField label="Enabled" value={scatter3d.enabled} onChange={(v) => edit('Toggle scatter', (x) => ((x.components[C3D.Scatter3D] as Scatter3D).enabled = v))} />
           <SelectField<Scatter3DKind>
             label="Foliage / Prop"
@@ -877,7 +877,7 @@ export function Inspector3DSection({
       {/* 2D Sprite Studio Sprite in 3D (HD-2D / Top-Down / Side-Scroller) */}
       {sprite3d && (
         <fieldset data-testid="insp-sprite3d">
-          <legend>🖼️ 2D Sprite in 3D (HD-2D / 2.5D)</legend>
+          <legend>2D Sprite in 3D (HD-2D / 2.5D)</legend>
           <SelectField<string>
             label="Sprite Studio Asset"
             value={sprite3d.spriteAsset}
@@ -932,18 +932,18 @@ export function Inspector3DSection({
       {/* Clean Categorized "+ Add 3D Component" Drawer */}
       {(() => {
         const available = [
-          !sprite3d && { group: 'Visuals & 2D-in-3D', label: '🖼️ 2D Sprite in 3D (HD-2D / 2.5D)', add: () => edit('Add 2D Sprite in 3D', (x) => (x.components[C3D.Sprite3D] = makeSprite3D())) },
-          !scatter3d && { group: 'Visuals & 2D-in-3D', label: '🌿 GPU Instanced Grass / Trees / Rocks', add: () => edit('Add GPU Scatter 3D', (x) => (x.components[C3D.Scatter3D] = makeScatter3D())) },
-          !particles && { group: 'Visuals & 2D-in-3D', label: '✨ 3D Particle Emitter', add: () => edit('Add Particles 3D', (x) => (x.components[C3D.Particles3D] = makeParticles3D())) },
-          !entity.components[DIRT3D] && { group: 'Visuals & 2D-in-3D', label: '🟤 Dirt (gets dusty and muddy)', add: () => edit('Add Dirt', (x) => (x.components[DIRT3D] = makeDirt3D())) },
-          !body3d && { group: 'Physics & Collision', label: '🧊 Physics Rigidbody 3D', add: () => edit('Add Physics Body 3D', (x) => (x.components[C3D.Body3D] = makeBody3D())) },
-          !vehicle && { group: 'Physics & Collision', label: '🚗 Vehicle (suspension, tyres, engine)', add: () => applyPreset('rally') },
-          !col3d && { group: 'Physics & Collision', label: '🛡️ 3D Collider / Trigger Volume', add: () => edit('Add Collider 3D', (x) => (x.components[C3D.Collider3D] = makeCollider3D())) },
-          !socket3d && { group: 'Character & Rigging', label: '🦴 Bone Socket (Attach to Hand / Head)', add: () => edit('Add Bone Socket 3D', (x) => (x.components[C3D.BoneSocket3D] = makeBoneSocket3D())) },
-          !ik3d && { group: 'Character & Rigging', label: '🦵 Inverse Kinematics (Foot / Look-At IK)', add: () => edit('Add IK 3D', (x) => (x.components[C3D.IK3D] = makeIK3D())) },
-          !light && { group: 'Light, Camera & Audio', label: '💡 3D Light (Point / Spot / Sun)', add: () => edit('Add Light 3D', (x) => (x.components[C3D.Light3D] = makeLight3D())) },
-          !cam && { group: 'Light, Camera & Audio', label: '🎥 3D Camera (TPS / FPS / Top-Down / 2.5D)', add: () => edit('Add Camera 3D', (x) => (x.components[C3D.Camera3D] = makeCamera3D())) },
-          !audio3d && { group: 'Light, Camera & Audio', label: '🔊 3D Spatial Audio Emitter', add: () => edit('Add Spatial Audio 3D', (x) => (x.components[C3D.AudioSource3D] = makeAudioSource3D())) },
+          !sprite3d && { group: 'Visuals & 2D-in-3D', label: '2D Sprite in 3D (HD-2D / 2.5D)', add: () => edit('Add 2D Sprite in 3D', (x) => (x.components[C3D.Sprite3D] = makeSprite3D())) },
+          !scatter3d && { group: 'Visuals & 2D-in-3D', label: 'GPU Instanced Grass / Trees / Rocks', add: () => edit('Add GPU Scatter 3D', (x) => (x.components[C3D.Scatter3D] = makeScatter3D())) },
+          !particles && { group: 'Visuals & 2D-in-3D', label: '3D Particle Emitter', add: () => edit('Add Particles 3D', (x) => (x.components[C3D.Particles3D] = makeParticles3D())) },
+          !entity.components[DIRT3D] && { group: 'Visuals & 2D-in-3D', label: 'Dirt (gets dusty and muddy)', add: () => edit('Add Dirt', (x) => (x.components[DIRT3D] = makeDirt3D())) },
+          !body3d && { group: 'Physics & Collision', label: 'Physics Rigidbody 3D', add: () => edit('Add Physics Body 3D', (x) => (x.components[C3D.Body3D] = makeBody3D())) },
+          !vehicle && { group: 'Physics & Collision', label: 'Vehicle (suspension, tyres, engine)', add: () => applyPreset('rally') },
+          !col3d && { group: 'Physics & Collision', label: '3D Collider / Trigger Volume', add: () => edit('Add Collider 3D', (x) => (x.components[C3D.Collider3D] = makeCollider3D())) },
+          !socket3d && { group: 'Character & Rigging', label: 'Bone Socket (Attach to Hand / Head)', add: () => edit('Add Bone Socket 3D', (x) => (x.components[C3D.BoneSocket3D] = makeBoneSocket3D())) },
+          !ik3d && { group: 'Character & Rigging', label: 'Inverse Kinematics (Foot / Look-At IK)', add: () => edit('Add IK 3D', (x) => (x.components[C3D.IK3D] = makeIK3D())) },
+          !light && { group: 'Light, Camera & Audio', label: '3D Light (Point / Spot / Sun)', add: () => edit('Add Light 3D', (x) => (x.components[C3D.Light3D] = makeLight3D())) },
+          !cam && { group: 'Light, Camera & Audio', label: '3D Camera (TPS / FPS / Top-Down / 2.5D)', add: () => edit('Add Camera 3D', (x) => (x.components[C3D.Camera3D] = makeCamera3D())) },
+          !audio3d && { group: 'Light, Camera & Audio', label: '3D Spatial Audio Emitter', add: () => edit('Add Spatial Audio 3D', (x) => (x.components[C3D.AudioSource3D] = makeAudioSource3D())) },
         ].filter(Boolean) as Array<{ group: string; label: string; add: () => void }>;
 
         if (available.length === 0) return null;
