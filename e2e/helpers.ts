@@ -21,11 +21,14 @@ export interface Launched {
 
 /** Hosted runners need a software WebGL driver for both the editor and exported games. */
 export function launchElectron(options: NonNullable<Parameters<typeof electron.launch>[0]>): Promise<ElectronApplication> {
-  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1' || options.args?.some((arg) => arg.startsWith('--use-angle='))) {
-    return electron.launch(options);
-  }
-  const args = [...(options.args ?? []), '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
-  return electron.launch({ ...options, args });
+  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1') return electron.launch(options);
+  // Mesa llvmpipe on Linux and Direct3D WARP on Windows leave WebGL2 enabled on virtual displays.
+  const driver = process.platform === 'win32' ? 'd3d11-warp' : 'gl';
+  const args = (options.args ?? []).filter((arg) =>
+    !arg.startsWith('--use-gl=') && !arg.startsWith('--use-angle=') && arg !== '--enable-unsafe-swiftshader' && arg !== '--ignore-gpu-blocklist');
+  args.push('--use-gl=angle', `--use-angle=${driver}`, '--ignore-gpu-blocklist');
+  const env = { ...process.env, ...options.env, ...(process.platform === 'linux' ? { LIBGL_ALWAYS_SOFTWARE: '1' } : {}) };
+  return electron.launch({ ...options, args, env });
 }
 
 /** Start the editor with a throwaway user-data folder and a fixed answer for folder dialogs. */
