@@ -8,7 +8,8 @@ its own so that all graphics memory and RAM is free again for the next.
     python person.py check job.json       the finished file read back: 52 face shapes, 55 bones, 710 mouth poses
 
 The job: {"out": folder, "glb": the finished file, "prompt", "drawing", "seed", "texture", "base"}. "base": a base body to put clothes on, an adult
-in plain tight underwear (BASE), or, for a creature, one smooth blank surface. What it may be asked for is checked in generation.ts."""
+in plain tight underwear (BASE), or, for what is clearly no human, one smooth blank surface. What it may be asked for is checked here again, by
+the same rules as in base-body.ts (base_body.py): this file can be started by hand."""
 
 import json
 import re
@@ -19,6 +20,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import base_body
+
 STUDIO = "Even, soft, shadowless studio light, plain mid-grey backdrop, sharp focus"
 SIDES = ("half-left", "half-right", "side-left", "side-right", "back-left", "back-right")
 # how shiny things of a colour are: worn leather shines, cloth does not
@@ -28,6 +31,9 @@ CLOTH = [["#5a3018", 0.45], ["#7a4526", 0.5]] + [[c, 0.9] for c in ("#4f4f28", "
 GREY = "#5b626c"
 BASE = {"man": "plain tight-fitting seamless slate-grey boxer briefs with a flat plain front", "woman": "a plain tight-fitting seamless slate-grey bra with full coverage and plain matching full-coverage briefs"}
 BLANK = "a smooth blank body like a shop mannequin's: one plain unbroken surface of its own skin from neck to feet, smooth and flat on the chest and between the legs"
+# said wherever the figure is drawn, with its age. FLUX.2 klein is distilled and takes no negative prompt, and naming what must not be there in the
+# prompt itself can bring it about: so it is told only what is there
+GROWN = "a fully grown adult with a mature adult face and adult proportions"
 FIGURE = "plain neutral reference for the default body of a video game"
 
 
@@ -49,8 +55,15 @@ def draw(label, folder, jobs):
 
 # --- whom to draw -----------------------------------------------------------------------------------------------------
 
+def checked(job):
+    refused = base_body.problem(job)
+    if refused:
+        raise SystemExit(refused)
+
+
 def subject(prompt, drawing=False, base=False):
     """What the pictures have to be told, read from the person's words."""
+    checked({"base": base, "prompt": prompt, "drawing": drawing})
     text = " ".join((prompt or "").split()).rstrip(".")
     words = set(re.findall("[a-z]+", text.lower()))
     noun = next((n for n, names in (("woman", {"woman", "female", "lady", "she", "her", "queen", "witch", "princess", "heroine"}), ("man", {"man", "male", "gentleman", "he", "his", "king", "wizard", "monk"})) if words & names), "person")
@@ -63,12 +76,19 @@ def subject(prompt, drawing=False, base=False):
     hair = re.sub(r"^.*\b(?:with|and)\s+(?=.*\bhair\b)", "", hair)
     who = looks or "the character in the picture"
     person = noun if kind == "realistic" else kind
+    grown = ""
     if base:
+        # whom it shows and what it wears comes from the checked words, not from one that stands somewhere in them: only what is clearly no human goes without
+        it = base_body.read(prompt)
+        kind, noun = it["kind"], it["sex"] or "person"
+        person = " ".join([kind] * (kind != "realistic") + [noun] * (noun != "person"))
+        grown = f"{GROWN}, {it['age']} years old"
         plain = who.replace(hair, "a completely shaved bald head") if hair else who + ", completely shaved bald head"  # hair on the shoulders would hide them
-        worn = [BASE.get(noun, BASE["man"])] if kind in ("realistic", "elf") else []
-        text = f"{plain}, a grown adult, {'wearing only ' + worn[0] if worn else 'with ' + BLANK}, bare feet; {FIGURE}"
+        worn = [] if it["bare"] else [BASE[noun]]
+        text = f"{plain}, {grown}, {'wearing only ' + worn[0] if worn else 'with ' + BLANK}, bare feet; {FIGURE}"
+        who = f"{who}, {grown}"
     return {
-        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "bald": bald, "drawn": drawn, "who": who, "text": text or who, "worn": worn[0] if worn else "",
+        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "grown": grown, "bald": bald, "drawn": drawn, "who": who, "text": text or who, "worn": worn[0] if worn else "",
         "hair": hair or "hair", "photograph": "3D character render" if drawn else "photograph",
         "skin": "Clean skin in the character's own style" if drawn else "Real human skin with pores, fine lines, subtle redness" if kind == "realistic" else f"Real {kind} skin with pores and fine lines in its own colour",
         "scalp": "closely shaved head with a trace of short stubble" if bald and noun == "man" and kind == "realistic" else "smooth bald head of bare skin without any stubble",
@@ -77,7 +97,7 @@ def subject(prompt, drawing=False, base=False):
 
 def clothes(s):
     if s["base"]:
-        return f"an adult {s['noun']} " + (f"wearing only {s['worn']}" if s["worn"] else f"with {BLANK}") + ", bare hands and feet"
+        return f"an adult {s['noun']}, {s['grown']}, " + (f"wearing only {s['worn']}" if s["worn"] else f"with {BLANK}") + ", bare hands and feet"
     article = "an" if s["noun"][0] in "aeiou" else "a"
     return (f"{article} {s['noun']} wearing {s['worn']}" if s["worn"] else s["text"]) + ("" if re.search("glove|gauntlet|mitten", s["text"].lower()) else ", bare hands")
 
@@ -100,10 +120,10 @@ def pictures(at, job, s):
     head, body = [1024, 1280], [1024, 1536]
     jobs = [
         {"out": "portrait", "like": like, "size": head, "seed": seed, "prompt": f"{kind} of {s['who']}, head, bare neck and bare collarbones in frame, no hat and nothing over the face, face exactly frontal and level, both ears visible, relaxed neutral expression, mouth gently closed, eyes open looking into the camera.{same} {lens}"},
-        {"out": "bald", "like": [p / "portrait.png"], "size": head, "seed": seed, "prompt": f"Edit the {s['photograph']}: the same {s['noun']} with a completely shaved, smooth bald head: no hair on the scalp or sideburns, bare skin over the whole skull, same face, same eyebrows, same neutral expression, bare neck and shoulders. Same straight-on frontal view, same framing and size. {STUDIO}, natural skin."},
+        {"out": "bald", "like": [p / "portrait.png"], "size": head, "seed": seed, "prompt": f"Edit the {s['photograph']}: the same {s['noun']}{', ' + s['grown'] + ',' if s['base'] else ''} with a completely shaved, smooth bald head: no hair on the scalp or sideburns, bare skin over the whole skull, same face, same eyebrows, same neutral expression, bare neck and shoulders. Same straight-on frontal view, same framing and size. {STUDIO}, natural skin."},
         {"out": "bald-clay", "like": [p / "bald.png"], "size": head, "seed": seed + 1, "prompt": bust},
         {"out": "front", "like": like, "size": body, "seed": seed, "prompt": f"{full}, head to feet all in frame, of {s['text']}. The {s['noun']} stands upright and symmetrical facing the camera in an A-pose: straight arms held out and down at 40 degrees from the body, palms facing back, fingers straight and slightly apart, empty hands, legs straight, feet shoulder-width apart. {'The proportions of the character in the picture.' if drawing else 'Realistic adult proportions.' if not s['drawn'] else ''}{same} {lens}"},
-        {"out": "back", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": f"{'3D character render' if s['drawn'] else 'Photograph'} of this same {s['noun']} seen exactly from behind, exactly the same {'body, skin colour and build' + (', wearing the same ' + s['worn'].removeprefix('a ') + ' with clean sharp edges' if s['worn'] else '') if s['base'] else 'clothes, colours, build and footwear'}, same A-pose with straight arms held out and down, whole figure head to feet in frame, same distance and size, plain mid-grey backdrop, even shadowless studio light"},
+        {"out": "back", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": f"{'3D character render' if s['drawn'] else 'Photograph'} of this same {s['noun']}{', ' + s['grown'] + ',' if s['base'] else ''} seen exactly from behind, exactly the same {'body, skin colour and build' + (', wearing the same ' + s['worn'].removeprefix('a ') + ' with clean sharp edges' if s['worn'] else '') if s['base'] else 'clothes, colours, build and footwear'}, same A-pose with straight arms held out and down, whole figure head to feet in frame, same distance and size, plain mid-grey backdrop, even shadowless studio light"},
         {"out": "front-clay", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": figure},
         {"out": "back-clay", "like": [p / "back.png"], "size": body, "seed": seed, "prompt": figure},
     ]
@@ -174,7 +194,13 @@ def looks_of(portrait, matte, s):
 
 # --- the stages -------------------------------------------------------------------------------------------------------
 
+def sculpted(folder):
+    """What the pictures' clay versions were asked for: the sides of the figure are asked for in the same words."""
+    return next(j["prompt"] for j in json.loads((folder / "batch.json").read_text()) if Path(j["out"]).stem == "back-clay")
+
+
 def forms(at, job):
+    checked(job)
     s = subject(job.get("prompt"), bool(job.get("drawing")), bool(job.get("base")))
     seed, pic, cuts, form = str(job.get("seed", 1)), at / "pictures", at / "cuts", at / "forms"
     head, hair, body = at / "head", at / "hair", at / "body"
@@ -205,9 +231,8 @@ def forms(at, job):
     step("Body: seen from its sides", "turn", form / "body-coarse.glb", pic)
     medium = "3D character render" if s["drawn"] else "photograph"
     what = f"Turn the rough 3D render in image 1 into a clean, sharp {medium} of {clothes(s)}, seen from exactly the same side as in image 1. Keep the outline, the pose, the size, the position of the arms, hands, legs and feet exactly as in image 1. Plain white background, soft even light, no shadow on the ground."
-    clay = json.loads((pic / "batch.json").read_text())[-1]["prompt"]
     jobs = [{"out": str(pic / f"{k}.png"), "like": [str(pic / f"{k}-rough.png")], "size": [1024, 1536], "seed": 1, "prompt": what} for k in ("left", "right")]
-    jobs += [{"out": str(pic / f"{k}-clay.png"), "like": [str(pic / f"{k}.png")], "size": [1024, 1536], "seed": 1, "prompt": clay} for k in ("left", "right")]
+    jobs += [{"out": str(pic / f"{k}-clay.png"), "like": [str(pic / f"{k}.png")], "size": [1024, 1536], "seed": 1, "prompt": sculpted(pic)} for k in ("left", "right")]
     draw("Painting the other sides of head and body", at / "sides", jobs + json.loads((head / "jobs.json").read_text()))
     step("Separating the backgrounds", "matte", *[x for n in ("left", "right") for x in (pic / f"{n}.png", pic / f"{n}-cut.png")])
     for k in ("left", "right"):
@@ -272,6 +297,7 @@ def check(at, job):
 
 if __name__ == "__main__":
     task = json.loads(Path(sys.argv[2]).read_text())
+    checked(task)
     folder = Path(task["out"])
     folder.mkdir(parents=True, exist_ok=True)
     {"forms": forms, "paint": paint, "check": check}[sys.argv[1]](folder, task)

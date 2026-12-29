@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./specs": "./src/specs.ts",
-    "./recipe": "./src/recipe.ts"
+    "./recipe": "./src/recipe.ts",
+    "./base-body": "./src/base-body.ts"
   },
   "bin": {
     "tilewright-assets": "./bin/tilewright-assets.mjs"

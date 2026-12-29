@@ -28,6 +28,14 @@ export const RENDER_ANGLES = ['front', 'front-left', 'left', 'rear-left', 'rear'
 /** The views a picture is taken from when none are asked for. */
 export const DEFAULT_ANGLES: readonly (typeof RENDER_ANGLES)[number][] = ['front-left', 'left', 'rear-left', 'front'];
 
+/** The names, without .png, of every picture render_model writes, as tw_render.py puts them together: angle, pose, moment. */
+export function renderNames({ angles, poses, clip, moments }: { angles?: readonly string[]; poses?: object; clip?: string; moments?: number }): string[] {
+  const faces = Object.keys(poses ?? {});
+  return [...(angles ?? DEFAULT_ANGLES)]
+    .flatMap((a) => (faces.length ? faces.map((p) => `${a}-${p}`) : [a]))
+    .flatMap((a) => (clip ? Array.from({ length: moments ?? 6 }, (_, i) => `${a}-${i + 1}`) : [a]));
+}
+
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/;
 
 /** A model is a file: letters, numbers, - and _, and not a name Windows keeps for a device (CON, NUL, COM1...). */
@@ -96,7 +104,7 @@ export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
     schema: z.strictObject({ ...output, texture: textureSize(1024).describe('Pixels across the baked pictures. Default 1024; a Local character keeps 4096.'), method: z.enum(['code', 'local']),
       sheet: part.optional().describe('Optional full drawn character sheet including body. Code method only.'),
       prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(),
-      base: z.boolean().optional().describe('A base body to put clothes on later. Local characters only, from words only: say who it is (an adult man or woman, or an orc, goblin or alien) and nothing about clothes. People get plain tight underwear, creatures one smooth blank surface.'), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
+      base: z.boolean().optional().describe('A base body to put clothes on later. Local characters only, from words only: say who it is (an adult man or woman of 21 or over, or an orc, goblin or alien) in plain words for age, build, skin, face and hair; any other word or number is refused. Everyone human gets plain tight underwear, a clear creature one smooth blank surface.'), height: z.number().min(0.01).max(500).optional().describe('Metres for static assets.') }),
   },
   {
     name: 'reduce_model', permission: 'write',

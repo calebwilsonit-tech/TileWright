@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { restoreBackup } from './commit';
 import { allowedPath, projectDeny } from './guard';
 import { blenderStatus } from './install';
-import { ASSET_TOOL_SPECS, DEFAULT_ANGLES, RENDER_ANGLES, assetToolSpec, isModelName, visibleText } from './specs';
+import { ASSET_TOOL_SPECS, assetToolSpec, isModelName, renderNames, visibleText } from './specs';
 import { planModelScript, runAssetTool, type ToolkitOptions } from './toolkit';
 
 /** The command line front of the asset tools, for people and for outside AIs. Same tools as the built-in assistant. */
@@ -59,15 +59,15 @@ export interface CliIo {
  * Where preview pictures go: a folder inside the project, and every picture that will be written in it has to be allowed too
  * (not kept from AIs by the project, and not a link leading elsewhere).
  */
-async function previewFolder(root: string, dir: string, angles: unknown): Promise<string> {
+async function previewFolder(root: string, dir: string, input: unknown): Promise<string> {
   const deny = await projectDeny(root);
   // the project's own folder is allowed; a path to it may differ in letter case on Windows, which path.relative knows
   const out = path.relative(path.resolve(root), dir) === '' ? await realpath(root) : await allowedPath(root, dir, deny);
-  for (const angle of Array.isArray(angles) ? angles : DEFAULT_ANGLES) {
-    // anything else is not an angle: the tool refuses it before writing
-    if (!(RENDER_ANGLES as readonly unknown[]).includes(angle)) continue;
-    const file = path.join(out, `${String(angle)}.png`);
-    if (await lstat(file).then((s) => s.isSymbolicLink(), () => false)) throw new Error(`"${String(angle)}.png" in the output folder is a link; pick another folder.`);
+  const call = assetToolSpec('render_model')!.schema.safeParse(input);
+  // what is not a valid call is refused by the tool before it writes anything
+  for (const name of call.success ? renderNames(call.data as Parameters<typeof renderNames>[0]) : []) {
+    const file = path.join(out, `${name}.png`);
+    if (await lstat(file).then((s) => s.isSymbolicLink(), () => false)) throw new Error(`"${name}.png" in the output folder is a link; pick another folder.`);
     await allowedPath(root, path.join(path.resolve(root), path.relative(await realpath(root), file)), deny);
   }
   return out;
@@ -212,7 +212,7 @@ export async function cli(argv: string[], io: CliIo): Promise<number> {
       if (!(await io.confirm('Download Blender (about 390 MB) from download.blender.org? [y/N] '))) throw new Error('Not downloaded.');
     }
 
-    if (values.out && name === 'render_model') opts.previewDir = await previewFolder(root, path.resolve(io.cwd, values.out), input.angles);
+    if (values.out && name === 'render_model') opts.previewDir = await previewFolder(root, path.resolve(io.cwd, values.out), input);
 
     const res = await runAssetTool(name, input, opts);
     if (values.json && res.report) io.out(JSON.stringify(res.report, null, 2));

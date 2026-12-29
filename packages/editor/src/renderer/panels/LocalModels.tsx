@@ -1,3 +1,4 @@
+import { baseBodyProblem } from '@tilewright/asset-tools/base-body';
 import { ASSET_KINDS } from '@tilewright/asset-tools/specs';
 import { useEffect, useState } from 'react';
 import { store, useApp } from '../app/store';
@@ -13,6 +14,7 @@ export function LocalModels() {
   const [drawing, setDrawing] = useState('');
   const [sheet, setSheet] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [baseBody, setBaseBody] = useState(false);
   const [preset, setPreset] = useState('');
   const [budget, setBudget] = useState('');
   const [tiers, setTiers] = useState(true);
@@ -62,11 +64,14 @@ export function LocalModels() {
     }
   };
   const written = method === 'code' && kind === 'character' && !!sheet.trim();
+  // what is made to put clothes on: in words alone, so a drawing given for something else stays out of it
+  const base = baseBody && method === 'local' && kind === 'character';
+  const problem = base && prompt.trim() ? baseBodyProblem({ kind, method, prompt }) : undefined;
   const make = () => {
     try {
       const shared = { name, kind, use: preset || undefined, triangles: budget ? Number(budget) : undefined, lods: tiers ? [1, 0.4, 0.12] : [1] };
       if (method === 'reduce') void run('reduce_model', { ...shared, model });
-      else void run('generate_asset', { ...shared, method, sheet: written ? JSON.parse(sheet) : undefined, prompt: prompt || undefined, drawing: drawing || undefined });
+      else void run('generate_asset', { ...shared, method, sheet: written ? JSON.parse(sheet) : undefined, prompt: prompt || undefined, drawing: (!base && drawing) || undefined, base: base || undefined });
     } catch {
       setMessage('The character sheet needs valid JSON.');
     }
@@ -89,13 +94,17 @@ export function LocalModels() {
     </select></label> : <>
       {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours. For props, try a vase, bottle, pot or planter. A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
       {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
-      {method === 'local' && kind === 'character' && <div>Makes a person with a generated face, hair and body, ready to walk and talk. Say who it is, then “wearing” and the clothes. Leave the budget on Automatic to keep the face sliders in the Inspector.</div>}
+      {method === 'local' && kind === 'character' && <>
+        <div>Makes a person with a generated face, hair and body, ready to walk and talk. {base ? 'Say only who it is: age, build, skin, face and hair.' : 'Say who it is, then “wearing” and the clothes.'} Leave the budget on Automatic to keep the face sliders in the Inspector.</div>
+        <label><input type="checkbox" checked={baseBody} onChange={e => setBaseBody(e.target.checked)} /> Base body: an adult in plain underwear, or a smooth creature, to put clothes on later</label>
+      </>}
       {method === 'code' && kind === 'character' && <details>
         <summary>Use a custom drawn character sheet</summary>
         <textarea aria-label="Character sheet JSON" style={{ width: '100%' }} rows={5} value={sheet} onChange={e => setSheet(e.target.value)} placeholder="Paste a character_guide sheet with a body. The sheet takes precedence over the description." />
       </details>}
-      <textarea disabled={written} aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder="Describe the model, or leave blank to use just the drawing" />
-      <label>Project drawing <input style={{ width: '55%' }} value={drawing} onChange={e => setDrawing(e.target.value)} placeholder="art/sketch.png" /> With text, sets the style.</label>
+      <textarea disabled={written} aria-label="Description" value={prompt} onChange={e => setPrompt(e.target.value)} placeholder={base ? 'a 40 year old man of stocky build with short grey hair' : 'Describe the model, or leave blank to use just the drawing'} />
+      {problem && <div role="alert">{problem}</div>}
+      <label>Project drawing <input disabled={base} style={{ width: '55%' }} value={drawing} onChange={e => setDrawing(e.target.value)} placeholder="art/sketch.png" /> {base ? 'Not used: a base body is made from words only.' : 'With text, sets the style.'}</label>
     </>}
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
       <label>Budget <select value={preset} onChange={e => setPreset(e.target.value)}>
@@ -104,7 +113,7 @@ export function LocalModels() {
       <label>Triangle target <input style={{ width: 105 }} type="number" min={100} value={budget} placeholder="Override" onChange={e => setBudget(e.target.value)} /></label>
       <label><input type="checkbox" checked={tiers} onChange={e => setTiers(e.target.checked)} /> Bake LODs (40%, 12%)</label>
     </div>
-    <button className="primary" disabled={occupied || !name || (method === 'reduce' ? !model : (!prompt && !drawing && !written)) || (method === 'local' && !installed)}
+    <button className="primary" disabled={occupied || !name || (method === 'reduce' ? !model : base ? !prompt.trim() || !!problem : (!prompt && !drawing && !written)) || (method === 'local' && !installed)}
       onClick={make}>{method === 'reduce' ? 'Reduce into a new file' : 'Generate model'}</button>
     <strong>Optional local 3D models</strong>
     <div style={{ whiteSpace: 'pre-line' }}>{status || 'Checking this computer…'}</div>

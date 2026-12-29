@@ -239,6 +239,22 @@ describe('the walls of the command line', () => {
     expect(jobs).toEqual([]);
   });
 
+  it.skipIf(process.platform === 'win32')('writes no picture of a pose or a moment through a link', async () => {
+    await fs.mkdir(path.join(project, 'p'));
+    await put('game/open.json', JSON.stringify({ open: { jawOpen: 1 } }));
+    for (const [name, ...more] of [['front-3', '--clip', 'walk'], ['front-open', '--poses', 'game/open.json'], ['front-open-12', '--poses', 'game/open.json', '--clip', 'walk', '--moments', '12']] as string[][]) {
+      const link = path.join(project, 'p', `${name}.png`);
+      await fs.symlink(path.join(outside, 'target.png'), link);
+      const r = await call(['render', 'a.glb', '--project', 'game', '--out', 'game/p', '--angles', 'front', ...more]);
+      expect(r.err, name).toContain(`"${name}.png" in the output folder is a link`);
+      await fs.rm(link);
+    }
+    expect(jobs).toEqual([]);
+    // a link that is not written to is none of its business
+    await fs.symlink(path.join(outside, 'target.png'), path.join(project, 'p', 'front.png'));
+    expect((await call(['render', 'a.glb', '--project', 'game', '--out', 'game/p', '--angles', 'front', '--clip', 'walk'])).code).toBe(0);
+  });
+
   it('shows what a script is given and writes before asking', async () => {
     const r = await call(['run', 'game/crate.blender.py', '--project', 'game', '--arg', 'seed=7'], async () => false);
     expect(r.err).toContain('"seed": "7"');
@@ -320,6 +336,20 @@ describe('every picture the command line writes', () => {
       expect(r.err, argv.join(' ')).toMatch(/kept from the assistant/);
     }
     expect(jobs).toEqual([]);
+  });
+
+  it('obeys it for the pictures of poses and moments too, by the command and by "call"', async () => {
+    await put('project.json', JSON.stringify({ assistantDeny: ['previews/front-6.png', 'previews/left-open.png', 'previews/top-open-2.png'] }));
+    await put('open.json', JSON.stringify({ open: { jawOpen: 1 } }));
+    for (const argv of [['--angles', 'front', '--clip', 'walk'], ['--angles', 'rear,left', '--poses', 'open.json'], ['--angles', 'top', '--poses', 'open.json', '--clip', 'walk', '--moments', '2']]) {
+      expect((await call(['render', 'a.glb', '--out', 'previews', ...argv])).err, argv.join(' ')).toMatch(/kept from the assistant/);
+    }
+    expect((await call(['call', 'render_model', JSON.stringify({ model: 'a.glb', angles: ['front'], clip: 'walk' }), '--out', 'previews'])).err).toMatch(/kept from the assistant/);
+    expect(jobs).toEqual([]);
+    // the names that are kept are not written by these
+    for (const argv of [['--angles', 'front', '--clip', 'walk', '--moments', '5'], ['--angles', 'left'], ['--angles', 'top', '--poses', 'open.json']]) {
+      expect((await call(['render', 'a.glb', '--out', 'previews', ...argv])).code, argv.join(' ')).toBe(0);
+    }
   });
 
   it('writes into the project folder itself when nothing there is kept, and not with a damaged project file', async () => {

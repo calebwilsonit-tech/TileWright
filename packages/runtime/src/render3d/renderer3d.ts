@@ -531,7 +531,7 @@ export class Renderer3D {
   private readonly stlLoader = new STLLoader();
   private readonly plyLoader = new PLYLoader();
   private readonly occlusionCuller = new SoftwareOcclusionCuller();
-  private readonly bakedModelLods: boolean;
+  private bakedModelLods: boolean;
   private readonly loadAssetBytes?: (assetPath: string) => Promise<Uint8Array | null>;
   private spriteLookup?: SpriteLookupFn;
   private viewportAspect = 16 / 9;
@@ -779,6 +779,15 @@ export class Renderer3D {
   invalidateSpriteRigs(): void {
     for (const node of this.nodes.values()) {
       if (node.meshSig.includes('"spriteRig"')) node.meshSig = '';
+    }
+  }
+
+  /** The project's "baked model LODs" setting was changed: imported models are loaded again with the other kind of lighter copies. */
+  setBakedModelLods(on: boolean): void {
+    if (on === this.bakedModelLods) return;
+    this.bakedModelLods = on;
+    for (const node of this.nodes.values()) {
+      if (node.meshSig.includes('"modelAsset"')) node.meshSig = '';
     }
   }
 

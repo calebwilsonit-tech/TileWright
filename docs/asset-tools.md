@@ -64,11 +64,15 @@ another `--seed`.
 #### Base bodies, to put clothes on
 
 `base: true` (`--base` on the command line) makes the default figure of a game: a standing adult in plain, tight, slate-grey
-underwear (boxer briefs, or a bra and briefs), or a creature (orc, goblin, alien) with one smooth, blank surface. It has the
+underwear (boxer briefs, or a bra and briefs), or a creature (orc, goblin, alien) with one smooth, blank surface. In the editor it
+is the “Base body” tick of a Local character. It has the
 same skeleton, face, hands, sliders and clips as every local character. It is asked for in words alone, and only says who it
-is: “a 40 year old man of stocky build with short grey hair”. The underwear is always worded by the engine. Requests for
-anybody under 18, for nudity, or with clothes in them are refused, and so are drawings and photos, so nobody's picture can be
-undressed. Its edges are laid out by measure, the same left and right, not taken from the generated pictures, which never quite
+is: “a 40 year old man of stocky build with short grey hair”. The underwear is always worded by the engine. A description may
+only have the words the engine knows for age, build, skin, face and hair (`py/gen3d/base_body.json`), and every number in it has
+to be an age of 21 or over, a size or a count; anything else is refused, not guessed at. So are drawings and photos, so nobody's
+picture can be undressed. Without an age the figure is drawn as 35, and its adult age is part of every picture's wording (the
+picture model takes no negative prompt). Anything with a human word in it, and every elf, gets the underwear: “an orc woman” does,
+“a woman with an orc scar” does, “a green orc” does not. The worker checks all this again by itself. Its edges are laid out by measure, the same left and right, not taken from the generated pictures, which never quite
 agree; a body on which it cannot be found is refused. A man's nipples, generated as lumps, are taken off the mesh and painted
 back flat, 26 by 21 mm. The figure is drawn with a shaved head, so that no hair hides the shoulders; the hair comes from the portrait.
 

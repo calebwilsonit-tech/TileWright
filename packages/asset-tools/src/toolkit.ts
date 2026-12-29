@@ -7,7 +7,7 @@ import { characterTool } from './character-tools';
 import { blenderStatus, installBlender, type Env, type InstallOptions } from './install';
 import { localStatus, manageLocal, type LocalOptions } from './local';
 import { runBlender, scriptsDir, type BlenderJob, type RunResult } from './run';
-import { CHARACTER_SLIDERS, DEFAULT_ANGLES, assetToolSpec } from './specs';
+import { CHARACTER_SLIDERS, DEFAULT_ANGLES, assetToolSpec, renderNames } from './specs';
 import { faceFields, readRecipe, recipeFile, sheetFields, type RecipeField } from './recipe';
 import { commitFiles, type Write } from './commit';
 import { allowedPath, checkReferences, projectDeny } from './guard';
@@ -416,11 +416,7 @@ export async function runAssetTool(name: string, input: unknown, opts: ToolkitOp
       const angles = (value.angles as string[] | undefined) ?? [...DEFAULT_ANGLES];
       const run = await blender({ kind: 'tw_render', job: { model, outDir, angles, width: value.width ?? 1280, height: value.height ?? 800, clay: value.clay === true, backfaces: value.backfaces === true, closeup: value.closeup, poses: value.poses, clip: value.clip, moments: value.moments } }, opts);
       const { device } = run.report as { device: string };
-      const poses = Object.keys((value.poses as object | undefined) ?? {});
-      const images = angles
-        .flatMap((a) => (poses.length ? poses.map((p) => `${a}-${p}`) : [a]))
-        .flatMap((a) => (value.clip ? Array.from({ length: (value.moments as number | undefined) ?? 6 }, (_, i) => `${a}-${i + 1}`) : [a]))
-        .map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
+      const images = renderNames(value).map((name) => ({ name, path: path.join(outDir, `${name}.png`) }));
       return result(`Rendered ${String(value.model)} on the ${device} from: ${angles.join(', ')}.`, { images });
     }
     case 'make_humanoid':

@@ -49,6 +49,9 @@ export interface Snap3DSettings {
   scaleStep: number;
 }
 
+/** Whether imported models show the lighter copies baked beside them: a setting of the open project, which can be changed while the view is open. */
+const bakedModelLods = (): boolean => store.state.project?.project.compat?.bakedModelLods === true;
+
 /**
  * Godot-style 3D Editor & Play Viewport powered by Three.js (`Renderer3D`).
  * Features:
@@ -95,7 +98,7 @@ export class Viewport3DController {
 
   constructor() {
     this.renderer3d = new Renderer3D({
-      bakedModelLods: store.state.project?.project.compat?.bakedModelLods === true,
+      bakedModelLods: bakedModelLods(),
       antialias: true,
       lookupSprite: (name: string) => studio.assets.get(name),
       loadAssetBytes: async (relPath: string) => {
@@ -296,6 +299,7 @@ export class Viewport3DController {
 
   private onStoreChange(): void {
     if (store.doc !== this.doc) this.setDoc(store.doc);
+    this.renderer3d.setBakedModelLods(bakedModelLods());
     this.syncGizmoState();
     this.editDirty = true;
   }

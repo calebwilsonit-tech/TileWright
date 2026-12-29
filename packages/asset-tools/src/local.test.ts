@@ -66,12 +66,23 @@ it.skipIf(process.platform !== 'linux')('resumes, restarts and checks downloads 
   execFileSync('python3', ['-I', '-B', fileURLToPath(new URL('./download_test.py', import.meta.url))]);
 });
 
+it.skipIf(process.platform !== 'linux')('refuses in the worker itself what is no base body, dresses everyone human, and words the pictures', () => {
+  execFileSync('python3', ['-I', '-B', fileURLToPath(new URL('./person_test.py', import.meta.url))]);
+});
+
 const gen3d = path.join(localHome({ root: '' }), 'venv/bin/python');
 it.skipIf(!existsSync(gen3d))('joins a bare neck to bare shoulders in one clean ring, and leaves a collar alone (needs the installed Local method)', () => {
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./neck_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('neck: ok');
 });
 it.skipIf(!existsSync(gen3d))('ends the underwear of a base body in clean, even lines, and knows when there is none (needs the installed Local method)', () => {
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./wear_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('wear: ok');
+});
+it.skipIf(!existsSync(gen3d))('draws the example drawing again, pixel for pixel, from the script beside it (needs the installed Local method)', async () => {
+  const from = fileURLToPath(new URL('../py/face/drawn/examples/', import.meta.url));
+  const again = path.join(root, 'again.webp');
+  execFileSync(gen3d, ['-I', '-B', path.join(from, 'lamp-keeper.drawing.py'), again]);
+  const compare = 'import sys, numpy as np; from PIL import Image; a, b = (np.asarray(Image.open(p).convert("RGB")) for p in sys.argv[1:]); print(a.shape == b.shape and bool((a == b).all()))';
+  expect(execFileSync(gen3d, ['-I', '-c', compare, path.join(from, 'lamp-keeper.webp'), again], { encoding: 'utf8' }).trim()).toBe('True');
 });
 
 it('explains the unavailable method and refuses denied inputs before generation', async () => {
