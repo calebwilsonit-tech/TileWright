@@ -712,8 +712,9 @@ def nearest(there, reach=64):
     return np.where(ok, by, y), np.where(ok, bx, x)
 
 
-def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
-    """`pairs`: (original, new) parts that share one picture. Returns the finished material."""
+def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0, moves=False):
+    """`pairs`: (original, new) parts that share one picture. `moves`: they bend, so what another part covers now may be seen in a while, or by the
+    coarser shape itself (the chest under the end of a neck). Returns the finished material."""
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
@@ -778,11 +779,14 @@ def bake(pairs, mats, size, folder, name, bound, around=(), far=1.0):
             if what == "normal":
                 d = a[..., :3] * 2 - 1
                 a[..., :3] = d / np.maximum(np.linalg.norm(d, axis=2, keepdims=True), 1e-6) * 0.5 + 0.5
-        if wide not in fills:
+        if what == "shade" and moves:  # no light at all is no crease but a place under another part: it is as light as the skin beside it
+            there = (a[..., 3] > 0.5) & (a[..., 0] > 0.3)
+            a = a[nearest(there)] if there.any() else a
+        elif wide not in fills:
             there = a[..., 3] > 0.5
             print(f"SLIM {there.mean() * 100:.0f}% of {what} at {wide} is baked, the rest filled from beside it")
             fills[wide] = nearest(there)
-        a = a[fills[wide]]
+        a = a if what == "shade" and moves else a[fills[wide]]
         maps[what] = a if wide == size else a.repeat(size // wide, 0).repeat(size // wide, 1)
     for x in scene.objects:
         x.hide_render = False
@@ -1270,7 +1274,7 @@ def main(job):
         for part_index, (o, n) in enumerate(fresh):
             unfold([n], 6 / size)
             old_mats = [m for m in o.data.materials if m]
-            bake([(o, n)], old_mats, size, out, f"{name}-part{part_index}-lod{level}", float(np.linalg.norm(o.dimensions)), set(everything), far)
+            bake([(o, n)], old_mats, size, out, f"{name}-part{part_index}-lod{level}", float(np.linalg.norm(o.dimensions)), set(everything), far, True)
             lap(f"level {level}: {o.name} baked at {size}")
         for r in rigs:
             r.data.pose_position = "POSE"
