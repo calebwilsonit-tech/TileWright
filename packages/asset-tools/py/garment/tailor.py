@@ -13,11 +13,21 @@ from .figure import FINGERS, Skin
 S = g.smoothstep
 
 
+def _over(x, y):
+    """The string pulled over a curve: its upper hull."""
+    top = []
+    for i in range(len(x)):
+        while len(top) > 1 and (y[top[-1]] - y[top[-2]]) * (x[i] - x[top[-2]]) <= (y[i] - y[top[-2]]) * (x[top[-1]] - x[top[-2]]):
+            top.pop()
+        top.append(i)
+    return np.interp(x, x[top], y[top])
+
+
 class Tube:
     """How far a hanging cloth stands off an upright line, round and round, level by level: outside the body's own outline (without its hollows), and
     never falling inwards faster than `gather` below a wider place."""
 
-    def __init__(self, points, axis, low, high, ease, gather=0.25, step=10.0, turns=96, hollow=0.2, least=None):
+    def __init__(self, points, axis, low, high, ease, gather=0.25, step=10.0, turns=96, hollow=0.2, least=None, taut=0.0):
         self.low, self.step, self.turns = low, step, turns
         self.ys = np.arange(low, high + step, step)
         self.axis = np.stack([np.interp(self.ys, axis[:, 1], axis[:, k]) for k in (0, 2)], 1)
@@ -46,6 +56,10 @@ class Tube:
         r = r + np.array([ease(y) for y in self.ys])[:, None]
         if least:
             r = np.maximum(r, np.array([least(y) for y in self.ys])[:, None])
+        if taut:  # drawn from one wide place to the next, as firm cloth hangs, instead of into every hollow between them
+            at = self.axis @ way.T
+            line = np.stack([_over(self.ys, c) for c in (at + r).T], 1) - at
+            r = r + taut * (1 - 0.45 * np.abs(way[:, 0])) * (line - r)  # less so to the sides, where a leg narrows
         for i in range(len(self.ys) - 2, -1, -1):
             r[i] = np.maximum(r[i], r[i + 1] - gather * step)
         for _ in range(3):  # no level stands out alone
@@ -135,7 +149,7 @@ class Tailor:
             self.neck, self.neck_wide = np.array([0.0, n[1], n[2]]), np.array([70.0, 70.0])
         self.throat = max(self.at["head"][1] - n[1], 10.0) if "head" in self.at else 80.0  # how much neck there is
         self.waist = self.hip + 135.0
-        self.scale, self.sole, self.low = 1.0, 0.0, 0.0
+        self.scale, self.sole, self.low, self.last = 1.0, 0.0, 0.0, {}
         self.spine = self.trunk_axis()
         self.slit = lambda p: np.full(len(p), 1e3)  # how far it is to the open front of a jacket
 
@@ -244,8 +258,8 @@ class Tailor:
         self.low = low
         return largest(*cut(verts, faces, cuts), share=0.5)
 
-    def trousers(self, ease=12.0, close=3.0, hem=68.0, length=1.0, seat=10.0):
-        """`hem`: how wide a leg is at least below the knee, as a radius: a boot goes under it. `length`: 1 to the ankle, 0.45 above the knee."""
+    def trousers(self, ease=8.0, close=2.0, hem=60.0, length=1.0, seat=6.0):
+        """A straight leg that narrows to the hem. `hem`: how wide it is there at least, as a radius: a boot goes under it. `length`: 1 to the ankle, 0.45 above the knee."""
         ankle = min(self.at["leftFoot"][1], self.at["rightFoot"][1])
         foot = ankle - self.floor
         # to the instep, however high it is: a big foot would wear the hem like a gaiter
@@ -254,13 +268,13 @@ class Tailor:
         end = self.floor + min(max(0.72 * foot, instep + 14), 1.6 * foot) if length >= 1 else self.hip + (ankle - self.hip) * length
         waist = self.waist
         band = lambda y: close + (seat - close) * S(waist - 60, waist - 130, y)  # noqa: E731
-        pelvis = Tube(self.trunk, self.spine, self.crotch - 40, waist + 40, band, 0.5)
+        pelvis = Tube(self.trunk, self.spine, self.crotch - 40, waist + 40, band, 1.1)
         knee = self.at["leftLowerLeg"][1]
         legs = {}
         for s in self.leg:
             mine = self.verts[(self.legged[s] > 0.5) & (self.footed[s] < 0.5) & (self.verts[:, 1] < self.crotch + 10)]
             line = self.leg[s].points[::-1]
-            legs[s] = Tube(mine, line, end - 60, self.crotch + 60, lambda y: ease + 10 * S(knee + 60, knee - 60, y), 0.06, least=lambda y: hem * S(knee + 30, knee - 80, y))
+            legs[s] = Tube(mine, line, end - 60, self.crotch + 60, lambda y: ease, 0.4, least=lambda y: hem * S(knee - 60, end + 60, y), taut=0.92)
 
         # the hands hang beside it: only the skin that is not theirs counts
         tris = self.figure.tris[self.any_arm[: len(self.skin_verts)][self.figure.tris].max(1) < 0.3]
@@ -269,8 +283,8 @@ class Tailor:
         def field(p):
             own = low(p) - np.where(p[:, 1] > self.crotch, band(p[:, 1]), ease)
             a, b = (np.maximum(np.maximum(legs[s](p), p[:, 1] - self.crotch - 25), 4 - p[:, 0] * x) for s, x in self.figure.sides.items())
-            trunk = sdf.smax(pelvis(p), self.crotch - 14 - p[:, 1], 50.0)
-            out = sdf.smin(np.minimum(a, b), trunk, 26.0)
+            trunk = sdf.smax(pelvis(p), self.crotch - 5 - p[:, 1], 40.0)
+            out = sdf.smin(np.minimum(a, b), trunk, 16.0)
             # between the legs there is air
             return np.maximum(sdf.smin(out, np.maximum(own, 3 - np.abs(p[:, 0]) + np.clip(p[:, 1] - self.crotch + 8, 0, 60)), 12.0), p[:, 1] - waist - 30)
 
@@ -281,51 +295,123 @@ class Tailor:
         self.low = end
         return largest(*cut(verts, faces, cuts), share=0.5)
 
-    def boot(self, side, shaft=120.0, room=9.0, sole=24.0):
-        """(upper, sole, how far the ground is below the foot). The upper is open at the top."""
-        x = self.figure.sides[side]
+    def boot(self, side, shaft=120.0, room=4.5, sole=24.0):
+        """(upper, sole, how far the ground is below the foot). The upper is open at the top. What a boot is painted by is left in `last[side]`."""
         ankle, floor = self.at[side + "Foot"], self.floor
         mine = self.verts[self.footed[side] > 0.35]
-        leg = self.verts[(self.legged[side] > 0.5)]
         shaft = min(shaft, 0.55 * (self.at[side + "LowerLeg"][1] - ankle[1]))
-        top = ankle[1] + shaft
-        # the outline of the foot on the ground, a little fuller, and how high the toes are
-        low = mine[mine[:, 1] < floor + 0.8 * (ankle[1] - floor)]
-        mid = np.array([(low[:, 0].min() + low[:, 0].max()) / 2, 0, (low[:, 2].min() + low[:, 2].max()) / 2])
-        flat = np.column_stack([low[:, 0], np.tile(0.0, len(low)), low[:, 2]])
-        plan = Tube(flat, np.array([[mid[0], -20, mid[2]], [mid[0], 20, mid[2]]]), -10, 10, lambda y: room, 0.0, hollow=0.35)
-        print_ = lambda p: plan(np.column_stack([p[:, 0], np.zeros(len(p)), p[:, 2]]))  # noqa: E731
-        ring = Tube(leg[self.verts[self.legged[side] > 0.5][:, 1] > ankle[1] - 25], self.leg[side].points[::-1], ankle[1] - 20, top + 30, lambda y: room + 4, 0.12)
-        long = np.ptp(low[:, 2])
-        heel = mid[2] - long / 2
+        top, foot = ankle[1] + shaft, ankle[1] - floor
+        low = mine[mine[:, 1] < floor + 0.8 * foot]
+        # along the foot and across it: feet point a little outwards
+        flat = low[:, [0, 2]] - low[:, [0, 2]].mean(0)
+        ahead = np.linalg.svd(flat[:: max(1, len(flat) // 4000)], full_matrices=False)[2][0]
+        ahead = ahead * np.sign(ahead[1]) if abs(ahead[1]) > 0.5 else np.array([0.0, 1.0])
+        across = np.array([ahead[1], -ahead[0]])
+        u, v = low[:, [0, 2]] @ ahead, low[:, [0, 2]] @ across
+        heel, tip = u.min() - room, u.max() + room + 0.02 * np.ptp(u)
+        long = tip - heel
+        # how wide and how high the foot is, slice by slice; a boot is smooth where toes and ankle bones are not
+        at = np.linspace(0, 1, 41)
+        part = np.clip((u - heel) / long, 0, 1)
+        body = mine[:, [0, 2]] @ ahead
+        rows = []
+        for a in at:
+            q, h = np.abs(part - a) < 0.035, np.abs((body - heel) / long - a) < 0.035
+            rows.append((v[q].min(), v[q].max(), mine[h, 1].max() - floor) if q.any() and h.any() else (np.nan,) * 3)
+        rows = np.array(rows)
+        for k in range(3):
+            there = ~np.isnan(rows[:, k])
+            rows[:, k] = np.interp(at, at[there], rows[there, k])
+        calm = lambda y, n: np.convolve(np.pad(y, n, "edge"), np.hanning(2 * n + 3)[1:-1] / np.hanning(2 * n + 3)[1:-1].sum(), "valid")  # noqa: E731
+        ball = np.ptp(rows[int(0.68 * 40), :2])
+        # the toe is a round cap: it keeps most of the width of the ball, then closes in a half circle
+        left, right = calm(rows[:, 0], 3) - room, calm(rows[:, 1], 3) + room
+        mid = calm((left + right) / 2, 6)
+        half = calm(np.maximum(right - mid, mid - left), 2)
+        # both ends are round by themselves: the narrowing of the toes and of the heel would count twice
+        for a, b in ((1 - 0.40 * ball / long, 1.0), (0.0, 0.30 * ball / long)):
+            keep, ends = np.argmin(np.abs(at - (a if b == 1.0 else b))), (at > a) & (at < b) if b == 1.0 else at < b
+            half[ends], mid[ends] = np.maximum(half[ends], half[keep]), mid[keep] + 0.5 * (mid[ends] - mid[keep])
+            half[-1 if b == 1.0 else 0] = half[keep]
+        # over the toes no lower than a cap is, then rising to the instep without a dent
+        cap = 0.33 * ball + room
+        high = np.maximum(calm(rows[:, 2], 3) + room + 1.5, cap)
+        high = np.minimum(np.maximum.accumulate(high[::-1])[::-1], foot + 60)
+        high = np.where(at > 0.55, np.minimum(high, cap + (0.93 - at).clip(0) * 0.80 * long), high)
+
+        def inside(p):
+            """Along the boot from the heel (0..1), across it from its middle, and how wide it is there."""
+            w = p[:, [0, 2]]
+            a = (w @ ahead - heel) / long
+            return a, w @ across - np.interp(a, at, mid), np.interp(a, at, half)
+
+        def print_(p, more=0.0):
+            """How far outside the outline on the ground: nearly a distance."""
+            a, off, wide = inside(p)
+            wide = np.maximum(wide + more, 1.0)
+            toe, heel_ = 0.56 * ball + more, 0.32 * ball + more
+            along = np.where(a > 0.5, a * long - (long + more - toe), (heel_ - more) - a * long)
+            reach = np.where(a > 0.5, toe, heel_)
+            k = np.where(a > 0.5, 2.15, 2.4)
+            near = (np.abs(off) / wide) ** k + (np.clip(along, 0, None) / reach) ** k
+            return np.where(along > 0, (np.maximum(near, 1e-9) ** (1 / k) - 1) * np.minimum(wide, reach), np.abs(off) - wide)
+
+        legs = self.verts[self.legged[side] > 0.5]
+        ring = Tube(legs[legs[:, 1] > ankle[1] - 15], self.leg[side].points[::-1], ankle[1] - 10, top + 30, lambda y: room + 1.5 + 3.0 * S(top - 30, top - 8, y), 0.35, taut=0.25)
+        x = self.figure.sides[side]
 
         def upper(p):
-            own = self.skin(p) - room
-            own = np.where(p[:, 0] * x > 0, own, 1e3)
-            # leather does not show the toes: a vamp that rises from the tip to the instep
-            u = np.clip((p[:, 2] - heel) / long, 0, 1)
-            rise = floor + np.interp(u, [0, 0.3, 0.55, 0.78, 0.95, 1], [1.0, 1.0, 0.66, 0.50, 0.42, 0.36]) * (ankle[1] - floor)
-            vamp = sdf.smax(print_(p) + 0.10 * np.clip(p[:, 1] - floor, 0, 200), p[:, 1] - rise, 26.0)
-            tube = np.maximum(ring(p), ankle[1] - 25 - p[:, 1])
-            body = sdf.smin(sdf.smin(vamp, tube, 34.0), own, 10.0)
-            return np.maximum(body, floor - sole * 0.35 - p[:, 1])
+            own = np.where(p[:, 0] * x > 0, self.skin(p) - room, 1e3)
+            a, off, wide = inside(p)
+            y = p[:, 1] - floor
+            # a vault over the foot: upright beside the sole, round on top, and leaning in a little
+            tall = np.interp(a, at, high)
+            share = np.clip(np.abs(off) / np.maximum(wide, 1), 0, 1.3)
+            roof = y - tall * (1 - 0.34 * share**2.6)
+            vamp = sdf.smax(print_(p) + 0.12 * np.clip(y - 0.25 * tall, 0, 200), roof * 0.9, 16.0)
+            tube = np.maximum(ring(p), ankle[1] - 0.35 * foot - p[:, 1])
+            return np.maximum(sdf.smin(sdf.smin(vamp, tube, 22.0), own, 8.0), floor - 3 - p[:, 1])
 
+        block = 0.27  # the heel: a block of its own, up to here
         def under(p):
-            u = np.clip((p[:, 2] - heel) / long, 0, 1)
-            arch = (0.42 * sole) * S(0.30, 0.34, u) * S(0.60, 0.48, u)  # the heel stands by itself
-            return sdf.smax(print_(p) - 5.0, np.maximum(p[:, 1] - floor - 2, floor - sole + arch - p[:, 1]), 4.0)
+            a = inside(p)[0]
+            y = p[:, 1] - floor
+            spring = 5.0 * S(0.72, 1.0, a) ** 2
+            welt = sdf.smax(print_(p, 4.5), np.abs(y + 2.0) - 3.6, 1.5)
+            hollow = 0.62 * sole * S(block, block + 0.015, a) * (1 - 0.55 * S(block + 0.08, 0.56, a))
+            tread = sdf.smax(print_(p, 2.5) + 0.10 * np.clip(-y - 6, 0, 60) * (a < block + 0.03), np.maximum(y + 4, hollow + spring - sole - y), 2.0)
+            return np.minimum(welt, tread)
 
-        lo = np.array([low[:, 0].min() - 40, floor - sole - 15, heel - 45])
-        hi = np.array([low[:, 0].max() + 40, top + 40, low[:, 2].max() + 45])
-        lo[0], hi[0] = min(lo[0], ankle[0] - 90), max(hi[0], ankle[0] + 90)
-        lo[2], hi[2] = min(lo[2], ankle[2] - 120), max(hi[2], ankle[2] + 110)
+        box = np.array([[heel + long * i, sign * 1.4 * half.max()] for i in (-0.08, 1.08) for sign in (-1, 1)])
+        box = box[:, :1] * ahead + (box[:, 1:] + mid.mean()) * across
+        lo, hi = np.array([box[:, 0].min(), floor - sole - 10, box[:, 1].min()]), np.array([box[:, 0].max(), top + 30, box[:, 1].max()])
+        leg = legs[(legs[:, 1] > ankle[1]) & (legs[:, 1] < top + 30)]
+        lo[[0, 2]], hi[[0, 2]] = np.minimum(lo[[0, 2]], leg[:, [0, 2]].min(0) - 30), np.maximum(hi[[0, 2]], leg[:, [0, 2]].max(0) + 30)
         self.sole = sole
-        was, self.voxel = self.voxel, 5.0
-        verts, faces = self.shell(upper, lo, hi, 9)
-        verts, faces = largest(*cut(verts, faces, [Cut((0, top, ankle[2]), np.array([0, np.cos(0.12), -np.sin(0.12)]))]), share=0.5)
-        hi[1] = floor + 15
-        self.voxel = 4.0
+        was, self.voxel = self.voxel, max(3.4, long / 85)
+        verts, faces = self.shell(upper, lo, hi, 4)
+        verts, faces = largest(*cut(verts, faces, [Cut((0, top, ankle[2]), np.array([0, np.cos(0.10), -np.sin(0.10)]))]), share=0.5)
+        hi[1] = floor + 10
+        self.voxel = max(2.6, long / 110)
         below = self.shell(under, lo, hi, 1)
         self.voxel = was
+        self.last[side] = dict(heel=heel, long=long, ahead=ahead, across=across, block=block, inside=inside, throat=self.throat_line(verts, faces, inside, top))
         return (verts, faces), below, sole
 
+    def throat_line(self, verts, faces, inside, top):
+        """Where a boot is laced: down the front of the shaft and over the instep, as (points on the leather, how far each is from the top)."""
+        a, off, _ = inside(verts)
+        up = g.vertex_normals(verts, faces)
+        y = verts[:, 1]
+        front = (np.abs(off) < 6) & (a > 0.3) & (a < 0.66) & (up[:, 1] > -0.3)
+        q = verts[front]
+        order = np.argsort(a[front] * 300 - (q[:, 1] - self.floor))
+        q = q[order]
+        if len(q) < 8:
+            return None
+        key = (a[front] * 300 - (y[front] - self.floor))[order]
+        line = np.stack([np.interp(np.linspace(key[0], key[-1], 60), key, q[:, k]) for k in range(3)], 1)
+        for _ in range(12):
+            line[1:-1] = 0.5 * line[1:-1] + 0.25 * (line[:-2] + line[2:])
+        far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
+        return line, far

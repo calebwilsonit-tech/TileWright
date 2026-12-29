@@ -199,7 +199,9 @@ def folds(low, uvs, faces, high, high_faces, size, reach=14.0):
         bpy.data.meshes.remove(me)
     bpy.data.images.remove(img)
     bpy.data.materials.remove(m)
-    return out.reshape(size, size, 4)[..., :3]
+    out = out.reshape(size, size, 4)[..., :3].copy()
+    out[out[..., 2] < 0.62] = (0.5, 0.5, 1.0)  # where nothing was met, or another fold's far side: turned inwards it would shine like a mirror
+    return out
 
 
 def together(a, b):

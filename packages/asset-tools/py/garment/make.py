@@ -20,10 +20,10 @@ from .tailor import Tailor
 KINDS = {
     "t-shirt": dict(layer=30, slot="top", colour="#c9ccce", triangles=6500, thick=1.3, wide=16, gap=3.0, mass=0.02, tension=30, bend=5, loose=0.01),
     "shirt": dict(layer=30, slot="top", colour="#7e8fa3", triangles=8000, thick=1.3, wide=16, gap=3.0, mass=0.02, tension=30, bend=5, loose=0.01),
-    "trousers": dict(layer=20, slot="legs", colour="#34455f", triangles=7500, thick=2.0, wide=18, gap=2.5, mass=0.04, tension=45, bend=9, loose=0.03),
+    "trousers": dict(layer=20, slot="legs", colour="#2c3a52", triangles=7500, thick=2.0, wide=18, gap=2.5, mass=0.04, tension=45, bend=9, loose=0.01),
     "shorts": dict(layer=20, slot="legs", colour="#6d6a58", triangles=4500, thick=2.0, wide=18, gap=2.5, mass=0.04, tension=45, bend=9, loose=0.03),
     "jacket": dict(layer=40, slot="outer", colour="#4c4a34", triangles=10000, thick=3.0, wide=26, gap=9.0, mass=0.05, tension=50, bend=26, loose=0.0),
-    "boots": dict(layer=10, slot="feet", colour="#4a2c1b", triangles=7000, thick=4.0, wide=30, gap=0.0),
+    "boots": dict(layer=10, slot="feet", colour="#452a1b", triangles=8000, thick=4.0, wide=30, gap=0.0),
 }
 FABRICS = {"jacket": ("canvas", "leather")}
 REGIONS = {
@@ -113,9 +113,9 @@ def cut(t, kind, options):
     if kind in ("t-shirt", "shirt"):
         long = o.get("sleeves", 0.36 if kind == "t-shirt" else 0.97)
         ease = 14 + 10 * o.get("loose", 0)
-        return t.top(ease=ease, sleeve=long, hem=o.get("hem", 10), close=5, sleeve_ease=(8, 20 if long < 0.6 else 14), wide=8 + 12 * o.get("neck", 0.3), drop=6 + 50 * o.get("neck", 0.3) ** 2)
+        return t.top(ease=ease, sleeve=long, hem=o.get("hem", 10), close=5, sleeve_ease=(8, 15 if long < 0.6 else 14), wide=8 + 12 * o.get("neck", 0.3), drop=6 + 50 * o.get("neck", 0.3) ** 2)
     if kind in ("trousers", "shorts"):
-        return t.trousers(ease=10 + 10 * o.get("loose", 0), length=1.0 if kind == "trousers" else o.get("length", 0.42), hem=68.0 if kind == "trousers" else 0.0)
+        return t.trousers(ease=(8 if kind == "trousers" else 12) + 12 * o.get("loose", 0), length=1.0 if kind == "trousers" else o.get("length", 0.42), hem=60.0 + 12 * o.get("loose", 0) if kind == "trousers" else 0.0)
     return t.top(ease=28 + 12 * o.get("loose", 0), sleeve=o.get("sleeves", 0.99), hem=o.get("hem", 45), close=15, sleeve_ease=(17, 22), stand=46, slit=(1.3 * t.voxel, 1.3 * t.voxel + 48 * o.get("open", 1.0)))  # coarse cloth needs a wider gap, or its two edges touch
 
 
@@ -217,19 +217,27 @@ def tidy(faces, panel, rounds=3):
     return panel
 
 
-def apart_from_sleeves(verts, faces, sleeve, weights, pose, trunk, rounds=4, gap=4.0):
-    """The body of a jacket pushed in from its sleeves where the arms hang down into it: cloth does not go through cloth, and a wide skirt would
-    come out on the other side of the arm. `pose`: how the arms really hang. `trunk`: the skin under it then; short of that there has to be room for a shirt."""
+def apart_from_arms(verts, faces, sleeve, weights, pose, trunk, arms, room, rounds=4, gap=4.0):
+    """The body of a garment pushed in from the arms that hang down into it, in their sleeves or bare: cloth does not go through cloth, and a wide
+    skirt would come out on the other side of the arm. `pose`: how the arms really hang. `trunk`, `arms`: the skin of both then. `room`: how much is left
+    over the trunk for what is worn below."""
     now = glb.moved(verts, weights, pose)
     pairs, out = sdf.neighbours(faces, len(verts)), np.zeros((len(verts), 3))
     whole = sleeve[np.array([f[0] for f in faces])] & sleeve[np.array([f[1] for f in faces])] & sleeve[np.array([f[2] for f in faces])]
+    skin, of = arms
     for side in (1, -1):
-        mine = [list(f) for f, w in zip(faces, whole) if w and now[f[0], 0] * side > 0]
-        if not mine:
+        cloth = [list(f) for f, w in zip(faces, whole) if w and now[f[0], 0] * side > 0]
+        mine = of[skin[of[:, 0], 0] * side > 0]
+        high = skin[mine[:, 0], 1]
+        bare = (mine[high < high.max() - 0.34 * np.ptp(high)] + len(now)).tolist() if len(mine) else []  # from above the elbow down; the pit is the sleeve's
+        if not cloth and not bare:
             continue
-        arm = now[np.unique(np.concatenate(mine))]
-        tree = BVHTree.FromPolygons(now.tolist(), mine)
-        near = np.nonzero(~sleeve & (now[:, 0] * side > 0) & (now[:, 1] < arm[:, 1].max() - 0.3 * np.ptp(arm[:, 1])) & (now[:, 1] > arm[:, 1].min() - 20))[0]
+        both = np.concatenate([now, skin])
+        arm = both[np.unique(np.concatenate(cloth + bare))]
+        tree = BVHTree.FromPolygons(both.tolist(), cloth + bare)
+        top = both[np.unique(np.concatenate(cloth))][:, 1] if cloth else arm[:, 1]
+        below_pit = top.max() - 0.3 * np.ptp(top) if room > 20 else high.max() - 0.34 * np.ptp(high) if bare else top.min()
+        near = np.nonzero(~sleeve & (now[:, 0] * side > 0) & (now[:, 1] < below_pit) & (now[:, 1] > arm[:, 1].min() - 20))[0]
         for _ in range(rounds):
             need = np.zeros(len(verts))
             for i in near:
@@ -239,11 +247,11 @@ def apart_from_sleeves(verts, faces, sleeve, weights, pose, trunk, rounds=4, gap
                     hit = tree.ray_cast(at.tolist(), (-side, 0.0, 0.0), 260.0)
                     if hit[0] is None:
                         break
-                    far = abs(hit[0][0] - p[0]) + gap
+                    far = max(far, abs(hit[0][0] - p[0]) + gap)
                     at = np.array(hit[0]) - np.array([side * 0.5, 0, 0])
                 if far:
-                    skin = trunk.ray_cast(p.tolist(), (-side, 0.0, 0.0), 300.0)
-                    far = min(far, max(skin[3] - 7 * gap, 0.0)) if skin[0] is not None else 0.0 if p[0] * side - far <= 0 else far
+                    below = trunk.ray_cast(p.tolist(), (-side, 0.0, 0.0), 300.0)
+                    far = min(far, max(below[3] - room, 0.0)) if below[0] is not None else 0.0 if p[0] * side - far <= 0 else far
                 need[i] = far if far <= 170 else 0
             if need.max() < 0.5:
                 break
@@ -291,7 +299,7 @@ class Garment:
                     faces += [[i + sum(map(len, verts)) for i in p] for p in q]
                     verts.append(v), sole.append(np.full(len(v), is_sole)), side.append(np.full(len(v), x))
             grown = np.concatenate(verts)
-            self.extra = {"sole": np.concatenate(sole).astype(float), "side": np.concatenate(side)}
+            self.extra = {"sole": np.concatenate(sole).astype(float), "side": np.concatenate(side), "lace": np.zeros(len(grown))}
             self.lift = thick / f.unit
             allowed = every("leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot", "leftToes", "rightToes")
             weights = finish.held(grown, f, fitting.spread, allowed, 6, faces)
@@ -302,7 +310,8 @@ class Garment:
             log(f"cut {len(grown)} corners")
             legs = kind in ("trousers", "shorts")
             allowed = every("hips", "spine", "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot") if legs else every("hips", "spine", "chest", "upperChest", "neck", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftUpperLeg", "rightUpperLeg")
-            pinned = np.clip((grown[:, 1] - (t.waist - 52)) / 14, 0, 1) if legs else None
+            # trousers are cut to hips and seat, and keep that cut: left to itself the cloth slumps into a pouch
+            pinned = np.maximum(np.clip((grown[:, 1] - (t.waist - 52)) / 14, 0, 1), 0.4 * np.clip((grown[:, 1] - t.crotch + 45) / 60, 0, 1)) if legs else None
             if kind == "jacket":  # it is open in front: unless the yoke stays where it was put, it slips off the shoulders
                 pinned = np.clip((grown[:, 1] - (t.shoulder - 25)) / 30, 0, 1) * np.clip((150 - np.abs(grown[:, 0])) / 40, 0, 1)
             along = None
@@ -336,8 +345,10 @@ class Garment:
             clip = next((c for c in fitting.body.clips if c.lower().split("_")[0] == "idle"), None)
             pose = f.sized(fitting.body.moment(clip, 0)) if clip else f.apart(0.0)
             hung = self.hung_on(fallen, grown, allowed, faces)[1]
-            trunk = BVHTree.FromPolygons(glb.moved(f.verts, f.weights, pose).tolist(), f.tris[self.groups(grown)[-1][1]].tolist())
-            fallen = apart_from_sleeves(fallen, faces, paint.armhole(t, grown) > 0, hung, pose, trunk)
+            skin = glb.moved(f.verts, f.weights, pose)
+            trunk = BVHTree.FromPolygons(skin.tolist(), f.tris[self.groups(grown)[-1][1]].tolist())
+            arm = f.share(f.weights, *(s + b for s in f.sides for b in ("LowerArm", "Hand", *FINGERS))) + 0.6 * f.share(f.weights, *(s + "UpperArm" for s in f.sides))
+            fallen = apart_from_arms(fallen, faces, paint.armhole(t, grown) > 0, hung, pose, trunk, (skin, f.tris[(arm > 0.55)[f.tris].all(1)]), 28.0 if kind == "jacket" else 4.0)
         fallen = fitting.off(fallen, max(self.how["gap"] * 0.7, 2.0), [] if kind == "boots" else self.groups(grown))
         if kind != "boots":
             weights = self.worn_in(fallen, grown, *self.hung_on(fallen, grown, allowed, faces), faces, log)
@@ -431,6 +442,8 @@ class Garment:
             verts = self.fit.off(verts, max(h["gap"] * 0.6, 1.8), self.groups(grown))
         extra = {n: known[:, i] for i, n in enumerate(self.names)}
         panel = tidy(faces, panels(self.kind, self.t, grown, faces, extra))
+        if self.kind == "boots" and share == 1 and style.real:
+            verts, grown, weights, extra, faces, panel = self.laced(verts, grown, weights, extra, faces, panel)
         flat = style.kind == "facets"
         uvs = finish.layout(verts, faces, panel, None, 6 / size)
         near = np.minimum.reduce([extra[f"edge:{n}"] for n in self.edges])
@@ -465,6 +478,23 @@ class Garment:
             deep = [None] * len(all_faces) if self.kind == "boots" else [int(np.argmax(near[source[list(q)]])) for q in all_faces]
             all_uvs = [np.repeat((np.asarray(u).mean(0) * (1.0 if k is None else 0.15) + (0 if k is None else np.asarray(u)[k] * 0.85))[None], len(u), 0) for u, k in zip(all_uvs, deep)]
         return (whole, all_faces, all_uvs, weights[source], np.concatenate([near, np.full(len(whole) - len(verts), -1.0)])), pictures
+
+    def laced(self, verts, grown, weights, extra, faces, panel):
+        """The boots with their laces, which follow the leather they lie on."""
+        near = finish.Nearest(self.grown, self.faces)
+        for s, x in self.fit.figure.sides.items():
+            upper = [f for f in self.faces if self.extra["side"][f[0]] * x > 0 and self.extra["sole"][f[0]] < 0.5]
+            made = paint.laces(self.t.last[s], self.grown, upper)
+            if made is None:
+                continue
+            v, q, which = made
+            w, still = near.read(v, self.weights, self.high - self.grown)
+            faces = [*faces, *([i + len(verts) for i in f] for f in q)]
+            panel = np.concatenate([panel, 1000 * (2 + x) + which])
+            verts, grown, weights = np.concatenate([verts, v + still]), np.concatenate([grown, v]), np.concatenate([weights, finish.four(w)])
+            own = {"side": x, "lace": 1.0, "sole": 0.0}
+            extra = {n: np.concatenate([c, np.full(len(v), own.get(n, 130.0))]) for n, c in extra.items()}
+        return verts, grown, weights, extra, faces, panel
 
     def covers(self, verts, faces):
         """The parts of the body that are mostly under it, and how much of each."""
