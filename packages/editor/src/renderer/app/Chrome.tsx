@@ -118,7 +118,16 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
     return () => document.removeEventListener('tw:palette', show);
   }, []);
   useEffect(() => {
-    if (open) input.current?.focus();
+    if (!open) return;
+    input.current?.focus();
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open]);
 
   const list = useMemo(() => {

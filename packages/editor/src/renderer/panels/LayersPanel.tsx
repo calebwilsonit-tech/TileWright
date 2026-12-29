@@ -22,8 +22,8 @@ export function LayersPanel() {
   const [, setTick] = useState(0);
   useEffect(() => {
     const on = (): void => setTick((n) => n + 1);
-    document.addEventListener('tw:palette', on); // the colour-blind-safe setting changed
-    return () => document.removeEventListener('tw:palette', on);
+    document.addEventListener('tw:colour-palette', on); // the colour-blind-safe setting changed
+    return () => document.removeEventListener('tw:colour-palette', on);
   }, []);
   const view = useApp((s) => s.view);
   const locks = useApp((s) => s.locks);
