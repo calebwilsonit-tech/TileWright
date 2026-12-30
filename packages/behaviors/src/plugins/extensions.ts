@@ -410,7 +410,12 @@ export interface TemplateDef {
   id: string;
   name: string;
   description: string;
-  build(projectName: string): { project: ProjectData; scene: SceneData; files?: Record<string, string> };
+  build(projectName: string): {
+    project: ProjectData;
+    scene: SceneData;
+    files?: Record<string, string>;
+    binaryFiles?: Record<string, Uint8Array | (() => Promise<Uint8Array>)>;
+  };
   /** Other plugins the template needs on (their ids). */
   plugins?: string[];
 }

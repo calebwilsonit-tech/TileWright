@@ -53,6 +53,53 @@ describe('3D Mesh Simplifier (Face Reduction)', () => {
     expect(res.simplifiedTris).toBeLessThan(res.originalTris * 0.65);
     expect(res.simplifiedTris).toBeGreaterThan(40);
   });
+
+  it('preserves UV atlas seams without smearing UVs across separate charts', () => {
+    // Build a dense 2-chart strip sharing the same 3D seam at x = 0:
+    // left island uses u in [0.02, 0.12], right island uses u in [0.88, 0.98].
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const rows = 8;
+    const cols = 4;
+    const addIsland = (xStart: number, xEnd: number, uStart: number, uEnd: number): void => {
+      const base = positions.length / 3;
+      for (let r = 0; r <= rows; r++) {
+        for (let c = 0; c <= cols; c++) {
+          const tx = c / cols;
+          const tz = r / rows;
+          positions.push(xStart + (xEnd - xStart) * tx, 0, tz * 2);
+          uvs.push(uStart + (uEnd - uStart) * tx, tz);
+        }
+      }
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const a = base + r * (cols + 1) + c;
+          const b = a + 1;
+          const d = a + (cols + 1);
+          const e = d + 1;
+          indices.push(a, d, b, b, d, e);
+        }
+      }
+    };
+    addIsland(-1, 0, 0.02, 0.12);
+    addIsland(0, 1, 0.88, 0.98);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+
+    const simplified = simplifyGeometry(geom, 0.35);
+    const outUv = simplified.getAttribute('uv');
+    expect(outUv).toBeDefined();
+    // Every vertex must stay in either the left island (<= 0.15) or right island (>= 0.85) — never averaged to ~0.5!
+    for (let i = 0; i < outUv.count; i++) {
+      const u = outUv.getX(i);
+      expect(u <= 0.15 || u >= 0.85, `smeared UV u=${u} at vertex ${i}`).toBe(true);
+    }
+    geom.dispose();
+    simplified.dispose();
+  });
 });
 
 describe('SoftwareOcclusionCuller (Hidden behind walls)', () => {

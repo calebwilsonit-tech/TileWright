@@ -94,14 +94,18 @@ export function countObjectTriangles(obj: THREE.Object3D): number {
 export interface SimplifyOptions {
   /** Keep sharp hard-surface edges by separating clusters whose normals differ strongly. Default true. */
   preserveCreases?: boolean;
+  /** Keep UV chart boundaries separate so simplifying a textured mesh never smears UVs across atlas seams. Default true. */
+  preserveUvSeams?: boolean;
+  /** Maximum UV distance allowed between vertices merged into the same cluster. Default 0.08. */
+  uvSeamThreshold?: number;
   /** Recompute flat-shaded normals for crisp stylized low-poly look. Default false. */
   flatNormals?: boolean;
 }
 
 /**
- * Quality-preserving Real-Time Mesh Simplifier (Normal-Aware Spatial Vertex Clustering).
+ * Quality-preserving Real-Time Mesh Simplifier (Normal- & UV-Seam-Aware Spatial Vertex Clustering).
  * Reduces face/triangle count to approximately `targetRatio` (0.08..1.0) while preserving
- * UVs, smooth/hard normals, and overall 3D silhouette — fast enough to run live as you drag
+ * UV chart seams, smooth/hard normals, and overall 3D silhouette — fast enough to run live as you drag
  * the "Mesh Quality / Face Count" slider!
  */
 export function simplifyGeometry(
@@ -123,6 +127,8 @@ export function simplifyGeometry(
   if (!working.getAttribute('normal')) working.computeVertexNormals();
   const normAttr = working.getAttribute('normal');
   const uvAttr = working.getAttribute('uv');
+  const uv1Attr = working.getAttribute('uv1');
+  const colorAttr = working.getAttribute('color');
 
   working.computeBoundingBox();
   const bbox = working.boundingBox!;
@@ -138,10 +144,12 @@ export function simplifyGeometry(
   const cellSize = maxDim / gridRes;
   const invCell = 1 / Math.max(1e-5, cellSize);
   const preserveCreases = options.preserveCreases !== false;
+  const preserveUvSeams = options.preserveUvSeams !== false && Boolean(uvAttr);
+  const uvSeamThreshold = Math.max(0.01, options.uvSeamThreshold ?? 0.08);
 
   const vertCount = posAttr.count;
   const clusterOf = new Int32Array(vertCount);
-  const clusterKeyToId = new Map<string, number>();
+  const cellClusters = new Map<string, number[]>();
 
   // Accumulate weighted centroid + normal + UV per cluster
   const sumX: number[] = [];
@@ -152,6 +160,13 @@ export function simplifyGeometry(
   const sumNZ: number[] = [];
   const sumU: number[] = [];
   const sumV: number[] = [];
+  const anchorU: number[] = [];
+  const anchorV: number[] = [];
+  const sumU1: number[] = [];
+  const sumV1: number[] = [];
+  const sumR: number[] = [];
+  const sumG: number[] = [];
+  const sumB: number[] = [];
   const counts: number[] = [];
 
   for (let i = 0; i < vertCount; i++) {
@@ -176,10 +191,29 @@ export function simplifyGeometry(
       key = `${gx},${gy},${gz}:${nBucket}`;
     }
 
-    let cid = clusterKeyToId.get(key);
+    const u = uvAttr ? uvAttr.getX(i) : 0;
+    const v = uvAttr ? uvAttr.getY(i) : 0;
+    let bucket = cellClusters.get(key);
+    let cid: number | undefined;
+    if (bucket) {
+      if (!preserveUvSeams) {
+        cid = bucket[0];
+      } else {
+        for (const candidate of bucket) {
+          if (Math.abs(u - anchorU[candidate]!) <= uvSeamThreshold && Math.abs(v - anchorV[candidate]!) <= uvSeamThreshold) {
+            cid = candidate;
+            break;
+          }
+        }
+      }
+    } else {
+      bucket = [];
+      cellClusters.set(key, bucket);
+    }
+
     if (cid === undefined) {
       cid = sumX.length;
-      clusterKeyToId.set(key, cid);
+      bucket.push(cid);
       sumX.push(0);
       sumY.push(0);
       sumZ.push(0);
@@ -188,6 +222,13 @@ export function simplifyGeometry(
       sumNZ.push(0);
       sumU.push(0);
       sumV.push(0);
+      anchorU.push(u);
+      anchorV.push(v);
+      sumU1.push(0);
+      sumV1.push(0);
+      sumR.push(0);
+      sumG.push(0);
+      sumB.push(0);
       counts.push(0);
     }
 
@@ -201,8 +242,17 @@ export function simplifyGeometry(
       sumNZ[cid]! += normAttr.getZ(i);
     }
     if (uvAttr) {
-      sumU[cid]! += uvAttr.getX(i);
-      sumV[cid]! += uvAttr.getY(i);
+      sumU[cid]! += u;
+      sumV[cid]! += v;
+    }
+    if (uv1Attr) {
+      sumU1[cid]! += uv1Attr.getX(i);
+      sumV1[cid]! += uv1Attr.getY(i);
+    }
+    if (colorAttr) {
+      sumR[cid]! += colorAttr.getX(i);
+      sumG[cid]! += colorAttr.getY(i);
+      sumB[cid]! += colorAttr.getZ(i);
     }
     counts[cid]! += 1;
   }
@@ -241,6 +291,8 @@ export function simplifyGeometry(
   const outPos = new Float32Array(clusterCount * 3);
   const outNorm = new Float32Array(clusterCount * 3);
   const outUv = uvAttr ? new Float32Array(clusterCount * 2) : null;
+  const outUv1 = uv1Attr ? new Float32Array(clusterCount * 2) : null;
+  const outColor = colorAttr ? new Float32Array(clusterCount * 3) : null;
 
   for (let c = 0; c < clusterCount; c++) {
     const n = Math.max(1, counts[c]!);
@@ -260,12 +312,23 @@ export function simplifyGeometry(
       outUv[c * 2] = sumU[c]! / n;
       outUv[c * 2 + 1] = sumV[c]! / n;
     }
+    if (outUv1) {
+      outUv1[c * 2] = sumU1[c]! / n;
+      outUv1[c * 2 + 1] = sumV1[c]! / n;
+    }
+    if (outColor) {
+      outColor[c * 3] = sumR[c]! / n;
+      outColor[c * 3 + 1] = sumG[c]! / n;
+      outColor[c * 3 + 2] = sumB[c]! / n;
+    }
   }
 
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
   if (outUv) out.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  if (outUv1) out.setAttribute('uv1', new THREE.BufferAttribute(outUv1, 2));
+  if (outColor) out.setAttribute('color', new THREE.BufferAttribute(outColor, 3));
   out.setIndex(newIndices);
   if (options.flatNormals) {
     const nonIdx = out.toNonIndexed();

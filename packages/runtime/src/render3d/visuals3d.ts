@@ -284,6 +284,19 @@ export function createAdvancedMaterial3D(
   return mat;
 }
 
+/** Cache key covering every Environment3D field that affects the generated PMREM reflection map. */
+export function environmentIblCacheKey(env: Environment3D): string {
+  const preset = env.iblPreset ?? 'sky';
+  if (preset === 'none' || preset === 'studio') return preset;
+  if (preset === 'hdri') return `hdri|${env.hdriAsset ?? ''}`;
+  const sunY = Math.max(4, env.sunY);
+  const len = Math.hypot(env.sunX, sunY, env.sunZ) || 1;
+  const sx = Math.round((env.sunX / len) * 1000);
+  const sy = Math.round((sunY / len) * 1000);
+  const sz = Math.round((env.sunZ / len) * 1000);
+  return `${preset}|${env.skyColor}|${env.horizonColor}|${env.groundColor}|${env.sunColor}|${sx},${sy},${sz}`;
+}
+
 /** Generate a PMREM environment map for crisp PBR reflections (studio / sky / sunset / night / HDRI). */
 export function buildEnvironmentIBL(
   renderer: THREE.WebGLRenderer,
@@ -324,6 +337,9 @@ export function buildEnvironmentIBL(
         pmrem.dispose();
         onReady?.(null);
       }
+    }, () => {
+      pmrem.dispose();
+      onReady?.(null);
     });
     return null;
   }
@@ -367,7 +383,7 @@ export function buildEnvironmentIBL(
   // Add bright specular sun disk for realistic metallic highlights
   const sunBall = new THREE.Mesh(
     new THREE.SphereGeometry(2.2, 12, 8),
-    new THREE.MeshBasicMaterial({ color: preset === 'night' ? 0x93c5fd : 0xfff8e7 }),
+    new THREE.MeshBasicMaterial({ color: preset === 'night' ? 0x93c5fd : (env.sunColor ?? 0xfff8e7) }),
   );
   sunBall.position.set(env.sunX, Math.max(4, env.sunY), env.sunZ).normalize().multiplyScalar(15);
   mini.add(sunBall);

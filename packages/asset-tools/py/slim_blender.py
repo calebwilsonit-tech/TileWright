@@ -1296,6 +1296,11 @@ def measure(old, new):
 
 
 def export(objects, extra, path):
+    # Rebaking replaces texture slots; strip stale dirt-mask indices copied from pre-baked materials so GLBs never point past `textures.length`.
+    for obj in objects:
+        for mat in getattr(getattr(obj, "data", None), "materials", ()) or ():
+            if mat and "tilewrightDirt" in mat:
+                del mat["tilewrightDirt"]
     alone(*objects, *extra)
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", use_selection=True, export_yup=True, export_skins=True, export_morph=True, export_morph_normal=True, export_tangents=False, export_animations=bool(extra), export_animation_mode="NLA_TRACKS", export_extras=True, export_image_format="AUTO")
 

@@ -17,10 +17,12 @@ import {
 } from './io';
 import { listTemplates } from './templates';
 
-function memoryFs(): ProjectFs & { files: Map<string, string> } {
+function memoryFs(): ProjectFs & { files: Map<string, string>; binaries: Map<string, Uint8Array> } {
   const files = new Map<string, string>();
+  const binaries = new Map<string, Uint8Array>();
   return {
     files,
+    binaries,
     async read(f) {
       const v = files.get(f);
       if (v === undefined) throw new Error('ENOENT');
@@ -29,11 +31,15 @@ function memoryFs(): ProjectFs & { files: Map<string, string> } {
     async write(f, t) {
       files.set(f, t);
     },
+    async writeBinary(f, b) {
+      binaries.set(f, b);
+    },
     async exists(f) {
-      return files.has(f);
+      return files.has(f) || binaries.has(f);
     },
     async remove(f) {
       files.delete(f);
+      binaries.delete(f);
     },
   };
 }
@@ -115,6 +121,10 @@ describe('project folders', () => {
         expect(opened.project.plugins).toEqual([]);
       } else expect(scene.entities.length).toBeGreaterThan(0);
       for (const rel of Object.keys(t.build('x').files ?? {})) expect(fs.files.has(`C:\\Games\\Test Game\\${rel.split('/').join('\\')}`), `${t.id} writes ${rel}`).toBe(true);
+      for (const rel of Object.keys(t.build('x').binaryFiles ?? {})) {
+        const bytes = fs.binaries.get(`C:\\Games\\Test Game\\${rel.split('/').join('\\')}`);
+        expect(bytes && bytes.byteLength > 20, `${t.id} writes binary ${rel}`).toBe(true);
+      }
       expect(fs.files.get('C:\\Games\\Test Game\\.gitignore')).toContain('.tilewright');
     }
   });

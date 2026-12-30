@@ -339,6 +339,22 @@ describe('dirt: letting go of a model', () => {
     clearVisual.call({ dirt: { remove } }, { id: 7, group: new THREE.Group() });
     expect(remove).toHaveBeenCalledWith(7);
   });
+
+  it('safely ignores stale out-of-bounds dirt mask indices without aborting model load', () => {
+    const painter = new DirtPainter3D();
+    const material = new THREE.MeshStandardMaterial();
+    material.userData.tilewrightDirt = { version: 1, mask: 21 };
+    const root = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    const getDependency = vi.fn(() => {
+      throw new TypeError("Cannot read properties of undefined (reading 'extensions')");
+    });
+    // Out of bounds against json.textures -> skipped before calling getDependency
+    expect(() => painter.add(1, { parser: { json: { textures: [{}, {}, {}, {}] }, getDependency } }, root)).not.toThrow();
+    expect(getDependency).not.toHaveBeenCalled();
+    // Even without json.textures, synchronous throw from getDependency is caught cleanly
+    expect(() => painter.add(2, { parser: { getDependency } }, root)).not.toThrow();
+    expect(getDependency).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('dirt: loading a save that says nothing about it', () => {

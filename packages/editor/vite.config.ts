@@ -5,6 +5,7 @@ export default defineConfig({
   root: 'src/renderer',
   publicDir: '../../public',
   base: './',
+  assetsInclude: ['**/*.glb'],
   plugins: [react()],
   build: {
     outDir: '../../dist/renderer',

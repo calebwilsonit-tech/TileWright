@@ -156,6 +156,8 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
     doc.removeEntities([...parts]);
     doc.updateEntities(['e1'], 'Use the model', (e) => {
       Object.assign(e.components.mesh3d as object, { shape: 'gltf', modelAsset: 'assets/models/dirt-box.glb', modelOwnSize: true });
+      // start without Dirt so the test exercises adding it through the Inspector
+      delete e.components.dirt3d;
       // its wheels are still there to drive on, with nothing drawn on them
       for (const wheel of (e.components.vehicle3d as { wheels: { node?: unknown }[] }).wheels) delete wheel.node;
     });

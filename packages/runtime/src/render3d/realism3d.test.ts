@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { MAX_BEAMS_3D, applyCaustics3D, applyMaterialRealism3D, buildRain3D, makeBeamUniforms3D, makeCausticUniforms, materialRealism3D, mirrorBoxY, realisticEnvironment3D, setBeams3D } from './realism3d';
-import { hideCulled, shareGlbImages } from './renderer3d';
+import { computeSunShadowBias, hideCulled, shareGlbImages } from './renderer3d';
 import { GltfHumanoidAdapter } from './humanoid-rig';
-import { createAdvancedMaterial3D, needsPostPipeline3D } from './visuals3d';
+import { createAdvancedMaterial3D, environmentIblCacheKey, needsPostPipeline3D } from './visuals3d';
 import { defaultEnvironment3D, defaultTerrain3D, defaultWater3D, makeMaterial3D, resolveRain3D } from './types';
 
 /** Run the material's shader hook on the real Three.js standard shader and hand back the result. */
@@ -181,5 +181,31 @@ describe('imported scenery', () => {
     for (const m of [a, b, c]) shareGlbImages(m.gltf, m.bytes, known);
     expect(b.texture.source).toBe(a.texture.source);
     expect(c.texture.source).not.toBe(a.texture.source);
+  });
+});
+
+describe('sun shadow bias and IBL reflection cache key', () => {
+  it('keeps normalBias tight to avoid detached tyre shadows while scaling with map resolution', () => {
+    const soft15 = computeSunShadowBias(1.5, 56, 2048);
+    const soft30 = computeSunShadowBias(3, 56, 2048);
+    const crisp = computeSunShadowBias(0, 56, 2048);
+    expect(crisp.normalBias).toBe(0);
+    expect(soft15.normalBias).toBeGreaterThan(0);
+    expect(soft15.normalBias).toBeLessThan(0.02);
+    expect(soft30.normalBias).toBeLessThanOrEqual(0.026);
+    expect(soft30.normalBias).toBeGreaterThan(soft15.normalBias);
+    expect(soft30.bias).toBeLessThan(0);
+  });
+
+  it('invalidates the IBL cache key when groundColor, sunColor, or sun direction change', () => {
+    const base = defaultEnvironment3D({ iblPreset: 'sky', skyColor: 0x2b6ec2, horizonColor: 0xcde0f0, groundColor: 0x5a3420, sunColor: 0xfff4e0, sunX: 10, sunY: 20, sunZ: -15 });
+    const kBase = environmentIblCacheKey(base);
+    expect(environmentIblCacheKey({ ...base, groundColor: 0xcba678 })).not.toBe(kBase);
+    expect(environmentIblCacheKey({ ...base, sunColor: 0xffd090 })).not.toBe(kBase);
+    expect(environmentIblCacheKey({ ...base, sunX: -20, sunZ: 15 })).not.toBe(kBase);
+    // Scaling sun vector uniformly keeps the same direction -> same cache key.
+    expect(environmentIblCacheKey({ ...base, sunX: 20, sunY: 40, sunZ: -30 })).toBe(kBase);
+    expect(environmentIblCacheKey({ ...base, iblPreset: 'none' })).toBe('none');
+    expect(environmentIblCacheKey({ ...base, iblPreset: 'studio' })).toBe('studio');
   });
 });

@@ -16,6 +16,7 @@ import { MAIN_SCENE_PATH, templateById } from './templates';
 export interface ProjectFs {
   read(file: string): Promise<string>;
   write(file: string, text: string): Promise<void>;
+  writeBinary?(file: string, bytes: Uint8Array): Promise<void>;
   exists(file: string): Promise<boolean>;
   remove(file: string): Promise<void>;
 }
@@ -54,9 +55,15 @@ export async function createProject(fs: ProjectFs, parentDir: string, name: stri
   const made = templateById(templateId).build(name.trim() || folder);
   // a new project plays with every behaviour that changed after older ones were made (see compat.ts); older projects keep theirs
   const project = { ...made.project, compat: currentFlags() };
-  const { scene, files } = made;
+  const { scene, files, binaryFiles } = made;
   await fs.write(joinPath(dir, MAIN_SCENE_PATH), stringifyScene(scene));
   for (const [rel, text] of Object.entries(files ?? {})) await fs.write(joinPath(dir, ...rel.split('/')), text);
+  if (fs.writeBinary) {
+    for (const [rel, data] of Object.entries(binaryFiles ?? {})) {
+      const bytes = typeof data === 'function' ? await data() : data;
+      await fs.writeBinary(joinPath(dir, ...rel.split('/')), bytes);
+    }
+  }
   await fs.write(joinPath(dir, PROJECT_FILE), projectText(project));
   await fs.write(joinPath(dir, '.gitignore'), '.tilewright/\n');
   return { dir, project };

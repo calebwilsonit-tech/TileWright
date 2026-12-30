@@ -1,6 +1,7 @@
 import { baseProject, sceneFrom, type TemplateDef } from '@tilewright/behaviors';
 import {
   C3D,
+  DIRT3D,
   FLAG,
   TileMap,
   defaultEnvironment3D,
@@ -9,47 +10,97 @@ import {
   defaultWater3D,
   makeCamera3D,
   makeCollider3D,
+  makeDirt3D,
   makeMaterial3D,
   makeMesh3D,
-  makeParticles3D,
   makeTransform3D,
   realisticEnvironment3D,
+  sampleTerrainHeight3D,
   vehiclePreset3D,
   type EntityData,
   type Material3D,
   type Mesh3D,
   type Transform3D,
 } from '@tilewright/runtime';
+import rallyCarUrl from '../assets/models/rally-car.glb?url';
 
 const SIZE = 64;
-const SEG = 64;
+const TERRAIN_SIZE = 160;
+const SEG = 96;
 const POOL = { x: 32, z: 25, r: 9.5 };
+const START = { x: 32, z: 52 };
 
-/** Dunes with a shallow pool and a rising rim. Rounded, so the scene file stays small. */
+/** Load the bundled code-built rally car GLB in both Electron/Vite renderer and Node test/compat runs. */
+async function loadRallyCarBytes(): Promise<Uint8Array> {
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    const res = await fetch(rallyCarUrl);
+    if (!res.ok) throw new Error(`Could not load rally car model (${res.status}).`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  const mod = 'node:fs/promises';
+  const { readFile } = (await import(/* @vite-ignore */ mod)) as { readFile(path: URL): Promise<Uint8Array> };
+  return new Uint8Array(await readFile(new URL('../assets/models/rally-car.glb', import.meta.url)));
+}
+
+/** Rolling desert dunes with a shallow oasis pool, a smooth canyon rim, and broad outer dunes to the horizon. */
 export function rallyHeights(): number[] {
   const out: number[] = [];
+  const minX = SIZE / 2 - TERRAIN_SIZE / 2;
+  const minZ = SIZE / 2 - TERRAIN_SIZE / 2;
   for (let gz = 0; gz <= SEG; gz++) {
     for (let gx = 0; gx <= SEG; gx++) {
-      const x = (gx / SEG) * SIZE;
-      const z = (gz / SEG) * SIZE;
-      const dunes = 0.45 + 0.3 * Math.sin(x * 0.23 + Math.sin(z * 0.17) * 1.4) + 0.2 * Math.sin(z * 0.31 + x * 0.11);
-      const rim = Math.max(0, Math.hypot(x - SIZE / 2, z - SIZE / 2) - 25);
+      const x = minX + (gx / SEG) * TERRAIN_SIZE;
+      const z = minZ + (gz / SEG) * TERRAIN_SIZE;
+      const dunes = 0.45 + 0.28 * Math.sin(x * 0.21 + Math.sin(z * 0.15) * 1.3) + 0.18 * Math.sin(z * 0.27 + x * 0.11);
+      const distCenter = Math.hypot(x - SIZE / 2, z - SIZE / 2);
+      // Smooth canyon rim around the playable basin without sharp corner spikes, easing back into distant dunes.
+      const rimBand = Math.exp(-(((distCenter - 36) / 11) ** 2)) * 4.4;
+      const outerDunes = Math.max(0, Math.min(1, (distCenter - 34) / 24)) * (0.65 * Math.sin(x * 0.09) * Math.cos(z * 0.08) + 0.9);
       const pool = Math.max(0, 1 - Math.hypot(x - POOL.x, z - POOL.z) / POOL.r);
-      out.push(Math.round((dunes + rim * rim * 0.055 - Math.min(1, pool * 2.2) * 1.5) * 100) / 100);
+      let h = dunes + rimBand + outerDunes - Math.min(1, pool * 2.2) * 1.5;
+      // Gently level the starting grid around the rally car so all four tyres rest dead-flush in both Edit and Play modes.
+      const startDist = Math.hypot(x - START.x, z - START.z);
+      if (startDist < 9.5) {
+        const t = Math.max(0, Math.min(1, (startDist - 3.5) / 6.0));
+        const blend = 1 - t * t * (3 - 2 * t);
+        h = h * (1 - blend) + 0.65 * blend;
+      }
+      out.push(Math.round(h * 100) / 100);
     }
   }
   return out;
 }
 
-/** A lit desert race that uses every technique in docs/realism.md, one object or setting for each. */
+/** A sunlit desert rally course showcasing realistic 3D rendering, physics suspension, dynamic dirt, and water reflections. */
 export const desertRally: TemplateDef = {
   id: 'desert-rally',
   name: 'Desert Rally',
-  description: 'Drive a rusted buggy across dunes and through a mirror-still pool. Procedural sand, rock and rust, soft shadows, ambient occlusion, reflections, caustics, volumetric dust, bloom and ACES, with no texture files.',
+  description: 'Drive a rally car across sunlit dunes and through a mirror-still oasis pool. Raycast suspension, spinning & steering wheels, dynamic dust and dirt, soft shadows, ambient occlusion, reflections, caustics, and ACES daylight.',
   build(name) {
     // the terrain is the ground: the tile map underneath is left open
     const map = new TileMap(SIZE, SIZE);
     for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) map.setFlag(x, y, FLAG.PIT);
+
+    const terrain = defaultTerrain3D({
+      enabled: true,
+      width: TERRAIN_SIZE,
+      depth: TERRAIN_SIZE,
+      segments: SEG,
+      offsetX: SIZE / 2,
+      offsetZ: SIZE / 2,
+      baseY: 0,
+      heightScale: 9,
+      heights: rallyHeights(),
+      lowColor: 0xd9b37c,
+      midColor: 0xcfa368,
+      cliffColor: 0xa06b44,
+      peakColor: 0xe0c08f,
+      roughness: 0.94,
+      surface: 'sand',
+      surfaceBump: 0.55,
+    });
+
+    const groundAt = (x: number, z: number): number => sampleTerrainHeight3D(x, z, terrain) ?? 0.65;
 
     const entities: EntityData[] = [];
     const add = (name3: string, t: Partial<Transform3D>, mesh: Partial<Omit<Mesh3D, 'material'>> & { mat?: Partial<Material3D> }, more: Record<string, unknown> = {}, tags: string[] = []): string => {
@@ -60,7 +111,7 @@ export const desertRally: TemplateDef = {
         name: name3,
         tags,
         components: {
-          transform: { x: t.parent ? SIZE / 2 : (t.x ?? 0), y: t.parent ? 52 : (t.z ?? 0), h: 0, facing: 2 },
+          transform: { x: t.parent ? START.x : (t.x ?? 0), y: t.parent ? START.z : (t.z ?? 0), h: 0, facing: 2 },
           [C3D.Transform3D]: makeTransform3D(t),
           [C3D.Mesh3D]: makeMesh3D({ ...shape, material: makeMaterial3D(mat) }),
           ...more,
@@ -69,90 +120,135 @@ export const desertRally: TemplateDef = {
       return id;
     };
 
-    // ---------- the buggy (its front is +Z; it starts turned toward the pool) ----------
-    const buggy = vehiclePreset3D('buggy', {
+    // ---------- the rally car (code-built GLB; nose is +Z, starts facing -Z toward the oasis pool) ----------
+    const rally = vehiclePreset3D('rally', {
       bindings: { throttle: 'move_up', brakeReverse: 'move_down', left: 'move_left', right: 'move_right', handbrake: 'jump', reset: 'interact' },
     });
-    const car = add('Buggy', { x: 32, y: 1.3, z: 52, ry: 180 }, { shape: 'empty' }, {
-      [C3D.Body3D]: buggy.body,
-      [C3D.Collider3D]: buggy.collider,
-      [C3D.Vehicle3D]: buggy.vehicle,
-    }, ['player']);
-    const paint: Partial<Material3D> = { color: 0x1c8f8a, roughness: 0.35, metalness: 0.45, surface: 'rust', surfaceScale: 1.3, surfaceWear: 0.42, surfaceBump: 0.8, rimStrength: 0.35 };
-    const chrome: Partial<Material3D> = { color: 0xd8dde2, roughness: 0.14, metalness: 1, surface: 'rust', surfaceScale: 2, surfaceWear: 0.3 };
-    const dark: Partial<Material3D> = { color: 0x17181a, roughness: 0.75, metalness: 0.2 };
-    add('Chassis', { parent: car, y: 0.55 }, { shape: 'box', w: 1.7, h: 0.5, d: 3.3, mat: paint });
-    add('Cabin', { parent: car, y: 1.05, z: -0.15 }, { shape: 'box', w: 1.35, h: 0.5, d: 1.7, mat: paint });
-    add('Rear louvres', { parent: car, y: 1.08, z: -1.02, rx: 12 }, { shape: 'box', w: 1.15, h: 0.38, d: 0.08, mat: dark });
-    add('Air scoop', { parent: car, y: 1.55, z: 0.1 }, { shape: 'box', w: 0.5, h: 0.22, d: 0.5, mat: chrome });
-    add('Rear bumper', { parent: car, y: 0.5, z: -1.75 }, { shape: 'box', w: 1.9, h: 0.2, d: 0.22, mat: chrome });
-    // each wheel is a pivot the vehicle steers, spins and moves with the suspension, with the tyre and a spoke on it
-    // (a cylinder stands on its origin; laid on its side it reaches from there toward -X)
-    buggy.vehicle.wheels.forEach((wheel, i) => {
-      const { x, z } = wheel.connection;
-      // the nose is +Z, so +X is the driver's left
-      const name = `Wheel ${z > 0 ? 'front' : 'rear'} ${x > 0 ? 'left' : 'right'}`;
-      const pivot = add(name, { parent: car, x, y: 0.48, z }, { shape: 'empty' });
-      wheel.node = pivot;
-      add(`Tyre ${i + 1}`, { parent: pivot, x: 0.2, rz: 90 }, { shape: 'cylinder', radius: wheel.radius, h: 0.4, segments: 28, mat: { color: 0x1b1a19, roughness: 0.95, metalness: 0, surface: 'dirt', surfaceScale: 3 } });
-      add(`Spoke ${i + 1}`, { parent: pivot, y: -0.3 }, { shape: 'box', w: 0.44, h: 0.6, d: 0.1, mat: chrome });
+    // Match the rally car GLB's exact wheel hub coordinates (x ±0.795, y 0.325, z +1.30 / -1.25, radius 0.325).
+    // At equilibrium compression (~0.083 m on restLength 0.34), connection.y = 0.325 + 0.257 = 0.582 puts tyre bottoms flush with sand.
+    const wheelSpecs: Array<{ node: string; x: number; z: number }> = [
+      { node: 'wheel_fr', x: -0.795, z: 1.3 },
+      { node: 'wheel_fl', x: 0.795, z: 1.3 },
+      { node: 'wheel_rr', x: -0.795, z: -1.25 },
+      { node: 'wheel_rl', x: 0.795, z: -1.25 },
+    ];
+    rally.vehicle.wheels.forEach((wheel, i) => {
+      const spec = wheelSpecs[i];
+      if (!spec) return;
+      wheel.connection = { x: spec.x, y: 0.582, z: spec.z };
+      wheel.radius = 0.325;
+      wheel.node = spec.node;
     });
-    for (const wx of [0.62, -0.62]) {
-      add('Tail light', { parent: car, x: wx, y: 0.75, z: -1.68 }, { shape: 'box', w: 0.26, h: 0.2, d: 0.08, mat: { color: 0x7a0a08, emissive: 0xff2a12, emissiveIntensity: 2.2, roughness: 0.3 } });
-    }
-    for (const wx of [-0.45, -0.15, 0.15, 0.45]) {
-      add('Exhaust', { parent: car, x: wx, y: 0.36, z: -1.65, rx: -90 }, { shape: 'cylinder', radius: 0.085, h: 0.32, segments: 14, mat: chrome });
-      add('Exhaust flame', { parent: car, x: wx, y: 0.36, z: -1.95, rx: -90 }, { shape: 'cone', radius: 0.08, h: 0.75, segments: 12, mat: { color: 0xff8a1e, emissive: 0xff7a18, emissiveIntensity: 5, roughness: 1, castShadow: false } });
-    }
-    add('Exhaust sparks', { parent: car, y: 0.4, z: -2.1 }, { shape: 'empty' }, { [C3D.Particles3D]: makeParticles3D({ color: 0xffc15a, endColor: 0xff3a08, rate: 26, lifetime: 0.6, size: 0.07, speed: 0.9, spread: 0.7, gravity: 0.6 }) });
-    add('Flag pole', { parent: car, x: 0.8, y: 0.95, z: -1.35 }, { shape: 'cylinder', radius: 0.03, h: 2.2, segments: 8, mat: chrome });
-    add('Flag', { parent: car, x: 1.42, y: 2.35, z: -1.35 }, { shape: 'box', w: 1.2, h: 0.75, d: 0.02, mat: { color: 0xa3150f, roughness: 0.9, metalness: 0, doubleSided: true, subsurface: 1.6, subsurfaceColor: 0xff3a1c } });
+    rally.collider = makeCollider3D({ w: 1.82, h: 0.72, d: 4.0, offsetY: 0.74, offsetZ: 0.02 });
 
-    // ---------- the canyon ----------
-    const rock: Partial<Material3D> = { color: 0xa8512b, roughness: 0.95, metalness: 0, flatShading: true, surface: 'rock', surfaceScale: 0.8, surfaceBump: 1.1, surfaceColor: 0.85 };
+    const startY = groundAt(START.x, START.z);
+    add(
+      'Rally Car',
+      { x: START.x, y: startY, z: START.z, ry: 180 },
+      { shape: 'gltf', modelAsset: 'assets/models/rally-car.glb', modelOwnSize: true },
+      {
+        [C3D.Body3D]: rally.body,
+        [C3D.Collider3D]: rally.collider,
+        [C3D.Vehicle3D]: rally.vehicle,
+        [DIRT3D]: makeDirt3D({ amount: 0, fullAfter: 160, dustColor: 0xd2b384, mudColor: 0x6e4e2e }),
+      },
+      ['player'],
+    );
+
+    // Weathered rusted rally milepost and steel drums beside the starting track (showcases procedural rust material without blocking the vista).
+    const rustMetal: Partial<Material3D> = { color: 0x2f7d78, roughness: 0.48, metalness: 0.55, surface: 'rust', surfaceScale: 1.4, surfaceWear: 0.45, surfaceBump: 0.7 };
+    const drumX = 35.8;
+    const drumZ = 48.2;
+    add('Rally Steel Drum', { x: drumX, y: groundAt(drumX, drumZ) - 0.04, z: drumZ, ry: 28 }, { shape: 'cylinder', radius: 0.34, h: 0.96, segments: 18, mat: rustMetal }, {
+      [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: 0.34, height: 0.96, offsetY: 0.48 }),
+    });
+    const drum2X = 36.55;
+    const drum2Z = 47.65;
+    add('Trackside Drum', { x: drum2X, y: groundAt(drum2X, drum2Z) - 0.04, z: drum2Z, ry: 112 }, { shape: 'cylinder', radius: 0.34, h: 0.96, segments: 18, mat: { ...rustMetal, color: 0xb8522e, surfaceWear: 0.35 } }, {
+      [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: 0.34, height: 0.96, offsetY: 0.48 }),
+    });
+    const markerX = 28.2;
+    const markerZ = 48.0;
+    add('Checkpoint Flag Pole', { x: markerX, y: groundAt(markerX, markerZ) - 0.05, z: markerZ }, { shape: 'cylinder', radius: 0.045, h: 2.4, segments: 10, mat: rustMetal }, {
+      [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: 0.06, height: 2.4, offsetY: 1.2 }),
+    });
+    add('Checkpoint Pennant', { x: markerX - 0.48, y: groundAt(markerX, markerZ) + 2.02, z: markerZ }, { shape: 'box', w: 0.92, h: 0.48, d: 0.025, mat: { color: 0x187470, roughness: 0.85, metalness: 0.05, doubleSided: true, subsurface: 0.8, subsurfaceColor: 0x35b8ae } });
+
+    // ---------- the desert canyon ----------
+    const rock: Partial<Material3D> = { color: 0xa66949, roughness: 0.94, metalness: 0, flatShading: true, surface: 'rock', surfaceScale: 0.8, surfaceBump: 1.0, surfaceColor: 0.75 };
     const mesas: [number, number, number, number][] = [[8, 12, 5.5, 11], [18, 4, 6, 9], [31, 1, 5, 6.5], [45, 3, 6.5, 10], [57, 11, 6, 13], [60, 28, 5, 9], [4, 29, 5, 10], [6, 46, 4, 7], [59, 46, 4.5, 8]];
     mesas.forEach(([x, z, radius, h], i) => {
-      add('Mesa', { x, y: -0.5, z, ry: i * 37, sz: 0.8 + (i % 3) * 0.2 }, { shape: 'cylinder', radius, h, segments: 9 + (i % 4), mat: rock }, { [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: radius * 0.95, height: h, offsetY: h / 2 }) });
-      add('Mesa cap', { x: x + 0.6, y: h - 0.6, z: z + 0.4, ry: i * 61 }, { shape: 'cylinder', radius: radius * 0.72, h: h * 0.22, segments: 8, mat: rock });
+      const baseY = groundAt(x, z) - 1.2;
+      add('Mesa', { x, y: baseY, z, ry: i * 37, sz: 0.8 + (i % 3) * 0.2 }, { shape: 'cylinder', radius, h, segments: 9 + (i % 4), mat: rock }, { [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: radius * 0.95, height: h, offsetY: h / 2 }) });
+      add('Mesa cap', { x: x + 0.6, y: baseY + h - 0.15, z: z + 0.4, ry: i * 61 }, { shape: 'cylinder', radius: radius * 0.72, h: h * 0.22, segments: 8, mat: rock });
     });
     const boulders: [number, number, number][] = [[24, 37, 0.9], [41, 41, 1.2], [22, 27, 1.1], [40.5, 21, 1.3], [28.5, 23, 0.7], [35.5, 27, 0.6], [32.5, 20, 0.8], [46, 32, 0.8]];
     boulders.forEach(([x, z, radius], i) => {
-      const wet = Math.hypot(x - POOL.x, z - POOL.z) < POOL.r * 0.8;
-      add('Boulder', { x, y: wet ? -1.1 : 0.1, z, ry: i * 50, sy: 0.75 }, { shape: 'sphere', radius, segments: 10, mat: { ...rock, surfaceScale: 1.6 } }, { [C3D.Collider3D]: makeCollider3D({ shape: 'sphere', radius: radius * 0.9, offsetY: radius }) });
+      const gy = groundAt(x, z);
+      add('Boulder', { x, y: gy - radius * 0.28, z, ry: i * 50, sy: 0.75 }, { shape: 'sphere', radius, segments: 10, mat: { ...rock, surfaceScale: 1.6 } }, { [C3D.Collider3D]: makeCollider3D({ shape: 'sphere', radius: radius * 0.9, offsetY: radius }) });
     });
 
-    add('Chase camera', { x: 32, y: 4, z: 59 }, { shape: 'empty' }, {
-      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 58, offsetX: 0, offsetY: 2.7, offsetZ: 6.2, lookAtHeight: 1.3, smoothing: 7, followHeading: true, headingDamping: 4, speedFov: 14, lookAhead: 3 }),
+    add('Chase camera', { x: START.x, y: startY + 2.4, z: START.z + 5.8 }, { shape: 'empty' }, {
+      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 56, offsetX: 0, offsetY: 2.35, offsetZ: 5.8, lookAtHeight: 1.05, smoothing: 7, followHeading: true, headingDamping: 4, speedFov: 12, lookAhead: 3 }),
     }, ['camera']);
 
     const env = defaultEnvironment3D({
-      skyColor: 0x8a6a4a,
-      horizonColor: 0xf2b872,
-      groundColor: 0x5a3420,
-      fogColor: 0xc98a52,
-      ambientColor: 0xd9b08c,
-      ambientIntensity: 0.35,
-      sunColor: 0xffd9a0,
-      sunIntensity: 3.6,
-      sunX: 9,
-      sunY: 15,
-      sunZ: -26,
-      exposure: 0.95,
+      skyColor: 0x2b6ec2,
+      horizonColor: 0xcde0f0,
+      groundColor: 0xcba678,
+      fogColor: 0xdce4ea,
+      ambientColor: 0xdce6f2,
+      ambientIntensity: 0.5,
+      sunColor: 0xfff4e0,
+      sunIntensity: 2.15,
+      sunX: 16,
+      sunY: 22,
+      sunZ: -20,
+      exposure: 0.96,
       gridVisible: false,
       iblPreset: 'sky',
-      iblIntensity: 0.6,
-      terrain: defaultTerrain3D({ enabled: true, width: SIZE, depth: SIZE, segments: SEG, offsetX: SIZE / 2, offsetZ: SIZE / 2, baseY: 0, heightScale: 9, heights: rallyHeights(), lowColor: 0xc27a42, midColor: 0xb56a36, cliffColor: 0x9a4d28, peakColor: 0xc98a5a, roughness: 0.95, surface: 'sand', surfaceBump: 0.7 }),
-      water: defaultWater3D({ enabled: true, levelY: -0.15, width: 40, depth: 40, color: 0x3d6f6a, deepColor: 0x12302f, opacity: 0.7, waveHeight: 0.02, waveSpeed: 0.8 }),
-      optimization: defaultOptimization3D({ preset: 'custom', shadowMapSize: 2048, maxDrawDistance: 160, lodMediumDistance: 40, lodLowDistance: 80 }),
+      iblIntensity: 0.9,
+      terrain,
+      water: defaultWater3D({ enabled: true, levelY: -0.15, width: 32, depth: 32, color: 0x2e8890, deepColor: 0x12444c, opacity: 0.8, waveHeight: 0.018, waveSpeed: 0.8 }),
+      optimization: defaultOptimization3D({ preset: 'custom', shadowMapSize: 2048, maxDrawDistance: 180, lodMediumDistance: 45, lodLowDistance: 90 }),
     });
     const scene = sceneFrom(map, entities);
-    scene.env3d = defaultEnvironment3D({ ...env, ...realisticEnvironment3D(env) });
+    const realistic = realisticEnvironment3D(env);
+    scene.env3d = defaultEnvironment3D({
+      ...env,
+      ...realistic,
+      shadowSoftness: 1.5,
+      volumetricFog: {
+        ...realistic.volumetricFog!,
+        density: 0.0038,
+        heightFalloff: 0.24,
+        maxDistance: 130,
+        sunScatter: 0.35,
+        noise: 0.3,
+        color: 0xdce4ea,
+      },
+      postProcess: {
+        ...realistic.postProcess!,
+        bloomStrength: 0.1,
+        bloomRadius: 0.3,
+        bloomThreshold: 1.75,
+        vignette: 0.12,
+        saturation: 1.03,
+        contrast: 1.02,
+      },
+    });
     scene.events.push({
       id: 'driving-hint', enabled: true, comment: 'Tells the player the controls.', mode: 'all', once: false, forEach: '', breakpoint: false, repeat: 1,
       conditions: [{ type: 'sceneStart', params: {}, negate: false }],
       actions: [{ type: 'message', params: { text: 'W/S or Up/Down: drive, brake, reverse. A/D: steer. Space: handbrake. E: back on your wheels.' } }],
       children: [],
     });
-    return { project: { ...baseProject(name, []), renderMode: '3d' }, scene };
+    return {
+      project: { ...baseProject(name, []), renderMode: '3d' },
+      scene,
+      binaryFiles: {
+        'assets/models/rally-car.glb': loadRallyCarBytes,
+      },
+    };
   },
 };

@@ -386,6 +386,7 @@ const initial: AppState = {
 export const realFs: ProjectFs = {
   read: (f) => api().fs.read(f),
   write: (f, t) => api().fs.write(f, t),
+  writeBinary: (f, b) => api().fs.writeBinary(f, b),
   exists: (f) => api().fs.exists(f),
   remove: (f) => api().fs.remove(f),
 };

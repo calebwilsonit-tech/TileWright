@@ -263,6 +263,7 @@ export function simulateVehicle3D(
   surfaceOf: (handle: number) => string,
   rapier: typeof RAPIER,
   dt: number,
+  gravityY = -18,
 ): void {
   if (!cfg.wheels?.length || !cfg.engine || !cfg.surfaces || collider.isSensor()) return;
   const rotation = new Quaternion().copy(rigid.rotation());
@@ -276,16 +277,22 @@ export function simulateVehicle3D(
   state.wheels = cfg.wheels.map((wheel, i) => state.wheels[i]
     ?? { ...wheelState(wheel), angularSpeed: velocity.dot(forward) / Math.max(0.02, wheel.radius) });
   const input = controls.get(entity) ?? {};
+  const throttleIn = clamped(input.throttle, 0, 1);
+  const brakeIn = clamped(input.brake, 0, 1);
+  const handbrakeIn = clamped(input.handbrake, 0, 1);
+  const steerIn = clamped(input.steer, -1, 1);
+  const hasDriveInput = throttleIn > 0.001 || (input.gear !== undefined && input.gear !== 0 && throttleIn > 0);
   const origin = new Vector3().copy(rigid.translation());
   const up = yAxis.clone().applyQuaternion(rotation);
   const down = up.clone().negate();
   const scale = new Vector3().setFromMatrixScale(transforms.matrix(entity));
   state.speed = velocity.dot(forward);
   state.heading = Math.atan2(forward.x, forward.z) / rad;
-  const targetSteering = -clamped(input.steer, -1, 1) * cfg.maxSteer * rad / (1 + Math.abs(state.speed) / Math.max(1, cfg.highSpeedSteer));
+  const targetSteering = -steerIn * cfg.maxSteer * rad / (1 + Math.abs(state.speed) / Math.max(1, cfg.highSpeedSteer));
   state.steering += (targetSteering - state.steering) * Math.min(1, dt * Math.max(0, cfg.steerResponse));
   const torque = driveTorque(cfg, state, input, dt);
   const contacts: Array<WheelContact | null> = [];
+  let maxRate = 0;
   for (const [i, wheel] of cfg.wheels.entries()) {
     const wheelNow = state.wheels[i]!;
     wheelNow.steer = state.steering * wheel.steer;
@@ -306,6 +313,7 @@ export function simulateVehicle3D(
     const travel = wheel.radius > hit.toi ? 0 : hit.toi - wheel.radius;
     const compression = wheel.restLength - travel;
     const rate = -relative.dot(normal) / Math.max(0.25, normal.dot(up));
+    maxRate = Math.max(maxRate, Math.abs(rate));
     const bump = Math.max(0, wheel.restLength - wheel.travel - travel) * wheel.spring * 4;
     const load = Math.max(0, wheel.spring * compression + bump + (rate >= 0 ? wheel.compressionDamping : wheel.reboundDamping) * rate);
     const tangent = forward.clone().applyAxisAngle(up, wheelNow.steer).projectOnPlane(normal).normalize();
@@ -330,15 +338,26 @@ export function simulateVehicle3D(
   }
 
   const mass = rigid.mass();
-  const groundedCount = Math.max(1, contacts.filter(Boolean).length);
+  const groundedWheels = contacts.filter((c): c is WheelContact => c !== null);
+  const groundedCount = Math.max(1, groundedWheels.length);
   const chassisInvMass = groundedCount / Math.max(1, mass);
+  const totalLoad = groundedWheels.reduce((s, c) => s + c.load, 0);
+  const anyDynamicGround = groundedWheels.some((c) => c.ground?.isDynamic());
+  const parkedMode = !hasDriveInput && !anyDynamicGround && groundedWheels.length >= Math.min(3, cfg.wheels.length);
+  const angVel = new Vector3().copy(rigid.angvel());
+  const linSpeed = velocity.length();
+  const angSpeed = angVel.length();
+
+  // Continuous suspension forces integrate smoothly across Rapier's internal substeps alongside gravity,
+  // avoiding the per-tick impulse sawtooth that makes a parked car jitter at rest.
+  const wake = hasDriveInput || Math.abs(steerIn) > 0.01 || linSpeed > 0.01 || angSpeed > 0.01 || maxRate > 0.01 || groundedWheels.length < cfg.wheels.length;
   for (const [i, wheel] of cfg.wheels.entries()) {
     const wheelNow = state.wheels[i]!;
     const contact = contacts[i];
     const inertia = Math.max(0.02, wheel.inertia);
     const radius = Math.max(0.02, wheel.radius);
-    const handbrake = clamped(input.handbrake, 0, 1) * wheel.handbrake;
-    const brake = clamped(input.brake, 0, 1) * wheel.brake * cfg.brakeTorque + handbrake * cfg.handbrakeTorque;
+    const handbrake = handbrakeIn * wheel.handbrake;
+    const brake = brakeIn * wheel.brake * cfg.brakeTorque + handbrake * cfg.handbrakeTorque;
     let omega = brakeWheel(wheelNow.angularSpeed + torque * Math.max(0, wheel.drive) * dt / inertia, brake * dt / inertia);
     wheelNow.grounded = !!contact;
     wheelNow.slipRatio = wheelNow.slipAngle = wheelNow.normalLoad = 0;
@@ -349,12 +368,21 @@ export function simulateVehicle3D(
       const diff = omega * radius - speed;
       const slip = diff / Math.max(1.5, Math.abs(speed), Math.abs(omega * radius));
       const angle = Math.atan2(sideSpeed, Math.max(1.5, Math.abs(speed)));
-      const lateralGrip = tyreGrip(surface.lateral, angle) * (1 - clamped(handbrake, 0, 1) * (1 - cfg.handbrakeGrip));
-      const locked = omega === 0 && brake >= load * radius * surface.longitudinal.peakGrip;
-      const longMass = chassisInvMass + (locked ? 0 : radius * radius / inertia);
-      const rolling = Math.sign(speed) * Math.min(load * surface.rollingResistance * dt, Math.abs(speed) / chassisInvMass);
-      let longImpulse = Math.sign(diff) * Math.min(load * tyreGrip(surface.longitudinal, slip) * dt, Math.abs(diff) / longMass);
-      let sideImpulse = -Math.sign(sideSpeed) * Math.min(load * lateralGrip * dt, Math.abs(sideSpeed) / chassisInvMass);
+      const hbGripScale = 1 - clamped(handbrake, 0, 1) * (1 - cfg.handbrakeGrip);
+      const lowSpeed = Math.abs(speed) < 0.5 && Math.abs(sideSpeed) < 0.5;
+      const lateralGrip = (lowSpeed ? surface.lateral.peakGrip : tyreGrip(surface.lateral, angle)) * hbGripScale;
+      const locked = omega === 0 && (brake >= load * radius * surface.longitudinal.peakGrip || (handbrake > 0.5 && Math.abs(speed) < 0.5));
+      // Account for the roll/pitch moment arm between the contact patch and the center of mass so
+      // stopping impulses at low speed never overshoot and excite a lateral/pitch limit cycle.
+      const leverY = point.y - rigid.worldCom().y;
+      const sideInvMass = chassisInvMass * (1 + (leverY * leverY) / 0.3);
+      const longInvMass = chassisInvMass * (1 + (leverY * leverY) / 1.2);
+      const longMass = longInvMass + (locked ? 0 : radius * radius / inertia);
+      const rollingCoeff = !hasDriveInput && Math.abs(speed) < 0.25 ? Math.max(surface.rollingResistance, 0.22) : surface.rollingResistance;
+      const rolling = Math.sign(speed) * Math.min(load * rollingCoeff * dt, Math.abs(speed) / longInvMass);
+      const longGrip = locked ? surface.longitudinal.peakGrip : tyreGrip(surface.longitudinal, slip);
+      let longImpulse = Math.sign(diff) * Math.min(load * longGrip * dt, Math.abs(diff) / longMass);
+      let sideImpulse = -Math.sign(sideSpeed) * Math.min(load * lateralGrip * dt, Math.abs(sideSpeed) / sideInvMass);
       const usage = Math.hypot(longImpulse / Math.max(0.01, load * dt * surface.longitudinal.peakGrip),
         sideImpulse / Math.max(0.01, load * dt * surface.lateral.peakGrip));
       if (usage > 1) {
@@ -362,18 +390,71 @@ export function simulateVehicle3D(
         sideImpulse /= usage;
       }
       if (!locked) omega -= longImpulse * radius / inertia;
-      const impulse = normal.clone().multiplyScalar(load * dt).addScaledVector(contact.forward, longImpulse - rolling).addScaledVector(contact.lateral, sideImpulse);
-      rigid.applyImpulseAtPoint(impulse, point, true);
-      if (contact.ground?.isDynamic()) contact.ground.applyImpulseAtPoint(impulse.negate(), point, true);
+      if (parkedMode && Math.abs(omega) < 0.05 && Math.abs(speed) < 0.05) omega = 0;
+
+      // Apply suspension as continuous force; apply velocity-clamped tyre friction as impulse.
+      if (load > 0) {
+        const suspForce = normal.clone().multiplyScalar(load);
+        rigid.addForceAtPoint(suspForce, point, wake);
+        if (contact.ground?.isDynamic()) contact.ground.applyImpulseAtPoint(suspForce.multiplyScalar(-dt), point, true);
+      }
+      const frictionImpulse = contact.forward.clone().multiplyScalar(longImpulse - rolling).addScaledVector(contact.lateral, sideImpulse);
+      if (frictionImpulse.lengthSq() > 1e-12) {
+        rigid.applyImpulseAtPoint(frictionImpulse, point, wake);
+        if (contact.ground?.isDynamic()) contact.ground.applyImpulseAtPoint(frictionImpulse.negate(), point, true);
+      }
       Object.assign(wheelNow, { slipRatio: slip, slipAngle: angle, normalLoad: load });
     }
     wheelNow.angularSpeed = omega;
     wheelNow.spin = (wheelNow.spin + omega * dt) % (2 * Math.PI);
     poseWheel(entity, wheel, wheelNow, transforms, entitiesById);
   }
+
+  // Static holding force & micro-jitter damping when parked (or braked to a stop on a slope).
+  const holdingBrake = brakeIn > 0.25 || handbrakeIn > 0.25;
+  const gScale = entity.get<Body3D>(C3D.Body3D)?.gravityScale ?? 1;
+  const gVec = new Vector3(0, gravityY * gScale, 0);
+  if (parkedMode && linSpeed < 0.25 && angSpeed < 0.25) {
+    const avgNormal = new Vector3();
+    for (const c of groundedWheels) avgNormal.add(c.normal);
+    avgNormal.normalize();
+    // Tangential gravity pulling the parked vehicle down the slope
+    const gTan = gVec.clone().addScaledVector(avgNormal, -gVec.dot(avgNormal));
+    const slopeForce = gTan.length() * mass;
+    const holdRatio = holdingBrake ? 0.8 : 0.22;
+    const maxHoldForce = totalLoad * holdRatio;
+    if (slopeForce <= maxHoldForce) {
+      const postLin = new Vector3().copy(rigid.linvel());
+      const postAng = new Vector3().copy(rigid.angvel());
+      const postLinSpd = postLin.length();
+      const postAngSpd = postAng.length();
+      // When the chassis is already essentially still and supported within static equilibrium,
+      // cancel gravity exactly at COM and zero residual velocities so Rapier substeps stay rock-steady (0 mm shake/creep).
+      const weightN = mass * Math.abs(gVec.y);
+      const loadBalanced = Math.abs(totalLoad - weightN) <= weightN * 0.12;
+      if (postLinSpd < 0.03 && postAngSpd < 0.03 && maxRate < 0.03 && loadBalanced) {
+        rigid.resetForces(false);
+        rigid.resetTorques(false);
+        rigid.addForce({ x: -gVec.x * mass, y: -gVec.y * mass, z: -gVec.z * mass }, false);
+        rigid.setLinvel({ x: 0, y: 0, z: 0 }, false);
+        rigid.setAngvel({ x: 0, y: 0, z: 0 }, false);
+        for (const w of state.wheels) w.angularSpeed = 0;
+        return;
+      }
+      if (slopeForce > 1e-6) {
+        // Exact static counter-force along the slope so substeps introduce zero downhill creep.
+        rigid.addForce(gTan.multiplyScalar(-mass), false);
+      }
+      if (postLinSpd < 0.12 && postAngSpd < 0.12) {
+        rigid.setLinvel(postLin.multiplyScalar(0.5), false);
+        rigid.setAngvel(postAng.multiplyScalar(0.5), false);
+      }
+    }
+  }
+
   const airSpeed = velocity.length();
   if (airSpeed > 0.05) {
-    const aero = velocity.multiplyScalar(-cfg.aeroDrag * airSpeed * dt).addScaledVector(down, cfg.downforce * airSpeed * airSpeed * dt);
-    rigid.applyImpulse(aero, true);
+    const aero = velocity.clone().multiplyScalar(-cfg.aeroDrag * airSpeed).addScaledVector(down, cfg.downforce * airSpeed * airSpeed);
+    rigid.addForce(aero, false);
   }
 }

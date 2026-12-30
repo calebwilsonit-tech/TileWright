@@ -554,12 +554,17 @@ class RapierScene3D {
       pendingImpulses.delete(entry.entity);
     }
     let byId: Map<number, Entity> | undefined;
+    const vehicles: RAPIER.RigidBody[] = [];
+    const gravityY = this.rapier.gravity.y;
     for (const { rigid, collider, entity, mode } of this.entries.values()) {
       const vehicle = entity.get<Vehicle3D>(C3D.Vehicle3D);
       if (!vehicle || !collider || mode !== 'dynamic') continue;
+      rigid.resetForces(false);
+      rigid.resetTorques(false);
+      vehicles.push(rigid);
       byId ??= new Map(entities.map((e) => [e.id, e]));
       simulateVehicle3D(entity, vehicle, rigid, collider, this.rapier, transforms, byId,
-        (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT);
+        (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT, gravityY);
     }
     for (const entry of this.entries.values()) {
       const start = entry.kinematicStart;
@@ -574,6 +579,10 @@ class RapierScene3D {
       entry.kinematicStart = undefined;
     }
     this.rapier.step();
+    for (const rigid of vehicles) {
+      rigid.resetForces(false);
+      rigid.resetTorques(false);
+    }
 
     // Resolve every final pose before converting any dynamic child back to its parent's local space.
     const poses = new Map<number, Matrix4>();

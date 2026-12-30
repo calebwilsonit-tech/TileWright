@@ -99,6 +99,54 @@ describe('raycast vehicle', () => {
     expect(drive()).toEqual(drive());
   });
 
+  it.each(VEHICLE_PRESETS_3D)('%s stays rock-steady when parked (zero micro-bounce or velocity jitter) and launches immediately on throttle', (preset) => {
+    const { entity, run, at } = car(preset, 'sand');
+    run(1.5);
+    const start = at();
+    let minY = start.y;
+    let maxY = start.y;
+    let maxSpeed = 0;
+    let maxAng = 0;
+    for (let i = 0; i < 120; i++) {
+      run(TICK_DT);
+      const t = at();
+      const b = entity.require<{ vx: number; vy: number; vz: number; wx: number; wy: number; wz: number }>(C3D.Body3D);
+      minY = Math.min(minY, t.y);
+      maxY = Math.max(maxY, t.y);
+      maxSpeed = Math.max(maxSpeed, Math.hypot(b.vx, b.vy, b.vz));
+      maxAng = Math.max(maxAng, Math.hypot(b.wx, b.wy, b.wz));
+    }
+    expect(maxY - minY).toBeLessThan(0.0005); // < 0.5 mm vertical range over 2 full seconds
+    expect(maxSpeed).toBeLessThan(0.005);
+    expect(maxAng).toBeLessThan(0.005);
+    // Responds instantaneously when throttle is applied.
+    const launch = run(0.15, { throttle: 1 });
+    expect(launch.speed).toBeGreaterThan(0.2);
+  });
+
+  it('holds steady on a gentle desert slope without creeping downhill, and climbs immediately on throttle', () => {
+    const world = new World();
+    const entity = world.spawn().set(C3D.Transform3D, makeTransform3D({ x: 0, y: 1.5, z: 0 }));
+    attachVehicle3D(entity, 'rally');
+    const heights: number[] = [];
+    for (let gz = 0; gz <= 8; gz++) for (let gx = 0; gx <= 8; gx++) heights.push(gz * 0.55); // ~3.9 deg slope
+    const terrain = defaultTerrain3D({ enabled: true, width: 64, depth: 64, segments: 8, heights, baseY: 0, offsetX: 0, offsetZ: 0, physicsSurface: 'sand' });
+    const step = (ticks: number, input: VehicleInput3D = {}) => {
+      setVehicleInput3D(entity, input);
+      for (let i = 0; i < ticks; i++) stepPhysics3D({ world, terrain, compat: { authoredGround3D: true } }, TICK_DT);
+      return vehicleState3D(entity)!;
+    };
+    step(180);
+    const parkedPos = { ...entity.require<Transform3D>(C3D.Transform3D) };
+    step(120);
+    const afterPark = entity.require<Transform3D>(C3D.Transform3D);
+    expect(Math.hypot(afterPark.x - parkedPos.x, afterPark.z - parkedPos.z)).toBeLessThan(0.005);
+    expect(Math.abs(afterPark.y - parkedPos.y)).toBeLessThan(0.002);
+    // Throttle climbs uphill cleanly.
+    const climbing = step(120, { throttle: 1 });
+    expect(climbing.speed).toBeGreaterThan(3);
+  });
+
   it('gets the same place for wheel models that follow the suspension', () => {
     const { world, entity, run } = car('buggy');
     entity.set('meta', { sceneId: 'car' });

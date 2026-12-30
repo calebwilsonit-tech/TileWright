@@ -11,7 +11,10 @@ import { C3D, type Transform3D } from './types';
 
 /** The part of a loaded glTF this needs. */
 export interface DirtGltf {
-  parser?: { getDependency(type: string, index: number): Promise<unknown> };
+  parser?: {
+    json?: { textures?: unknown[] };
+    getDependency(type: string, index: number): Promise<unknown>;
+  };
 }
 
 export interface DirtUniforms {
@@ -159,24 +162,37 @@ export class DirtPainter3D {
   /** Look for dirt masks in a model that has just been loaded for an object. */
   add(entityId: number, gltf: DirtGltf, root: THREE.Object3D): void {
     this.remove(entityId);
+    this.attach(entityId, gltf, root, false);
+  }
+
+  /** Attach dirt masks from an additional baked LOD level of the same entity, sharing its live uniforms. */
+  addExtra(entityId: number, gltf: DirtGltf, root: THREE.Object3D): void {
+    this.attach(entityId, gltf, root, true);
+  }
+
+  private attach(entityId: number, gltf: DirtGltf, root: THREE.Object3D, append: boolean): void {
     const parser = gltf.parser;
     if (!parser) return;
+    const textureCount = Array.isArray(parser.json?.textures) ? parser.json.textures.length : null;
     const found = new Map<THREE.Material, number>();
     root.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (!m) return;
       for (const material of Array.isArray(m) ? m : [m]) {
         const index = dirtMaskIndex(material);
-        if (index !== null && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial) found.set(material, index);
+        if (index !== null && (textureCount === null || index < textureCount) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          found.set(material, index);
+        }
       }
     });
     if (found.size === 0) return;
+    const existing = append ? this.models.get(entityId) : undefined;
     const masks = new Map<number, DirtUniforms['twDirtMask']>();
-    const dirt = { value: 0 };
-    const dust = { value: new THREE.Color() };
-    const mud = { value: new THREE.Color() };
-    const seed = { value: new THREE.Vector4() };
-    const list: Dirtied[] = [];
+    const dirt = existing?.[0]?.uniforms.twDirt ?? { value: 0 };
+    const dust = existing?.[0]?.uniforms.twDustColor ?? { value: new THREE.Color() };
+    const mud = existing?.[0]?.uniforms.twMudColor ?? { value: new THREE.Color() };
+    const seed = existing?.[0]?.uniforms.twDirtSeed ?? { value: new THREE.Vector4() };
+    const list: Dirtied[] = existing ?? [];
     for (const [material, index] of found) {
       let mask = masks.get(index);
       if (!mask) {
@@ -186,25 +202,29 @@ export class DirtPainter3D {
         mask = { value: blank };
         masks.set(index, mask);
         const slot = mask;
-        parser.getDependency('texture', index).then(
-          (loaded) => {
-            const texture = loaded as THREE.Texture | null;
-            if (!texture?.isTexture) return;
-            if (this.gone.has(list)) {
-              texture.dispose();
-              return;
-            }
-            texture.colorSpace = THREE.NoColorSpace;
-            texture.needsUpdate = true;
-            slot.value.dispose();
-            slot.value = texture;
-          },
-          () => undefined,
-        );
+        try {
+          parser.getDependency('texture', index).then(
+            (loaded) => {
+              const texture = loaded as THREE.Texture | null;
+              if (!texture?.isTexture) return;
+              if (this.gone.has(list)) {
+                texture.dispose();
+                return;
+              }
+              texture.colorSpace = THREE.NoColorSpace;
+              texture.needsUpdate = true;
+              slot.value.dispose();
+              slot.value = texture;
+            },
+            () => undefined,
+          );
+        } catch {
+          /* out-of-bounds or invalid texture slot in model extras */
+        }
       }
       list.push({ material, uniforms: { twDirt: dirt, twDirtMask: mask, twDustColor: dust, twMudColor: mud, twDirtSeed: seed } });
     }
-    this.models.set(entityId, list);
+    if (!existing) this.models.set(entityId, list);
   }
 
   /** The object's model is gone (or another is coming): free its masks. */

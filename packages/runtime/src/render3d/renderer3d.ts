@@ -39,7 +39,7 @@ import {
 } from './types';
 import { ModelAnimator } from './model-animator';
 import { ModelFace, setMorphs } from './model-face';
-import type { VehicleState3D } from './physics-api3d';
+import type { Vehicle3D, VehicleState3D } from './physics-api3d';
 import { Sprite3DVisual, bakeSpriteFrameTexture, type SpriteLookupFn } from './sprite3d';
 import {
   InflatedSpriteAvatar,
@@ -64,7 +64,7 @@ import {
   simplifyGeometry,
   simplifyObject3D,
 } from './optimize';
-import { resolveSpringArm3D } from './physics3d';
+import { resolveSpringArm3D, sampleWorldGroundY } from './physics3d';
 import { spatialAudio3d } from './audio3d';
 import { nav3dHub } from './nav3d';
 import {
@@ -78,6 +78,7 @@ import {
   buildTerrainMesh3D,
   buildWaterPlane3D,
   createAdvancedMaterial3D,
+  environmentIblCacheKey,
   needsPostPipeline3D,
 } from './visuals3d';
 import {
@@ -212,6 +213,61 @@ interface EntityNode3D {
   modelLoading?: string;
   follow?: Partial<Record<LodTier, () => void>>;
   outfit?: Outfit3D;
+  wheelNodes?: Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3 }>;
+  vehicleShadow?: VehicleContactShadow3D;
+}
+
+const SHADOW_GRID_X = 10;
+const SHADOW_GRID_Z = 14;
+
+interface VehicleContactShadow3D {
+  mesh: THREE.Mesh;
+  positions: Float32Array;
+  colors: Float32Array;
+  lastKey: string;
+}
+
+/** Texel-calibrated sun shadow bias: prevents acne on sloped terrain without detaching shadows at tyres. */
+export function computeSunShadowBias(
+  shadowSoftness: number,
+  shadowBoxSpan = 56,
+  shadowMapSize = 2048,
+): { bias: number; normalBias: number } {
+  const softness = Math.max(0, Math.min(5, Number.isFinite(shadowSoftness) ? shadowSoftness : 0));
+  const texel = Math.max(0.005, shadowBoxSpan / Math.max(256, shadowMapSize));
+  const normalBias = softness > 0 ? Math.min(0.026, texel * (0.32 + softness * 0.16)) : 0;
+  return { bias: -0.00035, normalBias };
+}
+
+function createVehicleContactShadow(): VehicleContactShadow3D {
+  const vertCount = (SHADOW_GRID_X + 1) * (SHADOW_GRID_Z + 1);
+  const positions = new Float32Array(vertCount * 3);
+  const colors = new Float32Array(vertCount * 4);
+  const indices: number[] = [];
+  for (let j = 0; j < SHADOW_GRID_Z; j++) {
+    for (let i = 0; i < SHADOW_GRID_X; i++) {
+      const k = j * (SHADOW_GRID_X + 1) + i;
+      indices.push(k, k + SHADOW_GRID_X + 1, k + 1, k + 1, k + SHADOW_GRID_X + 1, k + SHADOW_GRID_X + 2);
+    }
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+  geom.setIndex(indices);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = 'VehicleContactShadow';
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return { mesh, positions, colors, lastKey: '' };
 }
 
 interface MapChunk3D {
@@ -637,10 +693,10 @@ export class Renderer3D {
         bottomColor: { value: new THREE.Color(this.env.groundColor) },
       },
       vertexShader: `
-        varying vec3 vWorldPos;
+        varying vec3 vDir;
         void main() {
+          vDir = position;
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
@@ -648,9 +704,9 @@ export class Renderer3D {
         uniform vec3 topColor;
         uniform vec3 horizonColor;
         uniform vec3 bottomColor;
-        varying vec3 vWorldPos;
+        varying vec3 vDir;
         void main() {
-          float h = normalize(vWorldPos).y;
+          float h = normalize(vDir).y;
           vec3 col = h >= 0.0
             ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55))
             : mix(horizonColor, bottomColor, pow(clamp(-h, 0.0, 1.0), 0.5));
@@ -658,7 +714,9 @@ export class Renderer3D {
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(220, 24, 16), this.skyMat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(340, 32, 24), this.skyMat);
+    this.skyMesh.frustumCulled = false;
+    this.skyMesh.renderOrder = -1000;
     this.scene.add(this.skyMesh);
 
     this.scene.add(this.ambientLight);
@@ -672,7 +730,7 @@ export class Renderer3D {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.bias = -0.00035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -880,8 +938,11 @@ export class Renderer3D {
     const aim = this.sunLight.target.position;
     this.sunLight.position.set(aim.x + this.env.sunX, this.env.sunY, aim.z + this.env.sunZ);
     this.sunLight.shadow.radius = this.env.shadowSoftness ?? 1;
-    // A wider blur reads neighbours further away, which would stripe slopes without a matching offset.
-    this.sunLight.shadow.normalBias = this.env.shadowSoftness ? this.env.shadowSoftness * 0.02 : 0;
+    // Calibrate bias to shadow texel size so slopes avoid acne without detaching tyre contact shadows.
+    const shadowBoxSpan = this.sunLight.shadow.camera.right - this.sunLight.shadow.camera.left;
+    const shadowBias = computeSunShadowBias(this.env.shadowSoftness ?? 0, shadowBoxSpan, this.opt.shadowMapSize);
+    this.sunLight.shadow.bias = shadowBias.bias;
+    this.sunLight.shadow.normalBias = shadowBias.normalBias;
     this.renderer.toneMapping = TONE_MAPPING_3D[this.env.toneMapping ?? 'aces'];
     this.sunLight.castShadow = this.env.shadows;
     this.renderer.shadowMap.enabled = this.env.shadows;
@@ -889,14 +950,15 @@ export class Renderer3D {
     this.gridHelper.visible = this.env.gridVisible;
 
     // 1. IBL Environment Reflections (PMREM)
-    const nextIblSig = `${this.env.iblPreset}|${this.env.hdriAsset ?? ''}|${this.env.skyColor}|${this.env.horizonColor}`;
+    const nextIblSig = environmentIblCacheKey(this.env);
     if (nextIblSig !== this.iblSig) {
       this.iblSig = nextIblSig;
+      const expectedSig = nextIblSig;
       this.iblTarget?.dispose();
       this.iblTarget = null;
       this.scene.environment = null;
       buildEnvironmentIBL(this.renderer, this.env, this.loadAssetBytes, (rt) => {
-        if (this.disposed) {
+        if (this.disposed || this.iblSig !== expectedSig) {
           rt?.dispose();
           return;
         }
@@ -1348,6 +1410,11 @@ export class Renderer3D {
 
   private removeNode(id: number, node: EntityNode3D): void {
     node.group.parent?.remove(node.group);
+    if (node.vehicleShadow) {
+      this.scene.remove(node.vehicleShadow.mesh);
+      disposeObject3D(node.vehicleShadow.mesh);
+      node.vehicleShadow = undefined;
+    }
     this.clearVisual(node);
     node.particles?.dispose();
     node.sprite3d?.dispose();
@@ -1479,6 +1546,23 @@ export class Renderer3D {
         node.group.rotation.set(0, yaw, 0);
         node.group.scale.set(1, 1, 1);
       }
+    }
+
+    // Pose GLB sub-node wheels (steer, spin, suspension) and drape grounded contact shadows for vehicles.
+    for (const e of world.all()) {
+      const node = this.nodes.get(e.id);
+      if (!node) continue;
+      const veh = e.get<Vehicle3D>(C3D.Vehicle3D);
+      if (!veh) {
+        if (node.vehicleShadow) {
+          this.scene.remove(node.vehicleShadow.mesh);
+          disposeObject3D(node.vehicleShadow.mesh);
+          node.vehicleShadow = undefined;
+        }
+        continue;
+      }
+      this.syncVehicleWheels(e, node, veh);
+      this.syncVehicleContactShadow(e, node, veh);
     }
 
     // Tick animated ShaderMaterials (hologram, water, fresnelGlow, custom GLSL, Water3D plane)
@@ -1772,6 +1856,126 @@ export class Renderer3D {
     node.animator = undefined;
     node.follow = undefined;
     node.modelLoading = undefined;
+    node.wheelNodes = undefined;
+  }
+
+  private syncVehicleWheels(e: Entity, node: EntityNode3D, cfg: Vehicle3D): void {
+    const state = e.get<VehicleState3D>('state:vehicle3d');
+    if (!state || !node.lodHigh) return;
+    if (!node.wheelNodes) {
+      const map = new Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3 }>();
+      const tiers = [node.lodHigh, node.lodMedium, node.lodLow].filter((t): t is THREE.Object3D => Boolean(t));
+      for (const wheel of cfg.wheels) {
+        if (typeof wheel.node !== 'string' || !wheel.node || this.sceneIdToEntityId.has(wheel.node) || map.has(wheel.node)) continue;
+        const objs: THREE.Object3D[] = [];
+        for (const tier of tiers) {
+          const found = tier.getObjectByName(wheel.node);
+          if (found) objs.push(found);
+        }
+        if (objs.length > 0) map.set(wheel.node, { objs, restPos: objs[0]!.position.clone() });
+      }
+      node.wheelNodes = map;
+    }
+    if (node.wheelNodes.size === 0) return;
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const qSteer = new THREE.Quaternion();
+    const qSpin = new THREE.Quaternion();
+    for (const [i, wheel] of cfg.wheels.entries()) {
+      if (typeof wheel.node !== 'string') continue;
+      const entry = node.wheelNodes.get(wheel.node);
+      const wState = state.wheels[i];
+      if (!entry || !wState) continue;
+      const localY = wheel.connection.y - wState.suspensionLength;
+      qSteer.setFromAxisAngle(yAxis, wState.steer);
+      qSpin.setFromAxisAngle(xAxis, wState.spin);
+      qSteer.multiply(qSpin);
+      for (const obj of entry.objs) {
+        obj.position.set(entry.restPos.x, localY, entry.restPos.z);
+        obj.quaternion.copy(qSteer);
+      }
+    }
+  }
+
+  private syncVehicleContactShadow(e: Entity, node: EntityNode3D, cfg: Vehicle3D): void {
+    if (!this.env.shadows || !node.meshVisible || !cfg.wheels.length) {
+      if (node.vehicleShadow) node.vehicleShadow.mesh.visible = false;
+      return;
+    }
+    if (!node.vehicleShadow) {
+      node.vehicleShadow = createVehicleContactShadow();
+      this.scene.add(node.vehicleShadow.mesh);
+    }
+    const shadow = node.vehicleShadow;
+    shadow.mesh.visible = true;
+    node.group.updateWorldMatrix(true, false);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    node.group.matrixWorld.decompose(pos, quat, scl);
+    const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
+    const yaw = Math.atan2(nose.x, nose.z);
+    const state = e.get<VehicleState3D>('state:vehicle3d');
+    const groundedMask = state ? state.wheels.map((w) => (w.grounded ? 1 : 0)).join('') : '1111';
+    const key = `${Math.round(pos.x * 100)},${Math.round(pos.y * 100)},${Math.round(pos.z * 100)},${Math.round(yaw * 200)},${groundedMask},${this.terrainSig.slice(0, 24)}`;
+    if (key === shadow.lastKey) return;
+    shadow.lastKey = key;
+
+    let maxX = 0.8;
+    let maxZ = 1.3;
+    let wheelRadius = 0.34;
+    for (const w of cfg.wheels) {
+      maxX = Math.max(maxX, Math.abs(w.connection.x));
+      maxZ = Math.max(maxZ, Math.abs(w.connection.z));
+      wheelRadius = Math.max(wheelRadius, w.radius);
+    }
+    const halfW = maxX + 0.72;
+    const halfL = maxZ + 1.1;
+    const bodyHalfW = Math.max(0.45, maxX - 0.22);
+    const bodyHalfL = Math.max(0.9, maxZ + 0.28);
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+
+    const centerGround = sampleWorldGroundY(pos.x, pos.z, this.lastMapRef, this.env.terrain, 0);
+    const lift = Math.max(0, pos.y - centerGround - wheelRadius * 1.1);
+    const airFade = Math.max(0, Math.min(1, 1 - lift / 1.4));
+    const soft = (d: number, r0: number): number => {
+      const t = Math.max(0, 1 - d / r0);
+      return t * t;
+    };
+
+    const { positions, colors } = shadow;
+    let vi = 0;
+    for (let j = 0; j <= SHADOW_GRID_Z; j++) {
+      const lz = (j / SHADOW_GRID_Z - 0.5) * 2 * halfL;
+      for (let i = 0; i <= SHADOW_GRID_X; i++) {
+        const lx = (i / SHADOW_GRID_X - 0.5) * 2 * halfW;
+        const wx = pos.x + lx * cosY + lz * sinY;
+        const wz = pos.z - lx * sinY + lz * cosY;
+        const gy = sampleWorldGroundY(wx, wz, this.lastMapRef, this.env.terrain, 0);
+        const qx = Math.max(Math.abs(lx) - bodyHalfW, 0);
+        const qz = Math.max(Math.abs(lz) - bodyHalfL, 0);
+        let alpha = 0.56 * soft(Math.hypot(qx, qz), 0.72) * airFade;
+        for (let wi = 0; wi < cfg.wheels.length; wi++) {
+          const w = cfg.wheels[wi]!;
+          const wGrounded = !state || state.wheels[wi]?.grounded !== false;
+          if (!wGrounded) continue;
+          const tyreAlpha = 0.84 * soft(Math.hypot((lx - w.connection.x) / 0.34, (lz - w.connection.z) / (w.radius * 1.75)), 1.0);
+          if (tyreAlpha > alpha) alpha = tyreAlpha;
+        }
+        positions[vi * 3] = wx;
+        positions[vi * 3 + 1] = gy + 0.015;
+        positions[vi * 3 + 2] = wz;
+        // Subtle warm-dark umber shadow colour so sunlit sand stays rich underneath.
+        colors[vi * 4] = 0.07;
+        colors[vi * 4 + 1] = 0.045;
+        colors[vi * 4 + 2] = 0.03;
+        colors[vi * 4 + 3] = Math.min(0.88, alpha);
+        vi++;
+      }
+    }
+    shadow.mesh.geometry.attributes.position!.needsUpdate = true;
+    shadow.mesh.geometry.attributes.color!.needsUpdate = true;
   }
 
   /** The clothes of a model that has a skeleton, if any can be put on it. */
@@ -1920,12 +2124,14 @@ export class Renderer3D {
               await clothes?.addLevel(i + 1, group).catch(() => undefined); // dressed before anybody sees it
               if (!current()) { disposeObject3D(group); return; }
               const tier = i ? 'low' : 'medium';
+              this.dirt.addExtra(entityId, gltf, group);
               node.follow![tier] = followPose(rootObj, group);
               node.tierTris[tier] = countObjectTriangles(group);
               if (i) node.lodLow = group;
               else node.lodMedium = group;
               group.visible = false;
               node.group.add(group);
+              node.wheelNodes = undefined;
             } catch { /* An unreadable level falls back to the nearest available one. */ }
           }
         })();
@@ -2565,6 +2771,9 @@ export class Renderer3D {
   render(): void {
     if (this.disposed) return;
     if (this.picture !== camera3dState.player.picture || this.look !== sceneLook3d.version) this.applyEnvironment(this.envAsMade);
+    this.activeCamera.updateMatrixWorld();
+    this.activeCamera.getWorldPosition(_camPos);
+    this.skyMesh.position.copy(_camPos);
     this.aimSun();
     this.applyCullingAndLod();
     this.syncBeams();
@@ -2581,6 +2790,11 @@ export class Renderer3D {
     if (this.disposed) return;
     this.disposed = true;
     for (const node of this.nodes.values()) {
+      if (node.vehicleShadow) {
+        this.scene.remove(node.vehicleShadow.mesh);
+        disposeObject3D(node.vehicleShadow.mesh);
+        node.vehicleShadow = undefined;
+      }
       this.clearVisual(node);
       node.particles?.dispose();
       node.sprite3d?.dispose();
