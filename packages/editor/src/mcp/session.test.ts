@@ -116,7 +116,9 @@ describe('Windows MCP credential ACL lockdown', () => {
       const { stdout } = await execFileAsync('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', [
           '$ErrorActionPreference = "Stop"',
-          '$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+          '$id = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+          '$me = $id.User.Value',
+          '$tokenOwner = $id.Owner.Value',
           'function Inspect($p, $isDir) {',
           '  $acl = if ($isDir) { [System.IO.DirectoryInfo]::new($p).GetAccessControl() } else { [System.IO.FileInfo]::new($p).GetAccessControl() }',
           '  $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {',
@@ -124,25 +126,28 @@ describe('Windows MCP credential ACL lockdown', () => {
           '  })',
           '  @{ owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; protected = $acl.AreAccessRulesProtected; rules = $rules }',
           '}',
-          '@{ me = $me; dir = (Inspect $env:TW_TEST_DIR $true); file = (Inspect $env:TW_TEST_FILE $false) } | ConvertTo-Json -Depth 5 -Compress',
+          '@{ me = $me; tokenOwner = $tokenOwner; dir = (Inspect $env:TW_TEST_DIR $true); file = (Inspect $env:TW_TEST_FILE $false) } | ConvertTo-Json -Depth 5 -Compress',
         ].join('\n'),
       ], { windowsHide: true, env: { ...process.env, TW_TEST_DIR: dir, TW_TEST_FILE: file } });
 
       type Rule = { sid: string; type: string; inherited: boolean };
       const inspected = JSON.parse(stdout) as {
         me: string;
+        tokenOwner: string;
         dir: { owner: string; protected: boolean; rules: Rule | Rule[] };
         file: { owner: string; protected: boolean; rules: Rule | Rule[] };
       };
       const asArray = (r: Rule | Rule[]): Rule[] => (Array.isArray(r) ? r : [r]);
       const dirRules = asArray(inspected.dir.rules);
       const fileRules = asArray(inspected.file.rules);
-      expect(inspected.dir.owner).toBe(inspected.me);
+      // Elevated Windows processes assign TokenOwner (e.g. Administrators) to newly created objects; DACL rules must still be strictly user-only.
+      const allowedOwners = [inspected.me, inspected.tokenOwner];
+      expect(allowedOwners).toContain(inspected.dir.owner);
       expect(inspected.dir.protected).toBe(true);
       expect(dirRules.length).toBeGreaterThan(0);
       expect(dirRules.every((r) => r.sid === inspected.me && r.type === 'Allow' && !r.inherited)).toBe(true);
 
-      expect(inspected.file.owner).toBe(inspected.me);
+      expect(allowedOwners).toContain(inspected.file.owner);
       expect(fileRules.length).toBeGreaterThan(0);
       expect(fileRules.every((r) => r.sid === inspected.me && r.type === 'Allow')).toBe(true);
     } finally {
