@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_TILESET, generateCliffSet, generateEdgeSet, tilesetFromList, type AutotileRuleData, type TileDefData } from '@tilewright/runtime';
 import { addGeneratedSet, baseTiles, checkRules, nextPatternChar, nextTileId, ownTiles, removeAutotile, variantsOf, withPatternChar } from '../project/tiles';
@@ -107,7 +108,7 @@ export function AutotileDialog() {
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
+    <ModalBackdrop dismiss={close}>
       <div className="dialog wide autotile" role="dialog" aria-label="Autotiling" data-testid="autotile-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Autotiling</h2>
         <p className="hint">
@@ -248,6 +249,6 @@ export function AutotileDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

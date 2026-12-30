@@ -5,6 +5,7 @@ import { api } from '../project/api';
 import { useApp, store, type RenderMode } from './store';
 import { COMMANDS, viewportRef } from './commands';
 import { CommandPalette, NewSceneDialog, RecoveryDialog, ShortcutsDialog, StatusBar, Toasts, useKeyDispatcher, useShortcuts } from './Chrome';
+import { LayoutDialog, MaximizeTab, type Layout, type NamedLayout } from './Layouts';
 import { MenuBar } from './MenuBar';
 import { Icon } from '../components/Icons';
 import { ViewportPanel } from '../panels/ViewportPanel';
@@ -75,7 +76,7 @@ function AssistantDockPanel() {
 
 const CodeView = lazy(() => import('../code/CodeView'));
 
-const LAYOUT_VERSION = 15;
+const LAYOUT_VERSION = 16;
 
 /**
  * Every panel of the world workspace and where it docks when opened.
@@ -154,24 +155,33 @@ function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.ren
   api.getPanel('viewport')?.api.setActive();
 }
 
-/** Keep mode-specific left panels clean: 3D shows Scene Tree, 2D shows Tools & Tiles. */
-function syncModeLeftPanels(api: DockviewApi, renderMode: RenderMode): void {
-  if (renderMode === '3d') {
-    const tools = api.getPanel('tools');
-    if (tools) api.removePanel(tools);
-    const tiles = api.getPanel('tiles');
-    if (tiles) api.removePanel(tiles);
-    placePanel(api, 'sceneTree');
-    api.getPanel('sceneTree')?.group.api.setSize({ width: 224 });
-    api.getPanel('sceneTree')?.api.setActive();
-  } else {
-    const tree = api.getPanel('sceneTree');
-    if (tree) api.removePanel(tree);
-    placePanel(api, 'tools');
-    placePanel(api, 'tiles');
-    api.getPanel('tools')?.group.api.setSize({ width: 224 });
-    api.getPanel('tools')?.api.setActive();
+/** Insert the new tab before removing the old one. Losing the entire left
+ * group makes Dockview redistribute its width across the remaining groups. */
+function swapModePanels(api: DockviewApi, mode: RenderMode): void {
+  const next = mode === '3d' ? 'sceneTree' : 'tools';
+  const old = mode === '3d' ? 'tools' : 'sceneTree';
+  if (!api.getPanel(next) && api.getPanel(old)) {
+    api.addPanel({ id: next, component: next, title: PANELS.find((p) => p.id === next)!.title,
+      position: { referencePanel: old, direction: 'within' } });
   }
+  for (const id of mode === '3d' ? [old, 'tiles'] : [old]) {
+    const panel = api.getPanel(id);
+    if (panel) api.removePanel(panel);
+  }
+  placePanel(api, next);
+  if (mode === '2d') placePanel(api, 'tiles');
+  api.getPanel(next)?.api.setActive();
+}
+
+function restoreDock(dock: DockviewApi, layout?: Layout): void {
+  if (layout?.panels?.viewport) {
+    try {
+      dock.fromJSON(layout, { reuseExistingPanels: true });
+      if (dock.getPanel('viewport')) return;
+    } catch { /* Discard an incompatible saved layout. */ }
+  }
+  dock.clear();
+  buildDefault(dock);
 }
 
 /** The open layout, for the Panels menu (the dock is made once per window). */
@@ -197,13 +207,14 @@ function PanelsMenu() {
       </button>
       {open && (
         <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 190, maxHeight: '70vh', overflowY: 'auto', background: 'var(--panel)', border: '1px solid var(--line)', padding: 4 }}>
-          {PANELS.map((p) => (
+          {PANELS.filter((p) => p.ref?.[0] !== 'viewport' || p.dir !== 'within' || shown.has(p.id)).map((p) => (
             <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
               {shown.has(p.id) ? '✓ ' : '\u2003'}
               {p.title}
             </button>
           ))}
           <hr />
+          <button role="menuitem" onClick={() => (document.dispatchEvent(new CustomEvent('tw:layouts')), setOpen(false))}>Named layouts…</button>
           <button role="menuitem" data-testid="panels-reset" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:reset-layout')), setOpen(false))}>
             Reset layout
           </button>
@@ -323,21 +334,25 @@ export function EditorShell() {
   const ws = useApp((s) => s.workspace);
   const mode = useApp((s) => s.mode);
   const navigating = useApp((s) => s.navigating);
-  const projectDir = useApp((s) => s.project?.dir);
   const renderMode = useApp((s) => s.renderMode);
   const scriptsRestricted = useApp((s) => s.scriptsRestricted);
   const [overrides, setKeys] = useShortcuts();
   useKeyDispatcher(overrides);
   const apiRef = useRef<DockviewApi | null>(null);
+  const currentMode = useRef<RenderMode>(renderMode);
+  const layouts = useRef<Partial<Record<RenderMode, Layout>>>({});
+  const [saved, setSaved] = useState<NamedLayout[]>([]);
+  const [manage, setManage] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
+    const manageLayouts = (): void => setManage(true);
     const reset = (): void => {
       const api = apiRef.current;
       if (!api) return;
       api.clear();
       buildDefault(api, store.state.renderMode);
-      void store.saveSetting('layout', null);
+      delete layouts.current[currentMode.current];
     };
     const show = (e: Event): void => {
       store.set({ workspace: 'world' });
@@ -347,24 +362,36 @@ export function EditorShell() {
       placePanel(api, id);
       api.getPanel(id)?.api.setActive();
     };
-    document.addEventListener('tw:reset-layout', reset);
+    document.addEventListener('tw:layouts', manageLayouts);
+      document.addEventListener('tw:reset-layout', reset);
     document.addEventListener('tw:show-panel', show);
     void assistant.init();
     return () => {
+      document.removeEventListener('tw:layouts', manageLayouts);
       document.removeEventListener('tw:reset-layout', reset);
       document.removeEventListener('tw:show-panel', show);
     };
   }, []);
 
   useEffect(() => {
-    if (mode === 'play') apiRef.current?.getPanel('viewport')?.api.setActive();
+    if (mode === 'play') {
+      const api = apiRef.current;
+      if (api?.hasMaximizedGroup() && !api.getPanel('viewport')?.api.isMaximized()) api.exitMaximizedGroup();
+      api?.getPanel('viewport')?.api.setActive();
+    }
   }, [mode]);
 
   useEffect(() => {
     const api = apiRef.current;
-    if (!api || !projectDir || api.panels.length === 0) return;
-    syncModeLeftPanels(api, renderMode);
-  }, [projectDir, renderMode]);
+    if (!api || !api.panels.length || currentMode.current === renderMode) return;
+    layouts.current[currentMode.current] = api.toJSON();
+    currentMode.current = renderMode;
+    const layout = layouts.current[renderMode];
+    if (layout) restoreDock(api, layout);
+    else swapModePanels(api, renderMode);
+    stopPanels.current?.();
+    stopPanels.current = syncPluginPanels(api);
+  }, [renderMode]);
 
   const stopPanels = useRef<(() => void) | null>(null);
   useEffect(
@@ -379,27 +406,20 @@ export function EditorShell() {
     apiRef.current = e.api;
     dockApi = e.api;
     void api().settings.get().then((s) => {
-      const saved = s.layout as { version?: number; data?: unknown } | null | undefined;
-      let restored = false;
-      if (saved && saved.version === LAYOUT_VERSION && saved.data) {
-        try {
-          e.api.fromJSON(saved.data as Parameters<DockviewApi['fromJSON']>[0]);
-          restored = e.api.panels.length >= 4 && Boolean(e.api.getPanel('viewport'));
-        } catch {
-          restored = false;
-        }
+      if (apiRef.current !== e.api) return;
+      const saved = s.layout as { version?: number; modes?: Partial<Record<RenderMode, Layout>>; data?: Layout } | undefined;
+      if (saved?.version === LAYOUT_VERSION && saved.modes) layouts.current = saved.modes;
+      if (saved?.version === 15 && saved.data?.panels) {
+        layouts.current[saved.data.panels.sceneTree ? '3d' : '2d'] = saved.data;
       }
-      if (!restored) {
-        e.api.clear();
-        buildDefault(e.api, store.state.renderMode);
-      } else {
-        syncModeLeftPanels(e.api, store.state.renderMode);
-      }
+      if (Array.isArray(s.namedLayouts)) setSaved(s.namedLayouts);
+      currentMode.current = store.state.renderMode;
+      restoreDock(e.api, layouts.current[currentMode.current]);
       stopPanels.current?.();
       stopPanels.current = syncPluginPanels(e.api);
       e.api.onDidLayoutChange(() => {
         window.clearTimeout(saveTimer.current);
-        saveTimer.current = window.setTimeout(() => void store.saveSetting('layout', { version: LAYOUT_VERSION, data: e.api.toJSON() }), 600);
+        saveTimer.current = window.setTimeout(() => void store.saveSetting('layout', { version: LAYOUT_VERSION, modes: { ...layouts.current, [currentMode.current]: e.api.toJSON() } }), 600);
       });
     });
   };
@@ -409,7 +429,7 @@ export function EditorShell() {
       <MenuBar />
       <Toolbar />
       <main className="dock" style={ws === 'world' ? undefined : { display: 'none' }}>
-        <DockviewReact className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
+        <DockviewReact rightHeaderActionsComponent={MaximizeTab} className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
       </main>
       {ws === 'mocap' && <MocapStudioView />}
       {ws === 'anim3d' && <Animator3DView />}
@@ -429,6 +449,13 @@ export function EditorShell() {
       <Toasts />
       <CommandPalette overrides={overrides} />
       <ShortcutsDialog overrides={overrides} setKeys={setKeys} />
+      {manage && apiRef.current && <LayoutDialog dock={apiRef.current} mode={renderMode} saved={saved} update={setSaved}
+        recall={(layout) => {
+          const dock = apiRef.current!;
+          restoreDock(dock, layout);
+          stopPanels.current?.();
+          stopPanels.current = syncPluginPanels(dock);
+        }} close={() => setManage(false)} />}
       <NewSceneDialog />
       <RecoveryDialog />
       <ConnectDialog />

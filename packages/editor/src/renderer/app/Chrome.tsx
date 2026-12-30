@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../project/api';
 import { useApp, store } from './store';
@@ -30,7 +31,7 @@ export function useShortcuts(): [Record<string, string>, (id: string, keys: stri
 export function useKeyDispatcher(overrides: Record<string, string>): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (store.state.screen !== 'editor' || store.state.navigating) return;
+      if (store.state.screen !== 'editor' || store.state.navigating || document.querySelector('[aria-modal=true]')) return;
       if (isTyping(e)) {
         // Saving works from inside a field too: leave the field first so its pending edit is committed.
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
@@ -177,7 +178,7 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
     c?.run();
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="palette" role="dialog" aria-label="Command palette" data-testid="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
@@ -208,7 +209,7 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
           {list.length === 0 && <li className="none">No command matches.</li>}
         </ul>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -245,7 +246,7 @@ export function ShortcutsDialog({ overrides, setKeys }: { overrides: Record<stri
   const conflicts = new Set(findConflicts(bindings).flat());
   const rows = COMMANDS.filter((c) => !filter || `${c.category} ${c.label}`.toLowerCase().includes(filter.toLowerCase()));
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts" data-testid="shortcuts" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Keyboard shortcuts</h2>
         <input className="search" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter shortcuts" />
@@ -279,7 +280,7 @@ export function ShortcutsDialog({ overrides, setKeys }: { overrides: Record<stri
           <button onClick={() => setOpen(false)}>Close</button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -300,7 +301,7 @@ export function NewSceneDialog() {
     void store.newSceneInProject(name);
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog" role="dialog" aria-label="New scene" onMouseDown={(e) => e.stopPropagation()}>
         <h2>New scene</h2>
         <label className="field">
@@ -314,7 +315,7 @@ export function NewSceneDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -322,7 +323,7 @@ export function RecoveryDialog() {
   const recovery = useApp((s) => s.recovery);
   if (!recovery) return null;
   return (
-    <div className="modal-backdrop">
+    <ModalBackdrop>
       <div className="dialog" role="alertdialog" aria-label="Recover unsaved work" data-testid="recovery">
         <h2>Recover unsaved changes?</h2>
         <p>Tilewright found changes to this scene that were never saved, probably because it closed unexpectedly. Do you want to get them back?</p>
@@ -335,6 +336,6 @@ export function RecoveryDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

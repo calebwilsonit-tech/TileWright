@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { LocalModels } from './LocalModels';
 import { useEffect, useState } from 'react';
 import { AVATAR_PRESETS, C3D, makeMesh3D, type HumanoidAppearance } from '@tilewright/runtime';
@@ -188,28 +189,12 @@ export function ModelImporterModal() {
   };
 
   return (
-    <div
-      data-testid="model-importer-modal"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 200,
-        background: 'rgba(5, 8, 16, 0.72)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-    >
+    <ModalBackdrop testId="model-importer-modal" dismiss={() => setOpen(false)}>
       <div
         role="dialog"
         aria-label="3D Models"
         style={{
-          width: 'min(780px, 95vw)',
+          width: 'min(1040px, 95vw)',
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
@@ -229,19 +214,19 @@ export function ModelImporterModal() {
           <button className="tw-btn-icon" onClick={() => setOpen(false)}><Icon name="close" size={13} /> Close</button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
-          <button className={tab === 'create' ? 'primary' : ''} onClick={() => setTab('create')}>Create or optimize 3D</button>
-          <button className={tab === 'import' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('import')}>
-            <Icon name="download" size={13} /> Paste URL / Drop File
+        <div className="specialist-tabs model-tabs">
+          <button className={tab === 'create' ? 'selected' : ''} onClick={() => setTab('create')}><Icon name="cube" size={13} /> Create or optimize 3D</button>
+          <button className={tab === 'import' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('import')}>
+            <Icon name="download" size={13} /> Import file or URL
           </button>
-          <button className={tab === 'ai' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('ai')}>
-            <Icon name="sparkles" size={13} /> AI 3D Model &amp; Selfie Makers
+          <button className={tab === 'ai' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('ai')}>
+            <Icon name="sparkles" size={13} /> AI 3D Model makers
           </button>
-          <button className={tab === 'presets' ? 'primary tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('presets')}>
+          <button className={tab === 'presets' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('presets')}>
             <Icon name="person" size={13} /> Built-in Stylized Avatars
           </button>
           <button
-            className="primary tw-btn-icon"
+            className="tw-btn-icon"
             style={{ marginLeft: 'auto' }}
             onClick={() => {
               setOpen(false);
@@ -367,7 +352,7 @@ export function ModelImporterModal() {
                   <div style={{ fontSize: 12 }}>{m.desc}</div>
                   <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{m.how}</div>
                   <div style={{ marginTop: 'auto', paddingTop: 4 }}>
-                    <button className="small primary tw-btn-icon" onClick={() => openExternal(m.url)}>
+                    <button className="small tw-btn-icon" onClick={() => openExternal(m.url)}>
                       <span>Open {m.name}</span>
                       <Icon name="external" size={12} />
                     </button>
@@ -417,6 +402,6 @@ export function ModelImporterModal() {
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

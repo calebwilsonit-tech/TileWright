@@ -90,8 +90,13 @@ export async function openPanel(page: Page, name: string): Promise<void> {
   };
   const id = MENU_ID[name];
   if (!id) throw new Error(`Unknown panel: ${name}`);
-  await page.getByTestId('menu-tools').click();
-  await page.getByTestId(`menu-tool-${id}`).click();
+  if (['layers', 'history', 'assets', 'console', 'problems', 'inspector'].includes(id)) {
+    await page.getByTestId('btn-panels').click();
+    await page.getByTestId(`panels-${id}`).click();
+  } else {
+    await page.getByTestId('menu-tools').click();
+    await page.getByTestId(`menu-tool-${id}`).click();
+  }
   await expect(tab).toBeVisible();
 }
 

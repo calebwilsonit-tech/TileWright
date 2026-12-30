@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, LogoMark, type IconName } from '../components/Icons';
 import { COMMANDS } from './commands';
 import { store, useApp } from './store';
@@ -32,6 +32,7 @@ export function MenuBar() {
   const scenePath = useApp((s) => s.scenePath);
   const renderMode = useApp((s) => s.renderMode);
   const mode = useApp((s) => s.mode);
+  const uiStyle = useApp((s) => s.uiStyle);
   const theme = useApp((s) => s.theme);
   const view = useApp((s) => s.view);
   const scriptsRestricted = useApp((s) => s.scriptsRestricted);
@@ -57,7 +58,16 @@ export function MenuBar() {
     };
   }, [openMenu]);
 
+  const pendingFocus = useRef<'first' | 'last' | null>(null);
+  useLayoutEffect(() => {
+    if (!openMenu || !pendingFocus.current) return;
+    const items = barRef.current!.querySelectorAll<HTMLButtonElement>('[role=menu] button:enabled');
+    items[pendingFocus.current === 'first' ? 0 : items.length - 1]?.focus();
+    pendingFocus.current = null;
+  }, [openMenu]);
+
   const closeAnd = (fn: () => void) => (): void => {
+    barRef.current?.querySelector<HTMLElement>('[aria-expanded=true]')?.focus();
     setOpenMenu(null);
     fn();
   };
@@ -118,9 +128,11 @@ export function MenuBar() {
           testId: 'menu-theme',
           onSelect: () => store.setTheme(theme === 'dark' ? 'light' : 'dark'),
         },
+        { label: uiStyle === 'classic' ? 'Switch to Studio style' : 'Switch to Classic style', icon: 'window', testId: 'menu-style', onSelect: () => store.setUiStyle(uiStyle === 'classic' ? 'studio' : 'classic') },
         { label: 'Accessibility…', icon: 'settings', testId: 'menu-access', onSelect: () => document.dispatchEvent(new CustomEvent('tw:accessibility')) },
         { label: 'Keyboard shortcuts…', icon: 'sliders', testId: 'menu-shortcuts', onSelect: () => document.dispatchEvent(new CustomEvent('tw:shortcuts')) },
         { kind: 'sep' },
+        { label: 'Named layouts…', icon: 'layers', testId: 'menu-layouts', onSelect: () => document.dispatchEvent(new CustomEvent('tw:layouts')) },
         { label: 'Reset panel layout', icon: 'grid', testId: 'menu-reset-layout', onSelect: () => document.dispatchEvent(new CustomEvent('tw:reset-layout')) },
       ],
     },
@@ -179,30 +191,25 @@ export function MenuBar() {
       id: 'tools',
       label: 'Tools',
       items: [
+        { kind: 'label', label: 'Game logic' },
         { label: 'Event sheets', icon: 'book', testId: 'menu-tool-events', onSelect: () => showPanel('events') },
         { label: 'Logic graphs', icon: 'workflow', testId: 'menu-tool-graphs', onSelect: () => showPanel('graphs') },
         { label: 'Story and dialogue', icon: 'book', testId: 'menu-tool-story', onSelect: () => showPanel('story') },
         { label: 'Data tables', icon: 'table', testId: 'menu-tool-data', onSelect: () => showPanel('data') },
+        { kind: 'label', label: 'Art and sound' },
+        { label: 'Sprite studio', shortcut: 'Ctrl+2', icon: 'image', testId: 'menu-tool-sprites', onSelect: () => store.set({ workspace: 'sprites' }) },
+        { label: 'AI Mocap studio', icon: 'camera', testId: 'menu-tool-mocap', onSelect: () => store.set({ workspace: 'mocap' }) },
+        { label: '3D Keyframe animator', icon: 'film', testId: 'menu-tool-anim3d', onSelect: () => store.set({ workspace: 'anim3d' }) },
         { label: 'Sound mixer', icon: 'sliders', testId: 'menu-tool-mixer', onSelect: () => showPanel('mixer') },
-        { label: 'Playbot', icon: 'bot', testId: 'menu-tool-playbot', onSelect: () => showPanel('playbot') },
-        { kind: 'sep' },
-        { label: 'What fired', icon: 'terminal', testId: 'menu-tool-trace', onSelect: () => showPanel('trace') },
+        { kind: 'label', label: 'Build and generate' },
         { label: 'Claude', icon: 'sparkles', testId: 'menu-tool-assistant', onSelect: () => showPanel('assistant') },
         { label: 'Generate', icon: 'wand', testId: 'menu-tool-generate', onSelect: () => showPanel('generate') },
         { label: 'Structures', icon: 'cube', testId: 'menu-tool-structures', onSelect: () => showPanel('structures') },
         { label: 'Library', icon: 'folder', testId: 'menu-tool-library', onSelect: () => showPanel('library') },
         { label: 'Hub', icon: 'globe', testId: 'menu-tool-hub', onSelect: () => showPanel('hub') },
-        { kind: 'sep' },
-        { label: 'Layers', icon: 'layers', testId: 'menu-tool-layers', onSelect: () => showPanel('layers') },
-        { label: 'History', icon: 'history', testId: 'menu-tool-history', onSelect: () => showPanel('history') },
-        { label: 'Assets', icon: 'folder', testId: 'menu-tool-assets', onSelect: () => showPanel('assets') },
-        { label: 'Console', icon: 'terminal', testId: 'menu-tool-console', onSelect: () => showPanel('console') },
-        { label: 'Problems', icon: 'alert', testId: 'menu-tool-problems', onSelect: () => showPanel('problems') },
-        { label: 'Inspector', icon: 'sliders', testId: 'menu-tool-inspector', onSelect: () => showPanel('inspector') },
-        { kind: 'sep' },
-        { label: 'Sprite studio', shortcut: 'Ctrl+2', icon: 'image', testId: 'menu-tool-sprites', onSelect: () => store.set({ workspace: 'sprites' }) },
-        { label: 'AI Mocap studio', icon: 'camera', testId: 'menu-tool-mocap', onSelect: () => store.set({ workspace: 'mocap' }) },
-        { label: '3D Keyframe animator', icon: 'film', testId: 'menu-tool-anim3d', onSelect: () => store.set({ workspace: 'anim3d' }) },
+        { kind: 'label', label: 'Testing' },
+        { label: 'Playbot', icon: 'bot', testId: 'menu-tool-playbot', onSelect: () => showPanel('playbot') },
+        { label: 'What fired', icon: 'terminal', testId: 'menu-tool-trace', onSelect: () => showPanel('trace') },
       ],
     },
     {
@@ -218,8 +225,44 @@ export function MenuBar() {
     },
   ];
 
+  const navigate = (event: React.KeyboardEvent<HTMLElement>): void => {
+    const target = event.target as HTMLElement;
+    const group = target.closest('.menubar-item-wrap');
+    if (!group) return;
+    const triggers = [...barRef.current!.querySelectorAll<HTMLButtonElement>('.menubar-trigger')];
+    const trigger = group.querySelector<HTMLButtonElement>('.menubar-trigger')!;
+    const index = triggers.indexOf(trigger);
+    const key = event.key;
+    if (key === 'Tab') { setOpenMenu(null); return; }
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Escape'].includes(key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === 'Escape') {
+      setOpenMenu(null);
+      trigger.focus();
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const next = (index + (key === 'ArrowLeft' ? -1 : 1) + menus.length) % menus.length;
+      triggers[next]!.focus();
+      if (openMenu) {
+        pendingFocus.current = 'first';
+        setOpenMenu(menus[next]!.id);
+      }
+    } else {
+      const down = key === 'ArrowDown';
+      const items = [...group.querySelectorAll<HTMLButtonElement>('[role=menu] button:enabled')];
+      if (!items.length) {
+        pendingFocus.current = down ? 'first' : 'last';
+        setOpenMenu(menus[index]!.id);
+      } else {
+        const current = items.indexOf(target as HTMLButtonElement);
+        const next = current < 0 ? (down ? 0 : items.length - 1) : (current + (down ? 1 : -1) + items.length) % items.length;
+        items[next]!.focus();
+      }
+    }
+  };
+
   return (
-    <nav className="menubar" ref={barRef} role="menubar" aria-label="Editor menu" data-testid="menubar">
+    <nav onKeyDown={navigate} className="menubar" ref={barRef} role="menubar" aria-label="Editor menu" data-testid="menubar">
       <button
         className="menubar-brand brand"
         data-testid="btn-home"

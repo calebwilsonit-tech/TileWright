@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useState } from 'react';
 import { api } from '../project/api';
 import { DEFAULT_ACCESSIBILITY, ZOOMS, applyAccessibility, cleanAccessibility, type Accessibility } from './accessibility';
@@ -25,7 +26,7 @@ export function AccessibilityDialog() {
     void store.saveSetting('accessibility', next);
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog" role="dialog" aria-label="Accessibility" data-testid="accessibility-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Accessibility</h2>
         <label className="field">
@@ -53,6 +54,6 @@ export function AccessibilityDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

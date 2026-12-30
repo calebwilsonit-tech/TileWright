@@ -3100,3 +3100,91 @@ button.primary {
     max-width: 110px;
   }
 }
+
+/* Fit fields to the dock itself, including after dragging a splitter or zooming. */
+.inspector {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.inspector :is(fieldset, .field, .field > *, details, select, button, textarea, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.inspector .field:not(.check) { grid-template-columns: minmax(0, 1fr) minmax(86px, 1.2fr); }
+.insp-grid { display: grid; gap: 5px; }
+.insp-grid.axes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.insp-grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inspector .insp-grid .field:not(.check) { grid-template-columns: 1fr; gap: 3px; align-content: end; }
+.inspector input[type=number] { font-variant-numeric: tabular-nums; }
+.inspector input[type=number]::-webkit-inner-spin-button { appearance: none; }
+@container (width < 250px) {
+  .insp-grid.axes { grid-template-columns: 1fr; gap: 0; }
+  .inspector .insp-grid.axes .field:not(.check) { grid-template-columns: minmax(0, 1fr) minmax(78px, 1.3fr); margin: 2px 0; }
+}
+@container (width < 190px) {
+  .insp-grid.pair { grid-template-columns: 1fr; }
+  .inspector .field:not(.check), .inspector .insp-grid.axes .field:not(.check) { grid-template-columns: 1fr; gap: 3px; }
+  .inspector fieldset { padding-inline: 5px; }
+}
+
+.viewport-wrap { container-type: size; }
+.vp3d-bar { flex-wrap: nowrap; white-space: nowrap; }
+.vp-tools-list { display: contents; }
+.vp-more { display: none; }
+.vp3d-bar .tw-popover { max-height: calc(100cqh - 60px); overflow-y: auto; }
+.vp3d-bar .vp3d-menu-anchor:has(.tw-popover, [aria-expanded=true]) { z-index: 1; }
+@container (width < 850px) {
+  .vp-more { display: block; }
+  .vp-tools-list { display: none; }
+  .vp-more[aria-expanded=true] + .vp-tools-list {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 16px #0004;
+  }
+  .vp-tools-list :is(select, [data-testid=btn-snap-3d]) { grid-column: 1 / -1; }
+  .vp-tools-list .tw-pill-div { display: none; }
+}
+@container (width < 480px) {
+  .vp3d-bar { gap: 3px; left: 4px; right: 4px; }
+  .vp3d-bar .tw-pill-group button { padding-inline: 4px; }
+  .vp3d-bar .tw-pill-group { padding: 1px; }
+  .vp3d-bar .tw-popover { right: -40px !important; }
+  .vp3d-bar .tw-pill-group:last-child .tw-popover { right: 0 !important; }
+}
+
+.dock-maximize { display: grid; place-items: center; margin-inline: 3px; padding: 4px; background: transparent; border: 0; color: var(--muted); }
+.dock-maximize:hover, .dock-maximize:focus-visible { color: var(--accent); }
+.layout-item { align-items: center; overflow-wrap: anywhere; }
+.layout-item .grow { min-width: 0; }
+.dialog:has(.layout-item) { max-height: 78vh; overflow-y: auto; }
+
+.hub-hero-shade button:not(.primary) { background: #f4f6fa; color: #172033; }
+.hub-hero-shade button:not(.primary):hover { background: #dce6f5; color: #101827; }
+.template:focus-within, .menubar-dropdown button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.hub-modal-templates { display: block; }
+.hub-modal-templates section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.hub-modal-templates h3 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 13px; }
+.hub-modal-templates .template { grid-template-columns: 78px 1fr; column-gap: 8px; }
+.hub-modal-templates .template :is(img, svg) { grid-row: 1 / 3; align-self: center; justify-self: center; }
+.hub-modal-templates img { width: 78px; height: 62px; border-radius: 5px; object-fit: cover; }
+
+.inspector summary { cursor: pointer; color: var(--muted); font-size: 12px; padding-block: 5px; }
+.shader-editor textarea { display: block; width: 100%; resize: vertical; font: 12px/1.45 monospace; margin: 5px 0; }
+.shader-editor input { font-size: 11px; margin-bottom: 10px; }
+.shader-editor pre { white-space: pre-wrap; color: var(--bad); font-size: 12px; }
+.specialist-tabs { white-space: nowrap; overflow-x: auto; flex-shrink: 0; }
+.specialist-tabs button { flex: 1 0 auto; font-size: 12px; padding: 5px 6px; }
+.specialist-tabs .selected { border-color: var(--accent); background: var(--panel-2); color: var(--fg); }
+.model-tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+[data-testid=mocap-studio] svg, .specialist-tabs svg { vertical-align: middle; }
+[data-testid=mocap-studio] fieldset { min-width: 0; }
+[data-testid=mocap-studio] button { font-size: 12px; }

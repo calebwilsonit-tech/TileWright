@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useState } from 'react';
 import { useApp, store } from '../app/store';
 import { listTemplates } from '../project/templates';
@@ -8,30 +9,38 @@ import { api } from '../project/api';
 import { Icon, LogoMark, type IconName } from '../components/Icons';
 import world3dThumb from '../assets/thumbs/world-3d-mocap.jpg';
 import desertRallyThumb from '../assets/thumbs/desert-rally.jpg';
+import sideThumb from '../assets/thumbs/side-scroller-25d.jpg';
+import topThumb from '../assets/thumbs/hd2d-top-down.jpg';
 import starterRoomThumb from '../assets/thumbs/starter-room.jpg';
-import storytenderThumb from '../assets/thumbs/last-storytender.jpg';
 
-const SAMPLE_THUMBS: Record<string, string> = {
-  'last-storytender': storytenderThumb,
-};
+const SAMPLE_THUMBS: Record<string, string> = Object.fromEntries(
+  Object.entries(import.meta.glob<string>('../assets/thumbs/*.jpg', { eager: true, import: 'default' }))
+    .map(([file, url]) => [file.replace(/^.*\//, '').replace(/\.jpg$/, ''), url]),
+);
 
 type HubTab = 'home' | 'projects' | 'samples' | 'learn' | 'studios';
 
-interface FeaturedTemplate {
-  id: string;
-  title: string;
-  subtitle: string;
-  thumb?: string;
-  icon?: IconName;
-}
+const previews: Record<string, string> = {
+  'world-3d-mocap': world3dThumb,
+  'desert-rally': desertRallyThumb,
+  'side-scroller-25d': sideThumb,
+  'hd2d-top-down': topThumb,
+  'starter-room': starterRoomThumb,
+};
 
-const FEATURED_TEMPLATES: FeaturedTemplate[] = [
-  { id: 'world-3d-mocap', title: '3D adventure', subtitle: 'Third person', thumb: world3dThumb },
-  { id: 'desert-rally', title: '3D driving', subtitle: 'Cars and tracks', thumb: desertRallyThumb },
-  { id: 'side-scroller-25d', title: '2.5D', subtitle: 'Depth, side view', icon: 'cube' },
-  { id: 'starter-room', title: '2D', subtitle: 'Top down or isometric', thumb: starterRoomThumb },
-  { id: 'empty', title: 'Blank', subtitle: 'Start empty', icon: 'plus' },
-];
+const featured: Record<string, string> = {
+  'world-3d-mocap': 'Third person',
+  'desert-rally': 'Cars and tracks',
+  'side-scroller-25d': 'Depth, side view',
+  'starter-room': 'Isometric heights',
+  empty: 'Start empty',
+};
+
+function dimension(id: string): string {
+  if (id === 'world-3d-mocap' || id === 'desert-rally') return '3D';
+  if (id === 'side-scroller-25d' || id === 'hd2d-top-down') return '2.5D';
+  return '2D';
+}
 
 function formatRelativeDay(ts: number): string {
   const d = new Date(ts);
@@ -62,17 +71,8 @@ export function ProjectScreen() {
     api().info().then((info) => setVersion(info.version), () => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!showNew) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setShowNew(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showNew]);
-
   const allTemplates = listTemplates();
-  const featuredCards = FEATURED_TEMPLATES.filter((f) => allTemplates.some((t) => t.id === f.id));
+  const featuredCards = Object.keys(featured).flatMap((id) => allTemplates.filter((t) => t.id === id));
 
   const openNewModal = (tplId?: string): void => {
     if (tplId) setTemplate(tplId);
@@ -123,7 +123,7 @@ export function ProjectScreen() {
           </div>
           <div className="hub-card-body">
             <span className="hub-card-title">{s.name}</span>
-            <span className="hub-card-sub">Sample game</span>
+            <span className="hub-card-sub">Open copy</span>
           </div>
         </button>
       );
@@ -218,7 +218,7 @@ export function ProjectScreen() {
                 </>
               ) : (
                 <>
-                  <img className="hub-hero-img" src={desertRallyThumb} alt="" />
+                  <img className="hub-hero-img" style={{ objectPosition: '50% 62%' }} src={desertRallyThumb} alt="" />
                   <div className="hub-hero-shade">
                     <span className="hub-hero-kicker">Ready to build</span>
                     <h1 className="hub-hero-title">Desert Rally</h1>
@@ -262,11 +262,11 @@ export function ProjectScreen() {
                     onClick={() => openNewModal(c.id)}
                   >
                     <div className="hub-card-thumb">
-                      {c.thumb ? <img src={c.thumb} alt="" /> : <Icon name={c.icon ?? 'cube'} size={34} />}
+                      {previews[c.id] ? <img src={previews[c.id]} alt="" /> : <Icon name={'plus'} size={34} />}
                     </div>
                     <div className="hub-card-body">
-                      <span className="hub-card-title">{c.title}</span>
-                      <span className="hub-card-sub">{c.subtitle}</span>
+                      <span className="hub-card-title">{c.name}</span>
+                      <span className="hub-card-sub">{featured[c.id]}</span>
                     </div>
                   </button>
                 ))}
@@ -328,11 +328,11 @@ export function ProjectScreen() {
               {featuredCards.filter((c) => c.id !== 'empty').map((c) => (
                 <button key={c.id} className="hub-card" disabled={busy} onClick={() => openNewModal(c.id)}>
                   <div className="hub-card-thumb">
-                    {c.thumb ? <img src={c.thumb} alt="" /> : <Icon name={c.icon ?? 'cube'} size={34} />}
+                    {previews[c.id] ? <img src={previews[c.id]} alt="" /> : <Icon name={'plus'} size={34} />}
                   </div>
                   <div className="hub-card-body">
-                    <span className="hub-card-title">{c.title}</span>
-                    <span className="hub-card-sub">{c.subtitle}</span>
+                    <span className="hub-card-title">{c.name}</span>
+                    <span className="hub-card-sub">Create from template</span>
                   </div>
                 </button>
               ))}
@@ -347,6 +347,14 @@ export function ProjectScreen() {
             </div>
             <p className="hint">Step-by-step interactive walkthroughs built right into the editor.</p>
             <div className="hub-cards" style={{ marginTop: 10 }}>
+              <button className="hub-card" data-testid="btn-tutorial-3d" disabled={busy}
+                onClick={() => void store.newProjectUnique('Courtyard lesson', 'world-3d-mocap').then((ok) => ok && tutorial.start('3d'))}>
+                <div className="hub-card-thumb"><img src={world3dThumb} alt="" /></div>
+                <div className="hub-card-body">
+                  <span className="hub-card-title">Open the 3D gate</span>
+                  <span className="hub-card-sub">Play and explore a trigger, 3 min</span>
+                </div>
+              </button>
               {renderTutorialCard()}
             </div>
           </section>
@@ -391,7 +399,7 @@ export function ProjectScreen() {
       </main>
 
       {showNew && (
-        <div className="modal-backdrop" onMouseDown={() => setShowNew(false)}>
+        <ModalBackdrop dismiss={() => setShowNew(false)}>
           <div className="dialog wide" role="dialog" aria-label="New game" data-testid="new-project-modal" onMouseDown={(e) => e.stopPropagation()}>
             <h2>Start a new game</h2>
             <label className="field">
@@ -419,7 +427,10 @@ export function ProjectScreen() {
               </button>
             </div>
             <div className="hub-modal-templates" role="radiogroup" aria-label="Template">
-              {allTemplates.map((t) => (
+              {['3D', '2.5D', '2D'].map((group) => (
+                <section key={group} aria-label={group}>
+                  <h3>{group}</h3>
+                  {allTemplates.filter((item) => dimension(item.id) === group).map((t) => (
                 <label key={t.id} className={`template${template === t.id ? ' on' : ''}`}>
                   <input
                     type="radio"
@@ -428,9 +439,12 @@ export function ProjectScreen() {
                     checked={template === t.id}
                     onChange={() => setTemplate(t.id)}
                   />
+                  {previews[t.id] ? <img src={previews[t.id]} alt="" /> : <Icon name={t.id === 'empty' ? 'plus' : 'grid'} size={24} />}
                   <strong>{t.name}</strong>
                   <span>{t.description}</span>
                 </label>
+                  ))}
+                </section>
               ))}
             </div>
             <div className="row end">
@@ -448,7 +462,7 @@ export function ProjectScreen() {
               </button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
 
       <Toasts />

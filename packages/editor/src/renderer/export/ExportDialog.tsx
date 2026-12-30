@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useRef, useState } from 'react';
 import { PLATFORM_LABEL, defaultSettings, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
 import { host } from '@tilewright/behaviors';
@@ -97,7 +98,7 @@ export function ExportDialog() {
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
+    <ModalBackdrop dismiss={close}>
       <div className="dialog export-dialog" role="dialog" aria-label="Export the game" data-testid="export-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Export the game for {forWeb ? 'web browsers' : PLATFORM_LABEL[platform]}</h2>
         <div className="row" role="radiogroup" aria-label="Make it for" data-testid="export-for">
@@ -247,6 +248,6 @@ export function ExportDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

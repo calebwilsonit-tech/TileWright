@@ -104,3 +104,10 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     text: 'That is the whole loop: build, wire, play, fix. Next ideas: add a second plate and a Logic gate so both are needed; put a Guard on a patrol route; write a conversation in the Story panel; ask Claude (the Claude tab) to review your room; or press Export to turn the game into a program you can share. The Problems panel explains anything that is wrong in plain English.',
   },
 ];
+
+export const COURTYARD_STEPS: TutorialStep[] = [
+  { id: 'courtyard', title: 'Open the courtyard gate', text: 'Press Play. The camera follows your hero. Find the green pad at the foot of the stairs.', highlight: ['btn-play'], done: (c) => c.mode === 'play' },
+  { id: 'pad', title: 'Step on the green pad', text: 'Hold W to walk forward. Release W on the glowing pad and watch the gate rise.', done: (c) => c.sawGateOpen },
+  { id: 'crystal', title: 'Reach the blue crystal', text: 'Walk up the stairs with W. When you reach the crystal, press Esc to return to editing.', highlight: ['btn-stop'], done: (c) => c.mode === 'edit' },
+  { id: 'wires3d', title: 'See how it works', text: 'Select Green pressure pad in the Scene Tree. Its 3D Trigger Volume detects the player. Follow the Occupied wire to the Lift input on Smile Gate. Try changing the lift height and play again.', highlight: ['scene-tree-panel'] },
+];

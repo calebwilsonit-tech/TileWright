@@ -41,7 +41,7 @@ export function ViewportPanel() {
   const [showHelpers, setShowHelpers] = useState(false);
   const [showNavMesh, setShowNavMesh] = useState(false);
   const [editTool3d, setEditTool3d] = useState<Viewport3DEditTool>('gizmo');
-  const [openMenu, setOpenMenu] = useState<'none' | 'view' | 'add'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'view' | 'add' | 'more'>('none');
   const [perfStats, setPerfStats] = useState<RenderStats3D | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [emptyDismissed, setEmptyDismissed] = useState(false);
@@ -249,7 +249,9 @@ export function ViewportPanel() {
         {renderMode === '3d' && mode === 'edit' && (
           <>
             {/* 2. Core Transform & Brush Tool */}
-            <div className="tw-pill-group">
+            <div className="tw-pill-group vp3d-menu-anchor vp-tools">
+              <button className="vp-more" data-testid="viewport-more" aria-expanded={openMenu === 'more'} onClick={() => setOpenMenu(openMenu === 'more' ? 'none' : 'more')}>More ▾</button>
+              <div className="vp-tools-list">
               {(
                 [
                   { id: 'select', label: 'Select', key: 'Q' },
@@ -267,6 +269,7 @@ export function ViewportPanel() {
                       vp3dRef.current?.setEditTool3D('gizmo');
                     }
                     store.setGizmoMode(gm.id);
+                    setOpenMenu('none');
                   }}
                   title={`${gm.label} (${gm.key})`}
                 >
@@ -293,6 +296,7 @@ export function ViewportPanel() {
                 onChange={(ev) => {
                   const t = ev.target.value as Viewport3DEditTool;
                   setEditTool3d(t);
+                  setOpenMenu('none');
                   vp3dRef.current?.setEditTool3D(t);
                 }}
                 title="Switch between Object Gizmo, 3D Terrain Sculpting, and 3D Tile Painting"
@@ -306,6 +310,7 @@ export function ViewportPanel() {
                 <option value="raise-tile">Tile: Raise</option>
                 <option value="lower-tile">Tile: Lower</option>
               </select>
+              </div>
             </div>
 
             {/* 3. Clean View & Debug Popover */}
@@ -319,7 +324,7 @@ export function ViewportPanel() {
               </button>
 
               {openMenu === 'view' && (
-                <div className="tw-popover" style={{ left: 0, minWidth: 224 }}>
+                <div className="tw-popover" style={{ right: 0, minWidth: 224 }}>
                   <div className="tw-pop-label">Camera View</div>
                   <div className="tw-pop-grid">
                     <button onClick={() => setPreset('perspective')}>Perspective</button>
@@ -516,7 +521,7 @@ export function ViewportPanel() {
               <Icon name="close" size={14} />
             </button>
             <h2>Your scene is empty</h2>
-            <p>Pick a first step</p>
+            <p>{renderMode === '3d' ? 'Add ground turns the flat preview into terrain you can sculpt.' : 'Add ground paints a 9 × 9 patch of level tiles at the center.'}</p>
             <div className="empty-scene-actions">
               <button className="primary tw-btn-icon" data-testid="empty-add-ground" onClick={handleEmptyAddGround}>
                 <Icon name="cube" size={15} />

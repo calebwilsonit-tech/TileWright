@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useMemo, useState } from 'react';
 import { activeInput } from '@tilewright/behaviors';
 import { PluginsTab } from '../plugins/PluginsTab';
@@ -98,7 +99,7 @@ export function ProjectSettingsDialog() {
   const updateAction = (id: string, patch: Partial<ProjectInput['actions'][number]>): void => store.setProjectInput({ ...input, actions: input.actions.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
 
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
+    <ModalBackdrop dismiss={close}>
       <div className="dialog wide" role="dialog" aria-label="Project settings" data-testid="project-settings" style={{ maxHeight: '86vh', overflow: 'auto' }} onMouseDown={(e) => e.stopPropagation()}>
         <h2>Project settings</h2>
         <div className="seg" role="tablist">
@@ -201,7 +202,7 @@ export function ProjectSettingsDialog() {
           </div>
         )}
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 

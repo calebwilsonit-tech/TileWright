@@ -1,3 +1,4 @@
+import { ShaderEditor } from './ShaderEditor';
 import { useState } from 'react';
 import {
   AVATAR_PRESETS,
@@ -171,20 +172,20 @@ export function Inspector3DSection({
         <legend>Transform 3D</legend>
         {t3 ? (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+            <div className="insp-grid axes">
               <NumberField label="X" step={0.25} value={t3.x} onCommit={(v) => edit('Move 3D X', (x) => (ensureT3(x).x = v))} />
               <NumberField label="Y" step={0.25} value={t3.y} onCommit={(v) => edit('Move 3D Y', (x) => (ensureT3(x).y = v))} />
               <NumberField label="Z" step={0.25} value={t3.z} onCommit={(v) => edit('Move 3D Z', (x) => (ensureT3(x).z = v))} />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+            <div className="insp-grid axes">
               <NumberField label="Rot X°" step={5} value={t3.rx} onCommit={(v) => edit('Rotate 3D X', (x) => (ensureT3(x).rx = v))} />
               <NumberField label="Rot Y°" step={5} value={t3.ry} onCommit={(v) => edit('Rotate 3D Y', (x) => (ensureT3(x).ry = v))} />
               <NumberField label="Rot Z°" step={5} value={t3.rz} onCommit={(v) => edit('Rotate 3D Z', (x) => (ensureT3(x).rz = v))} />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
-              <NumberField label="Scale X" step={0.1} min={0.05} value={t3.sx} onCommit={(v) => edit('Scale 3D X', (x) => (ensureT3(x).sx = v))} />
-              <NumberField label="Scale Y" step={0.1} min={0.05} value={t3.sy} onCommit={(v) => edit('Scale 3D Y', (x) => (ensureT3(x).sy = v))} />
-              <NumberField label="Scale Z" step={0.1} min={0.05} value={t3.sz} onCommit={(v) => edit('Scale 3D Z', (x) => (ensureT3(x).sz = v))} />
+            <div className="insp-grid axes">
+              <NumberField label="Scale X" step={0.1} value={t3.sx} onCommit={(v) => edit('Scale 3D X', (x) => (ensureT3(x).sx = v || 0.05))} />
+              <NumberField label="Scale Y" step={0.1} value={t3.sy} onCommit={(v) => edit('Scale 3D Y', (x) => (ensureT3(x).sy = v || 0.05))} />
+              <NumberField label="Scale Z" step={0.1} value={t3.sz} onCommit={(v) => edit('Scale 3D Z', (x) => (ensureT3(x).sz = v || 0.05))} />
             </div>
           </>
         ) : (
@@ -285,7 +286,7 @@ export function Inspector3DSection({
                       onChange={(ev) => patchRig({ puffiness: Number(ev.target.value) }, 'Set 3D puffiness')}
                     />
                   </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                  <div className="insp-grid pair">
                     <NumberField label="Resolution" step={4} min={20} max={64} value={rig.resolution} onCommit={(v) => patchRig({ resolution: Math.round(v) })} />
                     <NumberField label="Height (m)" step={0.1} min={0.4} max={6} value={rig.height} onCommit={(v) => patchRig({ height: v })} />
                   </div>
@@ -360,7 +361,7 @@ export function Inspector3DSection({
                     })
                   }
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div className="insp-grid pair">
                   {(['skinColor', 'shirtColor', 'pantsColor', 'hairColor', 'accentColor'] as const).map((k) => {
                     const hum = makeHumanoidAppearance(mesh.humanoid);
                     return (
@@ -393,7 +394,7 @@ export function Inspector3DSection({
 
             {mesh.shape !== 'humanoid' && mesh.shape !== 'gltf' && mesh.shape !== 'empty' && (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                <div className="insp-grid axes">
                   <NumberField label="Width" step={0.2} min={0.05} value={mesh.w} onCommit={(v) => edit('Resize 3D W', (x) => (ensureMesh(x).w = v))} />
                   <NumberField label="Height" step={0.2} min={0.05} value={mesh.h} onCommit={(v) => edit('Resize 3D H', (x) => (ensureMesh(x).h = v))} />
                   <NumberField label="Depth" step={0.2} min={0.2} value={mesh.d} onCommit={(v) => edit('Resize 3D D', (x) => (ensureMesh(x).d = v))} />
@@ -401,7 +402,7 @@ export function Inspector3DSection({
                 {(mesh.shape === 'sphere' || mesh.shape === 'cylinder' || mesh.shape === 'capsule' || mesh.shape === 'cone' || mesh.shape === 'torus') && (
                   <NumberField label="Radius" step={0.1} min={0.05} value={mesh.radius} onCommit={(v) => edit('Resize 3D radius', (x) => (ensureMesh(x).radius = v))} />
                 )}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div className="insp-grid pair">
                   <label className="field">
                     <span>Albedo</span>
                     <input
@@ -438,17 +439,23 @@ export function Inspector3DSection({
                   ]}
                   onChange={(v) => edit('Set 3D shader preset', (x) => (ensureMesh(x).material.shaderPreset = v))}
                 />
+                {mesh.material.shaderPreset === 'custom' && (
+                  <ShaderEditor key={entity.id} material={mesh.material} apply={(sources) => edit('Apply GLSL', (x) => Object.assign(ensureMesh(x).material, sources))} />
+                )}
                 <details style={{ marginTop: 4 }}>
-                  <summary style={{ fontSize: 12, cursor: 'pointer', opacity: 0.88 }}>PBR Texture Maps &amp; UV Tiling</summary>
+                  <summary>Advanced · PBR Texture Maps &amp; UV Tiling</summary>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
                     <TextField label="Albedo texture" value={mesh.material.textureAsset ?? ''} onCommit={(v) => edit('Set albedo map', (x) => (ensureMesh(x).material.textureAsset = v.trim() || undefined))} />
+                    <TextField label="Emissive map" value={mesh.material.emissiveMapAsset ?? ''} onCommit={(v) => edit('Set emissive map', (x) => (ensureMesh(x).material.emissiveMapAsset = v.trim() || undefined))} />
                     <TextField label="Normal map" value={mesh.material.normalMapAsset ?? ''} onCommit={(v) => edit('Set normal map', (x) => (ensureMesh(x).material.normalMapAsset = v.trim() || undefined))} />
                     <TextField label="Roughness map" value={mesh.material.roughnessMapAsset ?? ''} onCommit={(v) => edit('Set roughness map', (x) => (ensureMesh(x).material.roughnessMapAsset = v.trim() || undefined))} />
                     <TextField label="Metalness map" value={mesh.material.metalnessMapAsset ?? ''} onCommit={(v) => edit('Set metalness map', (x) => (ensureMesh(x).material.metalnessMapAsset = v.trim() || undefined))} />
                     <TextField label="AO map" value={mesh.material.aoMapAsset ?? ''} onCommit={(v) => edit('Set AO map', (x) => (ensureMesh(x).material.aoMapAsset = v.trim() || undefined))} />
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <div className="insp-grid pair">
                       <NumberField label="UV Repeat X" step={0.5} min={0.1} max={32} value={mesh.material.uvRepeatX ?? 1} onCommit={(v) => edit('Set UV X', (x) => (ensureMesh(x).material.uvRepeatX = v))} />
                       <NumberField label="UV Repeat Y" step={0.5} min={0.1} max={32} value={mesh.material.uvRepeatY ?? 1} onCommit={(v) => edit('Set UV Y', (x) => (ensureMesh(x).material.uvRepeatY = v))} />
+                      <NumberField label="UV Offset X" step={0.05} value={mesh.material.uvOffsetX ?? 0} onCommit={(v) => edit('Offset UV X', (x) => (ensureMesh(x).material.uvOffsetX = v))} />
+                      <NumberField label="UV Offset Y" step={0.05} value={mesh.material.uvOffsetY ?? 0} onCommit={(v) => edit('Offset UV Y', (x) => (ensureMesh(x).material.uvOffsetY = v))} />
                     </div>
                   </div>
                 </details>
@@ -518,7 +525,7 @@ export function Inspector3DSection({
 
                   {mesh.lod?.enabled !== false && (
                     <>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                      <div className="insp-grid pair">
                         <NumberField
                           label="Med LOD dist (m)"
                           step={1}
@@ -546,7 +553,7 @@ export function Inspector3DSection({
                           }
                         />
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                      <div className="insp-grid pair">
                         <NumberField
                           label="Med faces (0.1-0.9)"
                           step={0.05}
@@ -666,27 +673,33 @@ export function Inspector3DSection({
           )}
           <TextField label="Target tag" value={cam.targetTag} onCommit={(v) => edit('Camera target', (x) => ((x.components[C3D.Camera3D] as Camera3D).targetTag = v.trim()))} />
           <NumberField label="FOV (deg)" step={2} min={20} max={110} value={cam.fov} onCommit={(v) => edit('Camera FOV', (x) => ((x.components[C3D.Camera3D] as Camera3D).fov = v))} />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+          <div className="insp-grid axes">
             <NumberField label="Off X" step={0.5} value={cam.offsetX} onCommit={(v) => edit('Cam off X', (x) => ((x.components[C3D.Camera3D] as Camera3D).offsetX = v))} />
             <NumberField label="Off Y" step={0.5} value={cam.offsetY} onCommit={(v) => edit('Cam off Y', (x) => ((x.components[C3D.Camera3D] as Camera3D).offsetY = v))} />
             <NumberField label="Off Z" step={0.5} value={cam.offsetZ} onCommit={(v) => edit('Cam off Z', (x) => ((x.components[C3D.Camera3D] as Camera3D).offsetZ = v))} />
           </div>
           <NumberField label="Smoothing" step={1} min={1} max={30} value={cam.smoothing} onCommit={(v) => edit('Cam smooth', (x) => ((x.components[C3D.Camera3D] as Camera3D).smoothing = v))} />
           <CheckField label="Mouse Look (Pointer Lock FPS/TPS)" value={Boolean(cam.mouseLook)} onChange={(v) => edit('Toggle mouse look', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseLook = v))} />
-          {cam.followMode === 'thirdPerson' && !cam.mouseLook && (
-            <>
-              <CheckField label="Stay behind the target (chase)" value={Boolean(cam.followHeading)} onChange={(v) => edit('Toggle chase', (x) => ((x.components[C3D.Camera3D] as Camera3D).followHeading = v))} />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
-                <NumberField label="Turn damping" step={0.5} min={0.5} max={30} value={cam.headingDamping ?? 3} onCommit={(v) => edit('Cam turn damping', (x) => ((x.components[C3D.Camera3D] as Camera3D).headingDamping = v))} />
-                <NumberField label="Speed FOV" step={1} min={0} max={40} value={cam.speedFov ?? 0} onCommit={(v) => edit('Cam speed FOV', (x) => ((x.components[C3D.Camera3D] as Camera3D).speedFov = v))} />
-                <NumberField label="Look ahead" step={0.5} min={0} max={20} value={cam.lookAhead ?? 0} onCommit={(v) => edit('Cam look ahead', (x) => ((x.components[C3D.Camera3D] as Camera3D).lookAhead = v))} />
-              </div>
-            </>
-          )}
-          <CheckField label="Spring-Arm Wall Collision" value={cam.springArmCollision !== false} onChange={(v) => edit('Toggle spring arm', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmCollision = v))} />
-          {cam.mouseLook && (
-            <NumberField label="Mouse sensitivity" step={0.02} min={0.02} max={1.5} value={cam.mouseSensitivity ?? 0.18} onCommit={(v) => edit('Cam sensitivity', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseSensitivity = v))} />
-          )}
+          <details>
+            <summary>Advanced camera settings</summary>
+            {cam.followMode === 'thirdPerson' && !cam.mouseLook && (
+              <>
+                <CheckField label="Stay behind the target (chase)" value={Boolean(cam.followHeading)} onChange={(v) => edit('Toggle chase', (x) => ((x.components[C3D.Camera3D] as Camera3D).followHeading = v))} />
+                <div className="insp-grid axes">
+                  <NumberField label="Turn damping" step={0.5} min={0.5} max={30} value={cam.headingDamping ?? 3} onCommit={(v) => edit('Cam turn damping', (x) => ((x.components[C3D.Camera3D] as Camera3D).headingDamping = v))} />
+                  <NumberField label="Speed FOV" step={1} min={0} max={40} value={cam.speedFov ?? 0} onCommit={(v) => edit('Cam speed FOV', (x) => ((x.components[C3D.Camera3D] as Camera3D).speedFov = v))} />
+                  <NumberField label="Look ahead" step={0.5} min={0} max={20} value={cam.lookAhead ?? 0} onCommit={(v) => edit('Cam look ahead', (x) => ((x.components[C3D.Camera3D] as Camera3D).lookAhead = v))} />
+                </div>
+              </>
+            )}
+            <CheckField label="Spring-Arm Wall Collision" value={cam.springArmCollision !== false} onChange={(v) => edit('Toggle spring arm', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmCollision = v))} />
+            {cam.springArmCollision !== false && (
+              <NumberField label="Spring-arm radius (m)" min={0.01} step={0.05} value={cam.springArmRadius ?? 0.3} onCommit={(v) => edit('Set spring-arm radius', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmRadius = v))} />
+            )}
+            {cam.mouseLook && (
+              <NumberField label="Mouse sensitivity" step={0.02} min={0.02} max={1.5} value={cam.mouseSensitivity ?? 0.18} onCommit={(v) => edit('Cam sensitivity', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseSensitivity = v))} />
+            )}
+          </details>
         </fieldset>
       )}
 
@@ -704,7 +717,7 @@ export function Inspector3DSection({
             ]}
             onChange={(v) => edit('Set Body3D mode', (x) => ((x.components[C3D.Body3D] as Body3D).mode = v))}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Mass" step={0.2} min={0.05} max={500} value={body3d.mass} onCommit={(v) => edit('Set mass', (x) => ((x.components[C3D.Body3D] as Body3D).mass = v))} />
             <NumberField label="Gravity scale" step={0.1} min={-5} max={5} value={body3d.gravityScale} onCommit={(v) => edit('Set gravity', (x) => ((x.components[C3D.Body3D] as Body3D).gravityScale = v))} />
             <NumberField label="Bounciness" step={0.05} min={0} max={0.95} value={body3d.bounciness} onCommit={(v) => edit('Set bounce', (x) => ((x.components[C3D.Body3D] as Body3D).bounciness = v))} />
@@ -730,13 +743,13 @@ export function Inspector3DSection({
           />
           <CheckField label="Trigger Volume (no physical block)" value={col3d.isTrigger} onChange={(v) => edit('Toggle trigger', (x) => ((x.components[C3D.Collider3D] as Collider3D).isTrigger = v))} />
           {col3d.shape === 'box' ? (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+            <div className="insp-grid axes">
               <NumberField label="W" step={0.1} min={0.1} value={col3d.w} onCommit={(v) => edit('Col W', (x) => ((x.components[C3D.Collider3D] as Collider3D).w = v))} />
               <NumberField label="H" step={0.1} min={0.1} value={col3d.h} onCommit={(v) => edit('Col H', (x) => ((x.components[C3D.Collider3D] as Collider3D).h = v))} />
               <NumberField label="D" step={0.1} min={0.1} value={col3d.d} onCommit={(v) => edit('Col D', (x) => ((x.components[C3D.Collider3D] as Collider3D).d = v))} />
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <div className="insp-grid pair">
               <NumberField label="Radius" step={0.05} min={0.05} value={col3d.radius} onCommit={(v) => edit('Col R', (x) => ((x.components[C3D.Collider3D] as Collider3D).radius = v))} />
               {col3d.shape !== 'sphere' && (
                 <NumberField label="Height" step={0.1} min={0.2} value={col3d.height} onCommit={(v) => edit('Col H', (x) => ((x.components[C3D.Collider3D] as Collider3D).height = v))} />
@@ -758,7 +771,7 @@ export function Inspector3DSection({
             onChange={(v) => v && applyPreset(v as VehiclePreset3D)}
           />
           <CheckField label="Driven by the player" value={Boolean(vehicle.bindings)} onChange={(on) => editVehicle('Toggle player driving', (v) => (v.bindings = on ? { ...PLAYER_DRIVING } : undefined))} />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Steering (deg)" step={1} min={5} max={60} value={vehicle.maxSteer} onCommit={(n) => editVehicle('Steering angle', (v) => (v.maxSteer = n))} />
             <NumberField label="Calmer above (m/s)" step={1} min={1} max={100} value={vehicle.highSpeedSteer} onCommit={(n) => editVehicle('High speed steering', (v) => (v.highSpeedSteer = n))} />
             <NumberField label="Brake torque" step={100} min={0} value={vehicle.brakeTorque} onCommit={(n) => editVehicle('Brakes', (v) => (v.brakeTorque = n))} />
@@ -797,12 +810,12 @@ export function Inspector3DSection({
             ]}
             onChange={(v) => edit('Socket bone', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).bone = v))}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+          <div className="insp-grid axes">
             <NumberField label="Off X" step={0.02} value={socket3d.offsetX} onCommit={(v) => edit('Sock X', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).offsetX = v))} />
             <NumberField label="Off Y" step={0.02} value={socket3d.offsetY} onCommit={(v) => edit('Sock Y', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).offsetY = v))} />
             <NumberField label="Off Z" step={0.02} value={socket3d.offsetZ} onCommit={(v) => edit('Sock Z', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).offsetZ = v))} />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+          <div className="insp-grid axes">
             <NumberField label="Rot X°" step={5} value={socket3d.rotX} onCommit={(v) => edit('Sock RX', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).rotX = v))} />
             <NumberField label="Rot Y°" step={5} value={socket3d.rotY} onCommit={(v) => edit('Sock RY', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).rotY = v))} />
             <NumberField label="Rot Z°" step={5} value={socket3d.rotZ} onCommit={(v) => edit('Sock RZ', (x) => ((x.components[C3D.BoneSocket3D] as BoneSocket3D).rotZ = v))} />
@@ -817,7 +830,7 @@ export function Inspector3DSection({
           <TextField label="Audio clip path" value={audio3d.clip} onCommit={(v) => edit('Audio3D clip', (x) => ((x.components[C3D.AudioSource3D] as AudioSource3D).clip = v.trim()))} />
           <CheckField label="3D Spatial HRTF" value={audio3d.spatial} onChange={(v) => edit('Audio3D spatial', (x) => ((x.components[C3D.AudioSource3D] as AudioSource3D).spatial = v))} />
           <CheckField label="Loop" value={audio3d.loop} onChange={(v) => edit('Audio3D loop', (x) => ((x.components[C3D.AudioSource3D] as AudioSource3D).loop = v))} />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Volume" step={0.1} min={0} max={2} value={audio3d.volume} onCommit={(v) => edit('Audio3D vol', (x) => ((x.components[C3D.AudioSource3D] as AudioSource3D).volume = v))} />
             <NumberField label="Max dist (m)" step={2} min={2} max={200} value={audio3d.maxDistance} onCommit={(v) => edit('Audio3D dist', (x) => ((x.components[C3D.AudioSource3D] as AudioSource3D).maxDistance = v))} />
           </div>
@@ -840,7 +853,7 @@ export function Inspector3DSection({
             ]}
             onChange={(v) => edit('Scatter kind', (x) => ((x.components[C3D.Scatter3D] as Scatter3D).kind = v))}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Instance Count" step={50} min={10} max={5000} value={scatter3d.count} onCommit={(v) => edit('Scatter count', (x) => ((x.components[C3D.Scatter3D] as Scatter3D).count = Math.round(v)))} />
             <NumberField label="Seed" step={1} min={1} max={99999} value={scatter3d.seed} onCommit={(v) => edit('Scatter seed', (x) => ((x.components[C3D.Scatter3D] as Scatter3D).seed = Math.round(v)))} />
             <NumberField label="Area W (m)" step={2} min={2} max={200} value={scatter3d.areaW} onCommit={(v) => edit('Scatter W', (x) => ((x.components[C3D.Scatter3D] as Scatter3D).areaW = v))} />
@@ -912,11 +925,11 @@ export function Inspector3DSection({
             ]}
             onChange={(v) => edit('Set Sprite3D mode', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).mode = v))}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Height (m)" step={0.1} min={0.1} max={30} value={sprite3d.height} onCommit={(v) => edit('Sprite3D H', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).height = v))} />
             <NumberField label="Width (0=auto)" step={0.1} min={0} max={30} value={sprite3d.width} onCommit={(v) => edit('Sprite3D W', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).width = v))} />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <CheckField label="Crisp Pixel Art" value={sprite3d.pixelArt !== false} onChange={(v) => edit('Sprite3D pixelArt', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).pixelArt = v))} />
             <CheckField label="Receive 3D Lights" value={sprite3d.lit !== false} onChange={(v) => edit('Sprite3D lit', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).lit = v))} />
             <CheckField label="Cast 3D Shadow" value={sprite3d.castShadow !== false} onChange={(v) => edit('Sprite3D shadow', (x) => ((x.components[C3D.Sprite3D] as Sprite3D).castShadow = v))} />
@@ -1008,7 +1021,7 @@ function MaterialRealismCard({ material, patch }: { material: Material3D; patch:
       <div className="tw-card-body">
         <SelectField<Surface3DKind> label="Procedural surface" value={surface} options={SURFACES} onChange={(v) => patch({ surface: v }, 'Set procedural surface')} />
         {surface !== 'none' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField label="Pattern scale" step={0.1} min={0.05} max={10} value={material.surfaceScale ?? 1} onCommit={(v) => patch({ surfaceScale: v }, 'Set surface scale')} />
             <NumberField label="Colour noise" step={0.05} min={0} max={1} value={material.surfaceColor ?? 0.6} onCommit={(v) => patch({ surfaceColor: v }, 'Set colour noise')} />
             <NumberField label="Relief (normals)" step={0.05} min={0} max={2} value={material.surfaceBump ?? 0.6} onCommit={(v) => patch({ surfaceBump: v }, 'Set surface relief')} />
@@ -1018,7 +1031,7 @@ function MaterialRealismCard({ material, patch }: { material: Material3D; patch:
             )}
           </div>
         )}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+        <div className="insp-grid pair">
           <NumberField label="Light through (SSS)" step={0.1} min={0} max={3} value={material.subsurface ?? 0} onCommit={(v) => patch({ subsurface: v }, 'Set subsurface light')} />
           <label className="field">
             <span>Through colour</span>
@@ -1062,7 +1075,7 @@ export function SceneEnvironment3DSection() {
     <>
       <fieldset data-testid="insp-env3d">
         <legend>3D World Environment</legend>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+        <div className="insp-grid axes">
           <label className="field">
             <span>Sky</span>
             <input type="color" value={numberToHex(env.skyColor)} onChange={(e) => doc.setEnv3D({ skyColor: hexToNumber(e.target.value) })} />
@@ -1138,14 +1151,14 @@ export function SceneEnvironment3DSection() {
               <NumberField label="Shadow softness (1 crisp - 5 soft)" step={0.5} min={0} max={12} value={env.shadowSoftness ?? 1} onCommit={(v) => doc.setEnv3D({ shadowSoftness: v }, 'Set shadow softness')} />
               <CheckField label="Ambient occlusion (darken gaps)" value={ao.enabled} onChange={(v) => patchAo({ enabled: v })} />
               {ao.enabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <div className="insp-grid pair">
                   <NumberField label="AO strength" step={0.1} min={0} max={2} value={ao.intensity} onCommit={(v) => patchAo({ intensity: v })} />
                   <NumberField label="AO radius (m)" step={0.1} min={0.05} max={5} value={ao.radius} onCommit={(v) => patchAo({ radius: v })} />
                 </div>
               )}
               <CheckField label="Volumetric fog (sun shafts)" value={fog.enabled} onChange={(v) => patchFog({ enabled: v })} />
               {fog.enabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <div className="insp-grid pair">
                   <NumberField label="Density" step={0.005} min={0} max={1} value={fog.density} onCommit={(v) => patchFog({ density: v })} />
                   <NumberField label="Thins with height" step={0.02} min={0} max={2} value={fog.heightFalloff} onCommit={(v) => patchFog({ heightFalloff: v })} />
                   <NumberField label="Sun glow" step={0.1} min={0} max={4} value={fog.sunScatter} onCommit={(v) => patchFog({ sunScatter: v })} />
@@ -1154,7 +1167,7 @@ export function SceneEnvironment3DSection() {
               )}
               <CheckField label="Rain" value={rain.enabled} onChange={(v) => patchRain({ enabled: v })} />
               {rain.enabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <div className="insp-grid pair">
                   <NumberField label="Drops" step={500} min={50} max={12000} value={rain.drops} onCommit={(v) => patchRain({ drops: Math.round(v) })} />
                   <NumberField label="Speed (m/s)" step={1} min={2} max={60} value={rain.speed} onCommit={(v) => patchRain({ speed: v })} />
                   <NumberField label="Wind (m/s)" step={1} min={-30} max={30} value={rain.wind} onCommit={(v) => patchRain({ wind: v })} />
@@ -1181,7 +1194,7 @@ export function SceneEnvironment3DSection() {
               {pp.enabled && (
                 <>
                   <CheckField label="Unreal Bloom Glow" value={pp.bloomEnabled} onChange={(v) => patchPP({ bloomEnabled: v })} />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                  <div className="insp-grid pair">
                     <NumberField label="Bloom Strength" step={0.05} min={0} max={3} value={pp.bloomStrength} onCommit={(v) => patchPP({ bloomStrength: v })} />
                     <NumberField label="Bloom Threshold" step={0.05} min={0} max={2} value={pp.bloomThreshold} onCommit={(v) => patchPP({ bloomThreshold: v })} />
                     <NumberField label="Vignette" step={0.05} min={0} max={1} value={pp.vignette} onCommit={(v) => patchPP({ vignette: v })} />
@@ -1212,7 +1225,7 @@ export function SceneEnvironment3DSection() {
             <div className="tw-card-body">
               <CheckField label="Enable Smooth 3D Terrain (use Terrain tool in toolbar)" value={ter.enabled} onChange={(v) => patchTer({ enabled: v })} />
               {ter.enabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <div className="insp-grid pair">
                   <NumberField label="Width (m)" step={4} min={8} max={256} value={ter.width} onCommit={(v) => patchTer({ width: v })} />
                   <NumberField label="Depth (m)" step={4} min={8} max={256} value={ter.depth} onCommit={(v) => patchTer({ depth: v })} />
                   <NumberField label="Resolution" step={8} min={8} max={128} value={ter.segments} onCommit={(v) => patchTer({ segments: Math.round(v), heights: undefined })} />
@@ -1223,7 +1236,7 @@ export function SceneEnvironment3DSection() {
               )}
               <CheckField label="Enable Animated 3D Water Plane" value={wat.enabled} onChange={(v) => patchWat({ enabled: v })} />
               {wat.enabled && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                <div className="insp-grid pair">
                   <NumberField label="Water Level Y" step={0.1} min={-20} max={40} value={wat.levelY} onCommit={(v) => patchWat({ levelY: v })} />
                   <NumberField label="Wave Height" step={0.05} min={0} max={1.5} value={wat.waveHeight} onCommit={(v) => patchWat({ waveHeight: v })} />
                   <CheckField label="Reflections (draws the scene twice)" value={wat.reflections ?? false} onChange={(v) => patchWat({ reflections: v })} />
@@ -1288,7 +1301,7 @@ export function SceneEnvironment3DSection() {
 
           {opt.lodEnabled && (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+              <div className="insp-grid pair">
                 <NumberField
                   label="Medium LOD (m)"
                   step={2}
@@ -1325,7 +1338,7 @@ export function SceneEnvironment3DSection() {
             value={opt.maxDrawDistance}
             onCommit={(v) => patchOpt({ maxDrawDistance: v }, 'Set max draw distance')}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div className="insp-grid pair">
             <NumberField
               label="World Chunk Size"
               step={2}
