@@ -360,7 +360,7 @@ export function ModelImporterModal() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
-                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--accent)' }}>
+                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--accent-text)' }}>
                       {m.tag}
                     </span>
                   </div>

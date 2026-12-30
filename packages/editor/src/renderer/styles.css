@@ -369,6 +369,7 @@ hr {
 
 .dockview-theme-dark,
 .dockview-theme-light {
+  --dv-tabs-and-actions-container-height: 28px;
   --dv-background-color: var(--bg);
   --dv-group-view-background-color: var(--panel);
   --dv-tabs-and-actions-container-background-color: var(--panel);
@@ -676,7 +677,7 @@ legend {
   justify-content: center;
   align-items: flex-start;
   padding-top: 12vh;
-  z-index: 50;
+  z-index: 200;
 }
 
 .dialog,
@@ -786,7 +787,7 @@ legend {
   bottom: 36px;
   display: grid;
   gap: 8px;
-  z-index: 60;
+  z-index: 250;
   max-width: 420px;
 }
 

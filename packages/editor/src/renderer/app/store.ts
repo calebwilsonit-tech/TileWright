@@ -876,7 +876,7 @@ class AppStore {
       });
       if (!bytes || bytes.byteLength === 0 || this.state.project?.dir !== p.dir) return false;
       this.suppressWatchUntil = Date.now() + 1000;
-      await realFs.writeBinary(joinPath(p.dir, '.tilewright', 'thumbnail.jpg'), bytes);
+      await api().fs.writeBinary(joinPath(p.dir, '.tilewright', 'thumbnail.jpg'), bytes);
       return true;
     } catch {
       return false;

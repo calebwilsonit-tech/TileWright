@@ -138,7 +138,17 @@ function placePanel(api: DockviewApi, id: string): void {
 function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.renderMode): void {
   const ids = renderMode === '2d' ? DEFAULT_PANELS_2D : DEFAULT_PANELS_3D;
   for (const id of ids) placePanel(api, id);
-  api.getPanel(renderMode === '2d' ? 'tools' : 'sceneTree')?.api.setActive();
+  const leftId = renderMode === '2d' ? 'tools' : 'sceneTree';
+  const applySizes = (): void => {
+    const w = api.width || window.innerWidth;
+    const h = api.height || window.innerHeight;
+    api.getPanel(leftId)?.group.api.setSize({ width: Math.min(220, Math.round(w * 0.16)) });
+    api.getPanel('inspector')?.group.api.setSize({ width: Math.min(280, Math.round(w * 0.2)) });
+    api.getPanel('assets')?.group.api.setSize({ height: Math.min(180, Math.round(h * 0.22)) });
+  };
+  applySizes();
+  window.requestAnimationFrame(applySizes);
+  api.getPanel(leftId)?.api.setActive();
   api.getPanel('inspector')?.api.setActive();
   api.getPanel('assets')?.api.setActive();
   api.getPanel('viewport')?.api.setActive();
@@ -152,12 +162,14 @@ function syncModeLeftPanels(api: DockviewApi, renderMode: RenderMode): void {
     const tiles = api.getPanel('tiles');
     if (tiles) api.removePanel(tiles);
     placePanel(api, 'sceneTree');
+    api.getPanel('sceneTree')?.group.api.setSize({ width: 224 });
     api.getPanel('sceneTree')?.api.setActive();
   } else {
     const tree = api.getPanel('sceneTree');
     if (tree) api.removePanel(tree);
     placePanel(api, 'tools');
     placePanel(api, 'tiles');
+    api.getPanel('tools')?.group.api.setSize({ width: 224 });
     api.getPanel('tools')?.api.setActive();
   }
 }
@@ -309,6 +321,7 @@ function Toolbar() {
 export function EditorShell() {
   const theme = useApp((s) => s.theme);
   const ws = useApp((s) => s.workspace);
+  const mode = useApp((s) => s.mode);
   const navigating = useApp((s) => s.navigating);
   const projectDir = useApp((s) => s.project?.dir);
   const renderMode = useApp((s) => s.renderMode);
@@ -342,6 +355,10 @@ export function EditorShell() {
       document.removeEventListener('tw:show-panel', show);
     };
   }, []);
+
+  useEffect(() => {
+    if (mode === 'play') apiRef.current?.getPanel('viewport')?.api.setActive();
+  }, [mode]);
 
   useEffect(() => {
     const api = apiRef.current;

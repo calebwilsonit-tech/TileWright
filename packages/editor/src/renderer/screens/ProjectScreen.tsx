@@ -9,6 +9,11 @@ import { Icon, LogoMark, type IconName } from '../components/Icons';
 import world3dThumb from '../assets/thumbs/world-3d-mocap.jpg';
 import desertRallyThumb from '../assets/thumbs/desert-rally.jpg';
 import starterRoomThumb from '../assets/thumbs/starter-room.jpg';
+import storytenderThumb from '../assets/thumbs/last-storytender.jpg';
+
+const SAMPLE_THUMBS: Record<string, string> = {
+  'last-storytender': storytenderThumb,
+};
 
 type HubTab = 'home' | 'projects' | 'samples' | 'learn' | 'studios';
 
@@ -109,17 +114,20 @@ export function ProjectScreen() {
     ));
 
   const renderSampleCards = () =>
-    samples.map((s) => (
-      <button key={s.id} className="hub-card" data-testid={`sample-${s.id}`} disabled={busy} onClick={() => void store.openSample(s.id)}>
-        <div className="hub-card-thumb">
-          {s.thumbnail ? <img src={s.thumbnail} alt="" /> : <Icon name="cube" size={32} />}
-        </div>
-        <div className="hub-card-body">
-          <span className="hub-card-title">{s.name}</span>
-          <span className="hub-card-sub">Sample game</span>
-        </div>
-      </button>
-    ));
+    samples.map((s) => {
+      const thumb = s.thumbnail ?? SAMPLE_THUMBS[s.id];
+      return (
+        <button key={s.id} className="hub-card" data-testid={`sample-${s.id}`} disabled={busy} onClick={() => void store.openSample(s.id)}>
+          <div className="hub-card-thumb">
+            {thumb ? <img src={thumb} alt="" /> : <Icon name="cube" size={32} />}
+          </div>
+          <div className="hub-card-body">
+            <span className="hub-card-title">{s.name}</span>
+            <span className="hub-card-sub">Sample game</span>
+          </div>
+        </button>
+      );
+    });
 
   const renderTutorialCard = () => (
     <button
