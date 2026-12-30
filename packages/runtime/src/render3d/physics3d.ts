@@ -767,7 +767,7 @@ export function moveAndSlide3D(
   else scene.character.disableAutostep();
   const interactionGroups = groups(col);
   scene.character.computeColliderMovement(collider, { x: dx, y: dy, z: dz }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, (other) => {
-    if (other.handle === existing?.handle) return false;
+    if (other.handle === existing?.handle || other.isSensor()) return false;
     const kind = scene.sources.get(other.handle)?.kind;
     if (kind === 'floor' && floorY !== 0) return false;
     return (!scene.authoredGround && kind !== 'entity') || groupsMatch(interactionGroups, other.collisionGroups());
@@ -866,6 +866,6 @@ export function resolveSpringArm3D(
   const radius = Math.max(0.05, opts.radius ?? 0.3);
   const hit = scene.rapier.castShape(pivot, unitRotation, direction, new RAPIER.Ball(radius), distance, false,
     RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, scene.entries.get(opts.excludeEntityId ?? -1)?.rigid,
-    (col) => scene.sources.get(col.handle)?.kind !== 'floor');
+    (col) => !col.isSensor() && scene.sources.get(col.handle)?.kind !== 'floor');
   return hit ? rayPoint(pivot, direction, Math.min(distance, Math.max(0.05, hit.toi))) : { ...desiredPos };
 }

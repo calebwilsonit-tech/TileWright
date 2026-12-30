@@ -86,8 +86,15 @@ describe('3D Physics, NavMesh, Spatial Audio, IK & Crossfade', () => {
     zone.set(C3D.Collider3D, makeCollider3D({ shape: 'box', w: 2, h: 2, d: 2, offsetY: 1, isTrigger: true }));
 
     const hero = world.spawn();
-    hero.set(C3D.Transform3D, makeTransform3D({ x: 5, y: 0, z: 5 }));
+    hero.set(C3D.Transform3D, makeTransform3D({ x: 3, y: 0, z: 5 }));
     hero.set(C3D.Collider3D, makeCollider3D({ shape: 'capsule', radius: 0.4, height: 1.7, offsetY: 0.85 }));
+
+    // Walking into the trigger must not block character movement or spring-arm camera probes
+    const slide = moveAndSlide3D({ world }, hero, 2, 0, 0);
+    expect(slide.hitWall).toBe(false);
+    expect((hero.require(C3D.Transform3D) as ReturnType<typeof makeTransform3D>).x).toBeCloseTo(5, 2);
+    const camPos = resolveSpringArm3D({ world }, { x: 2, y: 1, z: 5 }, { x: 8, y: 1, z: 5 }, { radius: 0.3, excludeEntityId: hero.id });
+    expect(camPos.x).toBeCloseTo(8, 2);
 
     stepPhysics3D({ world, events }, 1 / 60);
     stepPhysics3D({ world, events }, 1 / 60);
