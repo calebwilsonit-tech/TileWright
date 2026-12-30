@@ -295,3 +295,98 @@ test('Maximize and restore a tool, recall and delete a named layout, switch styl
     expect(errors).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('Narrow docks, Mocap left column, Terrain brush, Face3D sliders, Panels separation, and Home Tutorial thumbnail', async () => {
+  const { page, app, errors } = await launchEditor();
+  try {
+    const id = (s: string) => page.getByTestId(s);
+
+    // 1. Home Tutorial card renders a real loaded thumbnail image (naturalWidth > 0)
+    const tutorialImg = id('btn-tutorial').locator('img');
+    await expect(tutorialImg).toBeVisible();
+    expect(await tutorialImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+
+    // 2. Open default 3D project and verify zero horizontal overflow on narrow left docks
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await createProjectViaUi(page, 'Polish Verify', 'world-3d-mocap');
+
+    // Switch to 2D at 1280x720 -> Tools panel must have ZERO horizontal overflow
+    await id('btn-mode-2d').click();
+    await expect(id('tools-panel')).toBeVisible();
+    await page.waitForTimeout(250);
+    const toolsOverflow = await id('tools-panel').evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(toolsOverflow).toBeLessThanOrEqual(1);
+
+    // Switch back to 3D and resize to 960x600 -> Scene Tree must have ZERO horizontal overflow & readable node names
+    await id('btn-mode-3d').click();
+    await expect(id('scene-tree-panel')).toBeVisible();
+    await page.setViewportSize({ width: 960, height: 600 });
+    await page.waitForTimeout(300);
+    const treeMetrics = await id('scene-tree-panel').evaluate((el) => {
+      const firstRowName = el.querySelector<HTMLElement>('.scene-tree-name');
+      return {
+        overflow: el.scrollWidth - el.clientWidth,
+        nameWidth: firstRowName ? firstRowName.getBoundingClientRect().width : 0,
+        nameText: firstRowName?.textContent ?? '',
+      };
+    });
+    expect(treeMetrics.overflow).toBeLessThanOrEqual(1);
+    expect(treeMetrics.nameWidth).toBeGreaterThan(60);
+    expect(treeMetrics.nameText).toContain('AI Mocap Hero');
+
+    // 3. Mocap Studio left column at 1280x720 -> ZERO horizontal overflow
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await id('btn-ws-mocap').click();
+    await expect(id('mocap-left-col')).toBeVisible();
+    await page.waitForTimeout(250);
+    const mocapLeftOverflow = await id('mocap-left-col').evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(mocapLeftOverflow).toBeLessThanOrEqual(1);
+
+    // 4. Return to World workspace and verify Terrain brush size & strength controls update state cleanly
+    await id('btn-ws-world').click();
+    await expect(id('viewport-3d-bar')).toBeVisible();
+    if (await id('viewport-more').isVisible()) await id('viewport-more').click();
+    await id('select-3d-tool').selectOption('sculpt-raise');
+    await expect(id('terrain-brush-bar')).toBeVisible();
+    await id('terrain-brush-radius').fill('7.5');
+    await id('terrain-brush-strength').fill('1.25');
+    expect(await page.evaluate(() => ({
+      store: window.__store!.state.terrainBrush,
+      vp: (window as unknown as { __viewport3d?: { getBrushParams(): { radius: number; strength: number } } }).__viewport3d?.getBrushParams(),
+    }))).toEqual({
+      store: { radius: 7.5, strength: 1.25 },
+      vp: { radius: 7.5, strength: 1.25 },
+    });
+    await id('terrain-brush-done').click();
+    await expect(id('terrain-brush-bar')).toHaveCount(0);
+
+    // 5. Face3D expression sliders on the humanoid hero update entity face3d.weights cleanly
+    await inspect(page, 'AI Mocap Hero');
+    const faceCard = id('insp-face3d');
+    await expect(faceCard).toBeVisible();
+    await faceCard.locator('summary').click();
+    await id('face3d-jawOpen').fill('0.75');
+    await id('face3d-mouthSmileLeft').fill('0.6');
+    expect(await page.evaluate(() => window.__store!.doc!.getEntity('e1')!.components.face3d)).toMatchObject({
+      weights: { jawOpen: 0.75, mouthSmileLeft: 0.6 },
+    });
+    await fits(page);
+    await id('face3d-reset').click();
+    expect(await page.evaluate(() => window.__store!.doc!.getEntity('e1')!.components.face3d)).toMatchObject({
+      weights: {},
+    });
+
+    // 6. Panels menu cleanly manages core docked panels + Layouts without duplicating specialist Tools menu editors
+    await id('btn-panels').click();
+    const panelsMenu = id('panels-menu');
+    await expect(panelsMenu).toBeVisible();
+    await expect(panelsMenu.getByTestId('panels-sceneTree')).toBeVisible();
+    await expect(panelsMenu.getByTestId('panels-events')).toHaveCount(0);
+    await expect(panelsMenu.getByTestId('panels-graphs')).toHaveCount(0);
+    await expect(panelsMenu.getByTestId('panels-tools')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(panelsMenu).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+  } finally { await app.close(); }
+});

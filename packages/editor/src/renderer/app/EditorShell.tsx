@@ -112,6 +112,16 @@ export const PANELS: { id: string; title: string; ref?: string[]; dir?: 'left' |
 const DEFAULT_PANELS_3D = ['viewport', 'sceneTree', 'inspector', 'assets', 'console', 'problems'];
 const DEFAULT_PANELS_2D = ['viewport', 'tools', 'tiles', 'inspector', 'assets', 'console', 'problems'];
 
+const LEFT_DOCK_MIN_WIDTH = 148;
+const INSPECTOR_MIN_WIDTH = 192;
+
+function applyDockConstraints(api: DockviewApi): void {
+  for (const id of ['sceneTree', 'tools', 'tiles']) {
+    api.getPanel(id)?.group.api.setConstraints({ minimumWidth: LEFT_DOCK_MIN_WIDTH });
+  }
+  api.getPanel('inspector')?.group.api.setConstraints({ minimumWidth: INSPECTOR_MIN_WIDTH });
+}
+
 /** Put a panel in its usual place (next to the first of its neighbours that is open; beside the viewport if none is). */
 function placePanel(api: DockviewApi, id: string): void {
   const spec = PANELS.find((p) => p.id === id);
@@ -134,6 +144,11 @@ function placePanel(api: DockviewApi, id: string): void {
     ...(spec.size && (dir === 'left' || dir === 'right') ? { initialWidth: spec.size } : {}),
     ...(spec.size && dir === 'below' ? { initialHeight: spec.size } : {}),
   });
+  if (id === 'sceneTree' || id === 'tools' || id === 'tiles') {
+    api.getPanel(id)?.group.api.setConstraints({ minimumWidth: LEFT_DOCK_MIN_WIDTH });
+  } else if (id === 'inspector') {
+    api.getPanel(id)?.group.api.setConstraints({ minimumWidth: INSPECTOR_MIN_WIDTH });
+  }
 }
 
 function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.renderMode): void {
@@ -143,7 +158,8 @@ function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.ren
   const applySizes = (): void => {
     const w = api.width || window.innerWidth;
     const h = api.height || window.innerHeight;
-    api.getPanel(leftId)?.group.api.setSize({ width: Math.min(220, Math.round(w * 0.16)) });
+    applyDockConstraints(api);
+    api.getPanel(leftId)?.group.api.setSize({ width: Math.max(LEFT_DOCK_MIN_WIDTH, Math.min(220, Math.round(w * 0.16))) });
     api.getPanel('inspector')?.group.api.setSize({ width: Math.min(280, Math.round(w * 0.2)) });
     api.getPanel('assets')?.group.api.setSize({ height: Math.min(180, Math.round(h * 0.22)) });
   };
@@ -170,6 +186,7 @@ function swapModePanels(api: DockviewApi, mode: RenderMode): void {
   }
   placePanel(api, next);
   if (mode === '2d') placePanel(api, 'tiles');
+  applyDockConstraints(api);
   api.getPanel(next)?.api.setActive();
 }
 
@@ -177,7 +194,10 @@ function restoreDock(dock: DockviewApi, layout?: Layout): void {
   if (layout?.panels?.viewport) {
     try {
       dock.fromJSON(layout, { reuseExistingPanels: true });
-      if (dock.getPanel('viewport')) return;
+      if (dock.getPanel('viewport')) {
+        applyDockConstraints(dock);
+        return;
+      }
     } catch { /* Discard an incompatible saved layout. */ }
   }
   dock.clear();
@@ -187,8 +207,9 @@ function restoreDock(dock: DockviewApi, layout?: Layout): void {
 /** The open layout, for the Panels menu (the dock is made once per window). */
 let dockApi: DockviewApi | null = null;
 
-/** The Panels menu: every panel (ticked when open; a click shows it, bringing it back if it was closed), and a reset. */
+/** The Panels menu: core docked workspace panels + layout management (specialist studios live in the top Tools menu). */
 function PanelsMenu() {
+  const renderMode = useApp((s) => s.renderMode);
   const [open, setOpen] = useState(false);
   const [, bump] = useState(0);
   useEffect(() => {
@@ -196,25 +217,49 @@ function PanelsMenu() {
     const close = (e: MouseEvent): void => {
       if (!(e.target as HTMLElement).closest('[data-panels-menu]')) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
   const shown = new Set(dockApi?.panels.map((p) => p.id) ?? []);
+  const coreIds = renderMode === '3d'
+    ? ['viewport', 'sceneTree', 'inspector', 'assets', 'console', 'problems']
+    : ['viewport', 'tools', 'tiles', 'inspector', 'assets', 'console', 'problems'];
+  const utilityIds = ['layers', 'history', 'assistant'];
+  const byId = (id: string) => PANELS.find((p) => p.id === id)!;
+  const renderPanelItem = (id: string) => {
+    const p = byId(id);
+    return (
+      <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
+        {shown.has(p.id) ? '✓ ' : '\u2003'}
+        {p.title}
+      </button>
+    );
+  };
   return (
     <span className="panels-menu" data-panels-menu style={{ position: 'relative' }}>
-      <button className="statusbar-btn" data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show any panel, including ones you closed; or put them all back where they started">
+      <button className="statusbar-btn" data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show or restore docked workspace panels and saved layouts">
         Panels
       </button>
       {open && (
-        <div role="menu" className="menu" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 190, maxHeight: '70vh', overflowY: 'auto', background: 'var(--panel)', border: '1px solid var(--line)', padding: 4 }}>
-          {PANELS.filter((p) => p.ref?.[0] !== 'viewport' || p.dir !== 'within' || shown.has(p.id)).map((p) => (
-            <button key={p.id} role="menuitemcheckbox" aria-checked={shown.has(p.id)} data-testid={`panels-${p.id}`} style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: p.id })), setOpen(false))}>
-              {shown.has(p.id) ? '✓ ' : '\u2003'}
-              {p.title}
-            </button>
-          ))}
-          <hr />
-          <button role="menuitem" onClick={() => (document.dispatchEvent(new CustomEvent('tw:layouts')), setOpen(false))}>Named layouts…</button>
+        <div role="menu" className="menu panels-popover" data-testid="panels-menu" style={{ position: 'absolute', right: 0, bottom: '100%', zIndex: 50, minWidth: 196, maxHeight: '70vh', overflowY: 'auto', background: 'var(--panel)', border: '1px solid var(--line)', padding: 4 }}>
+          <div className="menubar-label">Workspace panels</div>
+          {coreIds.map(renderPanelItem)}
+          <div className="menubar-sep" role="separator" />
+          <div className="menubar-label">Dock utilities</div>
+          {utilityIds.map(renderPanelItem)}
+          <div className="menubar-sep" role="separator" />
+          <div className="menubar-label">Layouts</div>
+          <button role="menuitem" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:layouts')), setOpen(false))}>Named layouts…</button>
           <button role="menuitem" data-testid="panels-reset" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:reset-layout')), setOpen(false))}>
             Reset layout
           </button>

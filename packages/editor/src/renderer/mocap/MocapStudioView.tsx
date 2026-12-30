@@ -553,19 +553,10 @@ export function MocapStudioView() {
   return (
     <div
       data-testid="mocap-studio"
-      style={{
-        flex: 1,
-        display: 'grid',
-        gridTemplateColumns: 'clamp(270px, 27%, 340px) minmax(0, 1fr) clamp(255px, 25%, 310px)',
-        gap: 10,
-        padding: 10,
-        overflow: 'hidden',
-        background: 'var(--bg, #0d1117)',
-        color: 'var(--fg, #e2e8f0)',
-      }}
+      className="mocap-studio"
     >
       {/* LEFT COLUMN: Webcam / Video Input + Recording & Tracking Controls */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', paddingRight: 4 }}>
+      <div data-testid="mocap-left-col" className="mocap-col mocap-left">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h3 style={{ margin: 0, fontSize: 15 }}><Icon name="camera" size={13} /> AI Capture Input</h3>
           <span
@@ -706,8 +697,8 @@ export function MocapStudioView() {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button style={{ flex: 1 }} onClick={() => fileInputRef.current?.click()} disabled={videoProgress !== null}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button style={{ flex: '1 1 140px', minWidth: 0 }} onClick={() => fileInputRef.current?.click()} disabled={videoProgress !== null}>
             <Icon name="folder" size={13} /> Track Video File (.mp4/.webm)
           </button>
           <button onClick={() => mocapHub.tracker.calibrateNeutral()} title="Zero out slouching or camera angle">
@@ -812,7 +803,7 @@ export function MocapStudioView() {
         />
 
         {/* Recorded Clip Editor & Timeline */}
-        <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-2, #161b22)', border: '1px solid var(--line, #2a3240)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ padding: 10, borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 13 }}>Recorded Clip Timeline</strong>
             <input
@@ -929,7 +920,7 @@ export function MocapStudioView() {
       </div>
 
       {/* RIGHT COLUMN: Live AI Telemetry OR Body+Face+Voice Track Merger + Project Clips */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', paddingRight: 4 }}>
+      <div className="mocap-col mocap-right">
         <div className="specialist-tabs" style={{ display: 'flex', gap: 4 }}>
           <button className={rightTab === 'telemetry' ? 'selected small' : 'small'} onClick={() => setRightTab('telemetry')}>
             <Icon name="sliders" size={13} /> Live tracking

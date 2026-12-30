@@ -67,6 +67,7 @@ import {
   type Transform3D,
 } from '@tilewright/runtime';
 import { AssetRecipeSection } from './AssetRecipeSection';
+import { FaceExpressionsSection } from './FaceExpressionsSection';
 import { OutfitSection } from './OutfitSection';
 import { store, useApp } from '../app/store';
 import { studio, useStudio } from '../studio/store';
@@ -389,6 +390,7 @@ export function Inspector3DSection({
                     Online / AI Model…
                   </button>
                 </div>
+                <FaceExpressionsSection entity={entity} showBlinkToggle edit={edit} />
               </>
             )}
 
@@ -1049,6 +1051,7 @@ function MaterialRealismCard({ material, patch }: { material: Material3D; patch:
 }
 
 export function SceneEnvironment3DSection() {
+  const terrainBrush = useApp((s) => s.terrainBrush);
   const doc = store.doc;
   if (!doc) return null;
   const env = defaultEnvironment3D(doc.env3d);
@@ -1225,14 +1228,44 @@ export function SceneEnvironment3DSection() {
             <div className="tw-card-body">
               <CheckField label="Enable Smooth 3D Terrain (use Terrain tool in toolbar)" value={ter.enabled} onChange={(v) => patchTer({ enabled: v })} />
               {ter.enabled && (
-                <div className="insp-grid pair">
-                  <NumberField label="Width (m)" step={4} min={8} max={256} value={ter.width} onCommit={(v) => patchTer({ width: v })} />
-                  <NumberField label="Depth (m)" step={4} min={8} max={256} value={ter.depth} onCommit={(v) => patchTer({ depth: v })} />
-                  <NumberField label="Resolution" step={8} min={8} max={128} value={ter.segments} onCommit={(v) => patchTer({ segments: Math.round(v), heights: undefined })} />
-                  <NumberField label="Height Scale" step={1} min={1} max={40} value={ter.heightScale} onCommit={(v) => patchTer({ heightScale: v })} />
-                  <SelectField<Surface3DKind> label="Ground surface" value={ter.surface ?? 'none'} options={SURFACES} onChange={(v) => patchTer({ surface: v })} />
-                  <NumberField label="Surface relief" step={0.05} min={0} max={2} value={ter.surfaceBump ?? 0.6} onCommit={(v) => patchTer({ surfaceBump: v })} />
-                </div>
+                <>
+                  <div className="insp-grid pair">
+                    <NumberField label="Width (m)" step={4} min={8} max={256} value={ter.width} onCommit={(v) => patchTer({ width: v })} />
+                    <NumberField label="Depth (m)" step={4} min={8} max={256} value={ter.depth} onCommit={(v) => patchTer({ depth: v })} />
+                    <NumberField label="Resolution" step={8} min={8} max={128} value={ter.segments} onCommit={(v) => patchTer({ segments: Math.round(v), heights: undefined })} />
+                    <NumberField label="Height Scale" step={1} min={1} max={40} value={ter.heightScale} onCommit={(v) => patchTer({ heightScale: v })} />
+                    <SelectField<Surface3DKind> label="Ground surface" value={ter.surface ?? 'none'} options={SURFACES} onChange={(v) => patchTer({ surface: v })} />
+                    <NumberField label="Surface relief" step={0.05} min={0} max={2} value={ter.surfaceBump ?? 0.6} onCommit={(v) => patchTer({ surfaceBump: v })} />
+                  </div>
+                  <div data-testid="insp-terrain-brush" className="face3d-sliders">
+                    <label className="face3d-row">
+                      <span>Brush size (m)</span>
+                      <output>{terrainBrush.radius.toFixed(1)}m</output>
+                      <input
+                        data-testid="insp-terrain-brush-radius"
+                        type="range"
+                        min={0.5}
+                        max={20}
+                        step={0.5}
+                        value={terrainBrush.radius}
+                        onChange={(ev) => store.setTerrainBrush({ radius: Number(ev.target.value) })}
+                      />
+                    </label>
+                    <label className="face3d-row">
+                      <span>Brush strength</span>
+                      <output>{terrainBrush.strength.toFixed(2)}</output>
+                      <input
+                        data-testid="insp-terrain-brush-strength"
+                        type="range"
+                        min={0.05}
+                        max={2}
+                        step={0.05}
+                        value={terrainBrush.strength}
+                        onChange={(ev) => store.setTerrainBrush({ strength: Number(ev.target.value) })}
+                      />
+                    </label>
+                  </div>
+                </>
               )}
               <CheckField label="Enable Animated 3D Water Plane" value={wat.enabled} onChange={(v) => patchWat({ enabled: v })} />
               {wat.enabled && (
@@ -1255,7 +1288,7 @@ export function SceneEnvironment3DSection() {
           <span className="tw-chip on">{opt.preset.charAt(0).toUpperCase() + opt.preset.slice(1)}</span>
         </summary>
         <div className="tw-card-body">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 4, marginBottom: 6 }}>
+          <div className="insp-preset-grid" style={{ marginBottom: 6 }}>
             {(['ultra', 'balanced', 'performance', 'potato'] as const).map((p) => (
               <button
                 key={p}

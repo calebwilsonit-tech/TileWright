@@ -323,32 +323,40 @@ class ParticlePool3D {
 
 function makeLabelSprite(label: Label): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 1024;
+  canvas.height = 184;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const weight = label.bold ? 'bold ' : '';
     const style = label.italic ? 'italic ' : '';
-    ctx.font = `${style}${weight}${Math.max(18, Math.round(label.size * 2.2))}px system-ui, sans-serif`;
+    const fontPx = Math.max(54, Math.round(label.size * 3.5));
+    ctx.font = `${style}${weight}${fontPx}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const text = label.text || '';
     const metrics = ctx.measureText(text);
-    const padX = 18;
-    const boxW = Math.min(500, metrics.width + padX * 2);
-    ctx.fillStyle = 'rgba(12, 16, 24, 0.72)';
+    const padX = 44;
+    const boxW = Math.min(996, Math.max(260, metrics.width + padX * 2));
+    const boxH = 140;
+    const x = (canvas.width - boxW) / 2;
+    const y = (canvas.height - boxH) / 2;
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.9)';
     ctx.beginPath();
-    ctx.roundRect((512 - boxW) / 2, 34, boxW, 60, 12);
+    ctx.roundRect(x, y, boxW, boxH, 26);
     ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.stroke();
     ctx.fillStyle = `#${label.color.toString(16).padStart(6, '0')}`;
-    ctx.fillText(text, 256, 65, 480);
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2, boxW - padX * 1.4);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const spr = new THREE.Sprite(mat);
-  spr.scale.set(2.4, 0.6, 1);
+  spr.scale.set(6.4, 1.15, 1);
   return spr;
 }
 
@@ -2130,7 +2138,7 @@ export class Renderer3D {
       disposeObject3D(node.label);
     }
     const spr = makeLabelSprite(lbl);
-    spr.position.set(0, 1.9 + (lbl.lift ?? 0.4), 0);
+    spr.position.set(0, 2.15 + (lbl.lift ?? 0.4), 0);
     node.label = spr;
     node.group.add(spr);
   }

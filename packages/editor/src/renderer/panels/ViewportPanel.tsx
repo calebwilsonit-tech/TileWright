@@ -28,6 +28,7 @@ export function ViewportPanel() {
   const renderMode = useApp((s) => s.renderMode);
   const gizmoMode = useApp((s) => s.gizmoMode);
   const gizmoSpace = useApp((s) => s.gizmoSpace);
+  const terrainBrush = useApp((s) => s.terrainBrush);
   const tool = useApp((s) => s.tool);
   const projectDir = useApp((s) => s.project?.dir);
   const scenePath = useApp((s) => s.scenePath);
@@ -291,6 +292,7 @@ export function ViewportPanel() {
               </button>
               <select
                 data-testid="select-3d-tool"
+                aria-label="3D viewport tool"
                 className="tw-pill-select"
                 value={editTool3d}
                 onChange={(ev) => {
@@ -494,6 +496,59 @@ export function ViewportPanel() {
           </>
         )}
       </div>
+
+      {/* Terrain Sculpt Brush Controls (shown whenever a Terrain sculpt tool is active) */}
+      {renderMode === '3d' && mode === 'edit' && editTool3d.startsWith('sculpt-') && (
+        <div className="vp3d-brush-bar" data-testid="terrain-brush-bar" role="region" aria-label="Terrain brush settings">
+          <strong style={{ fontSize: 12 }}>
+            Terrain: {editTool3d.replace('sculpt-', '').replace(/^./, (c) => c.toUpperCase())}
+          </strong>
+          <label className="vp3d-brush-field">
+            <span>Brush size</span>
+            <input
+              data-testid="terrain-brush-radius"
+              type="range"
+              min={0.5}
+              max={20}
+              step={0.5}
+              value={terrainBrush.radius}
+              onChange={(ev) => {
+                const radius = Number(ev.target.value);
+                store.setTerrainBrush({ radius });
+                vp3dRef.current?.setBrushParams(radius, terrainBrush.strength);
+              }}
+            />
+            <output>{terrainBrush.radius.toFixed(1)}m</output>
+          </label>
+          <label className="vp3d-brush-field">
+            <span>Strength</span>
+            <input
+              data-testid="terrain-brush-strength"
+              type="range"
+              min={0.05}
+              max={2}
+              step={0.05}
+              value={terrainBrush.strength}
+              onChange={(ev) => {
+                const strength = Number(ev.target.value);
+                store.setTerrainBrush({ strength });
+                vp3dRef.current?.setBrushParams(terrainBrush.radius, strength);
+              }}
+            />
+            <output>{terrainBrush.strength.toFixed(2)}</output>
+          </label>
+          <button
+            className="small"
+            data-testid="terrain-brush-done"
+            onClick={() => {
+              setEditTool3d('gizmo');
+              vp3dRef.current?.setEditTool3D('gizmo');
+            }}
+          >
+            Done
+          </button>
+        </div>
+      )}
 
       {/* 2D Iso Viewport Host */}
       <div

@@ -12,6 +12,7 @@ import desertRallyThumb from '../assets/thumbs/desert-rally.jpg';
 import sideThumb from '../assets/thumbs/side-scroller-25d.jpg';
 import topThumb from '../assets/thumbs/hd2d-top-down.jpg';
 import starterRoomThumb from '../assets/thumbs/starter-room.jpg';
+import tutorialRoomThumb from '../assets/thumbs/tutorial-room.jpg';
 
 const SAMPLE_THUMBS: Record<string, string> = Object.fromEntries(
   Object.entries(import.meta.glob<string>('../assets/thumbs/*.jpg', { eager: true, import: 'default' }))
@@ -137,7 +138,7 @@ export function ProjectScreen() {
       onClick={() => void store.newProjectUnique('Tutorial Room', 'empty-iso').then((ok) => ok && tutorial.start())}
     >
       <div className="hub-card-thumb">
-        <Icon name="book" size={34} />
+        <img src={tutorialRoomThumb} alt="" />
       </div>
       <div className="hub-card-body">
         <span className="hub-card-title">Tutorial</span>

@@ -119,13 +119,7 @@ export function SceneTreePanel() {
         <div
           className={`scene-tree-row${isSel ? ' selected' : ''}`}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '4px 6px',
-            paddingLeft: 8 + depth * 16,
-            cursor: 'pointer',
-            borderRadius: 4,
+            paddingLeft: 8 + depth * 14,
             background: isSel ? 'var(--accent)' : 'transparent',
             color: isSel ? 'var(--accent-fg)' : undefined,
             opacity: vis ? 1 : 0.45,
@@ -138,20 +132,20 @@ export function SceneTreePanel() {
             }
           }}
         >
-          <Icon name={iconNameFor(e)} size={14} />
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5 }}>
+          <Icon name={iconNameFor(e)} size={14} style={{ flexShrink: 0 }} />
+          <span className="scene-tree-name" title={e.name || e.id}>
             {e.name || e.id}
           </span>
           {e.components.mocapAvatar ? (
-            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--fg)' }}>
+            <span className="scene-tree-badge">
               MOCAP
             </span>
           ) : null}
           {mesh && (
             <button
+              className="scene-tree-vis"
               title={vis ? 'Hide 3D mesh' : 'Show 3D mesh'}
               aria-label={vis ? `Hide ${e.name || e.id}` : `Show ${e.name || e.id}`}
-              style={{ padding: '2px 4px', opacity: 0.8, display: 'inline-flex', alignItems: 'center' }}
               onClick={(ev) => {
                 ev.stopPropagation();
                 doc.updateEntities([e.id], 'Toggle 3D visibility', (ent) => {
@@ -170,8 +164,8 @@ export function SceneTreePanel() {
   };
 
   return (
-    <div className="panel-body" data-testid="scene-tree-panel" style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
-      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div className="panel-body scene-tree-panel" data-testid="scene-tree-panel">
+      <div className="scene-tree-actions">
         <button
           data-testid="btn-add-3d-node"
           className="primary"
@@ -274,14 +268,15 @@ export function SceneTreePanel() {
       )}
 
       <input
+        className="scene-tree-filter"
         type="search"
+        aria-label="Filter 3D nodes and tags"
         placeholder="Filter 3D nodes & tags..."
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        style={{ width: '100%' }}
       />
 
-      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <div className="scene-tree-list">
         {roots.length === 0 ? (
           <p className="hint">No nodes yet. Click "+ 3D Node" to build your 3D world.</p>
         ) : (
@@ -290,11 +285,10 @@ export function SceneTreePanel() {
       </div>
 
       {selectedId && (
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 6, fontSize: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="scene-tree-parent">
+          <label>
             <span style={{ color: 'var(--muted)' }}>Parent:</span>
             <select
-              style={{ flex: 1 }}
               value={(doc.getEntity(selectedId)?.components[C3D.Transform3D] as Transform3D | undefined)?.parent ?? ''}
               onChange={(e) => reparent(selectedId, e.target.value)}
               disabled={mode === 'play'}

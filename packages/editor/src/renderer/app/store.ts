@@ -292,6 +292,8 @@ export interface AppState {
   gizmoMode: GizmoMode;
   /** Transform gizmo coordinate space ('world' or 'local'). */
   gizmoSpace: 'world' | 'local';
+  /** Active 3D terrain sculpting brush radius (m) and strength. */
+  terrainBrush: { radius: number; strength: number };
   /** Saved AI motion-capture clips in assets/mocap/. */
   mocapClips: string[];
   /** Imported 3D models (.glb/.gltf/.vrm) in assets/models/. */
@@ -374,6 +376,7 @@ const initial: AppState = {
   renderMode: '3d',
   gizmoMode: 'translate',
   gizmoSpace: 'world',
+  terrainBrush: { radius: 3.0, strength: 0.35 },
   mocapClips: [],
   models3d: [],
   garments: [],
@@ -1882,6 +1885,13 @@ class AppStore {
 
   setGizmoSpace(gizmoSpace: 'world' | 'local'): void {
     this.set({ gizmoSpace });
+  }
+
+  setTerrainBrush(patch: Partial<{ radius: number; strength: number }>): void {
+    const cur = this.state.terrainBrush;
+    const radius = Math.max(0.5, Math.min(20, patch.radius ?? cur.radius));
+    const strength = Math.max(0.05, Math.min(2, patch.strength ?? cur.strength));
+    this.set({ terrainBrush: { radius, strength } });
   }
 
   async loadMocapAssets(): Promise<void> {
