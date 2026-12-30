@@ -201,8 +201,14 @@ test('M12: export a game from the editor, run it with no editor, see its script 
   const log = fs.readFileSync(path.join(userData2, 'logs', logs[0]!), 'utf8');
   expect(log).toContain('Cave Quest 1.2');
   expect(log).toContain('Boom from the script');
-  await bad.page.getByTestId('game-crash-quit').click();
-  await bad.app.waitForEvent('close', { timeout: 30_000 }).catch(() => undefined);
+  const closeButton = bad.page.getByTestId('game-crash-quit');
+  await expect(closeButton).toBeVisible();
+  await Promise.all([
+    bad.app.waitForEvent('close', { timeout: 30_000 }),
+    closeButton.click().catch((error: unknown) => {
+      if (!bad.page.isClosed()) throw error;
+    }),
+  ]);
 
   expect(errors).toEqual([]);
   await app.close();

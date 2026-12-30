@@ -1,0 +1,28 @@
+name: Windows startup diagnostics
+
+on:
+  push:
+    branches: [fix/ci]
+    paths: [.github/workflows/ci-windows-diagnostics.yml]
+
+jobs:
+  startup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install install-electron
+      - run: npm run build -w @tilewright/editor
+      - run: npx playwright test e2e/mcp.spec.ts e2e/m17-assistant-3d.spec.ts --grep 'MCP file edits|Claude reads the 3D look'
+        env:
+          TILEWRIGHT_E2E_SOFTWARE_GL: '1'
+          DEBUG: pw:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-startup-traces
+          path: test-results/

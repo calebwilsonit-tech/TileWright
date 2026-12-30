@@ -91,6 +91,7 @@ test('Phase 2: single blocks are edited at any height: gaps for arches, a window
   await expect.poll(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).map.stacks?.length).toBeGreaterThan(0);
   const saved = JSON.parse(fs.readFileSync(file, 'utf8')).map.stacks as { x: number; y: number; blocks: { z: number }[] }[];
   expect(saved.find((s) => s.x === 12 && s.y === 12)!.blocks.map((b) => b.z)).toEqual([2]);
+  await expect(page.getByTestId('dirty')).toHaveText('Saved');
   await page.evaluate(() => window.__store!.closeProject());
   await page.evaluate((d) => window.__store!.openRecent(d), dir);
   await page.getByTestId('editor-shell').waitFor();

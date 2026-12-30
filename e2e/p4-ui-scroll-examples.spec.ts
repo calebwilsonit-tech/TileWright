@@ -141,14 +141,16 @@ test('Add-on: a snapping carousel, a credits roll, a chat log that sticks to the
 
   // the credits: nobody touches anything, and the lines move; after a while they begin again
   await open('Credits');
-  await page.waitForTimeout(400);
-  const seen: number[] = [];
-  for (let i = 0; i < 18; i++) {
-    seen.push(await attr(page, 'tw-ui-Roll', 'data-scroll-y'));
-    await page.waitForTimeout(400);
-  }
-  expect(seen[2]!).toBeGreaterThan(seen[0]!);
-  expect(seen.some((v, i) => i > 0 && v < seen[i - 1]! - 20), 'it came round to the start again').toBe(true);
+  const roll = () => attr(page, 'tw-ui-Roll', 'data-scroll-y');
+  await expect(page.getByTestId('tw-ui-Roll')).toBeVisible();
+  await expect.poll(roll).toBeGreaterThan(await roll());
+  let previous = await roll();
+  await expect.poll(async () => {
+    const position = await roll();
+    const looped = position < previous - 20;
+    previous = position;
+    return looped;
+  }, { message: 'the credits come round to the start again', timeout: 20_000, intervals: [100] }).toBe(true);
   await page.screenshot({ path: shot('p4-scroll-credits.png') });
 
   // the chat log
