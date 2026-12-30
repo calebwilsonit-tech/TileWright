@@ -17,7 +17,7 @@ const GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swifts
 interface Node3D { visible: boolean; position: { y: number }; traverse(f: (o: { name: string; geometry?: { attributes: Record<string, unknown> } }) => void): void }
 interface Game {
   session: { saveTo(slot: string): Promise<string>; loadFrom(slot: string): Promise<string>; sim: { runtime: { vars: Record<string, unknown> }; world: { withTag(t: string): { id: number; get<T>(c: string): T }[] } } };
-  renderer3d: { resetScene(): void; nodes: Map<number, { group: Node3D; lodHigh?: Node3D; lodMedium?: Node3D; lodLow?: Node3D; outfit?: { waiting: boolean; state: { worn: string[]; missing: unknown[]; busy: boolean } } }> };
+  renderer3d: { renderer: { info: { render: { frame: number } } }; resetScene(): void; nodes: Map<number, { group: Node3D; lodHigh?: Node3D; lodMedium?: Node3D; lodLow?: Node3D; outfit?: { waiting: boolean; state: { worn: string[]; missing: unknown[]; busy: boolean } } }> };
 }
 type Win = { __game: Game; __seen: { tier: string; clothes: number }[]; __buffers: number };
 
@@ -111,7 +111,10 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   // ---- the program ----
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
   const executablePath = await make(false);
-  // Stop the editor viewport competing with the standalone game for software rendering.
+  const folder = path.dirname(await make(true));
+  // Release the editor's 3D scene and contexts before running either export.
+  await page.evaluate(() => window.__store!.closeProject());
+  await page.getByTestId('btn-new-project').waitFor();
   const editor = await app.browserWindow(page);
   await editor.evaluate((win) => win.hide());
   const game = await launchElectron({ executablePath, args: GL, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
@@ -126,8 +129,15 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   await g.evaluate(() => {
     const w = window as unknown as Win;
     w.__seen = [];
+    let lastFrame = w.__game.renderer3d.renderer.info.render.frame;
     const look = (): void => {
       const { session, renderer3d } = w.__game;
+      const frame = renderer3d.renderer.info.render.frame;
+      if (frame === lastFrame) {
+        requestAnimationFrame(look);
+        return;
+      }
+      lastFrame = frame;
       const node = renderer3d.nodes.get(session.sim.world.withTag('player')[0]!.id);
       for (const [tier, root] of Object.entries({ high: node?.lodHigh, medium: node?.lodMedium, low: node?.lodLow })) {
         if (!node?.outfit || !node.group.visible || !root?.visible) continue;
@@ -171,7 +181,19 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
     await expect.poll(() => copies(g), { intervals: [100] }).toEqual(all(['boots', 'coat', 'shirt'], SOLE));
     await tell(g, 'off outer');
     await expect.poll(() => copies(g), { intervals: [100] }).toEqual(all(['boots', 'shirt'], SOLE));
-    await g.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
+    // Count three distinct draws, even when the GPU is still finishing a previous frame.
+    await g.evaluate(() => new Promise<void>((done) => {
+      const info = (window as unknown as Win).__game.renderer3d.renderer.info;
+      let last = info.render.frame;
+      let draws = 0;
+      const check = (): void => {
+        if (last !== info.render.frame) draws++;
+        last = info.render.frame;
+        if (draws === 3) done();
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    }));
     kept.push(await g.evaluate(() => (window as unknown as Win).__buffers));
   }
   expect(kept.slice(1)).toEqual([kept[0], kept[0], kept[0]]);
@@ -179,9 +201,6 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   await game.close();
 
   // ---- the page for web browsers, from a plain web server ----
-  await editor.evaluate((win) => win.show());
-  const folder = path.dirname(await make(true));
-  await editor.evaluate((win) => win.hide());
   const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
   const server = http.createServer((req, res) => {
     const file = path.join(folder, ...decodeURIComponent(new URL(req.url!, 'http://x').pathname).split('/').filter((p) => p && p !== '..'));
