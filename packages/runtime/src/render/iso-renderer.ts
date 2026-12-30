@@ -342,24 +342,60 @@ export class IsoRenderer {
     };
     const leftPts = cornerPts(sides.left);
     const rightPts = cornerPts(sides.right);
+    const lVec = unrotateVec(0, 1, this.view);
+    const rVec = unrotateVec(1, 0, this.view);
     const cells: number[] = [];
+    // Draw exposed outer skirts first (interior skirts are completely covered by the flat neighbour in front).
     for (const item of items) {
       const def = this.tileset[item.tile] ?? MISSING_TILE;
       const p = gridToScreen(item.x + 0.5, item.y + 0.5, 0, this.iso);
       const ox = p.x;
       const oy = p.y;
-      g.poly([leftPts[0]! + ox, leftPts[1]! + oy, leftPts[2]! + ox, leftPts[3]! + oy, leftPts[4]! + ox, leftPts[5]! + oy, leftPts[6]! + ox, leftPts[7]! + oy]).fill(def.left);
-      g.poly([rightPts[0]! + ox, rightPts[1]! + oy, rightPts[2]! + ox, rightPts[3]! + oy, rightPts[4]! + ox, rightPts[5]! + oy, rightPts[6]! + ox, rightPts[7]! + oy]).fill(def.right);
-      const top = [nx + ox, ny + oy, ex + ox, ey + oy, sx + ox, sy + oy, wx + ox, wy + oy];
-      g.poly(top).fill(def.top);
-      g.poly(top).stroke({ width: 1, color: shade(def.top, 0.85), alpha: 0.6 });
+      if (!map.inBounds(item.x + lVec.x, item.y + lVec.y) || map.getTile(item.x + lVec.x, item.y + lVec.y) === 0) {
+        g.poly([leftPts[0]! + ox, leftPts[1]! + oy, leftPts[2]! + ox, leftPts[3]! + oy, leftPts[4]! + ox, leftPts[5]! + oy, leftPts[6]! + ox, leftPts[7]! + oy]).fill(def.left);
+      }
+      if (!map.inBounds(item.x + rVec.x, item.y + rVec.y) || map.getTile(item.x + rVec.x, item.y + rVec.y) === 0) {
+        g.poly([rightPts[0]! + ox, rightPts[1]! + oy, rightPts[2]! + ox, rightPts[3]! + oy, rightPts[4]! + ox, rightPts[5]! + oy, rightPts[6]! + ox, rightPts[7]! + oy]).fill(def.right);
+      }
       const cellKey = item.y * map.width + item.x;
       cells.push(cellKey);
       this.flatCells.add(cellKey);
     }
+    const firstTile = items[0]!.tile;
+    const uniformFull = items.length === (x1 - x0) * (y1 - y0) && items.every((it) => it.tile === firstTile);
+    if (uniformFull) {
+      const def = this.tileset[firstTile] ?? MISSING_TILE;
+      const c00 = gridToScreen(x0, y0, 0, this.iso);
+      const c10 = gridToScreen(x1, y0, 0, this.iso);
+      const c11 = gridToScreen(x1, y1, 0, this.iso);
+      const c01 = gridToScreen(x0, y1, 0, this.iso);
+      g.poly([c00.x, c00.y, c10.x, c10.y, c11.x, c11.y, c01.x, c01.y]).fill(def.top);
+      // Draw interior grid lines once (blended alpha matches two overlapping 0.6 strokes) and border lines at 0.6.
+      for (let x = x0 + 1; x < x1; x++) {
+        const a = gridToScreen(x, y0, 0, this.iso);
+        const b = gridToScreen(x, y1, 0, this.iso);
+        g.moveTo(a.x, a.y).lineTo(b.x, b.y);
+      }
+      for (let y = y0 + 1; y < y1; y++) {
+        const a = gridToScreen(x0, y, 0, this.iso);
+        const b = gridToScreen(x1, y, 0, this.iso);
+        g.moveTo(a.x, a.y).lineTo(b.x, b.y);
+      }
+      if (x1 - x0 > 1 || y1 - y0 > 1) g.stroke({ width: 1, color: shade(def.top, 0.85), alpha: 0.84 });
+      g.poly([c00.x, c00.y, c10.x, c10.y, c11.x, c11.y, c01.x, c01.y]).stroke({ width: 1, color: shade(def.top, 0.85), alpha: 0.6 });
+    } else {
+      for (const item of items) {
+        const def = this.tileset[item.tile] ?? MISSING_TILE;
+        const p = gridToScreen(item.x + 0.5, item.y + 0.5, 0, this.iso);
+        const ox = p.x;
+        const oy = p.y;
+        const top = [nx + ox, ny + oy, ex + ox, ey + oy, sx + ox, sy + oy, wx + ox, wy + oy];
+        g.poly(top).fill(def.top);
+        g.poly(top).stroke({ width: 1, color: shade(def.top, 0.85), alpha: 0.6 });
+      }
+    }
     const mid = rotateGrid((cx + 0.5) * c, (cy + 0.5) * c, this.iso);
     g.zIndex = Math.round((mid.x + mid.y) * 100);
-    g.cacheAsTexture({ resolution: this.app.renderer.resolution, antialias: false });
     this.flatLayer.addChild(g);
     this.flatChunks.set(key, { gfx: g, cells });
   }

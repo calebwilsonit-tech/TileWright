@@ -87,6 +87,8 @@ export class Viewport3DController {
   private wireframe = false;
   private editDirty = true;
   private mapDirty = true;
+  private renderDirty = true;
+  private lastEditRender = 0;
   private snap: Snap3DSettings = { enabled: false, translateStep: 0.5, rotateDeg: 15, scaleStep: 0.1 };
   private editTool: Viewport3DEditTool = 'gizmo';
   private brushRadius = 3.0;
@@ -114,6 +116,7 @@ export class Viewport3DController {
 
   screenshot(): string | null {
     if (this.disposed || !this.renderer3d.canvas.getClientRects().length) return null;
+    this.renderDirty = true;
     this.frame(0);
     const capture = this.renderer3d.canvas.toDataURL('image/png');
     return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
@@ -131,6 +134,9 @@ export class Viewport3DController {
     this.orbit.minDistance = 1.2;
     this.orbit.target.set(8, 0.8, 8);
     this.orbit.update();
+    this.orbit.addEventListener('change', () => {
+      this.renderDirty = true;
+    });
 
     // TransformControls (3D Move / Rotate / Scale gizmo)
     this.gizmo = new TransformControls(this.renderer3d.camera, this.renderer3d.canvas);
@@ -240,7 +246,10 @@ export class Viewport3DController {
     const ro = new ResizeObserver(() => {
       const w = host.clientWidth;
       const h = host.clientHeight;
-      if (w > 0 && h > 0) this.renderer3d.resize(w, h);
+      if (w > 0 && h > 0) {
+        this.renderer3d.resize(w, h);
+        this.renderDirty = true;
+      }
     });
     ro.observe(host);
     this.cleanup.push(() => ro.disconnect());
@@ -659,6 +668,17 @@ export class Viewport3DController {
     this.orbit.enabled = !this.draggingGizmo && !this.sculpting && this.editTool === 'gizmo';
     this.renderer3d.activeCamera = this.renderer3d.camera;
 
+    this.updateFlyCamera(dt);
+    this.orbit.update();
+
+    const now = performance.now();
+    const activeInteraction = this.draggingGizmo || this.sculpting || this.rightMouseDown || this.flyKeys.size > 0 || Boolean(mocapHub.latestFrame);
+    const needsSync = this.mapDirty || this.editDirty || activeInteraction;
+    const needsRender = needsSync || this.renderDirty || now - this.lastEditRender >= 500;
+    if (!needsRender) return;
+    this.renderDirty = false;
+    this.lastEditRender = now;
+
     const doc = this.doc;
     if (doc) {
       if (this.mapDirty) {
@@ -689,8 +709,6 @@ export class Viewport3DController {
       }
     }
 
-    this.updateFlyCamera(dt);
-    this.orbit.update();
     this.renderer3d.render();
   }
 
