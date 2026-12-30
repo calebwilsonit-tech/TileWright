@@ -28,17 +28,15 @@ def squared(path, folder, side=1024, room=1.1, clear=False):
     boxes = {k: im.getchannel("A").point(lambda a: 255 * (a > 8)).getbbox() for k, im in ims.items()}
     if missing := [k for k, box in boxes.items() if not box]:
         raise ValueError("No foreground in the " + ", ".join(missing) + " reference image")
+    # Compute final target height directly so wide/short views never allocate an oversized intermediate resize.
+    max_aspect = max((b[2] - b[0]) / (b[3] - b[1]) for b in boxes.values())
+    target_h = side / (max(1.0, max_aspect) * room)
     out = {}
-    tall = max(b[3] - b[1] for b in boxes.values())
     for k, im in ims.items():
         l, t, r, b = boxes[k]
         cut = im.crop((l, t, r, b))
-        cut = cut.resize((max(1, round(cut.width * tall / cut.height)), tall), Image.LANCZOS)  # every view is as tall as the front
-        out[k] = cut
-    size = max(max(c.size) for c in out.values()) * room
-    for k, cut in out.items():
-        s = side / size
-        cut = cut.resize((max(1, round(cut.width * s)), max(1, round(cut.height * s))), Image.LANCZOS)
+        target_w = target_h * (cut.width / cut.height)
+        cut = cut.resize((max(1, round(target_w)), max(1, round(target_h))), Image.LANCZOS)
         im = Image.new("RGBA", (side, side), (0, 0, 0, 0))
         im.paste(cut, ((side - cut.width) // 2, (side - cut.height) // 2))
         f = Path(folder) / f"{k}.png"

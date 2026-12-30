@@ -803,6 +803,8 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
 
     me = src.data
     n_verts = len(me.vertices)
+    if n_verts == 0:
+        raise RuntimeError("Source vegetation mesh has no vertices.")
     verts = np.empty(n_verts * 3, np.float32)
     me.vertices.foreach_get("co", verts)
     verts = verts.reshape(-1, 3)
@@ -868,6 +870,10 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
 
     if is_leaf.mean() < 0.05:
         is_leaf = z_norm > (0.12 if traits["shrub"] else 0.35)
+    if not is_leaf.any():
+        # Degenerate flat/near-flat source where height fallback leaves zero canopy vertices:
+        # treat the full footprint as canopy and let the woody base synthesizer build stems.
+        is_leaf = np.ones(n_verts, dtype=bool)
 
     leaf_verts = verts[is_leaf]
     leaf_norms = norms[is_leaf]
@@ -920,26 +926,39 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
             dead = [f for c in comps[1:] for f in c if len(c) < 0.04 * len(keep_comp)]
             if dead:
                 bmesh.ops.delete(bm, geom=dead, context="FACES")
-        # Gentle smoothing on cut branch tips
-        open_verts = [v for v in bm.verts if v.is_boundary]
-        if open_verts:
-            bmesh.ops.smooth_vert(bm, verts=open_verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
-        bm.to_mesh(wood_obj.data)
-        bm.free()
-        # Decimate trunk cleanly (~2100 tris) so foliage keeps the majority of the LOD0 budget
-        w_tris = sum(len(p.vertices) - 2 for p in wood_obj.data.polygons)
-        if w_tris > 2400:
-            bpy.ops.object.select_all(action="DESELECT")
-            wood_obj.select_set(True)
-            bpy.context.view_layer.objects.active = wood_obj
-            dm = wood_obj.modifiers.new("trunk_dec", "DECIMATE")
-            dm.ratio = 2100 / w_tris
-            bpy.ops.object.modifier_apply(modifier=dm.name)
-        for p in wood_obj.data.polygons:
-            p.use_smooth = True
-        _cylinder_uv_project(wood_obj.data, float(span[2]))
-        wood_obj.data.materials.clear()
-        wood_obj.data.materials.append(bark_mat)
+        # Drop any isolated vertices left after face deletion
+        loose_verts = [v for v in bm.verts if not v.link_faces]
+        if loose_verts:
+            bmesh.ops.delete(bm, geom=loose_verts, context="VERTS")
+        if not len(bm.faces) or not len(bm.verts):
+            bm.free()
+            bpy.data.objects.remove(wood_obj, do_unlink=True)
+            wood_obj = None
+        else:
+            # Gentle smoothing on cut branch tips
+            open_verts = [v for v in bm.verts if v.is_boundary]
+            if open_verts:
+                bmesh.ops.smooth_vert(bm, verts=open_verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+            bm.to_mesh(wood_obj.data)
+            bm.free()
+            # Decimate trunk cleanly (~2100 tris) so foliage keeps the majority of the LOD0 budget
+            w_tris = sum(len(p.vertices) - 2 for p in wood_obj.data.polygons)
+            if w_tris > 2400:
+                bpy.ops.object.select_all(action="DESELECT")
+                wood_obj.select_set(True)
+                bpy.context.view_layer.objects.active = wood_obj
+                dm = wood_obj.modifiers.new("trunk_dec", "DECIMATE")
+                dm.ratio = 2100 / w_tris
+                bpy.ops.object.modifier_apply(modifier=dm.name)
+            if not len(wood_obj.data.polygons) or not len(wood_obj.data.vertices):
+                bpy.data.objects.remove(wood_obj, do_unlink=True)
+                wood_obj = None
+            else:
+                for p in wood_obj.data.polygons:
+                    p.use_smooth = True
+                _cylinder_uv_project(wood_obj.data, float(span[2]))
+                wood_obj.data.materials.clear()
+                wood_obj.data.materials.append(bark_mat)
 
     # Add inner woody stems (for shrubs) or supporting canopy sub-twigs (for trees) so foliage is anchored to wood
     stem_bm = bmesh.new()
@@ -949,24 +968,29 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
     canopy_radii = np.maximum((canopy_hi - canopy_lo) * 0.5, 0.05)
 
     if wood_obj is None:
-        # Shrub multi-stem woody root/branch skeleton spread naturally across the base (never pinched to a single stalk)
+        # Shrub or fallback multi-stem woody root/branch skeleton spread naturally across the base (never pinched to a single stalk)
         n_stems = 12
-        targets_idx = _voxel_blue_noise(leaf_verts, float(span.max()) * 0.22, rng, n_stems)
+        base_span = max(float(span.max()), 0.25)
+        targets_idx = _voxel_blue_noise(leaf_verts, base_span * 0.22, rng, n_stems)
+        min_stem_z = lo[2] + max(float(span[2]) * 0.35, min(base_span * 0.12, 0.25))
         for s_idx, ti in enumerate(targets_idx):
             dst = leaf_verts[ti] * 0.58 + canopy_center * 0.42
-            dst[2] = max(dst[2], lo[2] + span[2] * 0.35)
+            dst[2] = max(dst[2], min_stem_z)
             az = s_idx * (math.tau / max(len(targets_idx), 1)) + rng.uniform(-0.3, 0.3)
-            foot_r = float(min(span[0], span[1])) * rng.uniform(0.08, 0.19)
-            foot = np.array([canopy_center[0] + math.cos(az) * foot_r, canopy_center[1] + math.sin(az) * foot_r, lo[2] + span[2] * 0.01], np.float32)
-            mid = foot * 0.45 + dst * 0.55 + np.array([rng.uniform(-0.04, 0.04) * span[0], rng.uniform(-0.04, 0.04) * span[1], span[2] * 0.06], np.float32)
-            r0 = float(span.max()) * rng.uniform(0.012, 0.019)
+            foot_r = max(float(min(span[0], span[1])), 0.08) * rng.uniform(0.08, 0.19)
+            foot = np.array([canopy_center[0] + math.cos(az) * foot_r, canopy_center[1] + math.sin(az) * foot_r, lo[2] + float(span[2]) * 0.01], np.float32)
+            mid = foot * 0.45 + dst * 0.55 + np.array([rng.uniform(-0.04, 0.04) * float(span[0]), rng.uniform(-0.04, 0.04) * float(span[1]), max(float(span[2]) * 0.06, 0.02)], np.float32)
+            r0 = base_span * rng.uniform(0.012, 0.019)
             _add_tube(stem_bm, [foot, mid, dst], [r0, r0 * 0.65, r0 * 0.25], sides=6, uv_layer=stem_uv, v_scale=2.0 / max(float(span[2]), 0.3))
-        stems_me = bpy.data.meshes.new("stems")
-        stem_bm.to_mesh(stems_me)
-        stem_bm.free()
-        stems_me.materials.append(bark_mat)
-        wood_obj = bpy.data.objects.new("stems", stems_me)
-        bpy.context.scene.collection.objects.link(wood_obj)
+        if len(stem_bm.faces):
+            stems_me = bpy.data.meshes.new("stems")
+            stem_bm.to_mesh(stems_me)
+            stem_bm.free()
+            stems_me.materials.append(bark_mat)
+            wood_obj = bpy.data.objects.new("stems", stems_me)
+            bpy.context.scene.collection.objects.link(wood_obj)
+        else:
+            stem_bm.free()
     else:
         # Connect outer foliage sub-clusters back to nearest upper wood vertices with tapered twigs
         w_pts = np.empty(len(wood_obj.data.vertices) * 3, np.float32)
@@ -1002,7 +1026,7 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
         stem_bm.free()
 
     # --- 2. Build 3-tier layered curved leaf-card canopy following the local foliage volume ---
-    canopy_extent = float(np.linalg.norm(canopy_hi - canopy_lo))
+    canopy_extent = max(float(np.linalg.norm(canopy_hi - canopy_lo)), 0.25)
     # Target ~1150 cards for a tree (~4600 tris), ~860 cards for a shrub (~3440 tris)
     total_cards = 860 if traits["shrub"] else 1150
     base_card = canopy_extent * (0.135 if traits["shrub"] else 0.105)
@@ -1093,6 +1117,16 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
             sizes.append(base_card * rng.uniform(0.88, 1.18))
             tints.append(_tint_at(med_leaf, rng.uniform(0.68, 0.88)))
 
+    if not centers:
+        # Ensure degenerate inputs always produce a non-empty canopy envelope
+        for k in range(12):
+            az = k * (math.tau / 12.0)
+            d = np.array([math.cos(az), math.sin(az), 0.35], np.float32)
+            centers.append(canopy_center + d * (base_card * 0.4))
+            dirs.append(d)
+            sizes.append(base_card)
+            tints.append(np.array([1.0, 1.0, 1.0], np.float32))
+
     foliage_obj = _build_curved_fronds(centers, dirs, sizes, tints, canopy_center, canopy_radii, seed=seed, name="foliage")
     foliage_obj.data.materials.append(foliage_mat)
 
@@ -1100,7 +1134,9 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
     bpy.data.objects.remove(src, do_unlink=True)
 
     # Ensure ground contact (z_min == 0)
-    final_obs = [o for o in (wood_obj, foliage_obj) if o is not None]
+    final_obs = [o for o in (wood_obj, foliage_obj) if o is not None and len(o.data.vertices) > 0 and len(o.data.polygons) > 0]
+    if not final_obs:
+        raise RuntimeError("Degenerate vegetation source produced no output geometry.")
     min_z = min(min((o.matrix_world @ v.co).z for v in o.data.vertices) for o in final_obs)
     for o in final_obs:
         o.location.z -= min_z

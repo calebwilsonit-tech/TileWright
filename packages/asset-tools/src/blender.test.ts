@@ -172,6 +172,94 @@ for v in obj.data.vertices:
       expect(shrubSlim.lods[0]!.ways.foliage).toBe('leaves');
       expect(shrubSlim.lods[0]!.ways.trunk).toBe('collapse and bake');
       expect(shrubSlim.lods[1]!.triangles).toBeLessThan(shrubSlim.lods[0]!.triangles);
+
+      // 5. Degenerate vegetation meshes: flat plane (zero canopy height) & isolated wood vertices (zero extracted wood faces)
+      const flatScript = `
+import bpy
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=6, y_subdivisions=6, size=2.0, location=(0, 0, 0))
+obj = bpy.context.active_object
+obj.name = "flat_veg"
+`;
+      await runAssetTool('run_model_script', { name: 'flat-veg', script: flatScript }, { root });
+      const { executable } = await blenderStatus();
+      const flatOut = path.join(root, 'assets/models/flat-veg-upgraded.glb');
+      const flatRes = await runBlender(
+        { kind: 'tw_foliage', job: { model: path.join(root, 'assets/models/flat-veg.glb'), glb: flatOut, prompt: 'gnarled oak tree', seed: 7 } },
+        { executable: executable! },
+      );
+      const flatFoliage = (flatRes.report as { foliage: { leafCards: number; woodTriangles: number; foliageTriangles: number } }).foliage;
+      expect(flatFoliage.leafCards).toBeGreaterThan(0);
+      expect(flatFoliage.foliageTriangles).toBeGreaterThan(0);
+      expect(flatFoliage.woodTriangles).toBeGreaterThan(0);
+
+      // Isolated wood vertices where every face has >= 2 leaf vertices -> extracted wood mesh is empty and must fall back cleanly
+      const emptyWoodScript = `
+import bpy, math
+verts, faces = [], []
+for i in range(20):
+    a0, a1 = i * math.tau / 20.0, (i + 0.7) * math.tau / 20.0
+    b = len(verts)
+    # 1 low wood vertex (z=0) + 2 high green leaf vertices (z=1.5): 33% wood vertices, 0 wood-majority faces
+    verts += [(math.cos(a0) * 0.2, math.sin(a0) * 0.2, 0.0), (math.cos(a0), math.sin(a0), 1.5), (math.cos(a1), math.sin(a1), 1.5)]
+    faces.append((b, b + 1, b + 2))
+me = bpy.data.meshes.new("sparse_wood")
+me.from_pydata(verts, [], faces)
+col = me.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+for i, v in enumerate(me.vertices):
+    col.data[i].color = (0.08, 0.05, 0.03, 1.0) if v.co.z < 0.2 else (0.04, 0.35, 0.05, 1.0)
+obj = bpy.data.objects.new("sparse_wood", me)
+bpy.context.scene.collection.objects.link(obj)
+`;
+      await runAssetTool('run_model_script', { name: 'sparse-wood', script: emptyWoodScript }, { root });
+      const sparseOut = path.join(root, 'assets/models/sparse-wood-upgraded.glb');
+      const sparseRes = await runBlender(
+        { kind: 'tw_foliage', job: { model: path.join(root, 'assets/models/sparse-wood.glb'), glb: sparseOut, prompt: 'oak tree', seed: 9 } },
+        { executable: executable! },
+      );
+      const sparseFoliage = (sparseRes.report as { foliage: { leafCards: number; woodTriangles: number; foliageTriangles: number } }).foliage;
+      expect(sparseFoliage.leafCards).toBeGreaterThan(0);
+      expect(sparseFoliage.foliageTriangles).toBeGreaterThan(0);
+      expect(sparseFoliage.woodTriangles).toBeGreaterThan(0);
+
+      // 6. slim_blender.leaves(): guard zero surviving cards after remove_doubles and stable spatial ordering
+      const leavesEdgeScript = `
+import bpy, sys, os
+sys.path.insert(0, ${JSON.stringify(fileURLToPath(new URL('../py', import.meta.url)))})
+import slim_blender
+
+# Case A: degenerate zero-area cards that all collapse under remove_doubles
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("zero_cards")
+verts = [(0.0, 0.0, 0.0), (1e-9, 0.0, 0.0), (0.0, 1e-9, 0.0), (1.0, 0.0, 0.0)] * 4
+faces = [(i * 4, i * 4 + 1, i * 4 + 2) for i in range(4)]
+me.from_pydata(verts, [], faces)
+obj = bpy.data.objects.new("zero_cards", me)
+bpy.context.scene.collection.objects.link(obj)
+res = slim_blender.leaves(obj, 1)
+assert res is not None, "zero_cards should not crash"
+
+# Case B: multiple cards in the same spatial bin produce deterministic output across runs
+def run_same_bin():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    m = bpy.data.meshes.new("bin_cards")
+    vs, fs = [], []
+    for k in range(20):
+        ox = 0.001 * k
+        b = len(vs)
+        vs += [(ox, 0.0, 0.0), (ox + 0.01, 0.0, 0.0), (ox + 0.01, 0.01, 0.0), (ox, 0.01, 0.0)]
+        fs.append((b, b + 1, b + 2, b + 3))
+    m.from_pydata(vs, [], fs)
+    o = bpy.data.objects.new("bin_cards", m)
+    bpy.context.scene.collection.objects.link(o)
+    out = slim_blender.leaves(o, 10)
+    return sorted(round(v.co.x, 5) for v in out.data.vertices)
+
+a, b = run_same_bin(), run_same_bin()
+assert a == b and len(a) > 0, f"unstable leaf card order: {a} != {b}"
+print("LEAVES_EDGE_OK")
+`;
+      const { stdout: leavesOut } = await promisify(execFile)(executable!, ['-b', '--factory-startup', '--python-exit-code', '1', '--python-expr', leavesEdgeScript]);
+      expect(leavesOut).toContain('LEAVES_EDGE_OK');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

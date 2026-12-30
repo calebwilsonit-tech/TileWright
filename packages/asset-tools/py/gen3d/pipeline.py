@@ -18,13 +18,46 @@ def step(label, script, *args):
     subprocess.run([sys.executable, "-E", "-s", "-u", script + ".py", *args], check=True)
 
 
-def prepare_front(drawing, front_path, cut_path):
+ALLOWED_DRAWING_FORMATS = frozenset({"PNG", "JPEG", "WEBP"})
+MAX_DRAWING_DIM = 2048
+MAX_DRAWING_PIXELS = 64_000_000
+MAX_DRAWING_ASPECT = 8.0
+
+
+def prepare_front(drawing, front_path, cut_path, max_dim=MAX_DRAWING_DIM):
     """Use a supplied drawing directly as front.png; preserve its alpha cutout if it already has one."""
+    import warnings
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageOps, UnidentifiedImageError
     from scipy.ndimage import distance_transform_edt
 
-    rgba = Image.open(drawing).convert("RGBA")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            im = Image.open(drawing, formats=tuple(sorted(ALLOWED_DRAWING_FORMATS)))
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as err:
+        raise ValueError(f"Drawing exceeds maximum allowed resolution: {err}") from err
+    except UnidentifiedImageError as err:
+        raise ValueError("Unsupported drawing format; expected PNG, JPEG, or WebP.") from err
+
+    with im:
+        if im.format not in ALLOWED_DRAWING_FORMATS:
+            raise ValueError(f"Unsupported drawing format {im.format!r}; expected PNG, JPEG, or WebP.")
+        w, h = im.size
+        if w < 1 or h < 1:
+            raise ValueError(f"Invalid drawing dimensions: {w}x{h}.")
+        if w * h > MAX_DRAWING_PIXELS:
+            raise ValueError(f"Drawing resolution {w}x{h} ({w * h:,} pixels) exceeds the {MAX_DRAWING_PIXELS:,}-pixel limit.")
+        aspect = max(w, h) / min(w, h)
+        if aspect > MAX_DRAWING_ASPECT:
+            raise ValueError(f"Drawing aspect ratio {w}x{h} ({aspect:.1f}:1) exceeds the {MAX_DRAWING_ASPECT:g}:1 limit.")
+        rgba = ImageOps.exif_transpose(im).convert("RGBA")
+
+    w, h = rgba.size
+    if max(w, h) > max_dim:
+        scale = max_dim / max(w, h)
+        rgba = rgba.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+
     bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
     Image.alpha_composite(bg, rgba).convert("RGB").save(front_path)
     arr = np.asarray(rgba)
@@ -32,8 +65,9 @@ def prepare_front(drawing, front_path, cut_path):
     transparent = alpha < 128
     opaque = alpha >= 128
     if transparent.mean() > 0.01 and opaque.mean() > 0.01:
-        near = distance_transform_edt(alpha < 242, return_distances=False, return_indices=True)
-        rgb = np.where((alpha < 242)[..., None], arr[..., :3][tuple(near)], arr[..., :3])
+        fill_from = (alpha >= 242) if (alpha >= 242).any() else opaque
+        near = distance_transform_edt(~fill_from, return_distances=False, return_indices=True)
+        rgb = np.where(transparent[..., None], arr[..., :3][tuple(near)], arr[..., :3])
         Image.fromarray(np.dstack([rgb, alpha])).save(cut_path)
         return True
     return False

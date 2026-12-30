@@ -371,21 +371,28 @@ def leaves(o, target):
     bm.from_mesh(c.data)
     size = max((v.co.length for v in bm.verts), default=1)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=size * 1e-6)
-    left, cards = set(bm.faces), []
-    while left:
-        stack, card = [left.pop()], []
+    seen, cards = set(), []
+    for seed_f in bm.faces:
+        if seed_f in seen:
+            continue
+        seen.add(seed_f)
+        stack, card = [seed_f], []
         while stack:
             f = stack.pop()
             card.append(f)
             for e in f.edges:
                 for g in e.link_faces:
-                    if g in left:
-                        left.discard(g)
+                    if g not in seen:
+                        seen.add(g)
                         stack.append(g)
         cards.append(card)
+    if not cards:
+        bm.free()
+        return c
     keep = max(0.02, target / now)
     middle = np.array([np.mean([f.calc_center_median() for f in c_], axis=0) for c_ in cards])
-    order = np.lexsort(np.floor((middle - middle.min(0)) / max(np.ptp(middle, 0).max() / 9, 1e-9)).T)
+    bins = np.floor((middle - middle.min(0)) / max(np.ptp(middle, 0).max() / 9, 1e-9))
+    order = np.lexsort((middle[:, 2], middle[:, 1], middle[:, 0], bins[:, 0], bins[:, 1], bins[:, 2]))
     chosen, acc = set(), 0.0
     for i in order:  # evenly through space, not in one place
         acc += keep

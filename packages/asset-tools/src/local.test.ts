@@ -115,6 +115,24 @@ it('supports triangle reduction and LOD baking for every asset kind through redu
     const lod0 = await fs.readFile(path.join(root, `assets/models/${outName}.glb`));
     const json = JSON.parse(lod0.subarray(20, 20 + lod0.readUInt32LE(12)).toString('utf8')) as { scenes: { extras?: { tw_lods?: number } }[] };
     expect(json.scenes[0]!.extras?.tw_lods).toBe(2);
+
+    // Also exercise actual CLI `reduce` parsing across every asset kind
+    const cliSeen: Record<string, unknown>[] = [];
+    const cliOpts = options();
+    cliOpts.run = async ({ kind: jobKind, job }) => {
+      expect(jobKind).toBe('slim_blender');
+      cliSeen.push(job);
+      for (let i = 0; i < (job.lods as number[]).length; i++) {
+        await fs.writeFile(path.join(String(job.out), `${String(job.name)}-lod${i}.glb`), minimalGlb());
+      }
+      return { report: { before: 10000, budget: 3500, lods: [{ triangles: 3400 }, { triangles: 1360 }] }, log: '' };
+    };
+    const cliName = `cli-slim-${kind}`;
+    const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: cliOpts };
+    expect(await cli(['reduce', 'assets/models/source.glb', '--name', cliName, '--kind', kind, '--use', 'background', '--triangles', '3500', '--lods', '1,0.4'], io), String(io.err.mock.calls)).toBe(0);
+    expect(cliSeen).toHaveLength(1);
+    expect(cliSeen[0]).toMatchObject({ name: cliName, kind, use: 'background', triangles: 3500, lods: [1, 0.4] });
+    expect(existsSync(path.join(root, `assets/models/${cliName}-lod1.glb`))).toBe(true);
   }
 });
 
