@@ -579,7 +579,15 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     if cloth is None:
         v, tris = body.verts, np.array(body.faces)
         plain = blank(v, arms(v, vertex_normals(v, tris), bones), bones)
-        prot_pre = up(blank(p, arms(p, A.nrm[ys, xs], bones), bones))
+        B_pre = pt.Atlas(v, body.faces, body.tex, whole)
+        prot_pre = np.zeros((whole, whole), np.float32)
+        for j in range(0, whole, 256):
+            m = B_pre.mask[j : j + 256]
+            if m.any():
+                q = B_pre.pos[j : j + 256][m].astype(float)
+                prot_pre[j : j + 256][m] = blank(q, arms(q, B_pre.nrm[j : j + 256][m], bones), bones)
+        prot_pre = pt.grow(prot_pre, B_pre.mask, 8)
+        del B_pre
         torso.shaped(v, tris, (1 - plain) * smooth(0, 25, top - v[:, 1]) * smooth(20, 90, v[:, 1] - max(bones["leftFoot"][1], bones["rightFoot"][1])), build, bones)
         eased(v, tris, 0.6 * plain, 40)
         levelled(v, tris, plain * smooth(bones["hips"][1], bones["spine"][1], v[:, 1]))
