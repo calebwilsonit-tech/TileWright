@@ -32,6 +32,10 @@ Clothes go on and come off in the editor and in a running game:
 
 ![A dressed character in the Tilewright engine, standing, turning and walking](docs/images/outfits.jpg)
 
+Trees and shrubs get layered alpha-tested leaf cards and 3-tier LODs automatically, whether generated locally or by script:
+
+![A gnarled oak tree and bushy berry shrub made with Tilewright botanical foliage and LODs](docs/images/vegetation.jpg)
+
 ---
 
 ## Highlights
