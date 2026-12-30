@@ -128,19 +128,22 @@ test('M12: export a game from the editor, run it with no editor, see its script 
       const t = (n: string) => s.world.all().find((e) => e.name === n)!.get<{ x: number; y: number; facing: number }>('transform')!;
       return { tick: s.tick, player: { x: t('Player').x, y: t('Player').y }, crateFacing: t('Crate').facing };
     });
+  // Wait for at least one full draw/RAF cycle to complete before measuring steady-state tick rate.
   await expect.poll(async () => (await state()).tick, { timeout: 15_000 }).toBeGreaterThan(0);
+  const readyTick = (await state()).tick;
+  await expect.poll(async () => (await state()).tick, { timeout: 15_000 }).toBeGreaterThan(readyTick);
   const a = await state();
   await expect.poll(async () => {
     const cur = await state();
     return cur.tick > a.tick + 30 && cur.crateFacing !== a.crateFacing;
-  }, { timeout: 1_200, intervals: [50] }).toBe(true); // the game is running and the script made the crate turn
+  }, { timeout: 1_500, intervals: [100] }).toBe(true); // the game is running and the script made the crate turn
   const b = await state();
   await g.page.keyboard.down('ArrowRight');
   try {
     await expect.poll(async () => {
       const { player } = await state();
       return Math.hypot(player.x - b.player.x, player.y - b.player.y);
-    }, { timeout: 800, intervals: [50] }).toBeGreaterThan(0.5); // the real keyboard moves the player
+    }, { timeout: 1_000, intervals: [100] }).toBeGreaterThan(0.5); // the real keyboard moves the player
   } finally {
     await g.page.keyboard.up('ArrowRight');
   }

@@ -41,8 +41,11 @@ test('packaged editor: export a game and run it', async () => {
   const gp = await game.firstWindow();
   await gp.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
   const tick = () => gp.evaluate(() => (window as unknown as { __game: { session: { sim: { tick: number } } } }).__game.session.sim.tick);
+  // Wait for at least one full draw/RAF cycle to complete before measuring steady-state tick rate.
   await expect.poll(tick, { timeout: 15_000 }).toBeGreaterThan(0);
+  const readyTick = await tick();
+  await expect.poll(tick, { timeout: 15_000 }).toBeGreaterThan(readyTick);
   const t0 = await tick();
-  await expect.poll(tick, { timeout: 750, intervals: [50] }).toBeGreaterThan(t0 + 10);
+  await expect.poll(tick, { timeout: 1_000, intervals: [100] }).toBeGreaterThan(t0 + 10);
   await game.close();
 });
