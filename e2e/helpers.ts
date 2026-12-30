@@ -58,10 +58,15 @@ export async function createProjectViaUi(page: Page, name: string, template: str
 
 /** Open a panel tab if already docked, or open it via the Tools menu. */
 export async function openPanel(page: Page, name: string): Promise<void> {
+  await page.locator('.dv-tab', { hasText: /^Viewport$/ }).waitFor();
   const tab = page.locator('.dv-tab').getByText(name, { exact: true });
   if ((await tab.count()) > 0) {
-    await tab.click();
-    return;
+    try {
+      await tab.click({ timeout: 4000 });
+      return;
+    } catch {
+      /* layout may have rebuilt right after project reload; fall through to Tools menu */
+    }
   }
   const MENU_ID: Record<string, string> = {
     Events: 'events',
@@ -105,7 +110,10 @@ export async function ensureViewport(page: Page): Promise<void> {
   const vpTab = page.locator('.dv-tab', { hasText: /^Viewport$/ });
   if ((await vpTab.count()) > 0) {
     const active = await vpTab.evaluate((el) => el.classList.contains('dv-active-tab'));
-    if (!active) await vpTab.click();
+    if (!active) {
+      await vpTab.click();
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    }
   }
 }
 

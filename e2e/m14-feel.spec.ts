@@ -37,7 +37,8 @@ test('M14: a sound file added in the Assets panel plays as a room\'s music, bad 
 
   // add the file through the Assets panel
   await tab(page, 'Assets').click();
-  await expect(page.getByText('No sounds yet.')).toBeVisible();
+  await page.getByTestId('assets-panel').getByRole('tab', { name: 'Sounds' }).click();
+  await expect(page.getByText('No sounds in this project yet.')).toBeVisible();
   await page.getByTestId('sound-add').click();
   await expect(page.getByTestId('sound-chime')).toBeVisible();
   const dir = await page.evaluate(() => window.__store!.state.project!.dir);

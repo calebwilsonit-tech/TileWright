@@ -428,7 +428,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByLabel('Description').fill('blue ceramic teapot');
     await panel.getByText('Generate model').click();
     await expect(panel).toContainText('pot-lod2.glb');
-    await panel.getByText('✕ Close').click();
+    await panel.getByRole('button', { name: 'Close' }).click();
     await approve(client, page, 'reduce_model', { name: 'small', kind: 'prop', model: 'assets/models/pot.glb', triangles: 1000 }, 'reduce model');
     await expect.poll(status).toContain('small-lod2.glb');
     const models = path.join(workDir, 'MCP Scene', 'assets', 'models');
@@ -453,7 +453,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByLabel('Description').fill('a woman of forty, long red hair, wearing a green coat');
     await panel.getByText('Generate model').click();
     await expect(panel).toContainText('55 bones, 52 face shapes');
-    await panel.getByText('✕ Close').click();
+    await panel.getByRole('button', { name: 'Close' }).click();
     await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
     await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
     const mesh = page.getByTestId('insp-mesh3d');

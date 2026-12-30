@@ -139,6 +139,7 @@ test('Phase 2: the three levels of logic - quick actions, wires through nodes, a
   await page.getByTestId('btn-stop').click();
 
   // ---- remove the wait and turn the graph back into event sheet rows ----
+  await openPanel(page, 'Graph');
   await page.getByTestId(`gnode-${waitId}`).click();
   await page.keyboard.press('Delete');
   await expect.poll(() => page.evaluate(() => window.__store!.doc!.graphs[0]!.nodes.length)).toBe(3);

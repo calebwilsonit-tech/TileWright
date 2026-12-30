@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, dragCells, ensureViewport, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 const byName = (page: Page, name: string): Promise<string> => page.evaluate((n) => window.__store!.doc!.entities.find((e) => e.name === n)!.id, name);
 
 async function clickEntity(page: Page, id: string): Promise<void> {
+  await ensureViewport(page);
   const p = await page.evaluate((i) => window.__viewport!.entityToClient(i)!, id);
   await page.mouse.click(p.x, p.y);
 }

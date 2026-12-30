@@ -119,7 +119,7 @@ test('M3: build a small game with the editor tools (mouse and keyboard only), sa
   await page.screenshot({ path: shot('m3-built.png') });
 
   // ---- close the project and reopen it from the recent list ----
-  await page.getByText('Tilewright 3D', { exact: true }).first().click();
+  await page.getByTestId('btn-home').click();
   await page.getByTestId('project-screen').waitFor();
   await page.getByTestId('recent-item').first().click();
   await page.getByTestId('editor-shell').waitFor();
