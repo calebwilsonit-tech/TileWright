@@ -609,4 +609,78 @@ describe('video_to_animation safety: cross-project isolation, cancellation, genu
     expect(saved.hasBody).toBe(true);
     expect(saved.hasFace).toBe(false);
   });
+
+  it('treats a full-mode capture with only face detections as a face overlay without clearing modelClip or enabling body tracking', async () => {
+    activeDoc = makeDoc([
+      {
+        id: 'hero-1',
+        name: 'Hero',
+        tags: [],
+        components: {
+          [C3D.Transform3D]: makeTransform3D(),
+          [C3D.Mesh3D]: { shape: 'model', modelUrl: 'assets/models/hero.glb', modelClip: 'Idle' },
+        },
+      },
+    ]);
+
+    const faceOnlyFullClip: MocapClip = {
+      schemaVersion: 1,
+      name: 'full-face-only',
+      captureMode: 'full',
+      fps: 10,
+      duration: 1.0,
+      hasBody: true,
+      hasFace: true,
+      hasHands: false,
+      loop: true,
+      trimStart: 0,
+      trimEnd: 1.0,
+      audioOffset: 0,
+      frames: [
+        { t: 0, bones: {}, blendshapes: { jawOpen: 0.2 } },
+        { t: 0.5, bones: {}, blendshapes: { jawOpen: 0.7 } },
+        { t: 1.0, bones: {}, blendshapes: { jawOpen: 0.2 } },
+      ],
+    };
+
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'full-face-only',
+      mode: 'full',
+      loop: true,
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, _clipName, _p, _fps, opts) => {
+      opts?.onStats?.(
+        makeStats({
+          windowFrames: 3,
+          bodyDetections: 0,
+          faceDetections: 3,
+          detectedFrames: 3,
+          frameDetections: [
+            { t: 0, body: false, face: true, hands: false },
+            { t: 0.5, body: false, face: true, hands: false },
+            { t: 1.0, body: false, face: true, hands: false },
+          ],
+          sourceDuration: 1.0,
+          windowStart: 0,
+          windowEnd: 1.0,
+        }),
+      );
+      return faceOnlyFullClip;
+    });
+
+    const out = JSON.parse(await proposal.apply()) as { hasBody: boolean; hasFace: boolean };
+    expect(out.hasBody).toBe(false);
+    expect(out.hasFace).toBe(true);
+
+    const hero = activeDoc.getEntity('hero-1')!;
+    expect((hero.components[C3D.Mesh3D] as { modelClip?: string }).modelClip).toBe('Idle');
+    const avatar = hero.components.mocapAvatar as Record<string, unknown>;
+    expect(avatar.faceClipName).toBe('full-face-only');
+    expect(avatar.clipName).toBeUndefined();
+    expect(avatar.trackFace).toBe(true);
+    expect(avatar.trackBody).toBe(false);
+  });
 });

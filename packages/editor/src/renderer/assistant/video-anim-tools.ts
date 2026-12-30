@@ -358,6 +358,7 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
 
       let assignedTarget: EntityData | undefined;
       if (postSaveTarget) {
+        const assignsBody = saved.hasBody;
         const before = doc.history.top;
         doc.updateEntities([postSaveTarget.id], title, (e) => {
           if (!e.components[C3D.Transform3D]) {
@@ -365,7 +366,7 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
           }
           if (!e.components[C3D.Mesh3D]) {
             e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
-          } else if (parsed.mode !== 'face') {
+          } else if (assignsBody) {
             const mesh = e.components[C3D.Mesh3D] as Mesh3D;
             if (mesh.modelClip) {
               const nextMesh = { ...mesh };
@@ -375,7 +376,7 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
           }
           const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
           e.components.mocapAvatar = {
-            trackBody: parsed.mode !== 'face',
+            trackBody: assignsBody,
             trackHands: false,
             mirror: false,
             upperBodyOnly: false,
@@ -387,7 +388,7 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
             ...prev,
             source: 'clip',
             loop: saved.loop,
-            ...(parsed.mode === 'face'
+            ...(!assignsBody
               ? { faceClipName: saved.name, trackFace: true }
               : {
                   clipName: saved.name,
