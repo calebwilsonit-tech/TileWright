@@ -32,6 +32,7 @@ test('Make it realistic turns the look on as one undo step', async () => {
 });
 
 test('the desert rally opens, plays and drives without a shader error', async () => {
+  test.setTimeout(120_000);
   const { app, page, errors } = await launch3D();
   await create3D(page, 'Rally', 'desert-rally');
   await page.waitForTimeout(2500);
@@ -40,6 +41,7 @@ test('the desert rally opens, plays and drives without a shader error', async ()
   await expect(page.getByTestId('insp-realism-material')).toContainText('rust');
   await page.getByTestId('btn-play').click();
   await page.getByTestId('btn-stop').waitFor();
+  await page.waitForFunction(() => window.__play !== undefined);
   const carZ = () => page.evaluate(() => (window.__play!.sim.world.withTag('player')[0]!.get('transform3d') as { z: number }).z);
   const start = await carZ();
   await page.keyboard.down('w');

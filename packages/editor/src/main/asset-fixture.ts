@@ -1,6 +1,6 @@
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { ToolkitOptions } from '@tilewright/asset-tools';
 
 /** Unpackaged Playwright only. No executable, weights, network, or automated licence acceptance. */
@@ -23,12 +23,22 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
       hardware: async () => ({ supported: true, gpu: 8, ram: 32, disk: 100 }),
       worker: async ([script, job, file], opts) => {
         if (script === 'install.py') {
-          opts.onProgress?.('Test download 50%');
-          await delay(1200, undefined, { signal: opts.signal });
+          const partial = path.join(home, 'fixture-download-partial');
+          // The first download waits for the test to cancel it, regardless of how quickly the runner renders the button.
+          if (!(await fs.stat(partial).then(() => true, () => false))) {
+            const signal = opts.signal;
+            if (!signal) throw new Error('The fixture download must be cancellable.');
+            await fs.writeFile(partial, 'fixture');
+            signal.throwIfAborted();
+            opts.onProgress?.('Test download 50%');
+            await once(signal, 'abort');
+            signal.throwIfAborted();
+          }
           for (const file of ['venv/bin/python', 'ComfyUI/main.py']) {
             await fs.mkdir(path.dirname(path.join(home, file)), { recursive: true });
             await fs.writeFile(path.join(home, file), 'fixture');
           }
+          await fs.rm(partial);
         } else if (script === 'person.py') {
           // the three goes of a generated person: forms, paint, check
           const { out } = JSON.parse(await fs.readFile(file!, 'utf8')) as { out: string };

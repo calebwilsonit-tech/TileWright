@@ -6,6 +6,11 @@ const inside = (root: string, file: string): boolean => {
   return rel !== '' && !rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel);
 };
 
+/** Path relative to the canonical project root, for a file already resolved by resolveIn. */
+export async function projectRelative(root: string, resolved: string): Promise<string> {
+  return path.relative(await fs.realpath(root), resolved).split(path.sep).join('/');
+}
+
 /**
  * A path a tool was given, kept inside the folder it works in: no "..", no other absolute path, and no link that leads out.
  * The file itself need not exist yet.

@@ -1,8 +1,8 @@
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, launchElectron, shot } from './helpers';
 
 /**
  * Round 2, step 7.2: the Parchment UI kit used to be an example, which the exported game's player did not carry, so a game that used it
@@ -26,7 +26,7 @@ test('Round 2: a game that uses the Parchment UI kit exports with its paper menu
   expect(fs.existsSync(exe)).toBe(true);
 
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
-  const game = await electron.launch({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const game = await launchElectron({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const gamePage = await game.firstWindow();
   const gameErrors: string[] = [];
   gamePage.on('pageerror', (e) => gameErrors.push(e.message));

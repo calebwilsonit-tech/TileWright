@@ -1,4 +1,4 @@
-import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,13 +19,46 @@ export interface Launched {
   errors: string[];
 }
 
+type LaunchOptions = NonNullable<Parameters<typeof electron.launch>[0]>;
+let activeTest: TestInfo | undefined;
+const runningApps = new Set<ElectronApplication>();
+
+/** Launch an editor or exported game and clean up any apps left by the preceding test in this worker. */
+export async function launchElectron(options: LaunchOptions): Promise<ElectronApplication> {
+  const currentTest = test.info();
+  if (activeTest !== currentTest) {
+    activeTest = currentTest;
+    const previous = [...runningApps];
+    runningApps.clear();
+    await Promise.all(previous.map(async (app) => {
+      await app.evaluate(({ app }) => app.exit()).catch(() => undefined);
+      await app.close().catch(() => undefined);
+    }));
+  }
+  const app = await electron.launch(useHostedGraphics(options));
+  runningApps.add(app);
+  app.once('close', () => runningApps.delete(app));
+  return app;
+}
+
+function useHostedGraphics(options: LaunchOptions): LaunchOptions {
+  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1') return options;
+  // Mesa llvmpipe on Linux and Direct3D WARP on Windows leave WebGL2 enabled on virtual displays.
+  const driver = process.platform === 'win32' ? 'd3d11-warp' : 'gl';
+  const args = (options.args ?? []).filter((arg) =>
+    !arg.startsWith('--use-gl=') && !arg.startsWith('--use-angle=') && arg !== '--enable-unsafe-swiftshader' && arg !== '--ignore-gpu-blocklist');
+  args.push('--use-gl=angle', `--use-angle=${driver}`, '--ignore-gpu-blocklist');
+  const env = { ...process.env, ...options.env, ...(process.platform === 'linux' ? { LIBGL_ALWAYS_SOFTWARE: '1' } : {}) };
+  return { ...options, args, env };
+}
+
 /** Start the editor with a throwaway user-data folder and a fixed answer for folder dialogs. */
 export async function launchEditor(reuseBase?: string, extraEnv: Record<string, string> = {}, extraArgs: string[] = []): Promise<Launched & { base: string }> {
   const base = reuseBase ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-e2e-'));
   const workDir = path.join(base, 'projects');
   const userData = path.join(base, 'userdata');
   fs.mkdirSync(workDir, { recursive: true });
-  const app = await electron.launch({
+  const app = await launchElectron({
     args: [path.join(root, 'packages', 'editor'), `--user-data-dir=${userData}`, ...extraArgs],
     env: { ...process.env, TILEWRIGHT_TEST_DIR: workDir, ...extraEnv },
   });
@@ -120,6 +153,69 @@ export async function ensureViewport(page: Page): Promise<void> {
       await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     }
   }
+}
+
+/** Let the live game sample input even when the runner takes longer than usual to draw a frame. */
+export async function waitForGameTicks(page: Page, ticks = 1): Promise<void> {
+  const target = (await page.evaluate(() => window.__play!.sim.tick)) + ticks;
+  await page.waitForFunction((tick) => (window.__play?.sim.tick ?? -1) >= tick, target);
+}
+
+/** Wait for a render after changing game state by hand, including while the simulation is paused. */
+export async function waitForGameFrame(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+/** Resize the editor so the scene is rendered in the same canvas area as the reference image. */
+export async function fitSnapshotViewport(page: Page, snapshot: string): Promise<void> {
+  if (!fs.existsSync(snapshot)) return;
+  const png = fs.readFileSync(snapshot);
+  // The PNG header stores the width and height in pixels.
+  const target = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+  const host = page.getByTestId('viewport');
+  const canvasSize = () => host.evaluate((el) => {
+    const c = el.querySelector('canvas');
+    return {
+      width: c?.clientWidth ?? 0,
+      height: c?.clientHeight ?? 0,
+      attrWidth: c?.width ?? 0,
+      attrHeight: c?.height ?? 0,
+      hostWidth: el.clientWidth,
+      hostHeight: el.clientHeight,
+    };
+  });
+  const waitSettled = async (wantViewport?: { width: number; height: number }) => {
+    if (wantViewport) {
+      await page.waitForFunction(
+        ({ width, height }) => window.innerWidth === width && window.innerHeight === height,
+        wantViewport,
+      ).catch(() => undefined);
+    }
+    let prev = '';
+    for (let i = 0; i < 12; i++) {
+      await waitForGameFrame(page);
+      const cur = await canvasSize();
+      const key = JSON.stringify(cur);
+      if (key === prev && cur.width === cur.hostWidth && cur.height === cur.hostHeight && cur.width > 0 && cur.height > 0) return cur;
+      prev = key;
+    }
+    return canvasSize();
+  };
+  let current = await waitSettled();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (current.width === target.width && current.height === target.height) return;
+    const viewport = page.viewportSize()!;
+    const next = {
+      width: viewport.width + target.width - current.width,
+      height: viewport.height + target.height - current.height,
+    };
+    await page.setViewportSize(next);
+    current = await waitSettled(next);
+  }
+  await expect.poll(async () => {
+    const s = await canvasSize();
+    return { width: s.width, height: s.height };
+  }).toEqual(target);
 }
 
 /** Page coordinates of a cell centre. */

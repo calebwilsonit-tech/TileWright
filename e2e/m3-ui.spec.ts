@@ -139,8 +139,10 @@ test('M3: unsaved work survives a crash and can be recovered', async () => {
   const autosaveDir = path.join(first.workDir, 'Crash Test', '.tilewright', 'autosave');
   expect(fs.readdirSync(autosaveDir).length).toBe(1);
   // simulate a crash: kill the process without saving
-  first.app.process().kill('SIGKILL');
-  await new Promise((r) => setTimeout(r, 500));
+  const pid = await first.app.evaluate(() => process.pid);
+  const closed = first.app.waitForEvent('close');
+  process.kill(pid, 'SIGKILL');
+  await closed;
 
   const second = await launchEditor(first.base);
   await second.page.getByTestId('recent-item').first().click();

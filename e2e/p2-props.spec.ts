@@ -26,6 +26,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await page.getByTestId('ts-col-trunk').click();
   await page.getByTestId('ts-fade-canopy').click();
   await page.getByTestId('studio-save').click();
+  await expect.poll(() => page.evaluate(() => window.__studio!.assets.get('oak')?.meta?.collision?.w ?? 0)).toBeCloseTo(0.6);
   const oak = await page.evaluate(() => window.__studio!.assets.get('oak')!.meta!);
   expect(oak.kind).toBe('prop');
   expect(oak.footprint).toEqual({ w: 2, d: 2 });

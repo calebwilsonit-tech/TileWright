@@ -124,12 +124,25 @@ describe('the asset tool layer', () => {
     expect((await runAssetTool('character_guide', { style: 'cut-paper' }, opts())).text).toContain('cut-outs');
   });
 
+  it('returns project-relative paths and edits recipes when the root is an alias', async () => {
+    const project = path.join(root, 'project');
+    await fs.mkdir(project);
+    const alias = path.join(root, 'alias');
+    await fs.symlink(project, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const options = { ...opts(), root: alias };
+    const made = await runAssetTool('make_face', { name: 'ada' }, options);
+    expect(made.files).toEqual(['assets/models/ada.glb', 'assets/models/ada.recipe.json']);
+    const edited = await runAssetTool('edit_model', { model: made.files[0], changes: { 'face.jawWidth': 0.9 } }, options);
+    expect(edited.files).toEqual(['assets/models/ada-v2.glb', 'assets/models/ada-v2.recipe.json']);
+    expect(JSON.parse(await fs.readFile(path.join(project, edited.files[1]!), 'utf8'))).toMatchObject({ input: { face: { jawWidth: 0.9 } } });
+  });
+
   it('compares with the drawing and the frame the character was made with', async () => {
     const frame = { crown: [50, 10], chin: [50, 90] };
     await fs.writeFile(path.join(root, 'keeper.png'), 'png');
     await runAssetTool('make_character', { name: 'keeper', sheet: { frame }, drawing: 'keeper.png', colours: 9 }, opts());
     const res = await runAssetTool('compare_drawing', { model: 'assets/models/keeper.glb' }, { ...opts(), previewDir: path.join(root, 'p') });
-    expect(jobs[1]).toMatchObject({ kind: 'tw_drawing', job: { frame, colours: 9, drawing: path.join(root, 'keeper.png') } });
+    expect(jobs[1]).toMatchObject({ kind: 'tw_drawing', job: { frame, colours: 9, drawing: await fs.realpath(path.join(root, 'keeper.png')) } });
     expect(res.images.map((i) => i.name)).toEqual(['compare']);
     expect(res.text).toContain('"silhouette":0.9');
     await fs.writeFile(path.join(root, 'other.glb'), '{}');

@@ -22,9 +22,13 @@ test('M14: the game runs in a window of its own beside the editor, restarts with
   const first = await open();
   expect(await first.title()).toBe('Window Game (running from the editor)');
   expect(app.windows()).toHaveLength(2);
-  const t0 = await first.evaluate(() => (window as unknown as GameWindow).__game.session.sim.tick);
-  await first.waitForTimeout(600);
-  expect(await first.evaluate(() => (window as unknown as GameWindow).__game.session.sim.tick)).toBeGreaterThan(t0 + 20); // it is running
+  const tick = () => first.evaluate(() => (window as unknown as GameWindow).__game.session.sim.tick);
+  // Wait for at least one full draw/RAF cycle to complete before measuring steady-state tick rate.
+  await expect.poll(tick, { timeout: 15_000 }).toBeGreaterThan(0);
+  const readyTick = await tick();
+  await expect.poll(tick, { timeout: 15_000 }).toBeGreaterThan(readyTick);
+  const t0 = await tick();
+  await expect.poll(tick, { timeout: 1_500, intervals: [100] }).toBeGreaterThan(t0 + 20); // it is running
   expect(await crateX(first)).toBe(11.5);
   await expect(page.getByTestId('editor-shell')).toBeVisible();
   await expect(page.getByTestId('btn-play')).toBeVisible(); // and the editor is still there to use

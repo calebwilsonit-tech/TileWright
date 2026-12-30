@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { blenderStatus } from '../packages/asset-tools/src/install';
 import { launchEditor, root, shot } from './helpers';
-import { MCP_FLAGS, approve, call, connect, parse, sessionFile, words } from './mcp-client';
+import { MCP_FLAGS, approve, call, connect, parse, waitForSession, words } from './mcp-client';
 
 /**
  * Clothes, all the way: a drawn character is made, an outside AI has a T-shirt sewn for them and puts it on, the person makes a jacket and
@@ -78,7 +78,7 @@ test('clothes are made, put on, swapped and taken off by an outside AI, in the I
     }, [dir, sheet()] as const);
 
     // ---- an outside AI sews a T-shirt and puts it on them ----
-    const session = sessionFile(app, path.join(base, 'userdata'));
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     await expect.poll(() => fs.existsSync(session)).toBe(true);
     const client = mcp = await connect(['--session', session]);
     await approve(client, page, 'create_3d_node', {

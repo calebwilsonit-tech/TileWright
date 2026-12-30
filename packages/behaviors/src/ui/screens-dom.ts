@@ -237,6 +237,8 @@ interface Live {
   applied: string[];
   appliedContent: string[];
   signature: string;
+  /** Last applied paint state key so steady-state frames skip redundant style writes. */
+  paintKey?: string;
   /** For a scroller: the content that moves. For a control with pieces over it: the layer they are in. For a slider: the track's own space. For tabs: the bar. */
   content?: HTMLElement;
   overlay?: HTMLElement;
@@ -306,6 +308,9 @@ export class UiScreens {
     return claimedButtons(snapshot, this.focusKey, this.focusableKeys);
   };
   private lastTick = -1;
+  private lastSafe = -1;
+  private lastFit = -1;
+  private lastUi = -1;
   private seen = new Set<string>();
   private drag: { from: ViewNode; ghost: HTMLElement; x0: number; y0: number; started: boolean } | null = null;
   private capturingKey = '';
@@ -409,12 +414,21 @@ export class UiScreens {
     this.seen = new Set();
     const wantedLayers = new Set<string>();
     const safe = sim.assets.ui.safeArea;
-    this.root.style.inset = safe > 0 ? `${safe * 100}%` : '0';
+    if (safe !== this.lastSafe) {
+      this.lastSafe = safe;
+      this.root.style.inset = safe > 0 ? `${safe * 100}%` : '0';
+    }
     // what a widget drawn for a 1280 x 720 window needs to follow the real one (see UiStyle.fit): the window's ratio, and the player's interface size
     const fit = Math.min(Math.max(Math.min(this.root.clientWidth / FIT_W, this.root.clientHeight / FIT_H), 0.3), 4);
     const ui = Math.min(Math.max(Number(uiBridge(sim)?.getSetting('uiScale') ?? 1) || 1, 0.5), 2);
-    if (this.root.style.getPropertyValue('--tw-fit') !== String(fit)) this.root.style.setProperty('--tw-fit', String(fit));
-    if (this.root.style.getPropertyValue('--tw-ui') !== String(ui)) this.root.style.setProperty('--tw-ui', String(ui));
+    if (fit !== this.lastFit) {
+      this.lastFit = fit;
+      this.root.style.setProperty('--tw-fit', String(fit));
+    }
+    if (ui !== this.lastUi) {
+      this.lastUi = ui;
+      this.root.style.setProperty('--tw-ui', String(ui));
+    }
     screens.forEach(({ screen, view }, i) => {
       wantedLayers.add(screen.name);
       let layer = this.layers.get(screen.name);
@@ -426,9 +440,12 @@ export class UiScreens {
         this.root.insertBefore(layer, this.tooltip);
         if (screen.transition !== 'none') layer.animate(screen.transition === 'fade' ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: 'translateY(24px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'ease-out' });
       }
-      layer.style.zIndex = String(i + 1);
-      layer.classList.toggle('dim', screen.dim > 0 || screen.modal);
-      layer.style.background = screen.dim > 0 ? `rgba(0,0,0,${screen.dim})` : 'transparent';
+      const z = String(i + 1);
+      if (layer.style.zIndex !== z) layer.style.zIndex = z;
+      const dim = screen.dim > 0 || screen.modal;
+      if (layer.classList.contains('dim') !== dim) layer.classList.toggle('dim', dim);
+      const bg = screen.dim > 0 ? `rgba(0,0,0,${screen.dim})` : 'transparent';
+      if (layer.style.background !== bg) layer.style.background = bg;
       if (i === screens.length - 1) this.topLayer = layer;
       this.sync(view, null, layer, null, i === screens.length - 1, layer);
     });
@@ -907,6 +924,11 @@ export class UiScreens {
     if (live.pressing || owner?.pressing || ownerView?.slider?.dragging || (this.barDrag && this.barDrag.key === vn.part?.of)) order.push('pressed');
     const forced = this.preview && (n.id === this.preview.id || ownerView?.node.id === this.preview.id) ? this.preview.state : null;
     if (forced && !order.includes(forced)) order.push(forced);
+    const unitActive = vn.scope['unit.active'];
+    const barTenths = n.type === 'bar' ? Math.round(vn.fraction * 1000) : 0;
+    const paintKey = `${live.signature}|${order.join(',')}|${unitActive ?? ''}|${barTenths}`;
+    if (live.paintKey === paintKey) return;
+    live.paintKey = paintKey;
     const merged: UiStyle = { ...n.style };
     for (const k of order) Object.assign(merged, n.states[k] ?? {});
     const css = cssOf(merged, vn.scroll !== undefined);

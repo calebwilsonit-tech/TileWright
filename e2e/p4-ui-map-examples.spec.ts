@@ -104,8 +104,7 @@ test('Add-on: a strategy overview: fog of war, enemies seen only in sight, units
   await page.screenshot({ path: shot('p4-strategy-overview.png') });
   // a unit walks toward the troll: it comes into sight, and the ground it passed stays dim, not black
   await page.evaluate(() => window.__play!.sim.world.findByName('Knight')!.set('transform', { x: 23, y: 22, h: 0 }));
-  await page.waitForTimeout(500);
-  expect(await dots('Red dot')).toBe(2);
+  await expect.poll(() => dots('Red dot')).toBe(2);
   // clicking a unit chooses it; the pad pages from unit to unit
   await page.locator('[data-testid="tw-ui-Battlefield"] [data-name="Green dot"]').first().click();
   expect(await page.evaluate(() => window.__play!.sim.runtime.vars.selected)).toMatch(/Archer|Knight/);
@@ -277,8 +276,7 @@ test('Add-on: a dungeon map that fills in room by room, and is kept in the save'
   expect(await known()).toBe(48); // the Entry: 8 by 6
   await page.screenshot({ path: shot('p4-dungeon-1.png') });
   await page.evaluate(() => window.__play!.sim.world.withTag('player')[0]!.set('transform', { x: 15, y: 4, h: 0 }));
-  await page.waitForTimeout(400);
-  expect(await known()).toBe(96); // and the Armoury
+  await expect.poll(known).toBe(96); // and the Armoury
   await page.evaluate(() => window.__play!.sim.world.withTag('player')[0]!.set('transform', { x: 30, y: 30, h: 0 })); // out in the corridors: nothing new
   await page.waitForTimeout(400);
   expect(await known()).toBe(96);

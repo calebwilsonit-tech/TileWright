@@ -118,6 +118,9 @@ export class GameUi implements GameUiLike {
   private readonly toasts = el('div', 'tw-toasts');
   private readonly fade = el('div', 'tw-fade');
   private readonly skip = el('div', 'tw-skip');
+  private lastFadeAlpha = 0;
+  private lastFadeColor = 0;
+  private lastSkipText = '';
   /** The rectangle being dragged to select units. */
   private readonly selectBox = el('div', 'tw-selectbox');
   /** Night and dusk: a colour over the picture. */
@@ -350,9 +353,19 @@ export class GameUi implements GameUiLike {
     if (box) {
       Object.assign(this.selectBox.style, { display: 'block', left: `${Math.min(box.x0, box.x1)}px`, top: `${Math.min(box.y0, box.y1)}px`, width: `${Math.abs(box.x1 - box.x0)}px`, height: `${Math.abs(box.y1 - box.y0)}px` });
     } else if (this.selectBox.style.display !== 'none') this.selectBox.style.display = 'none';
-    this.fade.style.opacity = String(r.view.fade.alpha);
-    this.fade.style.background = hex(r.view.fade.color);
-    this.skip.textContent = r.cutscene && sim.assets.cutscenes.get(r.cutscene.name)?.skippable ? this.tr('P / Start: skip') : '';
+    if (r.view.fade.alpha !== this.lastFadeAlpha) {
+      this.lastFadeAlpha = r.view.fade.alpha;
+      this.fade.style.opacity = String(r.view.fade.alpha);
+    }
+    if (r.view.fade.color !== this.lastFadeColor) {
+      this.lastFadeColor = r.view.fade.color;
+      this.fade.style.background = hex(r.view.fade.color);
+    }
+    const skipText = r.cutscene && sim.assets.cutscenes.get(r.cutscene.name)?.skippable ? this.tr('P / Start: skip') : '';
+    if (skipText !== this.lastSkipText) {
+      this.lastSkipText = skipText;
+      this.skip.textContent = skipText;
+    }
     const now = performance.now();
     while (this.toastList.length && this.toastList[0]!.until < now) this.toastList.shift();
     const sig = this.toastList.map((x) => x.text).join('|');

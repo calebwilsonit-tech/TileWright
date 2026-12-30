@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createProjectViaUi, launchEditor, shot } from './helpers';
-import { add, fakePad, noBrowserControls, outline, padTap, setText } from './ui-helpers';
+import { add, fakePad, noBrowserControls, outline, padPress, padTap, setText } from './ui-helpers';
 
 /**
  * Add-on, section 2 (scrolling), the examples besides the long settings menu, each built in the UI designer only: a horizontal item
@@ -141,14 +141,16 @@ test('Add-on: a snapping carousel, a credits roll, a chat log that sticks to the
 
   // the credits: nobody touches anything, and the lines move; after a while they begin again
   await open('Credits');
-  await page.waitForTimeout(400);
-  const seen: number[] = [];
-  for (let i = 0; i < 18; i++) {
-    seen.push(await attr(page, 'tw-ui-Roll', 'data-scroll-y'));
-    await page.waitForTimeout(400);
-  }
-  expect(seen[2]!).toBeGreaterThan(seen[0]!);
-  expect(seen.some((v, i) => i > 0 && v < seen[i - 1]! - 20), 'it came round to the start again').toBe(true);
+  const roll = () => attr(page, 'tw-ui-Roll', 'data-scroll-y');
+  await expect(page.getByTestId('tw-ui-Roll')).toBeVisible();
+  await expect.poll(roll).toBeGreaterThan(await roll());
+  let previous = await roll();
+  await expect.poll(async () => {
+    const position = await roll();
+    const looped = position < previous - 20;
+    previous = position;
+    return looped;
+  }, { message: 'the credits come round to the start again', timeout: 20_000, intervals: [100] }).toBe(true);
   await page.screenshot({ path: shot('p4-scroll-credits.png') });
 
   // the chat log
@@ -183,15 +185,15 @@ test('Add-on: a snapping carousel, a credits roll, a chat log that sticks to the
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 1 of 3');
   await page.screenshot({ path: shot('p4-scroll-bag-1.png') });
-  await padTap(page, 5); // the right shoulder button: a page
+  await padPress(page, 5); // the right shoulder button: a page
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 2 of 3');
   const y = await attr(page, 'tw-ui-Slots', 'data-scroll-y');
   expect(y).toBeGreaterThan(100);
-  await padTap(page, 5);
+  await padPress(page, 5);
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 3 of 3');
-  await padTap(page, 4);
+  await padPress(page, 4);
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 2 of 3');
   await page.screenshot({ path: shot('p4-scroll-bag-2.png') });

@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { waitForGameFrame } from './helpers';
 
 /**
  * Round 2, item 3.2: the game's own menus before and after they became designer screens. The same presses are played in two
@@ -105,7 +106,7 @@ export class Recorder {
       },
       [snapshot, ticks] as const,
     );
-    await this.page.waitForTimeout(90);
+    await waitForGameFrame(this.page);
   }
 
   /** One press of a button: let go first, press, let go. */
@@ -287,6 +288,11 @@ async function sub(r: Recorder, inside: Seen, label: string): Promise<void> {
     // (the first row of Load is the autosave, which is empty here and inert; the first row of the new Load is the first save there is)
     if (/^save/i.test(label)) {
       await r.press(KEYS.ok);
+      await r.page.waitForFunction(() => {
+        const focused = document.querySelector('[data-testid^="tw-screen-"] [data-focus="1"], .tw-row.on');
+        return Boolean(focused && !/\bempty\b/i.test(focused.textContent ?? ''));
+      }, undefined, { timeout: 5000 }).catch(() => undefined);
+      await waitForGameFrame(r.page);
       await r.look(`${label}: first row chosen`);
     }
     await r.press(KEYS.down);

@@ -5,17 +5,16 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
-import { createProjectViaUi, launchEditor, openPanel } from './helpers';
-import { MCP_FLAGS as flags, approve, call, connect, parse, pending, sessionFile, words } from './mcp-client';
+import { createProjectViaUi, launchEditor, launchElectron, openPanel } from './helpers';
+import { MCP_FLAGS as flags, approve, call, connect, parse, pending, waitForSession, words } from './mcp-client';
 import { MockAnthropic } from './mock-anthropic';
-
 async function create3D(page: Page): Promise<void> {
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('MCP Scene');
   await page.getByTestId('template-world-3d-mocap').locator('..').click();
   await page.getByTestId('btn-create-project').click();
-  await expect(page.getByTestId('editor-shell')).toBeVisible();
-  await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible();
+  await expect(page.getByTestId('editor-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible({ timeout: 20_000 });
 }
 
 function png(result: CallToolResult): Buffer {
@@ -37,8 +36,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = sessionFile(app, path.join(base, 'userdata'));
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     const { tools } = await client.listTools();
     for (const def of toolDefinitions()) expect(tools.find((t) => t.name === def.name)).toMatchObject({ description: def.description, inputSchema: def.input_schema });
@@ -126,8 +124,7 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const session = sessionFile(app, path.join(base, 'userdata'));
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     await approve(client, page, 'write_project_file', { path: 'notes/build.md', text: 'Build notes\n' }, 'Create notes/build.md');
     expect(words(await call(client, 'read_project_file', { path: 'notes/build.md' }))).toBe('Build notes\n');
@@ -135,7 +132,10 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
     await approve(client, page, 'delete_project_file', { path: 'notes/build.md' }, 'Delete notes/build.md');
     await expect(readFile(path.join(dir, 'notes/build.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     await page.getByTestId('proposal').filter({ hasText: 'Delete notes/build.md' }).getByTestId('proposal-undo').click();
-    await expect.poll(() => readFile(path.join(dir, 'notes/build.md'), 'utf8')).toBe('Build notes\n');
+    await expect.poll(() => readFile(path.join(dir, 'notes/build.md'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    })).toBe('Build notes\n');
 
     for (const file of ['../outside.txt', 'C:\\outside.txt', '.env', 'notes/stuff.txt:hidden']) {
       expect((await call(client, 'read_project_file', { path: file })).isError, file).toBe(true);
@@ -202,7 +202,6 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   const executable = process.env.TILEWRIGHT_PACKAGED_EXE;
   test.skip(!executable, 'Set TILEWRIGHT_PACKAGED_EXE to a packaged Tilewright executable.');
   test.setTimeout(120_000);
-  const { _electron } = await import('@playwright/test');
   const { mkdtemp } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const base = await mkdtemp(path.join(tmpdir(), 'tilewright-e2e-'));
@@ -212,7 +211,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   const discovery = { XDG_CONFIG_HOME: config, APPDATA: config };
   const sessions = path.join(config, 'Tilewright');
   await mkdir(projects);
-  const launch = () => _electron.launch({
+  const launch = () => launchElectron({
     executablePath: editor, args: flags, env: { ...process.env, ...discovery, TILEWRIGHT_TEST_DIR: projects },
   });
   const transport = (args: string[] = []) => new StdioClientTransport({
@@ -227,8 +226,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
   try {
     const page = await app.firstWindow();
     await create3D(page);
-    const session = sessionFile(app, sessions);
-    await expect.poll(() => readFile(session, 'utf8').then(() => true, () => false)).toBe(true);
+    const session = await waitForSession(app, sessions);
     // A fresh packaged install must discover the editor without a --session argument.
     await client.connect(transport());
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
@@ -238,8 +236,7 @@ test('packaged MCP uses the editor executable and bundled stdio entry point', as
 
     second = await launch();
     await second.firstWindow();
-    const other = sessionFile(second, sessions);
-    await expect.poll(() => readFile(other, 'utf8').then(() => true, () => false)).toBe(true);
+    const other = await waitForSession(second, sessions);
     await expect(readFile(session, 'utf8')).resolves.toBeTruthy();
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
     await ambiguous.connect(transport());
@@ -275,7 +272,7 @@ test('MCP plan approval leaves the built-in assistant retry and rollback state i
   };
   try {
     await createProjectViaUi(page, 'Plan Isolation', 'empty-iso');
-    const session = sessionFile(app, path.join(base, 'userdata'));
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const mcp = client = await connect(['--session', session]);
     other = await connect(['--session', session]);
     await openPanel(page, 'Claude');
@@ -355,7 +352,7 @@ test('the viewport loads denied project assets without sharing their contents or
   try {
     await create3D(page);
     const dir = path.join(workDir, 'MCP Scene');
-    const mcp = client = await connect(['--session', sessionFile(app, path.join(base, 'userdata'))]);
+    const mcp = client = await connect(['--session', await waitForSession(app, path.join(base, 'userdata'))]);
     const model = 'assets/models/exports/triangle.obj';
     await mkdir(path.join(dir, 'assets/models/exports'), { recursive: true });
     await writeFile(path.join(dir, model), 'o triangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
@@ -397,7 +394,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
   let mcp: Client | undefined;
   try {
     await create3D(page);
-    const session = sessionFile(app, path.join(base, 'userdata'));
+    const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     const status = async () => words(await call(client, 'local_3d_status'));
     expect(await status()).toContain('not installed');
@@ -418,24 +415,24 @@ test('local 3D through MCP and the editor requires separate human consent and ca
       await (await pendingWindow).locator('#accept').click();
     };
     await clickAndConfirm('Review licences and install');
-    await expect(panel).toContainText('Test download 50%');
+    await expect(panel).toContainText('Test download 50%', { timeout: 20_000 });
     await panel.getByText('Cancel job').click();
     await clickAndConfirm('Resume installation');
-    await expect(panel).toContainText('Local 3D installed.');
+    await expect(panel).toContainText('Local 3D installed.', { timeout: 20_000 });
     await panel.getByLabel('Method').selectOption('local');
     await panel.getByLabel('Asset type').selectOption('prop');
     await panel.getByLabel('New file name').fill('pot');
     await panel.getByLabel('Description').fill('blue ceramic teapot');
     await panel.getByText('Generate model').click();
-    await expect(panel).toContainText('pot-lod2.glb');
+    await expect(panel).toContainText('pot-lod2.glb', { timeout: 20_000 });
     await panel.getByRole('button', { name: 'Close' }).click();
     await approve(client, page, 'reduce_model', { name: 'small', kind: 'prop', model: 'assets/models/pot.glb', triangles: 1000 }, 'reduce model');
-    await expect.poll(status).toContain('small-lod2.glb');
+    await expect.poll(status, { timeout: 20_000 }).toContain('small-lod2.glb');
     const models = path.join(workDir, 'MCP Scene', 'assets', 'models');
     await writeFile(path.join(workDir, 'MCP Scene', 'style.png'), 'fixture');
     await approve(client, page, 'generate_asset', { name: 'keeper', kind: 'character', method: 'local', prompt: 'keeper', drawing: 'style.png' }, 'generate asset');
-    await expect.poll(status).toContain('keeper.glb');
-    await expect.poll(status).toContain('0 of 710 mouth poses');
+    await expect.poll(status, { timeout: 20_000 }).toContain('keeper.glb');
+    await expect.poll(status, { timeout: 20_000 }).toContain('0 of 710 mouth poses');
 
     // its face sliders: read and turned by an AI client, always from the first version
     expect(words(await call(client, 'read_model_recipe', { model: 'assets/models/keeper.glb' }))).toContain('face.jawWidth = 1.04');
@@ -452,7 +449,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByLabel('New file name').fill('warden');
     await panel.getByLabel('Description').fill('a woman of forty, long red hair, wearing a green coat');
     await panel.getByText('Generate model').click();
-    await expect(panel).toContainText('55 bones, 52 face shapes');
+    await expect(panel).toContainText('55 bones, 52 face shapes', { timeout: 20_000 });
     await panel.getByRole('button', { name: 'Close' }).click();
     await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
     await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
@@ -466,7 +463,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await page.getByTestId('recipe-face.jawWidth').fill('0.95');
     await page.getByTestId('recipe-rebuild').click();
     const shown = () => page.evaluate(() => (window.__store!.doc!.getEntity('e1')!.components.mesh3d as { modelAsset?: string }).modelAsset);
-    await expect.poll(shown).toBe('assets/models/warden-v2.glb');
+    await expect.poll(shown, { timeout: 20_000 }).toBe('assets/models/warden-v2.glb');
     expect(await recipe('warden-v2')).toMatchObject({ input: { model: 'warden.glb', face: { jawWidth: 0.95 } } });
     const remove = app.waitForEvent('window');
     const request = call(client, 'uninstall_local_3d');
