@@ -40,6 +40,9 @@ test('packaged editor: export a game and run it', async () => {
   const game = await launchElectron({ executablePath: exe, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: path.join(base, 'gamedata') } });
   const gp = await game.firstWindow();
   await gp.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
-  await expect.poll(() => gp.evaluate(() => (window as unknown as { __game: { session: { sim: { tick: number } } } }).__game.session.sim.tick), { timeout: 15_000 }).toBeGreaterThan(10);
+  const tick = () => gp.evaluate(() => (window as unknown as { __game: { session: { sim: { tick: number } } } }).__game.session.sim.tick);
+  await expect.poll(tick, { timeout: 15_000 }).toBeGreaterThan(0);
+  const t0 = await tick();
+  await expect.poll(tick, { timeout: 750, intervals: [50] }).toBeGreaterThan(t0 + 10);
   await game.close();
 });

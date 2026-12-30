@@ -896,7 +896,7 @@ export class IsoRenderer {
     const [sx, sy] = P(1, 1, c.s);
     const [wx, wy] = P(0, 1, c.w);
     const sides = this.visibleSides();
-    const side = (corners: [Corner, Corner], fill: number | { texture: Texture; textureSpace: 'local' }, low: number): void => {
+    const side = (corners: [Corner, Corner], sideDef: TileDef, fill: number | { texture: Texture; textureSpace: 'local' }, low: number): void => {
       const [a, b] = corners;
       const A = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a]);
       const B = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b]);
@@ -906,19 +906,29 @@ export class IsoRenderer {
         g.poly([A[0], A[1], B[0], B[1], Bb[0], Bb[1], Ab[0], Ab[1]]).fill(fill);
         return;
       }
-      // a picture on a face is repeated for every level the face is tall (a cliff of three levels shows it three times)
-      const per = Math.max(0.5, def.faceLevels ?? 1);
-      const total = Math.max(per, c[a] - low);
+      // a picture on a face is repeated for every `per` levels the face is tall, cropped to the exposed height above `low`
+      const per = Math.max(0.5, sideDef.faceLevels ?? 1);
+      const total = Math.max(c[a] - low, c[b] - low);
       for (let top = 0; top < total - 1e-6; top += per) {
-        const hiA = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a] - top);
-        const hiB = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b] - top);
-        const loA = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a] - Math.min(total, top + per));
-        const loB = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b] - Math.min(total, top + per));
-        g.poly([hiA[0], hiA[1], hiB[0], hiB[1], loB[0], loB[1], loA[0], loA[1]]).fill(fill);
+        const hiA = P(CORNER_AT[a][0], CORNER_AT[a][1], Math.max(low, c[a] - top));
+        const hiB = P(CORNER_AT[b][0], CORNER_AT[b][1], Math.max(low, c[b] - top));
+        const loA = P(CORNER_AT[a][0], CORNER_AT[a][1], Math.max(low, c[a] - (top + per)));
+        const loB = P(CORNER_AT[b][0], CORNER_AT[b][1], Math.max(low, c[b] - (top + per)));
+        const fullLoA = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a] - (top + per));
+        const fullLoB = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b] - (top + per));
+        const minY = Math.min(hiA[1], hiB[1], loA[1], loB[1]);
+        const clippedH = Math.max(hiA[1], hiB[1], loA[1], loB[1]) - minY;
+        const fullH = Math.max(hiA[1], hiB[1], fullLoA[1], fullLoB[1]) - Math.min(hiA[1], hiB[1], fullLoA[1], fullLoB[1]);
+        const stripFill = clippedH > 1e-6 && fullH > clippedH + 1e-6
+          ? { texture: fill.texture, textureSpace: 'local' as const, matrix: new Matrix(1, 0, 0, fullH / clippedH, 0, 0) }
+          : fill;
+        g.poly([hiA[0], hiA[1], hiB[0], hiB[1], loB[0], loB[1], loA[0], loA[1]]).fill(stripFill);
       }
     };
-    if (!skip?.left) side(sides.left, this.sideFill(faces?.left ?? def, 'left'), sideBottom?.left ?? bottom);
-    if (!skip?.right) side(sides.right, this.sideFill(faces?.right ?? def, 'right'), sideBottom?.right ?? bottom);
+    const leftDef = faces?.left ?? def;
+    const rightDef = faces?.right ?? def;
+    if (!skip?.left) side(sides.left, leftDef, this.sideFill(leftDef, 'left'), sideBottom?.left ?? bottom);
+    if (!skip?.right) side(sides.right, rightDef, this.sideFill(rightDef, 'right'), sideBottom?.right ?? bottom);
     const top = faces?.top ?? def;
     g.poly([nx, ny, ex, ey, sx, sy, wx, wy]).fill(this.topFill(top));
     g.poly([nx, ny, ex, ey, sx, sy, wx, wy]).stroke({ width: 1, color: shade(top.top, 0.85), alpha: this.hasTileArt(top) ? 0.15 : 0.6 });

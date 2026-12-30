@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface Session {
@@ -59,6 +59,8 @@ export function authenticates(header: string | undefined, token: string): boolea
   return tokenPattern.test(supplied) && timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(token, 'hex'));
 }
 
+export type ToolRunner = (command: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<string>;
+
 function runTool(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
@@ -76,48 +78,119 @@ function runTool(command: string, args: string[], env: NodeJS.ProcessEnv = proce
 
 let cachedWindowsSid: Promise<string> | undefined;
 
-function currentWindowsSid(): Promise<string> {
+function fetchWindowsSid(run: ToolRunner): Promise<string> {
+  return run('whoami.exe', ['/user', '/fo', 'csv', '/nh']).then((stdout) => {
+    const match = stdout.match(/(S-1-[0-9-]+)/);
+    if (!match) throw new Error(`Could not determine Windows user SID from whoami output: ${stdout.trim()}`);
+    return match[1]!;
+  });
+}
+
+function currentWindowsSid(run: ToolRunner = runTool): Promise<string> {
+  if (run !== runTool) return fetchWindowsSid(run);
   if (!cachedWindowsSid) {
-    cachedWindowsSid = runTool('whoami.exe', ['/user', '/fo', 'csv', '/nh']).then((stdout) => {
-      const match = stdout.match(/(S-1-[0-9-]+)/);
-      if (!match) throw new Error(`Could not determine Windows user SID from whoami output: ${stdout.trim()}`);
-      return match[1]!;
-    });
+    cachedWindowsSid = fetchWindowsSid(runTool);
     void cachedWindowsSid.catch(() => { cachedWindowsSid = undefined; });
   }
   return cachedWindowsSid;
 }
 
-// Windows ignores POSIX modes. Protect the dedicated directory before putting any credential in it.
-async function restrictWindows(dir: string): Promise<void> {
-  try {
-    const sid = await currentWindowsSid();
-    await runTool('icacls.exe', [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`]);
-    return;
-  } catch {
-    // Fall back to Windows PowerShell's .NET ACL API if icacls/whoami is unavailable.
+/** Verify that a Windows SDDL DACL is protected (no inheritance) and grants access exclusively to `ownerSid`. */
+export function isOwnerOnlyDirectorySddl(sddl: string, ownerSid: string): boolean {
+  const daclMatch = sddl.trim().match(/^D:([A-Z]*)(\(.*\))(?:S:.*)?$/);
+  if (!daclMatch) return false;
+  const flags = daclMatch[1]!;
+  const acesPart = daclMatch[2]!;
+  if (!flags.includes('P')) return false;
+  const aces = [...acesPart.matchAll(/\(([^()]*)\)/g)];
+  if (aces.length === 0 || aces.map((m) => m[0]).join('') !== acesPart) return false;
+  const allowedTrustees = new Set([ownerSid]);
+  if (ownerSid === 'S-1-5-18') allowedTrustees.add('SY');
+  else if (ownerSid === 'S-1-5-19') allowedTrustees.add('LS');
+  else if (ownerSid === 'S-1-5-20') allowedTrustees.add('NS');
+  else if (/^S-1-5-21-\d+-\d+-\d+-500$/.test(ownerSid)) allowedTrustees.add('LA');
+  else if (/^S-1-5-21-\d+-\d+-\d+-501$/.test(ownerSid)) allowedTrustees.add('LG');
+  let hasOwnerFullInherit = false;
+  for (const match of aces) {
+    const fields = match[1]!.split(';');
+    if (fields.length !== 6) return false;
+    const [aceType, aceFlags, rights, objectGuid, inheritGuid, trustee] = fields as [string, string, string, string, string, string];
+    if (aceType !== 'A' || aceFlags.includes('ID') || objectGuid !== '' || inheritGuid !== '' || !allowedTrustees.has(trustee)) {
+      return false;
+    }
+    if (aceFlags.includes('OI') && aceFlags.includes('CI') && (rights === 'FA' || rights === 'GA' || rights.toLowerCase() === '0x1f01ff')) {
+      hasOwnerFullInherit = true;
+    }
   }
-  await runTool('powershell.exe', [
+  return hasOwnerFullInherit;
+}
+
+function parseIcaclsSave(content: string, expectedBase: string): string | null {
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 2 || lines[0]!.toLowerCase() !== expectedBase.toLowerCase()) return null;
+  return lines[1]!;
+}
+
+// Windows ignores POSIX modes. Protect the dedicated directory with a fresh owner-only DACL and verify it before writing credentials.
+export async function restrictWindows(dir: string, run: ToolRunner = runTool): Promise<void> {
+  const resolved = path.win32.resolve(dir);
+  const parent = path.win32.dirname(resolved);
+  const base = path.win32.basename(resolved);
+  if (base) {
+    const work = await mkdtemp(path.join(tmpdir(), 'tw-mcp-acl-'));
+    try {
+      const sid = await currentWindowsSid(run);
+      const restoreFile = path.join(work, 'restore.acl');
+      const verifyFile = path.join(work, 'verify.acl');
+      // Atomically replace the entire DACL with a protected owner-only entry, stripping any inherited or unrelated explicit grants.
+      await writeFile(restoreFile, Buffer.from(`${base}\r\nD:P(A;OICI;FA;;;${sid})\r\n`, 'utf16le'));
+      await run('icacls.exe', [parent, '/restore', restoreFile]);
+      await run('icacls.exe', [resolved, '/save', verifyFile]);
+      const saved = (await readFile(verifyFile)).toString('utf16le');
+      const sddl = parseIcaclsSave(saved, base);
+      if (sddl && isOwnerOnlyDirectorySddl(sddl, sid)) return;
+    } catch {
+      // Fall back to Windows PowerShell's .NET ACL API if icacls/whoami fails or does not produce a verified owner-only DACL.
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+  await run('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', [
       '$ErrorActionPreference = "Stop"',
       '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+      '$info = [System.IO.DirectoryInfo]::new($env:TILEWRIGHT_MCP_PRIVATE_DIR)',
       '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
       '$acl.SetOwner($sid)',
       '$acl.SetAccessRuleProtection($true, $false)',
       '$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")',
       '$acl.AddAccessRule($rule)',
       // Windows PowerShell's .NET Framework API also works when the Set-Acl module cannot load.
-      '[System.IO.DirectoryInfo]::new($env:TILEWRIGHT_MCP_PRIVATE_DIR).SetAccessControl($acl)',
+      '$info.SetAccessControl($acl)',
+      '$actual = $info.GetAccessControl()',
+      'if ($actual.GetOwner([System.Security.Principal.SecurityIdentifier]) -ne $sid) { throw "MCP credential directory is not owned by the current user." }',
+      'if (-not $actual.AreAccessRulesProtected) { throw "MCP credential directory ACL is not protected." }',
+      '$rules = @($actual.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))',
+      'if ($rules.Count -eq 0) { throw "MCP credential directory ACL has no access rules." }',
+      'foreach ($r in $rules) {',
+      '  if ($r.IdentityReference -ne $sid -or $r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow -or $r.IsInherited) {',
+      '    throw "MCP credential directory ACL is not strictly owner-only."',
+      '  }',
+      '}',
     ].join('\n'),
   ], { ...process.env, TILEWRIGHT_MCP_PRIVATE_DIR: dir });
 }
 
-export async function writeSession(file: string, session: Session): Promise<void> {
+export async function writeSession(
+  file: string,
+  session: Session,
+  options?: { platform?: NodeJS.Platform; run?: ToolRunner },
+): Promise<void> {
   const dir = path.dirname(file);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const stat = await lstat(dir);
   if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new Error('MCP credential directory must be owned by you.');
-  if (process.platform === 'win32') await restrictWindows(dir);
+  if ((options?.platform ?? process.platform) === 'win32') await restrictWindows(dir, options?.run);
   else await chmod(dir, 0o700);
   const tmp = path.join(dir, `session-${newToken()}.tmp`);
   try {
