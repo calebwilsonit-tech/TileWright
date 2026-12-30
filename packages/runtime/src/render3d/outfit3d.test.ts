@@ -366,6 +366,26 @@ describe('an outfit', () => {
     expect(garments(body)[0]).not.toBe(old);
   });
 
+  it('loads independent models together and keeps layer order when the inner one arrives last', async () => {
+    const { body, host, read } = dressed();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    host.read = async (path) => {
+      if (path === 'g/tee.glb') await gate;
+      return read(path);
+    };
+    const worn = new Outfit3D('assets/models/man.glb', body, host);
+    worn.wear(['g/jacket.garment.json', 'g/tee.garment.json']);
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledWith('g/jacket.glb'));
+      expect(worn.state.busy).toBe(true);
+    } finally {
+      release();
+    }
+    await settled(worn);
+    expect(worn.state.worn).toEqual(['g/tee.garment.json', 'g/jacket.garment.json']);
+  });
+
   it('only the last of several quick changes counts', async () => {
     const { body, host } = dressed();
     const worn = new Outfit3D('assets/models/man.glb', body, host);
