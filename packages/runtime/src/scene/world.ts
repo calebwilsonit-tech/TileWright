@@ -137,7 +137,14 @@ export class World {
 
   /** Entities that have every listed component. */
   query(...components: string[]): Entity[] {
-    return this.all().filter((e) => components.every((c) => e.components.has(c)));
+    // Walkers query nearby actors on each update. Build only the matching snapshot.
+    const out: Entity[] = [];
+    entities: for (const e of this.entities.values()) {
+      if (!e.alive || e.pending) continue;
+      for (const component of components) if (!e.components.has(component)) continue entities;
+      out.push(e);
+    }
+    return out;
   }
 
   withTag(tag: string): Entity[] {

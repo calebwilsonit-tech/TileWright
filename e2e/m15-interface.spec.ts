@@ -55,7 +55,11 @@ test('M15: project settings turn on a title screen (New game, Continue); control
   await expect(page.getByTestId('ctl-keys-interact')).toContainText('F');
   await expect.poll(() => page.evaluate(() => window.__store!.input.overrides.interact?.[0])).toBe('key:KeyF');
   await page.keyboard.press('Escape');
-  await page.getByText('Done').click();
+  await expect(page.getByTestId('project-settings')).toBeHidden();
+  await page.getByTestId('btn-project-settings').click();
+  await page.getByTestId('ps-tab-controls').click();
+  await page.getByTestId('project-settings').getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByTestId('project-settings')).toBeHidden();
 
   // ---- interface: drag the hearts to the bottom right, add a counter, change the theme ----
   await tab(page, 'Story').click();

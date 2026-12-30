@@ -1,10 +1,10 @@
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { launchEditor, shot } from './helpers';
+import { launchEditor, launchElectron, shot } from './helpers';
 import { BODY, SOLE, garment, writeWardrobe } from './wardrobe-kit';
 
 /**
@@ -110,7 +110,7 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
 
   // ---- the program ----
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
-  const game = await electron.launch({ executablePath: await make(false), args: GL, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const game = await launchElectron({ executablePath: await make(false), args: GL, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const g = await game.firstWindow();
   const failed: string[] = [];
   g.on('pageerror', (e) => failed.push(e.message));
