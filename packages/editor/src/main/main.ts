@@ -433,7 +433,7 @@ function createWindow(): BrowserWindow {
     for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
   });
 
-  if (process.argv.includes('--enable-mcp')) {
+  if (process.argv.includes('--enable-mcp') || app.commandLine.hasSwitch('enable-mcp')) {
     void startEditorMcp(win.webContents).catch((e: unknown) => {
       const message = e instanceof Error ? e.message : String(e);
       console.error('Could not start Tilewright MCP:', e);

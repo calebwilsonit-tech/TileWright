@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
 import { createProjectViaUi, launchEditor, launchElectron, root } from './helpers';
@@ -26,11 +26,27 @@ async function connect(args: string[]): Promise<Client> {
 
 async function waitForSession(app: ElectronApplication, profile: string): Promise<string> {
   // Playwright launches Electron through a command shell on Windows.
-  const { pid, userData } = await app.evaluate(({ app }) => ({ pid: process.pid, userData: app.getPath('userData') }));
+  const startup = await app.evaluate(({ app }) => ({
+    pid: process.pid,
+    userData: app.getPath('userData'),
+    appData: app.getPath('appData'),
+    cliMcp: process.argv.includes('--enable-mcp'),
+    mcpSwitch: app.commandLine.hasSwitch('enable-mcp'),
+    profileSwitch: app.commandLine.hasSwitch('user-data-dir'),
+  }));
+  const { pid, userData } = startup;
   const file = path.join(profile, 'mcp', `session-${pid}.json`);
-  await expect.poll(() => access(file).then(() => true, () => false), {
-    message: `MCP session at ${file} (Electron user data: ${userData})`,
-  }).toBe(true);
+  try {
+    await expect.poll(() => access(file).then(() => true, () => false), {
+      message: `MCP session at ${file}`, timeout: 20_000,
+    }).toBe(true);
+  } catch (error) {
+    const dirs = [...new Set([profile, userData, path.join(startup.appData, 'Tilewright')])];
+    const entries = await Promise.all(dirs.map(async (dir) => ({
+      dir, names: await readdir(path.join(dir, 'mcp')).catch((e: NodeJS.ErrnoException) => e.code),
+    })));
+    throw new Error(`Missing MCP session: ${JSON.stringify({ ...startup, entries })}`, { cause: error });
+  }
   return file;
 }
 

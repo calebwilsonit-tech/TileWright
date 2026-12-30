@@ -27,7 +27,8 @@ export async function startEditorMcp(editor: WebContents): Promise<void> {
     if (event.isMainFrame && !event.isSameDocument) reset();
   });
   editor.on('render-process-gone', reset);
-  const dir = app.commandLine.hasSwitch('user-data-dir') ? path.join(app.getPath('userData'), 'mcp') : sessionDirectory();
+  const hasProfile = app.commandLine.hasSwitch('user-data-dir') || process.argv.some((arg) => arg.startsWith('--user-data-dir='));
+  const dir = hasProfile ? path.join(app.getPath('userData'), 'mcp') : sessionDirectory();
   const stop = await startBridge(instanceSessionFile(dir, process.pid), (request, signal) => {
     if (!ready()) {
       if (request.method === 'list') return Promise.resolve([]);
