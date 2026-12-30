@@ -23,7 +23,8 @@ test('packaged editor: export a game and run it', async () => {
   const page = await app.firstWindow();
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('Packaged Game');
-  await page.getByTestId('template-starter-room').check({ force: true });
+  await page.getByTestId('template-starter-room').locator('..').click();
+  await expect(page.getByTestId('template-starter-room')).toBeChecked();
   await page.getByTestId('btn-create-project').click();
   await page.getByTestId('editor-shell').waitFor();
   await page.waitForTimeout(1500);
@@ -39,7 +40,6 @@ test('packaged editor: export a game and run it', async () => {
   const game = await launchElectron({ executablePath: exe, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: path.join(base, 'gamedata') } });
   const gp = await game.firstWindow();
   await gp.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
-  await gp.waitForTimeout(500);
-  expect(await gp.evaluate(() => (window as unknown as { __game: { session: { sim: { tick: number } } } }).__game.session.sim.tick)).toBeGreaterThan(10);
+  await expect.poll(() => gp.evaluate(() => (window as unknown as { __game: { session: { sim: { tick: number } } } }).__game.session.sim.tick), { timeout: 15_000 }).toBeGreaterThan(10);
   await game.close();
 });
