@@ -16,6 +16,24 @@ import {
 
 export type TrackerStatus = 'idle' | 'loading' | 'running' | 'demo' | 'error';
 
+export interface VideoTrackStats {
+  /** Number of decoded frames strictly inside the requested [windowStart, windowEnd] window. */
+  windowFrames: number;
+  /** Genuine (non-carried-forward) body detections inside the requested [windowStart, windowEnd] window. */
+  bodyDetections: number;
+  /** Genuine (non-carried-forward) face detections inside the requested [windowStart, windowEnd] window. */
+  faceDetections: number;
+  /** Genuine (non-carried-forward) hand detections inside the requested [windowStart, windowEnd] window. */
+  handDetections: number;
+  /** Genuine detections matching the active capture mode strictly inside [windowStart, windowEnd]. */
+  detectedFrames: number;
+  /** Decoded source video duration in seconds (capped by maxDurationSec). */
+  sourceDuration: number;
+  /** Effective requested window start & end in seconds. */
+  windowStart: number;
+  windowEnd: number;
+}
+
 /** Skeleton connections for drawing the real-time neon AI pose HUD over the webcam feed. */
 const POSE_CONNECTIONS: [number, number][] = [
   [11, 12], [11, 23], [12, 24], [23, 24],
@@ -51,6 +69,9 @@ export class MocapTracker {
   private handLandmarker: HandLandmarker | null = null;
   private visionFileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null = null;
   private loadingPromise: Promise<void> | null = null;
+  private disposed = false;
+  private lastVideoStats: VideoTrackStats | null = null;
+  private readonly failedModels = new Set<'body' | 'face' | 'hands'>();
 
   private readonly retargeter = new MocapRetargeter();
   private stream: MediaStream | null = null;
@@ -96,19 +117,62 @@ export class MocapTracker {
     return this.lastRecordedAudioBlob;
   }
 
+  get lastVideoTrackStats(): VideoTrackStats | null {
+    return this.lastVideoStats;
+  }
+
+  private hasAnyModelLoaded(): boolean {
+    return Boolean(this.poseLandmarker || this.faceLandmarker || this.handLandmarker || this.visionFileset);
+  }
+
+  private needsLazyModelLoad(): boolean {
+    return (
+      (this.options.trackBody && !this.poseLandmarker) ||
+      (this.options.trackFace && !this.faceLandmarker) ||
+      (this.options.trackHands && !this.handLandmarker)
+    );
+  }
+
+  private maybeLazyLoadModels(): Promise<void> {
+    if (this.disposed || !this.needsLazyModelLoad()) return Promise.resolve();
+    if (this.status === 'running' || this.status === 'loading' || this.hasAnyModelLoaded() || this.loadingPromise !== null) {
+      return this.ensureModelsLoaded();
+    }
+    return Promise.resolve();
+  }
+
+  /** Update tracking options live and lazily load any newly enabled MediaPipe landmarker(s). */
+  setConfig(patch: Partial<MocapTrackOptions>): Promise<void> {
+    if (patch.trackBody === true) this.failedModels.delete('body');
+    if (patch.trackFace === true) this.failedModels.delete('face');
+    if (patch.trackHands === true) this.failedModels.delete('hands');
+    for (const [k, v] of Object.entries(patch) as [keyof MocapTrackOptions, unknown][]) {
+      if (v !== undefined) {
+        (this.options as unknown as Record<string, unknown>)[k] = v;
+      }
+    }
+    this.recMode = this.captureMode;
+    return this.maybeLazyLoadModels();
+  }
+
   /** Convenience helper to configure the 3 capture mechanics: Body Only, Face + Voice, or Full (Face + Body). */
   setCaptureMode(mode: MocapCaptureMode): void {
     this.recMode = mode;
     if (mode === 'body') {
       this.options.trackBody = true;
       this.options.trackFace = false;
+      this.failedModels.delete('body');
     } else if (mode === 'face') {
       this.options.trackBody = false;
       this.options.trackFace = true;
+      this.failedModels.delete('face');
     } else {
       this.options.trackBody = true;
       this.options.trackFace = true;
+      this.failedModels.delete('body');
+      this.failedModels.delete('face');
     }
+    void this.maybeLazyLoadModels().catch(() => undefined);
   }
 
   get captureMode(): MocapCaptureMode {
@@ -147,6 +211,7 @@ export class MocapTracker {
 
   /** Lazily initialize only the local MediaPipe WASM + Pose, Face, and Hand Landmarkers needed by current options. */
   async ensureModelsLoaded(needed?: { body?: boolean; face?: boolean; hands?: boolean }): Promise<void> {
+    if (this.disposed) throw new Error('MocapTracker has been disposed.');
     const needBody = needed?.body ?? this.options.trackBody;
     const needFace = needed?.face ?? this.options.trackFace;
     const needHands = needed?.hands ?? this.options.trackHands;
@@ -156,11 +221,13 @@ export class MocapTracker {
     if (!missingBody && !missingFace && !missingHands) return;
     if (this.loadingPromise) {
       await this.loadingPromise;
+      if (this.disposed) throw new Error('MocapTracker has been disposed.');
       return this.ensureModelsLoaded({ body: needBody, face: needFace, hands: needHands });
     }
 
+    const wasRunning = this.status === 'running';
     this.loadingPromise = (async () => {
-      this.setStatus('loading');
+      if (!wasRunning) this.setStatus('loading');
       const base = (this.options.modelBasePath || './mediapipe').replace(/\/$/, '');
       if (!this.visionFileset) {
         this.visionFileset = await FilesetResolver.forVisionTasks(`${base}/wasm`);
@@ -175,10 +242,17 @@ export class MocapTracker {
         }
       };
 
-      const tasks: Promise<void>[] = [];
+      const created: {
+        pose: PoseLandmarker | null;
+        face: FaceLandmarker | null;
+        hand: HandLandmarker | null;
+      } = { pose: null, face: null, hand: null };
+      const tasks: { kind: 'body' | 'face' | 'hands'; promise: Promise<void> }[] = [];
+
       if (missingBody) {
-        tasks.push(
-          loadWithFallback((delegate) =>
+        tasks.push({
+          kind: 'body',
+          promise: loadWithFallback((delegate) =>
             PoseLandmarker.createFromOptions(vision, {
               baseOptions: { modelAssetPath: `${base}/models/pose_landmarker_lite.task`, delegate },
               runningMode: 'VIDEO',
@@ -189,13 +263,14 @@ export class MocapTracker {
             }),
           ).then((pose) => {
             silenceMediaPipeTelemetry(pose);
-            this.poseLandmarker = pose;
+            created.pose = pose;
           }),
-        );
+        });
       }
       if (missingFace) {
-        tasks.push(
-          loadWithFallback((delegate) =>
+        tasks.push({
+          kind: 'face',
+          promise: loadWithFallback((delegate) =>
             FaceLandmarker.createFromOptions(vision, {
               baseOptions: { modelAssetPath: `${base}/models/face_landmarker.task`, delegate },
               runningMode: 'VIDEO',
@@ -208,13 +283,14 @@ export class MocapTracker {
             }),
           ).then((face) => {
             silenceMediaPipeTelemetry(face);
-            this.faceLandmarker = face;
+            created.face = face;
           }),
-        );
+        });
       }
       if (missingHands) {
-        tasks.push(
-          loadWithFallback((delegate) =>
+        tasks.push({
+          kind: 'hands',
+          promise: loadWithFallback((delegate) =>
             HandLandmarker.createFromOptions(vision, {
               baseOptions: { modelAssetPath: `${base}/models/hand_landmarker.task`, delegate },
               runningMode: 'VIDEO',
@@ -225,15 +301,49 @@ export class MocapTracker {
             }),
           ).then((hand) => {
             silenceMediaPipeTelemetry(hand);
-            this.handLandmarker = hand;
+            created.hand = hand;
           }),
-        );
+        });
       }
-      await Promise.all(tasks);
+
+      const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+      const failures: unknown[] = [];
+      settled.forEach((res, i) => {
+        if (res.status === 'rejected') {
+          this.failedModels.add(tasks[i]!.kind);
+          failures.push(res.reason);
+        }
+      });
+
+      if (failures.length > 0 || this.disposed) {
+        for (const lm of [created.pose, created.face, created.hand]) {
+          try {
+            lm?.close();
+          } catch {
+            /* ignore cleanup error */
+          }
+        }
+        throw failures[0] ?? new Error('MocapTracker was disposed while loading models.');
+      }
+
+      if (created.pose) {
+        this.poseLandmarker = created.pose;
+        this.failedModels.delete('body');
+      }
+      if (created.face) {
+        this.faceLandmarker = created.face;
+        this.failedModels.delete('face');
+      }
+      if (created.hand) {
+        this.handLandmarker = created.hand;
+        this.failedModels.delete('hands');
+      }
     })()
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
-        this.setStatus('error', `Could not load AI tracking models: ${msg}`);
+        if (!wasRunning && !this.disposed) {
+          this.setStatus('error', `Could not load AI tracking models: ${msg}`);
+        }
         throw err;
       })
       .finally(() => {
@@ -326,56 +436,129 @@ export class MocapTracker {
     clipName: string,
     onProgress?: (pct: number) => void,
     sampleFps = 24,
-    opts?: { startSec?: number; endSec?: number; maxDurationSec?: number },
+    opts?: {
+      startSec?: number;
+      endSec?: number;
+      maxDurationSec?: number;
+      signal?: AbortSignal;
+      seekTimeoutMs?: number;
+      onStats?: (stats: VideoTrackStats) => void;
+    },
   ): Promise<MocapClip> {
+    const signal = opts?.signal;
+    const checkAborted = (): void => {
+      if (signal?.aborted || this.disposed) {
+        throw new Error('Video tracking was cancelled.');
+      }
+    };
+    checkAborted();
     await this.ensureModelsLoaded();
+    checkAborted();
+
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.preload = 'auto';
     video.src = url;
+    const seekTimeoutMs = Math.max(20, opts?.seekTimeoutMs ?? 4000);
 
     const seekVideo = (targetSec: number): Promise<void> =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
+        if (signal?.aborted || this.disposed) {
+          reject(new Error('Video tracking was cancelled.'));
+          return;
+        }
         if (Math.abs(video.currentTime - targetSec) < 1e-4 && video.readyState >= 2) {
           resolve();
           return;
         }
         let done = false;
-        const finish = (): void => {
+        const cleanup = (): void => {
+          clearTimeout(timer);
+          video.removeEventListener('seeked', onSeeked);
+          video.removeEventListener('error', onError);
+          signal?.removeEventListener('abort', onAbort);
+        };
+        const onSeeked = (): void => {
           if (done) return;
           done = true;
-          clearTimeout(timer);
-          video.removeEventListener('seeked', finish);
-          video.removeEventListener('error', finish);
+          cleanup();
           resolve();
         };
-        const timer = setTimeout(finish, 4000);
-        video.addEventListener('seeked', finish);
-        video.addEventListener('error', finish);
+        const onError = (): void => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(new Error(`Video decode error while seeking to ${targetSec.toFixed(2)}s.`));
+        };
+        const onAbort = (): void => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(new Error('Video tracking was cancelled.'));
+        };
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(new Error(`Timed out seeking video to ${targetSec.toFixed(2)}s.`));
+        }, seekTimeoutMs);
+        video.addEventListener('seeked', onSeeked);
+        video.addEventListener('error', onError);
+        signal?.addEventListener('abort', onAbort, { once: true });
         video.currentTime = targetSec;
       });
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Timed out waiting for video metadata.')), 10_000);
-        video.onloadedmetadata = () => {
+        if (signal?.aborted || this.disposed) {
+          reject(new Error('Video tracking was cancelled.'));
+          return;
+        }
+        let done = false;
+        const cleanup = (): void => {
           clearTimeout(timer);
+          video.onloadedmetadata = null;
+          video.onerror = null;
+          signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = (): void => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(new Error('Video tracking was cancelled.'));
+        };
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(new Error('Timed out waiting for video metadata.'));
+        }, 10_000);
+        video.onloadedmetadata = () => {
+          if (done) return;
+          done = true;
+          cleanup();
           resolve();
         };
         video.onerror = () => {
-          clearTimeout(timer);
+          if (done) return;
+          done = true;
+          cleanup();
           reject(new Error('Could not decode that video file.'));
         };
+        signal?.addEventListener('abort', onAbort, { once: true });
       });
+      checkAborted();
 
       // Handle Chromium .webm files whose EBML header omits duration (reported as Infinity)
       let rawDuration = video.duration;
       if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
         await seekVideo(1e7);
+        checkAborted();
         rawDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime;
         await seekVideo(0);
+        checkAborted();
       }
       if (!Number.isFinite(rawDuration) || rawDuration <= 0.02) {
         throw new Error('Could not determine a valid duration for that video file.');
@@ -386,25 +569,50 @@ export class MocapTracker {
       const fps = Math.max(5, Math.min(30, Math.round(sampleFps)));
       const step = 1 / fps;
 
+      const windowStart = opts?.startSec ?? 0;
+      const windowEnd = opts?.endSec !== undefined ? Math.min(fullDuration, opts.endSec) : fullDuration;
+
       // When an explicit window is requested, decode only [startSec - leadIn, endSec] for speed & low RAM.
       const leadIn = 0.5;
       const decodeStart = opts?.startSec !== undefined ? Math.max(0, Math.min(fullDuration, opts.startSec - leadIn)) : 0;
-      const decodeEnd = opts?.endSec !== undefined ? Math.max(decodeStart + step, Math.min(fullDuration, opts.endSec)) : fullDuration;
+      const decodeEnd = opts?.endSec !== undefined ? Math.min(fullDuration, Math.max(decodeStart, opts.endSec)) : fullDuration;
       const span = Math.max(step, decodeEnd - decodeStart);
 
       const frames: MocapClipFrame[] = [];
       let lastValidBones: Record<string, QuatTuple> | null = null;
       let lastValidHips: [number, number, number] | undefined;
       let lastValidBs: Record<string, number> | undefined;
+      let windowFrames = 0;
+      let bodyDetections = 0;
+      let faceDetections = 0;
+      let handDetections = 0;
+      let detectedFrames = 0;
       this.retargeter.reset();
 
       let tsMs = Math.ceil(performance.now()) + 1000;
       for (let t = decodeStart; t <= decodeEnd + 1e-4; t += step) {
+        checkAborted();
         const clampedT = Math.min(decodeEnd, t);
         await seekVideo(clampedT);
+        checkAborted();
         tsMs += Math.max(1, Math.round(step * 1000));
-        const frame = this.inferVideoElement(video, tsMs, clampedT);
+        const { frame, detectedBody, detectedFace, detectedHands } = this.inferVideoElementWithDetections(video, tsMs, clampedT);
         this.emitFrame(frame);
+
+        const inWindow = windowStart < fullDuration && clampedT >= windowStart - 1e-4 && clampedT <= windowEnd + 1e-4;
+        if (inWindow) {
+          windowFrames++;
+          if (detectedBody) bodyDetections++;
+          if (detectedFace) faceDetections++;
+          if (detectedHands) handDetections++;
+          const modeHit =
+            this.captureMode === 'body'
+              ? detectedBody
+              : this.captureMode === 'face'
+                ? detectedFace
+                : detectedBody || detectedFace;
+          if (modeHit) detectedFrames++;
+        }
 
         const hasBones = Object.keys(frame.pose.bones).length > 0;
         const hasBs = Object.keys(frame.pose.blendshapes ?? {}).length > 0;
@@ -423,6 +631,19 @@ export class MocapTracker {
         });
         onProgress?.(Math.min(1, (clampedT - decodeStart) / span));
       }
+
+      const stats: VideoTrackStats = {
+        windowFrames,
+        bodyDetections,
+        faceDetections,
+        handDetections,
+        detectedFrames,
+        sourceDuration: Math.round(fullDuration * 1000) / 1000,
+        windowStart: Math.round(windowStart * 1000) / 1000,
+        windowEnd: Math.round(windowEnd * 1000) / 1000,
+      };
+      this.lastVideoStats = stats;
+      opts?.onStats?.(stats);
 
       const clipEnd = frames.length > 0 ? frames[frames.length - 1]!.t : Math.round(fullDuration * 1000) / 1000;
       return {
@@ -448,6 +669,25 @@ export class MocapTracker {
   }
 
   private inferVideoElement(video: HTMLVideoElement, timestampMs: number, tSec: number): MocapFrame {
+    return this.inferVideoElementWithDetections(video, timestampMs, tSec).frame;
+  }
+
+  private inferVideoElementWithDetections(
+    video: HTMLVideoElement,
+    timestampMs: number,
+    tSec: number,
+  ): { frame: MocapFrame; detectedBody: boolean; detectedFace: boolean; detectedHands: boolean } {
+    if (
+      this.status === 'running' &&
+      !this.loadingPromise &&
+      !this.disposed &&
+      ((this.options.trackBody && !this.poseLandmarker && !this.failedModels.has('body')) ||
+        (this.options.trackFace && !this.faceLandmarker && !this.failedModels.has('face')) ||
+        (this.options.trackHands && !this.handLandmarker && !this.failedModels.has('hands')))
+    ) {
+      void this.ensureModelsLoaded().catch(() => undefined);
+    }
+
     let poseWorld: Landmark3D[] | undefined;
     let pose2d: Landmark3D[] | undefined;
     let face2d: Landmark3D[] | undefined;
@@ -488,7 +728,15 @@ export class MocapTracker {
       }
     }
 
-    return this.retargeter.retarget({
+    const detectedBody = Boolean(poseWorld && poseWorld.length >= 33);
+    const detectedFace = Boolean(
+      (faceBlendshapes && Object.keys(faceBlendshapes).length > 0) ||
+        (face2d && face2d.length > 0) ||
+        (faceMatrix && faceMatrix.length >= 16),
+    );
+    const detectedHands = Boolean((leftHand2d && leftHand2d.length > 0) || (rightHand2d && rightHand2d.length > 0));
+
+    const frame = this.retargeter.retarget({
       t: tSec,
       poseWorld,
       pose2d,
@@ -505,6 +753,7 @@ export class MocapTracker {
       armDepthGain: this.options.armDepthGain,
       stability: this.options.stability,
     });
+    return { frame, detectedBody, detectedFace, detectedHands };
   }
 
   /**
@@ -725,6 +974,7 @@ export class MocapTracker {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stop();
     this.poseLandmarker?.close();
     this.faceLandmarker?.close();

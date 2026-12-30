@@ -75,6 +75,8 @@ export class Viewport3DController {
   private unsubDoc: (() => void) | null = null;
   private unsubStore: (() => void) | null = null;
   private unsubMocapPose: (() => void) | null = null;
+  private unsubMocapClear: (() => void) | null = null;
+  private readonly liveEditMocapIds = new Set<number>();
   private cleanup: (() => void)[] = [];
 
   private raf = 0;
@@ -166,6 +168,9 @@ export class Viewport3DController {
     // Subscribe to AI Mocap runtime pose updates (Play mode!)
     this.unsubMocapPose = mocapHub.onEntityPose((entityId, pose, opts) => {
       this.renderer3d.applyMocapPose(entityId, pose, opts);
+    });
+    this.unsubMocapClear = mocapHub.onEntityPoseClear((entityId) => {
+      this.renderer3d.clearMocapPose(entityId);
     });
 
     const canvas = this.renderer3d.canvas;
@@ -684,7 +689,13 @@ export class Viewport3DController {
     this.orbit.update();
 
     const now = performance.now();
-    const activeInteraction = this.draggingGizmo || this.sculpting || this.rightMouseDown || this.flyKeys.size > 0 || Boolean(mocapHub.latestFrame);
+    const activeInteraction =
+      this.draggingGizmo ||
+      this.sculpting ||
+      this.rightMouseDown ||
+      this.flyKeys.size > 0 ||
+      (mocapHub.isTracking && Boolean(mocapHub.latestFrame)) ||
+      this.liveEditMocapIds.size > 0;
     const needsSync = this.mapDirty || this.editDirty || activeInteraction;
     const needsRender = needsSync || this.renderDirty || now - this.lastEditRender >= 500;
     if (!needsRender) return;
@@ -704,17 +715,26 @@ export class Viewport3DController {
         this.syncGizmoState();
       } else if (!this.draggingGizmo) {
         // Still advance 3D particles & live Mocap preview while editing!
-        const live = mocapHub.latestFrame;
+        const live = mocapHub.isTracking ? mocapHub.latestFrame : null;
+        const activeNow = new Set<number>();
         if (live) {
           for (const e of this.editWorld.all()) {
             const m = e.get<{ trackBody?: boolean; trackFace?: boolean; rootMotion?: boolean }>('mocapAvatar');
             if (m) {
+              activeNow.add(e.id);
+              this.liveEditMocapIds.add(e.id);
               this.renderer3d.applyMocapPose(e.id, live.pose, {
                 body: m.trackBody !== false,
                 face: m.trackFace !== false,
                 rootMotion: m.rootMotion !== false,
               });
             }
+          }
+        }
+        for (const id of [...this.liveEditMocapIds]) {
+          if (!activeNow.has(id)) {
+            this.liveEditMocapIds.delete(id);
+            this.renderer3d.clearMocapPose(id);
           }
         }
         this.renderer3d.syncWorld(this.editWorld, dt, false);
@@ -731,6 +751,8 @@ export class Viewport3DController {
     this.unsubDoc?.();
     this.unsubStore?.();
     this.unsubMocapPose?.();
+    this.unsubMocapClear?.();
+    this.liveEditMocapIds.clear();
     for (const fn of this.cleanup) fn();
     this.gizmo.dispose();
     this.orbit.dispose();

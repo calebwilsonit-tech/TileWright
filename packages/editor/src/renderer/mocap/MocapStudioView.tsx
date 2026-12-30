@@ -110,18 +110,24 @@ export function MocapStudioView() {
   const clipPlayingRef = useRef(false);
   clipPlayingRef.current = clipPlaying;
 
-  // Sync tracker options
+  // Sync tracker options and lazily load any newly requested MediaPipe landmarker(s) during live capture
   useEffect(() => {
-    mocapHub.tracker.options.trackBody = trackBody;
-    mocapHub.tracker.options.trackFace = trackFace;
-    mocapHub.tracker.options.trackHands = trackHands;
-    mocapHub.tracker.options.mirror = mirror;
-    mocapHub.tracker.options.upperBodyOnly = upperBodyOnly;
-    mocapHub.tracker.options.smoothing = smoothing;
-    mocapHub.tracker.options.headSensitivity = headSensitivity;
-    mocapHub.tracker.options.depthTracking = depthTracking;
-    mocapHub.tracker.options.armDepthGain = armDepthGain;
-    mocapHub.tracker.options.stability = stability;
+    void mocapHub.tracker
+      .setConfig({
+        trackBody,
+        trackFace,
+        trackHands,
+        mirror,
+        upperBodyOnly,
+        smoothing,
+        headSensitivity,
+        depthTracking,
+        armDepthGain,
+        stability,
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, [trackBody, trackFace, trackHands, mirror, upperBodyOnly, smoothing, headSensitivity, depthTracking, armDepthGain, stability]);
 
   // Enumerate cameras
@@ -446,7 +452,7 @@ export function MocapStudioView() {
 
   const applyTrimAndLoop = (): void => {
     if (!activeClip) return;
-    const end = Math.max(trimStartSec + 0.05, Math.min(activeClip.duration, trimEndSec || activeClip.duration));
+    const end = Math.min(activeClip.duration, Math.max(trimStartSec, trimEndSec || activeClip.duration));
     const res = trimAndLoopMocapClip(activeClip, {
       startSec: trimStartSec,
       endSec: end,
@@ -1299,7 +1305,11 @@ export function MocapStudioView() {
                     <button
                       title="Delete clip"
                       style={{ fontSize: 11, padding: '2px 5px' }}
-                      onClick={() => void store.deleteMocapClip(name)}
+                      onClick={() =>
+                        void store
+                          .deleteMocapClip(name)
+                          .catch((e: unknown) => store.notify('error', `Could not delete clip: ${e instanceof Error ? e.message : String(e)}`))
+                      }
                     >
                       <Icon name="close" size={13} />
                     </button>

@@ -1920,13 +1920,15 @@ class AppStore {
   async loadMocapAssets(): Promise<void> {
     const p = this.state.project;
     if (!p) return;
-    mocapHub.setAudioResolver((relPath) => resolveProjectAudioUrl(p.dir, relPath));
+    const expectedDir = p.dir;
+    mocapHub.setAudioResolver((relPath) => resolveProjectAudioUrl(expectedDir, relPath));
     const [clips, models, audio, garments] = await Promise.all([
-      loadMocapClipFiles(p.dir),
-      listModels3D(p.dir),
-      listAudioAssets(p.dir),
-      listGarments(p.dir),
+      loadMocapClipFiles(expectedDir),
+      listModels3D(expectedDir),
+      listAudioAssets(expectedDir),
+      listGarments(expectedDir),
     ]);
+    if (this.state.project?.dir !== expectedDir) return;
     mocapHub.setClips(clips);
     this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio, garments });
   }
@@ -1949,23 +1951,41 @@ class AppStore {
     return rel;
   }
 
-  async saveMocapClip(clip: MocapClip): Promise<MocapClip | null> {
+  async saveMocapClip(
+    clip: MocapClip,
+    opts?: { expectedProjectDir?: string; signal?: AbortSignal },
+  ): Promise<MocapClip | null> {
+    if (opts?.signal?.aborted) return null;
     const p = this.state.project;
+    if (opts?.expectedProjectDir !== undefined) {
+      if (!p || p.dir !== opts.expectedProjectDir || this.state.navigating) return null;
+    }
     if (!p) {
       mocapHub.registerClip(clip);
       this.set({ mocapClips: mocapHub.listClipNames() });
       return clip;
     }
-    const saved = await saveMocapClipFile(p.dir, clip);
+    const targetDir = p.dir;
+    const saved = await saveMocapClipFile(targetDir, clip);
+    if (this.state.project?.dir !== targetDir) return saved;
     mocapHub.registerClip(saved);
     this.set({ mocapClips: mocapHub.listClipNames() });
     this.notify('info', `Saved AI mocap clip "${saved.name}" (${saved.frames.length} frames, ${saved.duration.toFixed(1)}s).`);
     return saved;
   }
 
-  async deleteMocapClip(name: string): Promise<void> {
+  async deleteMocapClip(name: string, opts?: { expectedProjectDir?: string }): Promise<void> {
     const p = this.state.project;
-    if (p) await deleteMocapClipFile(p.dir, name);
+    if (opts?.expectedProjectDir !== undefined) {
+      if (!p || p.dir !== opts.expectedProjectDir || this.state.navigating) {
+        throw new Error('The open project changed; clip deletion was aborted.');
+      }
+    }
+    if (p) {
+      const targetDir = p.dir;
+      await deleteMocapClipFile(targetDir, name);
+      if (this.state.project?.dir !== targetDir) return;
+    }
     await this.loadMocapAssets();
   }
 

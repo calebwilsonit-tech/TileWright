@@ -71,21 +71,49 @@ function frameToPose(f: MocapClipFrame): HumanoidPoseData {
   };
 }
 
+function safeClipBounds(clip: MocapClip): { minT: number; maxT: number; empty: boolean } {
+  const frames = clip.frames;
+  if (frames.length === 0) {
+    return { minT: 0, maxT: 0, empty: true };
+  }
+  const firstRaw = frames[0]!.t;
+  const lastRaw = frames[frames.length - 1]!.t;
+  const minT = Number.isFinite(firstRaw) && firstRaw >= 0 ? firstRaw : 0;
+  const lastT = Number.isFinite(lastRaw) && lastRaw >= minT ? lastRaw : minT;
+  const dur = Number.isFinite(clip.duration) && clip.duration >= 0 ? clip.duration : lastT;
+  const maxT = Math.max(lastT, dur);
+  return { minT, maxT, empty: false };
+}
+
+function clampTrimWindow(clip: MocapClip, startSec?: number, endSec?: number): { start: number; end: number; minT: number; maxT: number; empty: boolean } {
+  const { minT, maxT, empty } = safeClipBounds(clip);
+  if (empty) {
+    return { start: 0, end: 0, minT: 0, maxT: 0, empty: true };
+  }
+  const rawStart = startSec !== undefined && Number.isFinite(startSec) ? startSec : minT;
+  const rawEnd = endSec !== undefined && Number.isFinite(endSec) ? endSec : maxT;
+  const clampedStart = roundMs(Math.max(minT, Math.min(maxT, rawStart)));
+  // Clamp end strictly within [clampedStart, maxT] so reversed or out-of-range bounds never extend past clip duration.
+  const clampedEnd = roundMs(Math.max(clampedStart, Math.min(maxT, rawEnd)));
+  return { start: clampedStart, end: clampedEnd, minT, maxT, empty: false };
+}
+
 /**
  * Sample a clip directly in its raw frame-timestamp space (ignoring clip.trimStart/trimEnd metadata).
  */
 function sampleRaw(clip: MocapClip, timeSec: number): HumanoidPoseData {
   const frames = clip.frames;
   if (frames.length === 0) return { bones: {}, blendshapes: {} };
-  const firstT = frames[0]!.t;
-  const lastT = frames[frames.length - 1]!.t;
+  const { minT, maxT } = safeClipBounds(clip);
+  const lastT = Number.isFinite(frames[frames.length - 1]!.t) ? frames[frames.length - 1]!.t : minT;
+  const safeDur = Math.max(maxT, lastT, 0.001);
   const rawClip: MocapClip = {
     ...clip,
     trimStart: 0,
-    trimEnd: Math.max(clip.duration, lastT, 0.001),
-    duration: Math.max(clip.duration, lastT, 0.001),
+    trimEnd: safeDur,
+    duration: safeDur,
   };
-  const clamped = Math.max(firstT, Math.min(lastT, timeSec));
+  const clamped = Math.max(minT, Math.min(lastT, Number.isFinite(timeSec) ? timeSec : minT));
   return sampleMocapClip(rawClip, clamped, false);
 }
 
@@ -158,9 +186,12 @@ export function detectBestLoopWindow(
   options?: { minDurationSec?: number; maxDurationSec?: number },
 ): LoopWindowResult {
   const frames = clip.frames;
+  if (frames.length === 0) {
+    return { startSec: 0, endSec: 0, score: 0 };
+  }
   if (frames.length < 4) {
-    const end = frames.length > 0 ? frames[frames.length - 1]!.t : clip.duration;
-    return { startSec: 0, endSec: Math.max(0.05, end), score: 0 };
+    const { minT, maxT } = safeClipBounds(clip);
+    return { startSec: roundMs(minT), endSec: roundMs(maxT), score: 0 };
   }
 
   const tFirst = frames[0]!.t;
@@ -246,23 +277,20 @@ export function detectBestLoopWindow(
   }
 
   const startSec = roundMs(frames[bestI]!.t);
-  const endSec = roundMs(frames[bestJ]!.t);
+  const endSec = roundMs(Math.min(tLast, Math.max(startSec, frames[bestJ]!.t)));
   const score = poseDistance(poses[bestI]!, poses[bestJ]!);
-  return { startSec, endSec: Math.max(roundMs(startSec + 0.05), endSec), score };
+  return { startSec, endSec, score };
 }
 
 /**
  * Deterministically trim a MocapClip to `[startSec, endSec]` and rebase frame timestamps to `0..duration`.
  */
 export function trimMocapClip(clip: MocapClip, startSec: number, endSec: number): MocapClip {
-  const frames = clip.frames;
-  if (frames.length === 0) {
+  const { start: clampedStart, end: clampedEnd, empty } = clampTrimWindow(clip, startSec, endSec);
+  if (empty) {
     return MocapClipSchema.parse({ ...clip, duration: 0, trimStart: 0, trimEnd: 0, frames: [] });
   }
-  const minT = frames[0]!.t;
-  const maxT = Math.max(clip.duration, frames[frames.length - 1]!.t);
-  const clampedStart = Math.max(minT, Math.min(maxT, Number.isFinite(startSec) ? startSec : minT));
-  const clampedEnd = Math.max(clampedStart + 0.05, Math.min(maxT, Number.isFinite(endSec) ? endSec : maxT));
+  const frames = clip.frames;
   if (clampedEnd <= clampedStart + 1e-4) {
     const single = poseToFrame(0, sampleRaw(clip, clampedStart));
     return MocapClipSchema.parse({
@@ -432,31 +460,42 @@ export interface TrimAndLoopResult {
  */
 export function trimAndLoopMocapClip(clip: MocapClip, options: TrimAndLoopOptions = {}): TrimAndLoopResult {
   const frames = clip.frames;
-  const minT = frames.length > 0 ? frames[0]!.t : 0;
-  const maxT = frames.length > 0 ? Math.max(clip.duration, frames[frames.length - 1]!.t) : clip.duration;
+  const bounds = safeClipBounds(clip);
+  const wantLoop = options.loop !== false;
 
-  let startSec = options.startSec ?? minT;
-  let endSec = options.endSec ?? maxT;
+  if (bounds.empty) {
+    const emptyClip = MocapClipSchema.parse({ ...clip, duration: 0, trimStart: 0, trimEnd: 0, loop: wantLoop, frames: [] });
+    return {
+      clip: emptyClip,
+      startSec: 0,
+      endSec: 0,
+      loopBlended: false,
+      autoDetected: false,
+      seamBeforeRad: 0,
+      seamAfterRad: 0,
+    };
+  }
+
+  let rawStart = options.startSec;
+  let rawEnd = options.endSec;
   let autoDetected = false;
 
   if (options.startSec === undefined && options.endSec === undefined && options.autoTrimLoop && frames.length >= 6) {
     const win = detectBestLoopWindow(clip);
-    startSec = win.startSec;
-    endSec = win.endSec;
+    rawStart = win.startSec;
+    rawEnd = win.endSec;
     autoDetected = true;
   }
 
-  startSec = roundMs(Math.max(minT, Math.min(maxT, startSec)));
-  endSec = roundMs(Math.max(startSec + 0.05, Math.min(maxT, endSec)));
+  const { start: startSec, end: endSec } = clampTrimWindow(clip, rawStart, rawEnd);
 
   const trimmed = trimMocapClip(clip, startSec, endSec);
   const seamBeforeRad = Math.round(clipLoopSeam(trimmed) * 10000) / 10000;
-  const wantLoop = options.loop !== false;
 
-  if (!wantLoop) {
-    const nonLoop = MocapClipSchema.parse({ ...trimmed, loop: false });
+  if (!wantLoop || trimmed.frames.length < 2) {
+    const outClip = MocapClipSchema.parse({ ...trimmed, loop: wantLoop });
     return {
-      clip: nonLoop,
+      clip: outClip,
       startSec,
       endSec,
       loopBlended: false,

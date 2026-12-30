@@ -154,6 +154,7 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
       prevSpeak: false,
       prevStop: false,
       clipStartedFor: '',
+      pushedPose: false,
     }));
 
     // Handle wire inputs
@@ -173,6 +174,7 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     const sIn = input(e, 'stop');
     if (sIn && !st.prevStop) {
       mocapHub.stopClipOnEntity(e.id);
+      st.pushedPose = false;
     }
     st.prevStop = sIn;
 
@@ -181,12 +183,14 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
       if (s.source === 'demo' && mocapHub.status === 'idle') {
         mocapHub.tracker.startDemoMode();
       } else if (s.source === 'live' && s.autoStartCamera && mocapHub.status === 'idle') {
-        mocapHub.tracker.options.trackBody = s.trackBody;
-        mocapHub.tracker.options.trackFace = s.trackFace;
-        mocapHub.tracker.options.trackHands = s.trackHands;
-        mocapHub.tracker.options.mirror = s.mirror;
-        mocapHub.tracker.options.upperBodyOnly = s.upperBodyOnly;
-        mocapHub.tracker.options.smoothing = s.smoothing;
+        void mocapHub.tracker.setConfig({
+          trackBody: s.trackBody,
+          trackFace: s.trackFace,
+          trackHands: s.trackHands,
+          mirror: s.mirror,
+          upperBodyOnly: s.upperBodyOnly,
+          smoothing: s.smoothing,
+        });
         void mocapHub.tracker.startWebcam().catch(() => {
           mocapHub.tracker.startDemoMode();
         });
@@ -206,11 +210,12 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
       st.clipStartedFor = s.clipName;
     }
 
-    const liveFrame = s.source === 'live' || s.source === 'demo' ? mocapHub.latestFrame : null;
+    const liveFrame = (s.source === 'live' || s.source === 'demo') && mocapHub.isTracking ? mocapHub.latestFrame : null;
     const layeredPose = mocapHub.stepEntityClip(e.id, ctx.dt, liveFrame?.pose ?? null);
     setOutput(e, 'speaking', mocapHub.isFaceVoicePlaying(e.id));
 
     if (layeredPose) {
+      st.pushedPose = true;
       mocapHub.pushEntityPose(e.id, layeredPose, {
         body: s.trackBody,
         face: s.trackFace,
@@ -221,14 +226,19 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
 
     // 2. Otherwise apply live / demo AI tracker frame!
     if (s.source === 'live' || s.source === 'demo') {
-      mocapHub.tracker.options.trackBody = s.trackBody;
-      mocapHub.tracker.options.trackFace = s.trackFace;
-      mocapHub.tracker.options.trackHands = s.trackHands;
-      mocapHub.tracker.options.mirror = s.mirror;
-      mocapHub.tracker.options.upperBodyOnly = s.upperBodyOnly;
-      mocapHub.tracker.options.smoothing = s.smoothing;
+      void mocapHub.tracker
+        .setConfig({
+          trackBody: s.trackBody,
+          trackFace: s.trackFace,
+          trackHands: s.trackHands,
+          mirror: s.mirror,
+          upperBodyOnly: s.upperBodyOnly,
+          smoothing: s.smoothing,
+        })
+        .catch(() => undefined);
 
       if (liveFrame) {
+        st.pushedPose = true;
         mocapHub.pushEntityPose(e.id, liveFrame.pose, {
           body: s.trackBody,
           face: s.trackFace,
@@ -240,7 +250,14 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
         setOutput(e, 'waving', liveFrame.gestures.waveLeft || liveFrame.gestures.waveRight);
         setOutput(e, 'crouching', liveFrame.gestures.crouch);
         setOutput(e, 'jumping', liveFrame.gestures.jump);
+        return;
       }
+    }
+
+    // 3. No active clip or live mocap frame: release mocap body ownership so baked clips resume cleanly.
+    if (st.pushedPose) {
+      st.pushedPose = false;
+      mocapHub.clearEntityPose(e.id);
     }
   },
   summary(s) {

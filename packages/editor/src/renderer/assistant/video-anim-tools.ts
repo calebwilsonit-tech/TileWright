@@ -4,19 +4,19 @@ import {
   MocapTracker,
   makeMesh3D,
   makeTransform3D,
-  mocapHub,
   trimAndLoopMocapClip,
   type EntityData,
   type Mesh3D,
   type MocapCaptureMode,
   type MocapClip,
+  type VideoTrackStats,
 } from '@tilewright/runtime';
 import { store } from '../app/store';
 import type { EditorDoc } from '../model/doc';
 import { transform3DOf as transformOf } from '../../shared/scene3d-data';
 import { assistantFiles } from '../project/assistant-files';
-import { safeClipName } from '../project/mocap';
-import { fail, json, requireEditing, type Proposal } from './tool-core';
+import { readMocapClipRawBytes, safeClipName, writeMocapClipRawBytes } from '../project/mocap';
+import { checkPermissionGuard, fail, json, requireEditing, type Proposal } from './tool-core';
 
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const VIDEO_EXT = /\.(mp4|webm)$/i;
@@ -32,6 +32,28 @@ export interface ParsedVideoToAnimArgs {
   crossfadeSec?: number;
   fps: number;
   target?: string;
+}
+
+/** Remove Electron IPC wrappers and native absolute host paths from filesystem/tool errors returned to AI/MCP clients. */
+export function sanitizeVideoToolError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err))
+    .replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+  return raw
+    // Quoted native paths in Node ErrnoException messages, e.g. open '/home/user/...' or 'C:\Users\...'
+    .replace(/['"`](?:[A-Za-z]:[\\/][^'"`]+|\\\\[^'"`]+|\/(?:[^'"`\s/]+\/)+[^'"`]*)['"`]/g, "'[project path]'")
+    // Unquoted Windows drive paths (C:\... or C:/...) and UNC paths (\\server\share\...)
+    .replace(/\b[A-Za-z]:[\\/][^\s,;'")]+/g, '[project path]')
+    .replace(/\\\\[^\s\\,;'"]+\\[^\s,;'")]+/g, '[project path]')
+    // Unquoted POSIX absolute host paths with >= 2 segments (e.g. /home/alice/project/foo.mp4, /tmp/foo/bar)
+    .replace(/(^|[\s:(,])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g, '$1[project path]');
+}
+
+function bytesEqual(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  if (!a || !b || a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 export function sanitizeAnimationClipName(raw: string): string {
@@ -80,12 +102,12 @@ function findNode3D(doc: EditorDoc, ref: string): EntityData {
   return fail(`No 3D node matches "${ref}". Use list_3d_nodes to see the available IDs.`);
 }
 
-function countDetectedFrames(clip: MocapClip, mode: MocapCaptureMode): number {
+export function countDetectedFrames(clip: MocapClip, mode: MocapCaptureMode): number {
   let count = 0;
   for (const f of clip.frames) {
     const hasBones = Object.keys(f.bones).length > 0;
     const hasFace = Object.keys(f.blendshapes ?? {}).length > 0;
-    if (mode === 'face' ? hasFace || hasBones : hasBones || hasFace) count++;
+    if (mode === 'face' ? hasFace : mode === 'body' ? hasBones : hasBones || hasFace) count++;
   }
   return count;
 }
@@ -96,23 +118,22 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
   const project = store.state.project;
   if (!project) return fail('No project is open.');
 
+  const expectedProjectDir = project.dir;
   const parsed = validateVideoToAnimationInput(input);
   const files = assistantFiles(project);
 
   // Validate video path containment, symlink rejection, extension, existence, and size before proposing.
-  const videoMeta = await files.checkVideo(parsed.video).catch((e: unknown) => {
-    const msg = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
-    return fail(msg);
-  });
+  const videoMeta = await files.checkVideo(parsed.video).catch((e: unknown) => fail(sanitizeVideoToolError(e)));
 
   const clipRelPath = `assets/mocap/${parsed.clipName}.mocap.json`;
-  await files.check(clipRelPath).catch((e: unknown) => {
-    const msg = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
-    return fail(msg);
-  });
+  await files.check(clipRelPath).catch((e: unknown) => fail(sanitizeVideoToolError(e)));
 
   const targetNode = parsed.target ? findNode3D(doc, parsed.target) : undefined;
-  const previousClip = mocapHub.getClip(parsed.clipName) ? structuredClone(mocapHub.getClip(parsed.clipName)!) : null;
+  const targetNodeId = targetNode?.id;
+  // Inspect disk directly so pre-existing valid OR malformed clip files are detected accurately.
+  const existingBytesAtPrepare = await readMocapClipRawBytes(expectedProjectDir, parsed.clipName).catch((e: unknown) =>
+    fail(sanitizeVideoToolError(e)),
+  );
   const sizeMiB = (videoMeta.size / (1024 * 1024)).toFixed(2);
 
   const trimDesc =
@@ -126,29 +147,58 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
     `Source video: ${parsed.video} (${sizeMiB} MiB, ${videoMeta.mime})`,
     `Output clip: ${clipRelPath} (${parsed.mode} mode, ${parsed.fps} fps, ${parsed.loop ? 'seamless SLERP loop' : 'non-looping'})`,
     trimDesc,
-    ...(previousClip ? [`Replaces existing clip "${parsed.clipName}" (undo restores previous clip).`] : []),
+    ...(existingBytesAtPrepare !== null ? [`Replaces existing file "${clipRelPath}" (undo restores exact previous bytes).`] : []),
     ...(targetNode ? [`Assigns clip to 3D node "${targetNode.name}" (${targetNode.id}).`] : []),
   ];
 
   let historyTop: typeof doc.history.top;
   let appliedClipName: string | null = null;
+  let originalBytes: Uint8Array | null = null;
+  let writtenBytes: Uint8Array | null = null;
   const title = `Convert video "${parsed.video}" to animation "${parsed.clipName}"`;
+
+  const assertCanCommit = (signal?: AbortSignal): EntityData | undefined => {
+    if (signal?.aborted) {
+      return fail('The animation conversion was cancelled before anything was written.');
+    }
+    const denied = checkPermissionGuard('video_to_animation');
+    if (denied) return fail(denied);
+    if (store.state.navigating || store.state.project?.dir !== expectedProjectDir) {
+      return fail('The open project changed. Nothing was written.');
+    }
+    if (store.state.mode !== 'edit') {
+      return fail('The editor left Edit mode. Nothing was written.');
+    }
+    if (store.doc !== doc) {
+      return fail('The open scene changed. Nothing was written.');
+    }
+    if (targetNodeId) {
+      const liveTarget = doc.getEntity(targetNodeId);
+      if (!liveTarget || !transformOf(liveTarget)) {
+        return fail(`Target 3D node "${parsed.target}" no longer exists in the scene. Nothing was written.`);
+      }
+      return liveTarget;
+    }
+    return undefined;
+  };
 
   return {
     tool: 'video_to_animation',
     title,
     lines,
-    async apply() {
-      if (requireEditing() !== doc || store.state.project?.dir !== project.dir) {
-        return fail('The project or scene changed. Request this conversion again.');
-      }
-      const targetNow = parsed.target ? findNode3D(doc, parsed.target) : undefined;
-      const bytes = await files.readVideo(parsed.video).catch((e: unknown) => {
-        const msg = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
-        return fail(msg);
-      });
-      const blob = new Blob([bytes.slice()], { type: videoMeta.mime });
+    async apply(signal?: AbortSignal) {
+      assertCanCommit(signal);
 
+      const currentProject = store.state.project;
+      if (!currentProject || currentProject.dir !== expectedProjectDir) {
+        return fail('The open project changed. Nothing was written.');
+      }
+      const liveFiles = assistantFiles(currentProject);
+
+      const bytes = await liveFiles.readVideo(parsed.video).catch((e: unknown) => fail(sanitizeVideoToolError(e)));
+      assertCanCommit(signal);
+
+      const blob = new Blob([bytes.slice()], { type: videoMeta.mime });
       const tracker = new MocapTracker({
         trackBody: parsed.mode !== 'face',
         trackFace: parsed.mode !== 'body',
@@ -160,27 +210,39 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
       });
 
       let rawClip: MocapClip;
+      let trackStats: VideoTrackStats | null = null;
       try {
         rawClip = await tracker.trackVideoFile(blob, parsed.clipName, undefined, parsed.fps, {
           startSec: parsed.startSec,
           endSec: parsed.endSec,
+          signal,
+          onStats: (stats) => {
+            trackStats = stats;
+          },
         });
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        return fail(`Could not extract animation from "${parsed.video}": ${msg}`);
+        if (signal?.aborted) {
+          return fail('The animation conversion was cancelled before anything was written.');
+        }
+        return fail(`Could not extract animation from "${parsed.video}": ${sanitizeVideoToolError(e)}`);
       } finally {
         tracker.dispose();
       }
 
-      const detectedFrames = countDetectedFrames(rawClip, parsed.mode);
+      // Re-verify project, scene, target node, permissions, and cancellation after async inference!
+      assertCanCommit(signal);
+
+      const stats = trackStats as VideoTrackStats | null;
+      const sourceDuration = stats ? stats.sourceDuration : rawClip.duration;
+      if (parsed.startSec !== undefined && parsed.startSec >= sourceDuration) {
+        return fail(`startSec (${parsed.startSec}s) is past the end of the video (${sourceDuration.toFixed(2)}s).`);
+      }
+
+      const detectedFrames = stats ? stats.detectedFrames : countDetectedFrames(rawClip, parsed.mode);
       if (detectedFrames === 0) {
         return fail(
           `No human ${parsed.mode === 'face' ? 'face' : 'pose'} was detected in "${parsed.video}". Make sure a person is clearly visible in the video.`,
         );
-      }
-
-      if (parsed.startSec !== undefined && parsed.startSec >= rawClip.duration) {
-        return fail(`startSec (${parsed.startSec}s) is past the end of the video (${rawClip.duration.toFixed(2)}s).`);
       }
 
       const processed = trimAndLoopMocapClip(rawClip, {
@@ -199,46 +261,67 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         hasFace: parsed.mode !== 'body',
       });
 
-      const saved = await store.saveMocapClip(finalClip);
-      if (!saved) return fail('Could not save the generated animation clip.');
+      // Re-check project policy & destination containment right before disk write.
+      assertCanCommit(signal);
+      const commitProject = store.state.project;
+      if (!commitProject || commitProject.dir !== expectedProjectDir) {
+        return fail('The open project changed. Nothing was written.');
+      }
+      await assistantFiles(commitProject).check(clipRelPath).catch((e: unknown) => fail(sanitizeVideoToolError(e)));
+      assertCanCommit(signal);
+
+      // Capture exact pre-overwrite raw bytes directly from disk (handles malformed/unparsed files too).
+      const preWriteBytes = await readMocapClipRawBytes(expectedProjectDir, parsed.clipName).catch((e: unknown) =>
+        fail(sanitizeVideoToolError(e)),
+      );
+      const targetNow = assertCanCommit(signal);
+
+      const saved = await store.saveMocapClip(finalClip, { expectedProjectDir, signal });
+      if (!saved) {
+        return fail('The project changed or the request was cancelled before the clip could be saved.');
+      }
+      originalBytes = preWriteBytes ? preWriteBytes.slice() : null;
+      writtenBytes = new TextEncoder().encode(JSON.stringify(saved, null, 2));
       appliedClipName = saved.name;
 
       if (targetNow) {
-        const before = doc.history.top;
-        doc.updateEntities([targetNow.id], title, (e) => {
-          if (!e.components[C3D.Transform3D]) {
-            e.components[C3D.Transform3D] = makeTransform3D();
-          }
-          if (!e.components[C3D.Mesh3D]) {
-            e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
-          } else if (parsed.mode !== 'face') {
-            const mesh = e.components[C3D.Mesh3D] as Mesh3D;
-            if (mesh.modelClip) {
-              const nextMesh = { ...mesh };
-              delete nextMesh.modelClip;
-              e.components[C3D.Mesh3D] = nextMesh;
+        if (store.state.project?.dir === expectedProjectDir && store.doc === doc && doc.getEntity(targetNow.id)) {
+          const before = doc.history.top;
+          doc.updateEntities([targetNow.id], title, (e) => {
+            if (!e.components[C3D.Transform3D]) {
+              e.components[C3D.Transform3D] = makeTransform3D();
             }
-          }
-          const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
-          e.components.mocapAvatar = {
-            trackBody: parsed.mode !== 'face',
-            trackHands: false,
-            mirror: false,
-            upperBodyOnly: false,
-            rootMotion: true,
-            smoothing: 0.45,
-            playbackSpeed: 1,
-            playClipAudio: true,
-            autoStartCamera: false,
-            ...prev,
-            source: 'clip',
-            loop: saved.loop,
-            ...(parsed.mode === 'face'
-              ? { faceClipName: saved.name, trackFace: true }
-              : { clipName: saved.name, trackBody: true, trackFace: parsed.mode === 'full' ? true : Boolean(prev.faceClipName) }),
-          };
-        });
-        if (doc.history.top !== before) historyTop = doc.history.top;
+            if (!e.components[C3D.Mesh3D]) {
+              e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
+            } else if (parsed.mode !== 'face') {
+              const mesh = e.components[C3D.Mesh3D] as Mesh3D;
+              if (mesh.modelClip) {
+                const nextMesh = { ...mesh };
+                delete nextMesh.modelClip;
+                e.components[C3D.Mesh3D] = nextMesh;
+              }
+            }
+            const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
+            e.components.mocapAvatar = {
+              trackBody: parsed.mode !== 'face',
+              trackHands: false,
+              mirror: false,
+              upperBodyOnly: false,
+              rootMotion: true,
+              smoothing: 0.45,
+              playbackSpeed: 1,
+              playClipAudio: true,
+              autoStartCamera: false,
+              ...prev,
+              source: 'clip',
+              loop: saved.loop,
+              ...(parsed.mode === 'face'
+                ? { faceClipName: saved.name, trackFace: true }
+                : { clipName: saved.name, trackBody: true, trackFace: parsed.mode === 'full' ? true : Boolean(prev.faceClipName) }),
+            };
+          });
+          if (doc.history.top !== before) historyTop = doc.history.top;
+        }
       }
 
       return json({
@@ -260,18 +343,37 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
       });
     },
     async undo() {
-      if (store.state.project?.dir !== project.dir || store.state.mode !== 'edit') return false;
+      if (store.state.project?.dir !== expectedProjectDir || store.state.mode !== 'edit' || store.state.navigating) {
+        return false;
+      }
       if (historyTop) {
         if (store.doc !== doc || doc.history.top !== historyTop) return false;
-        doc.undo();
       }
       if (appliedClipName) {
-        if (previousClip) {
-          await store.saveMocapClip(previousClip);
+        // Refuse to clobber intervening manual edits to the clip file.
+        const currentBytes = await readMocapClipRawBytes(expectedProjectDir, appliedClipName);
+        if (!bytesEqual(currentBytes, writtenBytes)) {
+          store.notify(
+            'warn',
+            `Cannot undo "${clipRelPath}" because the file was modified or removed after it was written.`,
+          );
+          return false;
+        }
+        // Perform disk restore/delete first and propagate any filesystem failure instead of swallowing it.
+        if (originalBytes !== null) {
+          await writeMocapClipRawBytes(expectedProjectDir, appliedClipName, originalBytes);
+          await store.loadMocapAssets();
         } else {
-          await store.deleteMocapClip(appliedClipName);
+          await store.deleteMocapClip(appliedClipName, { expectedProjectDir });
         }
       }
+      if (historyTop) {
+        doc.undo();
+      }
+      appliedClipName = null;
+      writtenBytes = null;
+      originalBytes = null;
+      historyTop = undefined;
       return true;
     },
   };

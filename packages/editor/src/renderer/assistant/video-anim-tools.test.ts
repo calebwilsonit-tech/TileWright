@@ -1,7 +1,187 @@
-import { describe, expect, it } from 'vitest';
-import { sanitizeAnimationClipName, validateVideoToAnimationInput } from './video-anim-tools';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  C3D,
+  MocapTracker,
+  makeTransform3D,
+  type EntityData,
+  type MocapClip,
+  type VideoTrackStats,
+} from '@tilewright/runtime';
 
-describe('video_to_animation input validation', () => {
+// ---- In-memory mocked store & filesystem ----
+
+type MockProject = { dir: string; project: { assistantDeny: string[] } };
+
+const disk = new Map<string, Uint8Array>();
+let removeError: Error | null = null;
+const notify = vi.fn();
+
+function makeDoc(entities: EntityData[] = []) {
+  const stack: { label: string; before: EntityData[] }[] = [];
+  const doc = {
+    entities,
+    history: {
+      get top() {
+        return stack[stack.length - 1];
+      },
+    },
+    getEntity(id: string) {
+      return doc.entities.find((e) => e.id === id);
+    },
+    updateEntities(ids: string[], label: string, mutate: (e: EntityData) => void) {
+      const snapshot = structuredClone(doc.entities);
+      for (const id of ids) {
+        const e = doc.entities.find((x) => x.id === id);
+        if (e) mutate(e);
+      }
+      stack.push({ label, before: snapshot });
+    },
+    undo() {
+      const entry = stack.pop();
+      if (entry) {
+        doc.entities.length = 0;
+        doc.entities.push(...entry.before);
+      }
+    },
+  };
+  return doc;
+}
+
+const mockState: {
+  mode: 'edit' | 'play';
+  navigating: boolean;
+  project: MockProject | null;
+} = {
+  mode: 'edit',
+  navigating: false,
+  project: { dir: '/proj-a', project: { assistantDeny: [] } },
+};
+
+let activeDoc = makeDoc();
+
+const mockFs = {
+  exists: vi.fn(async (file: string) => disk.has(file)),
+  read: vi.fn(async (file: string) => {
+    const b = disk.get(file);
+    if (!b) throw new Error(`ENOENT: ${file}`);
+    return new TextDecoder().decode(b);
+  }),
+  readBinary: vi.fn(async (file: string) => {
+    const b = disk.get(file);
+    if (!b) throw new Error(`ENOENT: ${file}`);
+    return b.slice();
+  }),
+  write: vi.fn(async (file: string, text: string) => {
+    disk.set(file, new TextEncoder().encode(text));
+  }),
+  writeBinary: vi.fn(async (file: string, bytes: Uint8Array) => {
+    disk.set(file, bytes.slice());
+  }),
+  remove: vi.fn(async (file: string) => {
+    if (removeError) throw removeError;
+    disk.delete(file);
+  }),
+  list: vi.fn(async () => []),
+};
+
+const projectFile = vi.fn(async (req: { root: string; relative: string; deny: string[]; op: string }) => {
+  if (req.op === 'checkVideo') return { size: 4096, mime: 'video/mp4' as const };
+  if (req.op === 'readVideo') return new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]);
+  if (req.op === 'check') return undefined;
+  return undefined;
+});
+
+const saveMocapClip = vi.fn(async (clip: MocapClip, opts?: { expectedProjectDir?: string; signal?: AbortSignal }) => {
+  if (opts?.signal?.aborted) return null;
+  if (opts?.expectedProjectDir !== undefined) {
+    if (!mockState.project || mockState.project.dir !== opts.expectedProjectDir || mockState.navigating) return null;
+  }
+  const dir = mockState.project!.dir;
+  const file = `${dir}/assets/mocap/${clip.name}.mocap.json`;
+  await mockFs.write(file, JSON.stringify(clip, null, 2));
+  return clip;
+});
+
+const deleteMocapClip = vi.fn(async (name: string, opts?: { expectedProjectDir?: string }) => {
+  if (opts?.expectedProjectDir !== undefined) {
+    if (!mockState.project || mockState.project.dir !== opts.expectedProjectDir || mockState.navigating) {
+      throw new Error('The open project changed; clip deletion was aborted.');
+    }
+  }
+  const dir = mockState.project!.dir;
+  await mockFs.remove(`${dir}/assets/mocap/${name}.mocap.json`);
+});
+
+const loadMocapAssets = vi.fn(async () => undefined);
+
+vi.mock('../app/store', () => ({
+  store: {
+    get state() {
+      return mockState;
+    },
+    get doc() {
+      return activeDoc;
+    },
+    saveMocapClip,
+    deleteMocapClip,
+    loadMocapAssets,
+    notify,
+  },
+}));
+
+vi.mock('../project/api', () => ({
+  api: () => ({
+    fs: mockFs,
+    assistant: { projectFile },
+  }),
+  joinPath: (...parts: string[]) => parts.join('/'),
+}));
+
+const { setPermissionGuard } = await import('./tool-core');
+const {
+  prepareVideoToAnimation,
+  sanitizeAnimationClipName,
+  sanitizeVideoToolError,
+  validateVideoToAnimationInput,
+} = await import('./video-anim-tools');
+
+function makeSampleRawClip(name = 'walk'): MocapClip {
+  return {
+    schemaVersion: 1,
+    name,
+    captureMode: 'body',
+    fps: 12,
+    duration: 1.0,
+    hasBody: true,
+    hasFace: false,
+    hasHands: false,
+    loop: true,
+    trimStart: 0,
+    trimEnd: 1.0,
+    audioOffset: 0,
+    frames: [
+      { t: 0, bones: { hips: [0, 0, 0, 1], leftUpperLeg: [0.1, 0, 0, 0.995] } },
+      { t: 0.5, bones: { hips: [0, 0, 0, 1], leftUpperLeg: [-0.1, 0, 0, 0.995] } },
+      { t: 1.0, bones: { hips: [0, 0, 0, 1], leftUpperLeg: [0.1, 0, 0, 0.995] } },
+    ],
+  };
+}
+
+function makeStats(overrides: Partial<VideoTrackStats> = {}): VideoTrackStats {
+  return {
+    windowFrames: 3,
+    bodyDetections: 3,
+    faceDetections: 0,
+    handDetections: 0,
+    detectedFrames: 3,
+    sourceDuration: 1.0,
+    windowStart: 0,
+    windowEnd: 1.0,
+    ...overrides,
+  };
+}
+
+describe('video_to_animation input validation & error sanitization', () => {
   it('sanitizes valid clip names and rejects empty or reserved names', () => {
     expect(sanitizeAnimationClipName('Walk Pad Take 1!')).toBe('Walk-Pad-Take-1');
     expect(sanitizeAnimationClipName('run_loop_02')).toBe('run_loop_02');
@@ -37,5 +217,217 @@ describe('video_to_animation input validation', () => {
     expect(() => validateVideoToAnimationInput({ video: 'assets/video/walk.txt', name: 'walk' })).toThrow('.mp4 or .webm');
     expect(() => validateVideoToAnimationInput({ video: 'assets/video/walk.mp4', name: 'walk', startSec: 2, endSec: 1.5 })).toThrow('greater than startSec');
     expect(() => validateVideoToAnimationInput({ video: 'assets/video/walk.mp4', name: 'walk', crossfadeSec: 5 })).toThrow('between 0 and 2');
+  });
+
+  it('sanitizes POSIX, Windows, UNC host paths and Electron IPC wrappers from error strings', () => {
+    const posix = sanitizeVideoToolError(
+      new Error("Error invoking remote method 'assistant:project-file': Error: ENOENT: no such file or directory, open '/home/alice/secret/walk.mp4'"),
+    );
+    expect(posix).not.toContain('/home/alice');
+    expect(posix).not.toContain('Error invoking remote method');
+
+    const win = sanitizeVideoToolError(new Error("EACCES: permission denied, open 'C:\\Users\\bob\\game\\walk.mp4'"));
+    expect(win).not.toContain('C:\\Users\\bob');
+
+    const unquoted = sanitizeVideoToolError(new Error('Failed reading /Users/charlie/private/video.webm and \\\\fileserver\\share\\vid.mp4'));
+    expect(unquoted).not.toContain('/Users/charlie');
+    expect(unquoted).not.toContain('fileserver');
+  });
+});
+
+describe('video_to_animation safety: cross-project isolation, cancellation, genuine detections & reversible undo', () => {
+  beforeEach(() => {
+    disk.clear();
+    removeError = null;
+    setPermissionGuard(null);
+    mockState.mode = 'edit';
+    mockState.navigating = false;
+    mockState.project = { dir: '/proj-a', project: { assistantDeny: [] } };
+    activeDoc = makeDoc([
+      {
+        id: 'hero-1',
+        name: 'Hero',
+        tags: [],
+        components: { [C3D.Transform3D]: makeTransform3D() },
+      },
+    ]);
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    setPermissionGuard(null);
+    vi.restoreAllMocks();
+  });
+
+  it('aborts cleanly with zero writes if the open project switches during async extraction', async () => {
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'walk-cycle',
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      // Simulate user opening Project B while async video inference is running!
+      mockState.project = { dir: '/proj-b', project: { assistantDeny: [] } };
+      activeDoc = makeDoc([]);
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await expect(proposal.apply()).rejects.toThrow(/project changed/i);
+    expect(saveMocapClip).not.toHaveBeenCalled();
+    expect(mockFs.write).not.toHaveBeenCalled();
+    expect(disk.size).toBe(0);
+  });
+
+  it('aborts cleanly with zero writes when cancelled via AbortSignal mid-extraction', async () => {
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'cancelled-clip',
+      target: 'Hero',
+    }))!;
+
+    const ctl = new AbortController();
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      expect(opts?.signal).toBe(ctl.signal);
+      ctl.abort();
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await expect(proposal.apply(ctl.signal)).rejects.toThrow(/cancelled/i);
+    expect(saveMocapClip).not.toHaveBeenCalled();
+    expect(mockFs.write).not.toHaveBeenCalled();
+    expect(disk.size).toBe(0);
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeUndefined();
+  });
+
+  it('aborts cleanly with zero writes if target node disappears or permissions are revoked mid-extraction', async () => {
+    const proposal1 = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'missing-node-clip',
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      activeDoc.entities.length = 0; // Target node deleted during extraction
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await expect(proposal1.apply()).rejects.toThrow(/no longer exists/i);
+    expect(saveMocapClip).not.toHaveBeenCalled();
+    expect(disk.size).toBe(0);
+
+    // Restore node and test permission revocation
+    activeDoc = makeDoc([{ id: 'hero-1', name: 'Hero', tags: [], components: { [C3D.Transform3D]: makeTransform3D() } }]);
+    const proposal2 = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'revoked-clip',
+      target: 'Hero',
+    }))!;
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      setPermissionGuard(() => 'Look only permission revoked writes.');
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await expect(proposal2.apply()).rejects.toThrow(/Look only/i);
+    expect(saveMocapClip).not.toHaveBeenCalled();
+    expect(disk.size).toBe(0);
+  });
+
+  it('rejects when tracker reports zero genuine in-window detections even if clip frames carried forward bones', async () => {
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'carried-forward-only',
+      startSec: 0.4,
+      endSec: 0.9,
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats({ bodyDetections: 0, detectedFrames: 0 }));
+      return makeSampleRawClip(clipName);
+    });
+
+    await expect(proposal.apply()).rejects.toThrow(/No human pose was detected/i);
+    expect(saveMocapClip).not.toHaveBeenCalled();
+    expect(disk.size).toBe(0);
+  });
+
+  it('captures exact raw bytes of an existing malformed file before overwriting and restores them byte-for-byte on undo', async () => {
+    const clipFile = '/proj-a/assets/mocap/existing-clip.mocap.json';
+    const malformedOriginal = new TextEncoder().encode('{ not valid json !!! custom-user-draft \n');
+    disk.set(clipFile, malformedOriginal.slice());
+
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'existing-clip',
+      target: 'Hero',
+    }))!;
+
+    expect(proposal.lines.join(' ')).toContain('Replaces existing file');
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await proposal.apply();
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeDefined();
+    expect(new TextDecoder().decode(disk.get(clipFile)!)).toContain('"name": "existing-clip"');
+
+    const undone = await proposal.undo!();
+    expect(undone).toBe(true);
+    expect(Array.from(disk.get(clipFile)!)).toEqual(Array.from(malformedOriginal));
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeUndefined();
+    expect(loadMocapAssets).toHaveBeenCalled();
+  });
+
+  it('refuses to clobber intervening manual edits on undo', async () => {
+    const clipFile = '/proj-a/assets/mocap/edited-clip.mocap.json';
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'edited-clip',
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await proposal.apply();
+    // Simulate user manually editing the clip file after apply
+    const manualEdit = new TextEncoder().encode('{"manual":"keep me"}');
+    disk.set(clipFile, manualEdit.slice());
+
+    const undone = await proposal.undo!();
+    expect(undone).toBe(false);
+    expect(Array.from(disk.get(clipFile)!)).toEqual(Array.from(manualEdit));
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeDefined();
+    expect(notify).toHaveBeenCalledWith('warn', expect.stringContaining('modified or removed'));
+  });
+
+  it('propagates deletion failures on undo instead of swallowing them', async () => {
+    const clipFile = '/proj-a/assets/mocap/fail-del.mocap.json';
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'fail-del',
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    await proposal.apply();
+    expect(disk.has(clipFile)).toBe(true);
+
+    removeError = new Error('EACCES: permission denied');
+    await expect(proposal.undo!()).rejects.toThrow(/EACCES/);
+    // Scene assignment was not undone because file deletion failed
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeDefined();
   });
 });

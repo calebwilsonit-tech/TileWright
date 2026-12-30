@@ -1368,15 +1368,35 @@ export class Renderer3D {
   }
 
   applyMocapPose(entityId: number, pose: HumanoidPoseData, options?: { body?: boolean; face?: boolean; rootMotion?: boolean }): void {
+    const body = options?.body !== false;
+    const face = options?.face !== false;
+    const rootMotion = options?.rootMotion !== false;
     this.pendingPoses.set(entityId, {
       pose,
-      body: options?.body !== false,
-      face: options?.face !== false,
-      rootMotion: options?.rootMotion !== false,
+      body,
+      face,
+      rootMotion,
     });
     const node = this.nodes.get(entityId);
     if (node?.avatar) {
-      node.avatar.applyPose(pose, options);
+      if (!body && node.mocapBodyActive) {
+        node.avatar.resetPose();
+        node.mocapBodyActive = false;
+      }
+      node.avatar.applyPose(pose, { body, face, rootMotion });
+    }
+  }
+
+  /** Explicitly release mocap pose ownership for an entity so baked GLTF animations (ModelAnimator) resume cleanly. */
+  clearMocapPose(entityId: number): void {
+    const had = this.pendingPoses.delete(entityId);
+    const node = this.nodes.get(entityId);
+    if (!node) return;
+    if (node.mocapBodyActive) {
+      node.avatar?.resetPose();
+      node.mocapBodyActive = false;
+    } else if (had && node.avatar) {
+      node.avatar.resetPose();
     }
   }
 
@@ -1420,6 +1440,32 @@ export class Renderer3D {
     this.chaseFrom = null;
     this.fovBoost = 0;
     this.snapCamera = true;
+  }
+
+  private syncEntityPoseAndAnimation(e: Entity, node: EntityNode3D, dt: number): void {
+    const pending = this.pendingPoses.get(e.id);
+    const bodyOwnedByMocap = Boolean(pending && pending.body && node.avatar && (node.follow || node.activeTier === 'high'));
+    if (bodyOwnedByMocap) {
+      if (!node.mocapBodyActive) {
+        node.avatar?.resetPose();
+        node.mocapBodyActive = true;
+      }
+    } else {
+      if (node.mocapBodyActive) {
+        node.avatar?.resetPose();
+        node.mocapBodyActive = false;
+      }
+      node.animator?.update(dt);
+    }
+    const face = node.face.weights(e.get<Face3D>(C3D.Face3D), this.elapsed, e.id);
+    if (face) {
+      setMorphs(node.group, face);
+      if (node.avatar instanceof ProceduralHumanoidAvatar) node.avatar.applyPose({ bones: {}, blendshapes: face }, { body: false });
+    }
+
+    if (pending && node.avatar && (node.follow || node.activeTier === 'high')) {
+      node.avatar.applyPose(pending.pose, pending);
+    }
   }
 
   private removeNode(id: number, node: EntityNode3D): void {
@@ -1494,26 +1540,7 @@ export class Renderer3D {
       this.syncEntityParticles(e, node, dt);
       this.syncEntityScatter(e, node);
       if (this.showHelpers) this.syncEntityHelpers(e, node);
-      const pending = this.pendingPoses.get(e.id);
-      const bodyOwnedByMocap = Boolean(pending && pending.body && node.avatar && (node.follow || node.activeTier === 'high'));
-      if (bodyOwnedByMocap) {
-        if (!node.mocapBodyActive) {
-          node.avatar?.resetPose();
-          node.mocapBodyActive = true;
-        }
-      } else {
-        node.mocapBodyActive = false;
-        node.animator?.update(dt);
-      }
-      const face = node.face.weights(e.get<Face3D>(C3D.Face3D), this.elapsed, e.id);
-      if (face) {
-        setMorphs(node.group, face);
-        if (node.avatar instanceof ProceduralHumanoidAvatar) node.avatar.applyPose({ bones: {}, blendshapes: face }, { body: false });
-      }
-
-      if (pending && node.avatar && (node.follow || node.activeTier === 'high')) {
-        node.avatar.applyPose(pending.pose, pending);
-      }
+      this.syncEntityPoseAndAnimation(e, node, dt);
     }
 
     // Resolve hierarchical parent/child transforms AND runtime BoneSocket3D attachments!

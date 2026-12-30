@@ -4,6 +4,7 @@ import { GltfHumanoidAdapter } from './humanoid-rig';
 import { ModelAnimator } from './model-animator';
 import { ModelFace, blinkAt, setMorphs } from './model-face';
 import { applyLooks3D } from './looks3d';
+import { Renderer3D } from './renderer3d';
 
 const bone = (name: string, parent: THREE.Object3D, at: [number, number, number], turn?: THREE.Euler): THREE.Bone => {
   const b = new THREE.Bone();
@@ -216,6 +217,94 @@ describe('imported clips', () => {
     player.update(0.5);
     expect(player.playing).toBeUndefined();
     expect(arm.position.y).toBeCloseTo(0);
+  });
+
+  it('suspends baked ModelAnimator clips during active body mocap and cleanly resumes once body mocap stops', () => {
+    const { root, bones } = aPosed(new THREE.Euler());
+    const tail = bone('tail', bones.hips!, [0, 0.9, -0.2]);
+    const restTailY = tail.position.y;
+    const baked = new THREE.AnimationClip('idle', 1, [
+      new THREE.VectorKeyframeTrack('tail.position', [0, 0.5, 1], [0, restTailY, -0.2, 0, restTailY + 0.8, -0.2, 0, restTailY, -0.2]),
+    ]);
+    const adapter = new GltfHumanoidAdapter(root, undefined, true);
+    const animator = new ModelAnimator(root, [baked]);
+    animator.play('idle');
+
+    const entityId = 7;
+    const node = {
+      id: entityId,
+      group: new THREE.Group().add(adapter.root),
+      activeTier: 'high' as const,
+      avatar: adapter,
+      animator,
+      face: new ModelFace(),
+      mocapBodyActive: false,
+    };
+    const fakeRenderer = {
+      elapsed: 0,
+      nodes: new Map([[entityId, node]]),
+      pendingPoses: new Map(),
+    };
+    const fakeEntity = { id: entityId, get: () => undefined };
+    const step = (dt: number): void => {
+      fakeRenderer.elapsed += dt;
+      (Renderer3D.prototype as unknown as { syncEntityPoseAndAnimation(e: unknown, n: unknown, dt: number): void }).syncEntityPoseAndAnimation.call(
+        fakeRenderer,
+        fakeEntity,
+        node,
+        dt,
+      );
+    };
+
+    // 1. Before mocap: baked clip advances tail.position.y cleanly
+    step(0.25);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.3);
+
+    // 2. Start body mocap -> ModelAnimator is suspended and unmapped tail resets to bind pose
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: { leftUpperArm: turn(-Math.PI / 2, 0, 0) } },
+      { body: true, face: false },
+    );
+    step(0.25);
+    expect(node.mocapBodyActive).toBe(true);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+    expect(way(bones.upper!, bones.lower!).z).toBeGreaterThan(0.8);
+
+    // Further steps while body mocap is active keep ModelAnimator suspended
+    step(0.25);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+
+    // 3. Stop mocap via clearMocapPose -> body ownership releases and baked clip resumes cleanly!
+    Renderer3D.prototype.clearMocapPose.call(fakeRenderer as unknown as Renderer3D, entityId);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(fakeRenderer.pendingPoses.has(entityId)).toBe(false);
+
+    step(0.2);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.2);
+
+    // 4. Transitioning from body mocap to face-only mocap also releases body ownership and resumes baked clip
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: { leftUpperArm: turn(-Math.PI / 2, 0, 0) } },
+      { body: true, face: true },
+    );
+    step(0.1);
+    expect(node.mocapBodyActive).toBe(true);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: {}, blendshapes: { jawOpen: 0.7 } },
+      { body: false, face: true },
+    );
+    step(0.15);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.2);
   });
 });
 

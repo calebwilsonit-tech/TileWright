@@ -467,6 +467,12 @@ test('video_to_animation works over real stdio MCP with approval, undo, 55-bone 
     await expect.poll(async () => parse(await call(client, 'get_game_state')).playing).toBe(false);
 
     // 7. Undo the video_to_animation proposal and verify clip file & target node assignment revert cleanly
+    const mocapBeforeUndo = await page.evaluate(
+      (id) => window.__store!.doc!.getEntity(id)?.components.mocapAvatar as Record<string, unknown> | undefined,
+      heroNode.id,
+    );
+    expect(mocapBeforeUndo?.clipName).toBe('walk-pad-loop');
+
     await page
       .getByTestId('proposal')
       .filter({ hasText: 'Convert video "assets/video/walk-pad.webm" to animation "walk-pad-loop"' })
@@ -477,6 +483,11 @@ test('video_to_animation works over real stdio MCP with approval, undo, 55-bone 
         readFile(path.join(dir, 'assets/mocap/walk-pad-loop.mocap.json'), 'utf8').catch((e: NodeJS.ErrnoException) =>
           e.code === 'ENOENT' ? null : 'err',
         ),
+      )
+      .toBe(null);
+    await expect
+      .poll(() =>
+        page.evaluate((id) => window.__store!.doc!.getEntity(id)?.components.mocapAvatar ?? null, heroNode.id),
       )
       .toBe(null);
 

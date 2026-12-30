@@ -29,6 +29,18 @@ export interface Proposal {
 /** A mistake in what Claude asked for, worded so Claude can correct itself. */
 export class ToolProblem extends Error {}
 
+let permissionGuard: ((tool: string) => string | null) | null = null;
+
+/** Register a runtime check for whether write tools are currently permitted (e.g. not Look-only / paused). */
+export function setPermissionGuard(guard: ((tool: string) => string | null) | null): void {
+  permissionGuard = guard;
+}
+
+/** Returns a refusal reason if assistant write permissions were revoked, or null if allowed. */
+export function checkPermissionGuard(tool: string): string | null {
+  return permissionGuard ? permissionGuard(tool) : null;
+}
+
 export const fail = (message: string): never => {
   throw new ToolProblem(message);
 };

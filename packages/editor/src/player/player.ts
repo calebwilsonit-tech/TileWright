@@ -247,6 +247,7 @@ async function boot(): Promise<void> {
     renderer3d.mount(host3d);
     renderer3d.applyEnvironment(scene.env3d);
     mocapHub.onEntityPose((entityId, pose, opts) => renderer3d?.applyMocapPose(entityId, pose, opts));
+    mocapHub.onEntityPoseClear((entityId) => renderer3d?.clearMocapPose(entityId));
     const ro3 = new ResizeObserver(() => {
       if (host3d.clientWidth > 0 && host3d.clientHeight > 0) renderer3d?.resize(host3d.clientWidth, host3d.clientHeight);
     });
