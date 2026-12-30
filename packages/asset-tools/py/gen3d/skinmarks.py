@@ -114,8 +114,8 @@ def scar(turn, long, wide, seed):
         on = np.abs(u) < long
         t = w / thick
         body, core, edge = on * np.exp(-(t**2)), on * np.exp(-((t / 0.45) ** 2)), on * np.exp(-(((np.abs(t) - 1.15) / 0.75) ** 2))
-        c = c * np.exp(edge[:, None] * (-0.10, -0.42, -0.36) + core[:, None] * (0.16, 0.05, 0.05) + (body - core).clip(0)[:, None] * (-0.02, -0.22, -0.18))
-        rise = body * 2 * t / thick * 1.1  # 1.1 mm high
+        c = c * np.exp(edge[:, None] * (-0.07, -0.33, -0.28) + core[:, None] * (0.16, 0.05, 0.05) + (body - core).clip(0)[:, None] * (-0.02, -0.22, -0.18))
+        rise = body * 2 * t / thick * 0.6  # 0.6 mm high
         return c, rise[:, None] * np.array([-np.sin(turn), np.cos(turn)]), (0.8 * body)[:, None]
 
     return paint

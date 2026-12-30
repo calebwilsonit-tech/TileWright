@@ -45,13 +45,16 @@ def navel(front, bones):
     return float(x[i]), float(y[i])
 
 
-def shaped(v, tris, much, build):
+def shaped(v, tris, much, build, bones=None):
     """How far the muscles stand out, all over the body, in place: what is as large as a muscle, between what is as small as a wart and the limb as a whole,
-    is made more of, or less. `much`: where, 0..1, `build`: -1 (soft) .. 1 (a bodybuilder), 0 leaves everything as it is."""
-    from neck import levelled
+    is made more of, or less. `much`: where, 0..1, `build`: -1 (soft) .. 1 (a bodybuilder), 0 leaves everything as it is. `bones`: where the hands begin:
+    the wrists were fitted to them, and stay."""
+    from neck import levelled, smooth
 
     if not build:
         return
+    if bones is not None:
+        much = much * np.prod([smooth(50, 150, np.linalg.norm(v - bones[side + "Hand"], axis=1)) for side in ("left", "right")], 0)
     fine, broad = v.copy(), v.copy()
     levelled(fine, tris, much, reach=9, times=2)
     levelled(broad, tris, much, reach=27, times=3)
@@ -71,7 +74,7 @@ def settled(v, tris, limb, bones, free, build=0.0, heavy=False):
     ankle = max(bones["leftFoot"][1], bones["rightFoot"][1])
     clear = free * smooth(ankle + 20, ankle + 90, v[:, 1])
     breast = (1 - limb) * smooth(bones["chest"][1] - 60, bones["chest"][1], v[:, 1]) * smooth(0, 40, v[:, 2] - bones["chest"][2])
-    shaped(v, tris, clear * (1 - (build > 0) * breast), build)  # a chest made more of only hangs
+    shaped(v, tris, clear * (1 - (build > 0) * breast), build, bones)  # a chest made more of only hangs
     levelled(v, tris, 0.6 * (1 - 0.7 * more) * clear, reach=16, times=2)
     low, high = bones["hips"][1], (bones["leftUpperArm"][1] + bones["rightUpperArm"][1]) / 2
     wide, back = bones["leftUpperArm"][0] - bones["rightUpperArm"][0], bones["chest"][2]

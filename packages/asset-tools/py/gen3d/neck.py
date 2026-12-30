@@ -550,7 +550,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     if cloth is None:
         v, tris = body.verts, np.array(body.faces)
         plain = blank(v, arms(v, vertex_normals(v, tris), bones), bones)
-        torso.shaped(v, tris, (1 - plain) * smooth(0, 25, top - v[:, 1]) * smooth(20, 90, v[:, 1] - max(bones["leftFoot"][1], bones["rightFoot"][1])), build)
+        torso.shaped(v, tris, (1 - plain) * smooth(0, 25, top - v[:, 1]) * smooth(20, 90, v[:, 1] - max(bones["leftFoot"][1], bones["rightFoot"][1])), build, bones)
         eased(v, tris, 0.6 * plain, 40)
         levelled(v, tris, plain * smooth(bones["hips"][1], bones["spine"][1], v[:, 1]))
     else:
@@ -646,7 +646,7 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     if "tattoos" in marks and (ink := inked(even := was * gain, plain, p, up, bones, marks["tattoos"]["at"], dot)) is not None:
         new = new * (1 - ink) + f * ink * np.minimum(even, plain * 1.1)  # nobody but the pictures knows what it looks like
     flat = np.float32(0.94) if wear else up(np.maximum(0.85, 0.95 * blank(p, arms(p, A.nrm[ys, xs], bones), bones)))[..., None]  # a creature may keep a little
-    flat = flat * np.float32((1 - 0.5 * max(build, 0)) * (1 - 0.45 * formed))  # carved deep is what was asked for
+    flat = flat * np.float32((1 - 0.22 * max(build, 0)) * (1 - 0.45 * formed))  # carved deep is what was asked for
     if wear is not None:
         cloths = np.median(c[(is_skin < 0.1) & (deep > 8)], 0)
         new += (1 - f) * calm((1 - own) * was + own * cloths, cloths, 0.008, 0.02) * (1 - line[..., None])
