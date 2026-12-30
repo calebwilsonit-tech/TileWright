@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readContainedThumbnail } from './thumbnail';
 
 interface Deps {
   /** Throws unless the path is inside a folder the user chose. */
@@ -32,25 +33,13 @@ export function registerSamples(deps: Deps): void {
     }
   };
 
-  const readThumb = async (id: string): Promise<string | undefined> => {
-    const candidates: [string[], string][] = [
+  const readThumb = (id: string): Promise<string | undefined> =>
+    readContainedThumbnail(path.join(root, id), [
       [['.tilewright', 'thumbnail.jpg'], 'image/jpeg'],
       [['.tilewright', 'thumbnail.png'], 'image/png'],
       [['thumbnail.jpg'], 'image/jpeg'],
       [['thumbnail.png'], 'image/png'],
-    ];
-    for (const [parts, mime] of candidates) {
-      try {
-        const buf = await fs.readFile(path.join(root, id, ...parts));
-        if (buf.byteLength > 0 && buf.byteLength <= 1024 * 1024) {
-          return `data:${mime};base64,${buf.toString('base64')}`;
-        }
-      } catch {
-        /* try next */
-      }
-    }
-    return undefined;
-  };
+    ]);
 
   ipcMain.handle('sample:list', async () => {
     const out: { id: string; name: string; thumbnail?: string }[] = [];

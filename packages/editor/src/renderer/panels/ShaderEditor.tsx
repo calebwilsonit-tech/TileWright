@@ -4,6 +4,8 @@ import { createAdvancedMaterial3D, type Material3D } from '@tilewright/runtime';
 
 type Sources = Pick<Material3D, 'customVertexShader' | 'customFragmentShader'>;
 
+const MAX_SHADER_FILE_BYTES = 256 * 1024;
+
 /** Compile the pair with the runtime's Three.js prefixes, uniforms and default
  * sources. A broken draft must never replace the working viewport material. */
 export function ShaderEditor({ material, apply }: { material: Material3D; apply(sources: Sources): void }) {
@@ -13,16 +15,24 @@ export function ShaderEditor({ material, apply }: { material: Material3D; apply(
   const [ready, setReady] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<WebGLRenderer | null>(null);
+  const readToken = useRef({ Vertex: 0, Fragment: 0 });
+  const mounted = useRef(true);
   useEffect(() => {
+    readToken.current.Vertex++;
+    readToken.current.Fragment++;
     setVertex(material.customVertexShader ?? '');
     setFragment(material.customFragmentShader ?? '');
     setReady(false);
     setError('');
   }, [material.customVertexShader, material.customFragmentShader]);
-  useEffect(() => () => {
-    renderer.current?.dispose();
-    renderer.current?.forceContextLoss();
-    renderer.current = null;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      renderer.current?.dispose();
+      renderer.current?.forceContextLoss();
+      renderer.current = null;
+    };
   }, []);
 
   const sources = { customVertexShader: vertex.trim() || undefined, customFragmentShader: fragment.trim() || undefined };
@@ -70,8 +80,22 @@ export function ShaderEditor({ material, apply }: { material: Material3D; apply(
             <input type="file" aria-label={'Load ' + stage + ' shader'} accept=".glsl,.vert,.frag,.vs,.fs,.txt"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void file.text().then(change, (err) => setError(String(err)));
                 e.target.value = '';
+                if (!file) return;
+                if (file.size > MAX_SHADER_FILE_BYTES) {
+                  setReady(false);
+                  setError(`${stage} shader file exceeds the 256 KB limit.`);
+                  return;
+                }
+                const token = ++readToken.current[stage];
+                void file.text().then(
+                  (text) => {
+                    if (mounted.current && readToken.current[stage] === token) change(text);
+                  },
+                  (err) => {
+                    if (mounted.current && readToken.current[stage] === token) setError(String(err));
+                  },
+                );
               }} />
           </div>
         );

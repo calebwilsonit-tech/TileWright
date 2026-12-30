@@ -151,6 +151,17 @@ function placePanel(api: DockviewApi, id: string): void {
   }
 }
 
+const defaultSizeRaf = new WeakMap<DockviewApi, number>();
+
+function cancelDefaultSizeRaf(api: DockviewApi | null): void {
+  if (!api) return;
+  const id = defaultSizeRaf.get(api);
+  if (id !== undefined) {
+    window.cancelAnimationFrame(id);
+    defaultSizeRaf.delete(api);
+  }
+}
+
 function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.renderMode): void {
   const ids = renderMode === '2d' ? DEFAULT_PANELS_2D : DEFAULT_PANELS_3D;
   for (const id of ids) placePanel(api, id);
@@ -164,7 +175,11 @@ function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.ren
     api.getPanel('assets')?.group.api.setSize({ height: Math.min(180, Math.round(h * 0.22)) });
   };
   applySizes();
-  window.requestAnimationFrame(applySizes);
+  cancelDefaultSizeRaf(api);
+  defaultSizeRaf.set(api, window.requestAnimationFrame(() => {
+    defaultSizeRaf.delete(api);
+    if (dockApi === api) applySizes();
+  }));
   api.getPanel(leftId)?.api.setActive();
   api.getPanel('inspector')?.api.setActive();
   api.getPanel('assets')?.api.setActive();
@@ -444,19 +459,33 @@ export function EditorShell() {
   }, [renderMode]);
 
   const stopPanels = useRef<(() => void) | null>(null);
+  const layoutSub = useRef<{ dispose(): void } | null>(null);
+  const mounted = useRef(true);
   useEffect(
-    () => () => {
-      window.clearTimeout(saveTimer.current);
-      stopPanels.current?.();
+    () => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+        window.clearTimeout(saveTimer.current);
+        layoutSub.current?.dispose();
+        layoutSub.current = null;
+        stopPanels.current?.();
+        stopPanels.current = null;
+        cancelDefaultSizeRaf(apiRef.current);
+        if (dockApi === apiRef.current) dockApi = null;
+        apiRef.current = null;
+      };
     },
     [],
   );
 
   const onReady = (e: DockviewReadyEvent): void => {
+    layoutSub.current?.dispose();
+    layoutSub.current = null;
     apiRef.current = e.api;
     dockApi = e.api;
     void api().settings.get().then((s) => {
-      if (apiRef.current !== e.api) return;
+      if (!mounted.current || apiRef.current !== e.api) return;
       const saved = s.layout as { version?: number; modes?: Partial<Record<RenderMode, Layout>>; data?: Layout } | undefined;
       if (saved?.version === LAYOUT_VERSION && saved.modes) layouts.current = saved.modes;
       if (saved?.version === 15 && saved.data?.panels) {
@@ -467,9 +496,13 @@ export function EditorShell() {
       restoreDock(e.api, layouts.current[currentMode.current]);
       stopPanels.current?.();
       stopPanels.current = syncPluginPanels(e.api);
-      e.api.onDidLayoutChange(() => {
+      layoutSub.current?.dispose();
+      layoutSub.current = e.api.onDidLayoutChange(() => {
         window.clearTimeout(saveTimer.current);
-        saveTimer.current = window.setTimeout(() => void store.saveSetting('layout', { version: LAYOUT_VERSION, modes: { ...layouts.current, [currentMode.current]: e.api.toJSON() } }), 600);
+        saveTimer.current = window.setTimeout(() => {
+          if (!mounted.current || apiRef.current !== e.api) return;
+          void store.saveSetting('layout', { version: LAYOUT_VERSION, modes: { ...layouts.current, [currentMode.current]: e.api.toJSON() } });
+        }, 600);
       });
     });
   };

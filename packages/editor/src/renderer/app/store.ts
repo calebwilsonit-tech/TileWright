@@ -902,7 +902,7 @@ class AppStore {
     });
   }
 
-  private async confirmDeparture(leavingProject: boolean): Promise<boolean> {
+  private async confirmDeparture(leavingProject: boolean, onDiscard?: () => void): Promise<boolean> {
     if (!this.state.project) return true;
     await this.autosaveWrite;
     const pendingRecovery = this.state.recovery !== null;
@@ -921,6 +921,7 @@ class AppStore {
         return !scene || (await this.save());
       },
       async () => {
+        onDiscard?.();
         if (scene) await clearAutosave(realFs, this.state.project!.dir, this.state.scenePath!);
         if (leavingProject) {
           for (const key of this.pendingWrites.keys()) this.cancelPendingWrite(key);
@@ -938,8 +939,9 @@ class AppStore {
   async requestCloseProject(): Promise<boolean> {
     return this.navigate('Closing the project', async () => {
       if (!this.state.project) return true;
-      if (!(await this.confirmDeparture(true))) return false;
-      await this.captureProjectThumbnail().catch(() => false);
+      let discarded = false;
+      if (!(await this.confirmDeparture(true, () => { discarded = true; }))) return false;
+      if (!discarded) await this.captureProjectThumbnail().catch(() => false);
       const { studio } = await import('../studio/store');
       const { tutorial } = await import('../tutorial/store');
       tutorial.close();

@@ -26,7 +26,8 @@ test('M14: the game runs in a window of its own beside the editor, restarts with
   await first.waitForTimeout(600);
   expect(await first.evaluate(() => (window as unknown as GameWindow).__game.session.sim.tick)).toBeGreaterThan(t0 + 20); // it is running
   expect(await crateX(first)).toBe(11.5);
-  await expect(page.getByTestId('editor-shell')).toBeVisible(); // and the editor is still there to use
+  await expect(page.getByTestId('editor-shell')).toBeVisible();
+  await expect(page.getByTestId('btn-play')).toBeVisible(); // and the editor is still there to use
 
   // it is the exported game's page: no editor code, and a file bridge limited to its own folders
   const probe = await first.evaluate(async () => {

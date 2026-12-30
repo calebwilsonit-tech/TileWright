@@ -15,6 +15,7 @@ import { registerPlugins } from './plugins';
 import { registerPreview } from './preview';
 import { registerUpdater } from './updater';
 import { assertOutsideEngine } from './settings-projects';
+import { readContainedThumbnail } from './thumbnail';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -345,20 +346,11 @@ function registerIpc(): void {
     await fs.writeFile(userFile('settings.json'), JSON.stringify(settings, null, 2), 'utf8');
   });
 
-  const readThumbDataUrl = async (dir: string): Promise<string | undefined> => {
-    for (const [name, mime] of [['thumbnail.jpg', 'image/jpeg'], ['thumbnail.png', 'image/png']] as const) {
-      const file = path.join(dir, '.tilewright', name);
-      try {
-        const buf = await fs.readFile(file);
-        if (buf.byteLength > 0 && buf.byteLength <= 1024 * 1024) {
-          return `data:${mime};base64,${buf.toString('base64')}`;
-        }
-      } catch {
-        /* try next */
-      }
-    }
-    return undefined;
-  };
+  const readThumbDataUrl = (dir: string): Promise<string | undefined> =>
+    readContainedThumbnail(dir, [
+      [['.tilewright', 'thumbnail.jpg'], 'image/jpeg'],
+      [['.tilewright', 'thumbnail.png'], 'image/png'],
+    ]);
 
   ipcMain.handle('recent:list', async () => {
     const list = await readJsonFile<{ dir: string; name: string; opened: number }[]>(userFile('recent.json'), []);

@@ -13,6 +13,15 @@ interface SavedSizes {
   groups: { id: string; width: number; height: number }[];
 }
 const preMaximize = new WeakMap<DockviewApi, SavedSizes>();
+const restoreRaf = new WeakMap<DockviewApi, number>();
+
+function cancelRestoreRaf(dock: DockviewApi): void {
+  const id = restoreRaf.get(dock);
+  if (id !== undefined) {
+    window.cancelAnimationFrame(id);
+    restoreRaf.delete(dock);
+  }
+}
 
 function restoreGroupSizes(dock: DockviewApi): void {
   const snap = preMaximize.get(dock);
@@ -26,7 +35,11 @@ function restoreGroupSizes(dock: DockviewApi): void {
     }
   };
   apply();
-  window.requestAnimationFrame(apply);
+  cancelRestoreRaf(dock);
+  restoreRaf.set(dock, window.requestAnimationFrame(() => {
+    restoreRaf.delete(dock);
+    apply();
+  }));
 }
 
 export function MaximizeTab({ api, containerApi, activePanel }: IDockviewHeaderActionsProps) {
@@ -37,7 +50,10 @@ export function MaximizeTab({ api, containerApi, activePanel }: IDockviewHeaderA
       setFull(max);
       if (!containerApi.hasMaximizedGroup()) restoreGroupSizes(containerApi);
     });
-    return () => sub.dispose();
+    return () => {
+      sub.dispose();
+      cancelRestoreRaf(containerApi);
+    };
   }, [api, containerApi]);
   const label = (full ? 'Restore ' : 'Maximize ') + (activePanel?.title ?? 'active tab');
   const toggle = (): void => {
