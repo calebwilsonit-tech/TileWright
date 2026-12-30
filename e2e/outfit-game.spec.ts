@@ -110,7 +110,11 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
 
   // ---- the program ----
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-game-'));
-  const game = await launchElectron({ executablePath: await make(false), args: GL, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const executablePath = await make(false);
+  // Stop the editor viewport competing with the standalone game for software rendering.
+  const editor = await app.browserWindow(page);
+  await editor.evaluate((win) => win.hide());
+  const game = await launchElectron({ executablePath, args: GL, env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const g = await game.firstWindow();
   const failed: string[] = [];
   g.on('pageerror', (e) => failed.push(e.message));
@@ -164,9 +168,9 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   const kept: number[] = [];
   for (let i = 0; i < 4; i++) {
     await tell(g, 'wear coat');
-    await expect.poll(() => copies(g)).toEqual(all(['boots', 'coat', 'shirt'], SOLE));
+    await expect.poll(() => copies(g), { intervals: [100] }).toEqual(all(['boots', 'coat', 'shirt'], SOLE));
     await tell(g, 'off outer');
-    await expect.poll(() => copies(g)).toEqual(all(['boots', 'shirt'], SOLE));
+    await expect.poll(() => copies(g), { intervals: [100] }).toEqual(all(['boots', 'shirt'], SOLE));
     await g.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
     kept.push(await g.evaluate(() => (window as unknown as Win).__buffers));
   }
@@ -175,7 +179,9 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   await game.close();
 
   // ---- the page for web browsers, from a plain web server ----
+  await editor.evaluate((win) => win.show());
   const folder = path.dirname(await make(true));
+  await editor.evaluate((win) => win.hide());
   const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
   const server = http.createServer((req, res) => {
     const file = path.join(folder, ...decodeURIComponent(new URL(req.url!, 'http://x').pathname).split('/').filter((p) => p && p !== '..'));

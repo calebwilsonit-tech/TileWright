@@ -233,6 +233,7 @@ async function boot(): Promise<void> {
   const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d || e.components.sprite3d));
   let renderer3d: Renderer3D | null = null;
   if (is3D) {
+    renderer.present = false;
     renderer.canvas.style.opacity = '0';
     renderer.canvas.style.pointerEvents = 'none';
     const host3d = document.createElement('div');
