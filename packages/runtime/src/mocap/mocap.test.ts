@@ -347,6 +347,17 @@ describe('MocapClip sampling, Zod schema & MocapHub', () => {
     const afterDone = hub.stepEntityClip(99, 0.2)!;
     expect(afterDone.bones.rightUpperArm).toBeDefined();
 
+    // Non-looping body clip releases registration & stops supplying poses once finished
+    const oneshotBody = { ...bodyClip, name: 'body-oneshot', loop: false, duration: 0.5, trimEnd: 0.5 };
+    hub.registerClip(oneshotBody);
+    hub.playClipOnEntity(101, 'body-oneshot', { loop: false, playAudio: false });
+    expect(hub.getEntityClipName(101)).toBe('body-oneshot');
+    expect(hub.stepEntityClip(101, 0.2)?.bones.rightUpperArm).toBeDefined();
+    // Advance past end of non-looping clip -> unregisters & returns null so baked animations resume
+    expect(hub.stepEntityClip(101, 0.5)).toBeNull();
+    expect(hub.getEntityClipName(101)).toBeNull();
+    expect(hub.stepEntityClip(101, 0.1)).toBeNull();
+
     // 3. Verify 3 capture modes on MocapTracker
     const tr = new MocapTracker();
     tr.setCaptureMode('body');

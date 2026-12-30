@@ -430,4 +430,183 @@ describe('video_to_animation safety: cross-project isolation, cancellation, genu
     // Scene assignment was not undone because file deletion failed
     expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeDefined();
   });
+
+  it('revalidates cancellation/mode/permissions after saveMocapClip, rolls back disk write, and never reports skipped target assignments', async () => {
+    const clipFile = '/proj-a/assets/mocap/abort-during-save.mocap.json';
+    const preBytes = new TextEncoder().encode('{"original":"preserve-me"}');
+    disk.set(clipFile, preBytes.slice());
+
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'abort-during-save',
+      target: 'Hero',
+    }))!;
+
+    const ac = new AbortController();
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+
+    // Simulate abort arriving while saveMocapClip is awaiting disk I/O
+    saveMocapClip.mockImplementationOnce(async (clip: MocapClip) => {
+      await mockFs.write(clipFile, JSON.stringify(clip, null, 2));
+      ac.abort();
+      return clip;
+    });
+
+    await expect(proposal.apply(ac.signal)).rejects.toThrow(/cancelled/i);
+    // Original file bytes rolled back cleanly and target entity untouched
+    expect(Array.from(disk.get(clipFile)!)).toEqual(Array.from(preBytes));
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeUndefined();
+
+    // Simulate target losing Transform3D during saveMocapClip (new file rolled back & error thrown)
+    const clipFile2 = '/proj-a/assets/mocap/lost-transform.mocap.json';
+    const proposal2 = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'lost-transform',
+      target: 'Hero',
+    }))!;
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+    saveMocapClip.mockImplementationOnce(async (clip: MocapClip) => {
+      await mockFs.write(clipFile2, JSON.stringify(clip, null, 2));
+      delete activeDoc.getEntity('hero-1')!.components[C3D.Transform3D];
+      return clip;
+    });
+
+    await expect(proposal2.apply()).rejects.toThrow(/no longer exists/i);
+    expect(disk.has(clipFile2)).toBe(false);
+    expect(activeDoc.getEntity('hero-1')!.components.mocapAvatar).toBeUndefined();
+  });
+
+  it('does not treat EACCES on pre-write readBinary as missing file, and rechecks doc.history.top after async disk undo', async () => {
+    // 1. EACCES during pre-write read must fail rather than pretending the file does not exist
+    const origReadBinary = mockFs.readBinary.getMockImplementation()!;
+    mockFs.readBinary.mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    await expect(
+      prepareVideoToAnimation('video_to_animation', {
+        video: 'assets/video/walk.mp4',
+        name: 'locked-clip',
+        target: 'Hero',
+      }),
+    ).rejects.toThrow(/EACCES/);
+    mockFs.readBinary.mockImplementation(origReadBinary);
+
+    // 2. Concurrent scene edit arriving during async disk delete in undo() must NOT be reverted by doc.undo()
+    const clipFile = '/proj-a/assets/mocap/race-undo.mocap.json';
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'race-undo',
+      target: 'Hero',
+    }))!;
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, clipName, _p, _fps, opts) => {
+      opts?.onStats?.(makeStats());
+      return makeSampleRawClip(clipName);
+    });
+    await proposal.apply();
+    expect(disk.has(clipFile)).toBe(true);
+
+    deleteMocapClip.mockImplementationOnce(async (name: string) => {
+      await mockFs.remove(`/proj-a/assets/mocap/${name}.mocap.json`);
+      // User makes a newer scene edit while disk deletion is in flight
+      activeDoc.updateEntities(['hero-1'], 'User manual rename', (e) => {
+        e.name = 'RenamedHero';
+      });
+    });
+
+    const undone = await proposal.undo!();
+    expect(undone).toBe(false);
+    expect(disk.has(clipFile)).toBe(false);
+    expect(activeDoc.getEntity('hero-1')!.name).toBe('RenamedHero');
+  });
+
+  it('recomputes detectedFrames strictly inside the auto-trimmed window and sets hasBody/hasFace from real detections in full mode', async () => {
+    // 3-second clip with an idle lead-in [0..0.6s], two clean 0.9s walk cycles [0.6..2.4s], and outro [2.4..3.0s],
+    // where only body detections (0 face detections) occurred in full mode.
+    const frames: MocapClip['frames'] = [];
+    const frameDetections: NonNullable<VideoTrackStats['frameDetections']> = [];
+    for (let i = 0; i <= 30; i++) {
+      const t = Math.round(i * 0.1 * 1000) / 1000;
+      const angle =
+        t < 0.6
+          ? 0.9 - t
+          : t > 2.4
+            ? -0.8
+            : Math.sin(((t - 0.6) / 0.9) * Math.PI * 2) * 0.35;
+      frames.push({
+        t,
+        bones: {
+          hips: [0, 0, 0, 1],
+          leftUpperLeg: [Math.sin(angle / 2), 0, 0, Math.cos(angle / 2)],
+        },
+      });
+      frameDetections.push({ t, body: true, face: false, hands: false });
+    }
+    const rawClip: MocapClip = {
+      schemaVersion: 1,
+      name: 'full-body-only',
+      captureMode: 'full',
+      fps: 10,
+      duration: 3.0,
+      hasBody: true,
+      hasFace: true,
+      hasHands: false,
+      loop: true,
+      trimStart: 0,
+      trimEnd: 3.0,
+      audioOffset: 0,
+      frames,
+    };
+
+    const proposal = (await prepareVideoToAnimation('video_to_animation', {
+      video: 'assets/video/walk.mp4',
+      name: 'full-body-only',
+      mode: 'full',
+      autoTrimLoop: true,
+      loop: true,
+      target: 'Hero',
+    }))!;
+
+    vi.spyOn(MocapTracker.prototype, 'trackVideoFile').mockImplementationOnce(async (_blob, _clipName, _p, _fps, opts) => {
+      opts?.onStats?.(
+        makeStats({
+          windowFrames: frames.length,
+          bodyDetections: frames.length,
+          faceDetections: 0,
+          detectedFrames: frames.length,
+          frameDetections,
+          sourceDuration: 3.0,
+          windowStart: 0,
+          windowEnd: 3.0,
+        }),
+      );
+      return rawClip;
+    });
+
+    const out = JSON.parse(await proposal.apply()) as {
+      frames: number;
+      detectedFrames: number;
+      hasBody: boolean;
+      hasFace: boolean;
+      autoDetected: boolean;
+      startSec: number;
+      endSec: number;
+    };
+    expect(out.autoDetected).toBe(true);
+    // Count must only include frames inside the auto-trimmed window (strictly fewer than all 31 raw frames!)
+    const expectedInWindow = frameDetections.filter(
+      (fd) => fd.t >= out.startSec - 1e-4 && fd.t <= out.endSec + 1e-4 && fd.body,
+    ).length;
+    expect(out.detectedFrames).toBe(expectedInWindow);
+    expect(out.detectedFrames).toBeLessThan(frames.length);
+    // Full mode with 0 face detections must NOT claim hasFace: true
+    expect(out.hasBody).toBe(true);
+    expect(out.hasFace).toBe(false);
+    const saved = JSON.parse(new TextDecoder().decode(disk.get('/proj-a/assets/mocap/full-body-only.mocap.json')!)) as MocapClip;
+    expect(saved.hasBody).toBe(true);
+    expect(saved.hasFace).toBe(false);
+  });
 });

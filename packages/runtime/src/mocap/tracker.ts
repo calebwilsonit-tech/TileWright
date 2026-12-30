@@ -16,6 +16,13 @@ import {
 
 export type TrackerStatus = 'idle' | 'loading' | 'running' | 'demo' | 'error';
 
+export interface VideoFrameDetection {
+  t: number;
+  body: boolean;
+  face: boolean;
+  hands: boolean;
+}
+
 export interface VideoTrackStats {
   /** Number of decoded frames strictly inside the requested [windowStart, windowEnd] window. */
   windowFrames: number;
@@ -27,6 +34,8 @@ export interface VideoTrackStats {
   handDetections: number;
   /** Genuine detections matching the active capture mode strictly inside [windowStart, windowEnd]. */
   detectedFrames: number;
+  /** Per-frame genuine detection flags across decoded timestamps (used to recompute counts after auto-trim). */
+  frameDetections?: VideoFrameDetection[];
   /** Decoded source video duration in seconds (capped by maxDurationSec). */
   sourceDuration: number;
   /** Effective requested window start & end in seconds. */
@@ -579,6 +588,7 @@ export class MocapTracker {
       const span = Math.max(step, decodeEnd - decodeStart);
 
       const frames: MocapClipFrame[] = [];
+      const frameDetections: VideoFrameDetection[] = [];
       let lastValidBones: Record<string, QuatTuple> | null = null;
       let lastValidHips: [number, number, number] | undefined;
       let lastValidBs: Record<string, number> | undefined;
@@ -598,6 +608,14 @@ export class MocapTracker {
         tsMs += Math.max(1, Math.round(step * 1000));
         const { frame, detectedBody, detectedFace, detectedHands } = this.inferVideoElementWithDetections(video, tsMs, clampedT);
         this.emitFrame(frame);
+
+        const roundedT = Math.round(clampedT * 1000) / 1000;
+        frameDetections.push({
+          t: roundedT,
+          body: detectedBody,
+          face: detectedFace,
+          hands: detectedHands,
+        });
 
         const inWindow = windowStart < fullDuration && clampedT >= windowStart - 1e-4 && clampedT <= windowEnd + 1e-4;
         if (inWindow) {
@@ -624,7 +642,7 @@ export class MocapTracker {
           lastValidBs = { ...(frame.pose.blendshapes ?? {}) };
         }
         frames.push({
-          t: Math.round(clampedT * 1000) / 1000,
+          t: roundedT,
           bones: hasBones ? (frame.pose.bones as Record<string, QuatTuple>) : (lastValidBones ? { ...lastValidBones } : {}),
           hipsOffset: hasBones ? frame.pose.hipsOffset : (lastValidHips ? [...lastValidHips] : undefined),
           blendshapes: hasBs ? frame.pose.blendshapes : (lastValidBs ? { ...lastValidBs } : undefined),
@@ -638,6 +656,7 @@ export class MocapTracker {
         faceDetections,
         handDetections,
         detectedFrames,
+        frameDetections,
         sourceDuration: Math.round(fullDuration * 1000) / 1000,
         windowStart: Math.round(windowStart * 1000) / 1000,
         windowEnd: Math.round(windowEnd * 1000) / 1000,

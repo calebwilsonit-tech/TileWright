@@ -215,11 +215,13 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
     setOutput(e, 'speaking', mocapHub.isFaceVoicePlaying(e.id));
 
     if (layeredPose) {
+      const hasBodyBones = Object.keys(layeredPose.bones).length > 0;
+      const hasFaceMorphs = Object.keys(layeredPose.blendshapes ?? {}).length > 0;
       st.pushedPose = true;
       mocapHub.pushEntityPose(e.id, layeredPose, {
-        body: s.trackBody,
-        face: s.trackFace,
-        rootMotion: s.rootMotion,
+        body: s.trackBody && hasBodyBones,
+        face: s.trackFace && hasFaceMorphs,
+        rootMotion: s.rootMotion && hasBodyBones,
       });
       return;
     }
@@ -238,11 +240,13 @@ export const mocapAvatar = defineBehavior<MocapAvatarSettings>({
         .catch(() => undefined);
 
       if (liveFrame) {
+        const hasBodyBones = Object.keys(liveFrame.pose.bones).length > 0;
+        const hasFaceMorphs = Object.keys(liveFrame.pose.blendshapes ?? {}).length > 0;
         st.pushedPose = true;
         mocapHub.pushEntityPose(e.id, liveFrame.pose, {
-          body: s.trackBody,
-          face: s.trackFace,
-          rootMotion: s.rootMotion,
+          body: s.trackBody && hasBodyBones,
+          face: s.trackFace && hasFaceMorphs,
+          rootMotion: s.rootMotion && hasBodyBones,
         });
         setOutput(e, 'smiling', liveFrame.gestures.smile);
         setOutput(e, 'jawOpen', liveFrame.gestures.jawOpen);

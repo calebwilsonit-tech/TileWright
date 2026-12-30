@@ -1,4 +1,4 @@
-import { constants, type Stats } from 'node:fs';
+import { constants, type BigIntStats, type Stats } from 'node:fs';
 import { lstat, mkdir, open, realpath, readdir, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -75,70 +75,138 @@ export function sanitizeProjectFsError(err: unknown, relative?: string): Error {
   return new Error(stripHostPaths(raw));
 }
 
-function isStrictlyInsideRoot(realRoot: string, candidate: string): boolean {
-  const rel = path.relative(realRoot, candidate);
-  return rel !== '' && rel !== '.' && !rel.startsWith('..') && !path.isAbsolute(rel);
+function pathApiFor(platform: NodeJS.Platform): typeof path.posix | typeof path.win32 {
+  return platform === 'win32' ? path.win32 : path.posix;
 }
 
+function isStrictlyInsideRoot(realRoot: string, candidate: string, platform: NodeJS.Platform = process.platform): boolean {
+  const p = pathApiFor(platform);
+  const normRoot = platform === 'win32' ? p.normalize(realRoot).toLowerCase() : p.normalize(realRoot);
+  const normCand = platform === 'win32' ? p.normalize(candidate).toLowerCase() : p.normalize(candidate);
+  const rel = p.relative(normRoot, normCand);
+  return rel !== '' && rel !== '.' && !rel.startsWith('..') && !p.isAbsolute(rel);
+}
+
+function sameCanonicalPath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
+  const p = pathApiFor(platform);
+  const na = p.normalize(a);
+  const nb = p.normalize(b);
+  return platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+type IdentityStat = Pick<Stats | BigIntStats, 'isFile' | 'nlink' | 'dev' | 'ino'>;
+type FileHandleIdentityStat = IdentityStat & Pick<Stats | BigIntStats, 'size'>;
+type LinkIdentityStat = IdentityStat & Pick<Stats | BigIntStats, 'isSymbolicLink'>;
+
 export interface VideoHandleVerificationInput {
-  fhStat: Pick<Stats, 'isFile' | 'nlink' | 'size' | 'dev' | 'ino'>;
-  linkStat: Pick<Stats, 'isFile' | 'isSymbolicLink' | 'nlink' | 'dev' | 'ino'>;
-  canonicalStat: Pick<Stats, 'isFile' | 'isSymbolicLink' | 'nlink' | 'dev' | 'ino'>;
+  fhStat: FileHandleIdentityStat;
+  linkStat: LinkIdentityStat;
+  canonicalStat: LinkIdentityStat;
   realRoot: string;
   canonicalFile: string;
+  /** Kernel-resolved canonical path of the already-open file descriptor (e.g. via `/proc/self/fd/<fd>` on Linux). */
+  fdCanonical?: string;
   deny: readonly string[];
   maxBytes: number;
   platform?: NodeJS.Platform;
 }
 
-/**
- * Verify that an already-open file handle refers to a regular, non-linked file strictly inside `realRoot`,
- * matching both canonical `realpath` containment and `(dev, ino)` identity before any bytes are read.
- */
-export function verifyVideoHandleContainment(input: VideoHandleVerificationInput): void {
-  const { fhStat, linkStat, canonicalStat, realRoot, canonicalFile, deny, maxBytes } = input;
-  const platform = input.platform ?? process.platform;
-
-  if (!fhStat.isFile() || fhStat.nlink !== 1) {
-    throw new Error('Video tools can only read regular project files.');
-  }
-  if (fhStat.size <= 0) {
-    throw new Error('That video file is empty.');
-  }
-  if (fhStat.size > maxBytes) {
-    throw new Error(`The video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB size limit.`);
-  }
-  if (linkStat.isSymbolicLink() || !linkStat.isFile() || linkStat.nlink !== 1) {
+function assertPathAllowedInRoot(
+  realRoot: string,
+  candidate: string,
+  deny: readonly string[],
+  platform: NodeJS.Platform,
+): void {
+  if (!isStrictlyInsideRoot(realRoot, candidate, platform)) {
     throw new Error('Project tools cannot use links or special files.');
   }
-  if (canonicalStat.isSymbolicLink() || !canonicalStat.isFile() || canonicalStat.nlink !== 1) {
-    throw new Error('Project tools cannot use links or special files.');
-  }
-  if (!isStrictlyInsideRoot(realRoot, canonicalFile)) {
-    throw new Error('Project tools cannot use links or special files.');
-  }
-
-  const relPosix = path.relative(realRoot, canonicalFile).split(path.sep).join('/');
+  const p = pathApiFor(platform);
+  const relPosix = p.relative(realRoot, candidate).split(/[\\/]/).join('/');
   const warning = secretReason(relPosix, deny);
   if (warning) throw new Error(warning);
   if (relPosix.split('/').some((part) => privateDirs.has(part.toLowerCase()))) {
     throw new Error('That path is inside a private project folder.');
   }
+}
 
-  const requireInodeMatch = platform !== 'win32' || (fhStat.ino !== 0 && canonicalStat.ino !== 0);
-  if (requireInodeMatch) {
-    if (fhStat.dev !== canonicalStat.dev || fhStat.ino !== canonicalStat.ino) {
+/**
+ * Verify that an already-open file handle refers to a regular, non-linked file strictly inside `realRoot`,
+ * matching canonical containment, kernel fd path (when available), and mandatory `(dev, ino)` identity
+ * (failing closed if inode identity is unavailable on any platform, including Windows).
+ */
+export function verifyVideoHandleContainment(input: VideoHandleVerificationInput): void {
+  const { fhStat, linkStat, canonicalStat, realRoot, canonicalFile, fdCanonical, deny, maxBytes } = input;
+  const platform = input.platform ?? process.platform;
+
+  const fhNlink = BigInt(fhStat.nlink);
+  const fhSize = BigInt(fhStat.size);
+  const linkNlink = BigInt(linkStat.nlink);
+  const canonNlink = BigInt(canonicalStat.nlink);
+
+  if (!fhStat.isFile() || fhNlink !== 1n) {
+    throw new Error('Video tools can only read regular project files.');
+  }
+  if (fhSize <= 0n) {
+    throw new Error('That video file is empty.');
+  }
+  if (fhSize > BigInt(maxBytes)) {
+    throw new Error(`The video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB size limit.`);
+  }
+  if (linkStat.isSymbolicLink() || !linkStat.isFile() || linkNlink !== 1n) {
+    throw new Error('Project tools cannot use links or special files.');
+  }
+  if (canonicalStat.isSymbolicLink() || !canonicalStat.isFile() || canonNlink !== 1n) {
+    throw new Error('Project tools cannot use links or special files.');
+  }
+
+  assertPathAllowedInRoot(realRoot, canonicalFile, deny, platform);
+
+  if (fdCanonical !== undefined) {
+    assertPathAllowedInRoot(realRoot, fdCanonical, deny, platform);
+    if (!sameCanonicalPath(fdCanonical, canonicalFile, platform)) {
       throw new Error('The video file changed while being opened.');
     }
-    if (fhStat.dev !== linkStat.dev || fhStat.ino !== linkStat.ino) {
-      throw new Error('The video file changed while being opened.');
-    }
+  }
+
+  const fhDev = BigInt(fhStat.dev);
+  const fhIno = BigInt(fhStat.ino);
+  const linkDev = BigInt(linkStat.dev);
+  const linkIno = BigInt(linkStat.ino);
+  const canonDev = BigInt(canonicalStat.dev);
+  const canonIno = BigInt(canonicalStat.ino);
+
+  // Fail closed if filesystem does not expose a verifiable file identity (e.g. zero inode on Windows).
+  if (fhIno === 0n || linkIno === 0n || canonIno === 0n) {
+    throw new Error('Could not verify video file identity.');
+  }
+  if (fhDev !== canonDev || fhIno !== canonIno || fhDev !== linkDev || fhIno !== linkIno) {
+    throw new Error('The video file changed while being opened.');
   }
 }
 
 export interface VideoFileHooks {
   /** Test-only hook executed after opening the file descriptor and before containment/inode verification. */
   afterOpen?: (file: string) => Promise<void>;
+}
+
+async function resolveOpenHandleCanonicalPath(fd: number): Promise<string | undefined> {
+  if (process.platform !== 'linux') return undefined;
+  return await realpath(`/proc/self/fd/${fd}`);
+}
+
+async function verifyParentDirsNoSymlinks(realRoot: string, targetFile: string): Promise<void> {
+  const relDir = path.relative(realRoot, path.dirname(targetFile));
+  if (relDir.startsWith('..') || path.isAbsolute(relDir)) {
+    throw new Error('Project tools cannot use links or special files.');
+  }
+  let current = realRoot;
+  for (const part of relDir.split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    const st = await lstat(current);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error('Project tools cannot use links or special files.');
+    }
+  }
 }
 
 async function withVerifiedVideoHandle<T>(
@@ -158,11 +226,20 @@ async function withVerifiedVideoHandle<T>(
     fh = await open(file, constants.O_RDONLY | NO_FOLLOW | (constants.O_NONBLOCK ?? 0));
     await hooks?.afterOpen?.(file);
 
-    const fhStat = await fh.stat();
+    const fhStat = await fh.stat({ bigint: true });
+    if (!fhStat.isFile() || fhStat.nlink !== 1n) {
+      throw new Error('Video tools can only read regular project files.');
+    }
     const realRoot = await realpath(root);
-    const linkStat = await lstat(file);
+    const fdCanonical = await resolveOpenHandleCanonicalPath(fh.fd);
+    await verifyParentDirsNoSymlinks(realRoot, file);
+    const linkStat = await lstat(file, { bigint: true });
     const canonicalFile = await realpath(file);
-    const canonicalStat = await lstat(canonicalFile);
+    const canonicalStat = await lstat(canonicalFile, { bigint: true });
+
+    if (!sameCanonicalPath(canonicalFile, file)) {
+      throw new Error('Project tools cannot use links or special files.');
+    }
 
     verifyVideoHandleContainment({
       fhStat,
@@ -170,11 +247,12 @@ async function withVerifiedVideoHandle<T>(
       canonicalStat,
       realRoot,
       canonicalFile,
+      fdCanonical,
       deny,
       maxBytes,
     });
 
-    return await action(fh, fhStat.size, canonicalFile);
+    return await action(fh, Number(fhStat.size), canonicalFile);
   } catch (err) {
     throw sanitizeProjectFsError(err, relative);
   } finally {

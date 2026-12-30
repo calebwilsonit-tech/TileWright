@@ -1967,7 +1967,7 @@ class AppStore {
     }
     const targetDir = p.dir;
     const saved = await saveMocapClipFile(targetDir, clip);
-    if (this.state.project?.dir !== targetDir) return saved;
+    if (opts?.signal?.aborted || this.state.project?.dir !== targetDir || this.state.navigating) return saved;
     mocapHub.registerClip(saved);
     this.set({ mocapClips: mocapHub.listClipNames() });
     this.notify('info', `Saved AI mocap clip "${saved.name}" (${saved.frames.length} frames, ${saved.duration.toFixed(1)}s).`);

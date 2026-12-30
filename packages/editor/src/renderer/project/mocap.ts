@@ -37,13 +37,12 @@ export function mocapClipPath(projectDir: string, name: string): string {
 
 export async function readMocapClipRawBytes(projectDir: string, name: string): Promise<Uint8Array | null> {
   const file = mocapClipPath(projectDir, name);
-  const exists = await api().fs.exists(file);
-  if (!exists) return null;
   try {
     return await api().fs.readBinary(file);
   } catch (e) {
+    const code = (e as NodeJS.ErrnoException | null | undefined)?.code;
     const msg = e instanceof Error ? e.message : String(e);
-    if (/ENOENT/i.test(msg)) return null;
+    if (code === 'ENOENT' || /\bENOENT\b/i.test(msg)) return null;
     throw e;
   }
 }

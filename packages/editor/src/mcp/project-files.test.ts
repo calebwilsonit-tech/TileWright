@@ -224,6 +224,49 @@ test('video containment closes TOCTOU inode/symlink swaps and sanitizes native h
         platform: 'win32',
       }),
     ).toThrow(/links or special files/i);
+
+    // Windows MUST fail closed when inode identity is unavailable (ino === 0) even inside root!
+    expect(() =>
+      verifyVideoHandleContainment({
+        fhStat: { ...goodStat, ino: 0n },
+        linkStat: { ...goodStat, ino: 0n },
+        canonicalStat: { ...goodStat, ino: 0n },
+        realRoot: 'C:\\proj',
+        canonicalFile: 'C:\\proj\\assets\\video\\ok.mp4',
+        deny: [],
+        maxBytes: 1024,
+        platform: 'win32',
+      }),
+    ).toThrow(/verify video file identity/i);
+
+    // Kernel fd canonical path mismatch (parent-directory swap before/after open) is rejected
+    expect(() =>
+      verifyVideoHandleContainment({
+        fhStat: goodStat,
+        linkStat: goodStat,
+        canonicalStat: goodStat,
+        realRoot: '/proj',
+        canonicalFile: '/proj/assets/video/ok.mp4',
+        fdCanonical: '/outside/secret.mp4',
+        deny: [],
+        maxBytes: 1024,
+        platform: 'linux',
+      }),
+    ).toThrow(/links or special files/i);
+
+    expect(() =>
+      verifyVideoHandleContainment({
+        fhStat: goodStat,
+        linkStat: goodStat,
+        canonicalStat: goodStat,
+        realRoot: '/proj',
+        canonicalFile: '/proj/assets/video/ok.mp4',
+        fdCanonical: '/proj/assets/video/other.mp4',
+        deny: [],
+        maxBytes: 1024,
+        platform: 'linux',
+      }),
+    ).toThrow(/changed while being opened/i);
   } finally {
     await rm(base, { recursive: true, force: true });
   }

@@ -247,8 +247,14 @@ export class MocapHub {
           bodyEntry.fadeDuration = 0;
         }
       }
-      bodyEntry.lastPose = cur;
-      bodyPose = cur;
+      if (!bodyEntry.player.playing && !bodyEntry.player.loop) {
+        // Cleanly release finished non-looping body clip so baked animations can resume.
+        this.players.delete(entityId);
+        if (!this.faceOverlays.has(entityId)) this.stopAudioOnEntity(entityId);
+      } else {
+        bodyEntry.lastPose = cur;
+        bodyPose = cur;
+      }
     }
     let facePose: HumanoidPoseData | null = null;
     if (faceEntry) {

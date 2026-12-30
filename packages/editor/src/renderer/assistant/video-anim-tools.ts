@@ -15,7 +15,7 @@ import { store } from '../app/store';
 import type { EditorDoc } from '../model/doc';
 import { transform3DOf as transformOf } from '../../shared/scene3d-data';
 import { assistantFiles } from '../project/assistant-files';
-import { readMocapClipRawBytes, safeClipName, writeMocapClipRawBytes } from '../project/mocap';
+import { deleteMocapClip as deleteMocapClipFile, readMocapClipRawBytes, safeClipName, writeMocapClipRawBytes } from '../project/mocap';
 import { checkPermissionGuard, fail, json, requireEditing, type Proposal } from './tool-core';
 
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -238,8 +238,8 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         return fail(`startSec (${parsed.startSec}s) is past the end of the video (${sourceDuration.toFixed(2)}s).`);
       }
 
-      const detectedFrames = stats ? stats.detectedFrames : countDetectedFrames(rawClip, parsed.mode);
-      if (detectedFrames === 0) {
+      const rawDetectedFrames = stats ? stats.detectedFrames : countDetectedFrames(rawClip, parsed.mode);
+      if (rawDetectedFrames === 0) {
         return fail(
           `No human ${parsed.mode === 'face' ? 'face' : 'pose'} was detected in "${parsed.video}". Make sure a person is clearly visible in the video.`,
         );
@@ -253,12 +253,57 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         crossfadeSec: parsed.crossfadeSec,
       });
 
+      // Compute genuine detections strictly inside the final trimmed [startSec, endSec] window
+      // so auto-trimmed frames are never counted and full-mode metadata reflects actual detections.
+      let finalBodyDetections: number;
+      let finalFaceDetections: number;
+      let finalDetectedFrames: number;
+      if (stats?.frameDetections) {
+        let bodyHits = 0;
+        let faceHits = 0;
+        let modeHits = 0;
+        for (const fd of stats.frameDetections) {
+          if (fd.t < processed.startSec - 1e-4 || fd.t > processed.endSec + 1e-4) continue;
+          if (fd.body) bodyHits++;
+          if (fd.face) faceHits++;
+          const hit =
+            parsed.mode === 'body' ? fd.body : parsed.mode === 'face' ? fd.face : fd.body || fd.face;
+          if (hit) modeHits++;
+        }
+        finalBodyDetections = parsed.mode !== 'face' ? bodyHits : 0;
+        finalFaceDetections = parsed.mode !== 'body' ? faceHits : 0;
+        finalDetectedFrames = modeHits;
+      } else {
+        const clipBodyFrames = countDetectedFrames(processed.clip, 'body');
+        const clipFaceFrames = countDetectedFrames(processed.clip, 'face');
+        const clipModeFrames = countDetectedFrames(processed.clip, parsed.mode);
+        finalBodyDetections =
+          parsed.mode !== 'face'
+            ? stats
+              ? Math.min(stats.bodyDetections, clipBodyFrames)
+              : clipBodyFrames
+            : 0;
+        finalFaceDetections =
+          parsed.mode !== 'body'
+            ? stats
+              ? Math.min(stats.faceDetections, clipFaceFrames)
+              : clipFaceFrames
+            : 0;
+        finalDetectedFrames = stats ? Math.min(stats.detectedFrames, clipModeFrames) : clipModeFrames;
+      }
+
+      if (finalDetectedFrames === 0) {
+        return fail(
+          `No human ${parsed.mode === 'face' ? 'face' : 'pose'} was detected inside the trimmed range (${processed.startSec.toFixed(2)}s–${processed.endSec.toFixed(2)}s) of "${parsed.video}".`,
+        );
+      }
+
       const finalClip: MocapClip = MocapClipSchema.parse({
         ...processed.clip,
         name: parsed.clipName,
         captureMode: parsed.mode,
-        hasBody: parsed.mode !== 'face',
-        hasFace: parsed.mode !== 'body',
+        hasBody: finalBodyDetections > 0,
+        hasFace: finalFaceDetections > 0,
       });
 
       // Re-check project policy & destination containment right before disk write.
@@ -274,54 +319,85 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
       const preWriteBytes = await readMocapClipRawBytes(expectedProjectDir, parsed.clipName).catch((e: unknown) =>
         fail(sanitizeVideoToolError(e)),
       );
-      const targetNow = assertCanCommit(signal);
+      assertCanCommit(signal);
 
       const saved = await store.saveMocapClip(finalClip, { expectedProjectDir, signal });
       if (!saved) {
         return fail('The project changed or the request was cancelled before the clip could be saved.');
       }
+      const justWrittenBytes = new TextEncoder().encode(JSON.stringify(saved, null, 2));
+
+      // Revalidate full commit invariants AFTER the async disk write. If cancellation, mode change,
+      // navigation, permission revocation, or target loss occurred during save, roll back the clip file
+      // instead of leaving an orphaned write or silently skipping/misreporting target assignment.
+      let postSaveTarget: EntityData | undefined;
+      try {
+        postSaveTarget = assertCanCommit(signal);
+      } catch (commitErr) {
+        try {
+          const onDisk = await readMocapClipRawBytes(expectedProjectDir, saved.name);
+          if (bytesEqual(onDisk, justWrittenBytes)) {
+            if (preWriteBytes !== null) {
+              await writeMocapClipRawBytes(expectedProjectDir, saved.name, preWriteBytes);
+            } else {
+              await deleteMocapClipFile(expectedProjectDir, saved.name);
+            }
+            if (store.state.project?.dir === expectedProjectDir && !store.state.navigating) {
+              await store.loadMocapAssets();
+            }
+          }
+        } catch {
+          // Best-effort rollback; still surface the commit failure below.
+        }
+        throw commitErr;
+      }
+
       originalBytes = preWriteBytes ? preWriteBytes.slice() : null;
-      writtenBytes = new TextEncoder().encode(JSON.stringify(saved, null, 2));
+      writtenBytes = justWrittenBytes;
       appliedClipName = saved.name;
 
-      if (targetNow) {
-        if (store.state.project?.dir === expectedProjectDir && store.doc === doc && doc.getEntity(targetNow.id)) {
-          const before = doc.history.top;
-          doc.updateEntities([targetNow.id], title, (e) => {
-            if (!e.components[C3D.Transform3D]) {
-              e.components[C3D.Transform3D] = makeTransform3D();
+      let assignedTarget: EntityData | undefined;
+      if (postSaveTarget) {
+        const before = doc.history.top;
+        doc.updateEntities([postSaveTarget.id], title, (e) => {
+          if (!e.components[C3D.Transform3D]) {
+            e.components[C3D.Transform3D] = makeTransform3D();
+          }
+          if (!e.components[C3D.Mesh3D]) {
+            e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
+          } else if (parsed.mode !== 'face') {
+            const mesh = e.components[C3D.Mesh3D] as Mesh3D;
+            if (mesh.modelClip) {
+              const nextMesh = { ...mesh };
+              delete nextMesh.modelClip;
+              e.components[C3D.Mesh3D] = nextMesh;
             }
-            if (!e.components[C3D.Mesh3D]) {
-              e.components[C3D.Mesh3D] = makeMesh3D({ shape: 'humanoid' });
-            } else if (parsed.mode !== 'face') {
-              const mesh = e.components[C3D.Mesh3D] as Mesh3D;
-              if (mesh.modelClip) {
-                const nextMesh = { ...mesh };
-                delete nextMesh.modelClip;
-                e.components[C3D.Mesh3D] = nextMesh;
-              }
-            }
-            const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
-            e.components.mocapAvatar = {
-              trackBody: parsed.mode !== 'face',
-              trackHands: false,
-              mirror: false,
-              upperBodyOnly: false,
-              rootMotion: true,
-              smoothing: 0.45,
-              playbackSpeed: 1,
-              playClipAudio: true,
-              autoStartCamera: false,
-              ...prev,
-              source: 'clip',
-              loop: saved.loop,
-              ...(parsed.mode === 'face'
-                ? { faceClipName: saved.name, trackFace: true }
-                : { clipName: saved.name, trackBody: true, trackFace: parsed.mode === 'full' ? true : Boolean(prev.faceClipName) }),
-            };
-          });
-          if (doc.history.top !== before) historyTop = doc.history.top;
-        }
+          }
+          const prev = (e.components.mocapAvatar as Record<string, unknown> | undefined) ?? {};
+          e.components.mocapAvatar = {
+            trackBody: parsed.mode !== 'face',
+            trackHands: false,
+            mirror: false,
+            upperBodyOnly: false,
+            rootMotion: true,
+            smoothing: 0.45,
+            playbackSpeed: 1,
+            playClipAudio: true,
+            autoStartCamera: false,
+            ...prev,
+            source: 'clip',
+            loop: saved.loop,
+            ...(parsed.mode === 'face'
+              ? { faceClipName: saved.name, trackFace: true }
+              : {
+                  clipName: saved.name,
+                  trackBody: true,
+                  trackFace: saved.hasFace ? true : Boolean(prev.faceClipName),
+                }),
+          };
+        });
+        if (doc.history.top !== before) historyTop = doc.history.top;
+        assignedTarget = postSaveTarget;
       }
 
       return json({
@@ -330,7 +406,9 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         mode: saved.captureMode,
         fps: saved.fps,
         frames: saved.frames.length,
-        detectedFrames,
+        detectedFrames: finalDetectedFrames,
+        hasBody: saved.hasBody,
+        hasFace: saved.hasFace,
         duration: saved.duration,
         startSec: processed.startSec,
         endSec: processed.endSec,
@@ -339,7 +417,7 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         autoDetected: processed.autoDetected,
         seamBeforeRad: processed.seamBeforeRad,
         seamAfterRad: processed.seamAfterRad,
-        ...(targetNow ? { targetId: targetNow.id, targetName: targetNow.name } : {}),
+        ...(assignedTarget ? { targetId: assignedTarget.id, targetName: assignedTarget.name } : {}),
       });
     },
     async undo() {
@@ -359,6 +437,15 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
           );
           return false;
         }
+        // Re-verify scene history right before disk write too, so a concurrent scene edit doesn't leave partial state.
+        if (
+          store.state.project?.dir !== expectedProjectDir ||
+          store.state.mode !== 'edit' ||
+          store.state.navigating ||
+          (historyTop && (store.doc !== doc || doc.history.top !== historyTop))
+        ) {
+          return false;
+        }
         // Perform disk restore/delete first and propagate any filesystem failure instead of swallowing it.
         if (originalBytes !== null) {
           await writeMocapClipRawBytes(expectedProjectDir, appliedClipName, originalBytes);
@@ -366,13 +453,28 @@ export async function prepareVideoToAnimation(name: string, input: Record<string
         } else {
           await store.deleteMocapClip(appliedClipName, { expectedProjectDir });
         }
+        appliedClipName = null;
+        writtenBytes = null;
+        originalBytes = null;
       }
       if (historyTop) {
+        // Re-check project, mode, scene, and history top AFTER async disk I/O so we never undo a newer user edit.
+        if (
+          store.state.project?.dir !== expectedProjectDir ||
+          store.state.mode !== 'edit' ||
+          store.state.navigating ||
+          store.doc !== doc ||
+          doc.history.top !== historyTop
+        ) {
+          historyTop = undefined;
+          store.notify(
+            'warn',
+            `Restored "${clipRelPath}", but the scene changed during undo so the scene edit was left untouched.`,
+          );
+          return false;
+        }
         doc.undo();
       }
-      appliedClipName = null;
-      writtenBytes = null;
-      originalBytes = null;
       historyTop = undefined;
       return true;
     },
