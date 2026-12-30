@@ -235,8 +235,7 @@ export const SKY_DOME_RADIUS_3D = 340;
  */
 export function skyDomeScaleForCamera(far: number, baseRadius = SKY_DOME_RADIUS_3D): number {
   if (!Number.isFinite(far) || far <= 0 || baseRadius <= 0) return 1;
-  const maxSafeRadius = Math.max(10, far * 0.85);
-  return Math.min(baseRadius, maxSafeRadius) / baseRadius;
+  return Math.min(baseRadius, far * 0.85) / baseRadius;
 }
 
 /** Texel-calibrated sun shadow bias: prevents acne on sloped terrain without detaching shadows at tyres. */

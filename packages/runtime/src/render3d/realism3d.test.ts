@@ -214,11 +214,11 @@ describe('sun shadow bias and IBL reflection cache key', () => {
     // Default orthographic far (600) and perspective far (500) hold the full sky dome without clipping.
     expect(SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(600)).toBeLessThan(600);
     expect(SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(500)).toBeLessThan(500);
-    // Even if a custom orthographic or perspective camera sets far < SKY_DOME_RADIUS_3D (e.g. 300 or 120),
+    // Even if a custom orthographic or perspective camera sets far < SKY_DOME_RADIUS_3D (including very small far = 5 or 10),
     // the scaled sky radius stays strictly inside the camera far plane so GPU depth clipping never punches a hole.
-    for (const far of [300, 120, 40]) {
+    for (const far of [300, 120, 40, 10, 5]) {
       const scaledRadius = SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(far);
-      expect(scaledRadius).toBeGreaterThan(10);
+      expect(scaledRadius).toBeGreaterThan(0);
       expect(scaledRadius).toBeLessThan(far);
     }
   });
