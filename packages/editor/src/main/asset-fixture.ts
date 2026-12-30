@@ -44,7 +44,7 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
       },
     },
     run: async ({ kind, job }) => {
-      if (kind === 'tw_generate') await model(String(job.glb));
+      if (kind === 'tw_generate' || kind === 'tw_foliage') await model(String(job.glb));
       else if (kind === 'tw_person') {
         if (job.step === 'thin') await fs.access(String(job.part));
         else await model(String(job.glb));
@@ -52,11 +52,12 @@ export function assetFixture(home: string): Pick<ToolkitOptions, 'local' | 'run'
       }
       else if (kind === 'slim_blender') {
         await fs.access(String(job.model));
+        const budget = Number(job.triangles ?? 4000);
         const lods = await Promise.all((job.lods as number[]).map(async (ratio, i) => {
           await model(path.join(String(job.out), String(job.name) + '-lod' + i + '.glb'));
-          return { triangles: Math.round(ratio * 1000) };
+          return { triangles: Math.round(ratio * budget) };
         }));
-        return { report: { before: 2000, lods }, log: '' };
+        return { report: { before: budget * 2, budget, lods }, log: '' };
       } else throw new Error('Unexpected fixture job');
       return { report: {}, log: '' };
     },

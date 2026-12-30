@@ -90,7 +90,7 @@ const colours = z.number().int().min(2).max(24).optional().describe('How many co
 const part = z.record(z.string(), z.unknown());
 const weights = z.record(z.string(), z.number().min(0).max(1));
 
-export const ASSET_KINDS = ['character', 'creature', 'vehicle', 'weapon', 'prop', 'vegetation', 'building'] as const;
+export const ASSET_KINDS = ['character', 'creature', 'vehicle', 'weapon', 'prop', 'vegetation', 'building', 'terrain'] as const;
 const output = {
   name: z.string().refine(isModelName).describe('New output name without extension, never overwrites.'),
   kind: z.enum(ASSET_KINDS),
@@ -103,7 +103,7 @@ const output = {
 export const ASSET_TOOL_SPECS: AssetToolSpec[] = [
   {
     name: 'generate_asset', permission: 'write',
-    description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models. Code uses humanoid presets (human, elf, orc, alien, goblin), colours or turned vessel profiles. For the drawn code method supply a full sheet from character_guide. Characters keep 55 bones, 52 shapes and idle/walk/run. A Local character gets a generated face, hair and body from its description: say who it is, then "wearing" and the clothes. It takes about an hour. Its face sliders are turned afterwards with edit_model (read_model_recipe lists them), unless triangles or use reduced it. Poll local_3d_status in the editor.',
+    description: 'Generate a GLB from text, a drawing, or text with a drawing as style reference. Local uses the optional CUDA models (and upgrades vegetation canopies with layered botanical leaf cards). Code uses humanoid presets (human, elf, orc, alien, goblin), procedural vegetation (trees and shrubs), colours or turned vessel profiles. For the drawn code method supply a full sheet from character_guide. Characters keep 55 bones, 52 shapes and idle/walk/run. A Local character gets a generated face, hair and body from its description: say who it is, then "wearing" and the clothes. It takes about an hour. Its face sliders are turned afterwards with edit_model (read_model_recipe lists them), unless triangles or use reduced it. Poll local_3d_status in the editor.',
     schema: z.strictObject({ ...output, texture: textureSize(1024).describe('Pixels across the baked pictures. Default 1024; a Local character keeps 4096.'), method: z.enum(['code', 'local']),
       sheet: part.optional().describe('Optional full drawn character sheet including body. Code method only.'),
       prompt: z.string().trim().min(1).max(2000).optional(), drawing: drawing.optional(), seed: z.number().int().min(0).max(2**31-1).optional(),

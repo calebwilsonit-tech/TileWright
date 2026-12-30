@@ -62,6 +62,121 @@ describe.skipIf(!installed)('with a real Blender', () => {
     }
   }, 600_000);
 
+  it('reduces non-character assets (prop, building, vegetation with leaf cards, terrain) into LODs while preserving shape, UVs and materials', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-nonchar-lods-'));
+    try {
+      // 1. Code-built prop with LODs
+      const prop = await runAssetTool('generate_asset', { name: 'vase', method: 'code', kind: 'prop', prompt: 'a blue ceramic vase', triangles: 400, lods: [1, 0.4, 0.12], texture: 512 }, { root });
+      expect(prop.files).toEqual(['assets/models/vase.glb', 'assets/models/vase-lod1.glb', 'assets/models/vase-lod2.glb', 'assets/models/vase-slim.json']);
+      const vaseSlim = JSON.parse(await fs.readFile(path.join(root, 'assets/models/vase-slim.json'), 'utf8')) as {
+        before: number;
+        lods: { triangles: number; outlineMatchMean: number }[];
+      };
+      expect(vaseSlim.before).toBeGreaterThan(vaseSlim.lods[0]!.triangles);
+      expect(vaseSlim.lods[0]!.triangles).toBeGreaterThan(vaseSlim.lods[1]!.triangles);
+      expect(vaseSlim.lods[1]!.triangles).toBeGreaterThan(vaseSlim.lods[2]!.triangles);
+      expect(vaseSlim.lods[0]!.outlineMatchMean).toBeGreaterThan(0.9);
+      const vaseCheck = await runAssetTool('check_model', { model: 'assets/models/vase.glb' }, { root });
+      expect(vaseCheck.report!.warnings.join(' ')).not.toMatch(/no material|no UVs/);
+
+      // 2. Vegetation: opaque bark trunk + alpha-masked leaf cards reduced cleanly with `leaves` + `collapse and bake`
+      const treeScript = `
+import bpy, math
+bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.18, depth=2.4, location=(0, 0, 1.2))
+trunk = bpy.context.active_object
+trunk.name = "trunk"
+bark = bpy.data.materials.new("bark")
+bark.use_nodes = True
+bark.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.18, 0.11, 0.06, 1)
+trunk.data.materials.append(bark)
+
+# Build 60 separate double-sided alpha-masked leaf cards in a crown
+verts, faces, uvs = [], [], []
+for i in range(60):
+    a = i * 2.39996
+    r = 0.35 + (i % 5) * 0.18
+    z = 2.0 + (i / 60.0) * 1.4
+    cx, cy = math.cos(a) * r, math.sin(a) * r
+    dx, dy = -math.sin(a) * 0.25, math.cos(a) * 0.25
+    b = len(verts)
+    verts += [(cx - dx, cy - dy, z - 0.18), (cx + dx, cy + dy, z - 0.18), (cx + dx, cy + dy, z + 0.18), (cx - dx, cy - dy, z + 0.18)]
+    faces.append((b, b + 1, b + 2, b + 3))
+    uvs += [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+me = bpy.data.meshes.new("canopy")
+me.from_pydata(verts, [], faces)
+me.uv_layers.new(name="UVMap").uv.foreach_set("vector", [c for uv in uvs for c in uv])
+canopy = bpy.data.objects.new("canopy", me)
+bpy.context.scene.collection.objects.link(canopy)
+leaf = bpy.data.materials.new("leaf")
+leaf.use_nodes = True
+leaf.surface_render_method = "DITHERED"
+leaf.use_backface_culling = False
+t = leaf.node_tree
+bsdf = t.nodes["Principled BSDF"]
+im = bpy.data.images.new("leaf_tex", 32, 32, alpha=True)
+px = []
+for y in range(32):
+    for x in range(32):
+        inside = ((x - 16) / 13.0) ** 2 + ((y - 16) / 10.0) ** 2 <= 1.0
+        px += [0.16, 0.42, 0.12, 1.0] if inside else [0.16, 0.42, 0.12, 0.0]
+im.pixels.foreach_set(px)
+im.pack()
+tex = t.nodes.new("ShaderNodeTexImage")
+tex.image = im
+gt = t.nodes.new("ShaderNodeMath")
+gt.operation = "GREATER_THAN"
+gt.inputs[1].default_value = 0.5
+t.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+t.links.new(tex.outputs["Alpha"], gt.inputs[0])
+t.links.new(gt.outputs[0], bsdf.inputs["Alpha"])
+me.materials.append(leaf)
+`;
+      await runAssetTool('run_model_script', { name: 'oak', script: treeScript }, { root });
+      await runAssetTool('reduce_model', { name: 'oak-opt', kind: 'vegetation', model: 'assets/models/oak.glb', triangles: 120, lods: [1, 0.4], texture: 512 }, { root });
+      const oakSlim = JSON.parse(await fs.readFile(path.join(root, 'assets/models/oak-opt-slim.json'), 'utf8')) as {
+        lods: { triangles: number; ways: Record<string, string>; parts: Record<string, number> }[];
+      };
+      expect(oakSlim.lods[0]!.ways.canopy).toBe('leaves');
+      expect(oakSlim.lods[0]!.ways.trunk).toBe('collapse and bake');
+      expect(oakSlim.lods[1]!.parts.canopy).toBeGreaterThan(0);
+      expect(oakSlim.lods[1]!.parts.canopy).toBeLessThan(oakSlim.lods[0]!.parts.canopy!);
+
+      // 3. Open terrain mesh with no explicit material (proves default material fallback + open-mesh reduction)
+      const terrainScript = `
+import bpy, math
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=24, y_subdivisions=24, size=10, location=(0, 0, 0))
+obj = bpy.context.active_object
+obj.name = "hill"
+for v in obj.data.vertices:
+    v.co.z = 1.2 * math.exp(-((v.co.x ** 2 + v.co.y ** 2) / 8.0))
+`;
+      await runAssetTool('run_model_script', { name: 'hill', script: terrainScript }, { root });
+      await runAssetTool('reduce_model', { name: 'hill-opt', kind: 'terrain', model: 'assets/models/hill.glb', triangles: 240, lods: [1, 0.4], texture: 512 }, { root });
+      const hillSlim = JSON.parse(await fs.readFile(path.join(root, 'assets/models/hill-opt-slim.json'), 'utf8')) as {
+        before: number;
+        lods: { triangles: number; outlineMatchMean: number }[];
+      };
+      expect(hillSlim.before).toBeGreaterThan(800);
+      expect(hillSlim.lods[0]!.triangles).toBeLessThanOrEqual(260);
+      expect(hillSlim.lods[1]!.triangles).toBeLessThan(hillSlim.lods[0]!.triangles);
+      expect(hillSlim.lods[0]!.outlineMatchMean).toBeGreaterThan(0.92);
+      const hillCheck = await runAssetTool('check_model', { model: 'assets/models/hill-opt.glb' }, { root });
+      expect(hillCheck.report!.warnings.join(' ')).not.toMatch(/no material|no UVs/);
+
+      // 4. Code-built vegetation (procedural tree/shrub with curved alpha-masked leaf cards + LOD reduction)
+      const shrub = await runAssetTool('generate_asset', { name: 'berry-shrub', method: 'code', kind: 'vegetation', prompt: 'bushy forest shrub with berries', height: 1.4, triangles: 2400, lods: [1, 0.4], texture: 512 }, { root });
+      expect(shrub.files).toEqual(['assets/models/berry-shrub.glb', 'assets/models/berry-shrub-lod1.glb', 'assets/models/berry-shrub-slim.json']);
+      const shrubSlim = JSON.parse(await fs.readFile(path.join(root, 'assets/models/berry-shrub-slim.json'), 'utf8')) as {
+        lods: { triangles: number; ways: Record<string, string>; parts: Record<string, number> }[];
+      };
+      expect(shrubSlim.lods[0]!.ways.foliage).toBe('leaves');
+      expect(shrubSlim.lods[0]!.ways.trunk).toBe('collapse and bake');
+      expect(shrubSlim.lods[1]!.triangles).toBeLessThan(shrubSlim.lods[0]!.triangles);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 600_000);
+
   it('runs a script, exports a GLB, measures it and renders it', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tw-real-'));
     try {

@@ -58,8 +58,8 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
     throw new Error('Give a full character sheet with a body for the Code method.');
   }
   if (method && !prompt && !request.drawing && !request.sheet) throw new Error('Give a prompt, a project drawing, or both.');
-  if (method === 'code' && !character && (kind !== 'prop' || (prompt && !/\b(vase|bottle|pot|planter|vessel)\b/i.test(prompt)))) {
-    throw new Error('Code supports humanoids and turned props (vase, bottle, pot, planter or a drawing profile). For other forms use Local or run_model_script.');
+  if (method === 'code' && !character && kind !== 'vegetation' && (kind !== 'prop' || (prompt && !/\b(vase|bottle|pot|planter|vessel)\b/i.test(prompt)))) {
+    throw new Error('Code supports humanoids, vegetation (trees and shrubs), and turned props (vase, bottle, pot, planter or a drawing profile). For other forms use Local or run_model_script.');
   }
   const problem = request.base && baseBodyProblem(request);
   if (problem) throw new Error(problem);
@@ -91,7 +91,15 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
       const job = file('job.json');
       await fs.writeFile(job, JSON.stringify(character ? { ...common, base: request.base, texture, out: file('person'), glb: source } : { ...common, out: source }));
       if (character) person = await makePerson(job, file('person'), source, opts, run);
-      else await worker(['pipeline.py', job], opts);
+      else {
+        await worker(['pipeline.py', job], opts);
+        if (kind === 'vegetation') {
+          opts.onProgress?.('Upgrading canopy with layered botanical leaf cards…');
+          const upgraded = file('foliage.glb');
+          await run('tw_foliage', { model: source, glb: upgraded, prompt: prompt ?? '', seed: seed ?? 1 });
+          await fs.rename(upgraded, source);
+        }
+      }
     } else if (method === 'code') {
       opts.onProgress?.('Building the procedural model…');
       if (request.sheet) {

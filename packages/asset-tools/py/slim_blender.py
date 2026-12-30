@@ -39,6 +39,7 @@ PRESETS = {
     "prop": {"hero": 12000, "normal": 4000, "background": 800},
     "vegetation": {"hero": 16000, "normal": 6000, "background": 1500},
     "building": {"hero": 50000, "normal": 18000, "background": 4000},
+    "terrain": {"hero": 60000, "normal": 25000, "background": 6000},
 }
 HARD = 38  # degrees: a sharper fold than this is an edge, not a curve
 
@@ -83,16 +84,18 @@ def see_through(mat):
 
 
 def corner_colours(me):
-    """A model that comes with a colour per corner and no picture (what the generators give): the bake has to find that colour."""
-    if not me.color_attributes:
-        return
+    """Ensure every mesh has a node-based Principled BSDF material, wiring vertex colours when present so baking reads them."""
     if not [m for m in me.materials if m]:
         me.materials.clear()
-        me.materials.append(bpy.data.materials.new("painted"))
+        mat = bpy.data.materials.new("painted" if me.color_attributes else "default")
+        mat.use_nodes = True
+        me.materials.append(mat)
     for m in me.materials:
+        if not m:
+            continue
         m.use_nodes = True
         b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
-        if b and not b.inputs["Base Color"].is_linked:
+        if b and me.color_attributes and not b.inputs["Base Color"].is_linked:
             n = m.node_tree.nodes.new("ShaderNodeVertexColor")
             n.layer_name = me.color_attributes[0].name
             m.node_tree.links.new(n.outputs[0], b.inputs["Base Color"])
@@ -266,9 +269,10 @@ def thin(obs, target, seen):
             g.add(np.nonzero(s == value)[0].tolist(), float(0.12 / (0.12 + 0.88 * value)), "REPLACE")  # Blender thins most where this is high
         gone = seen[o.name] <= 0
         e = np.array([x.vertices[:] for x in c.data.edges])
-        for _ in range(2):  # a margin next to what can be seen
-            edge = ~gone[e[:, 0]] | ~gone[e[:, 1]]
-            gone[e[edge].ravel()] = False
+        if len(e):
+            for _ in range(2):  # a margin next to what can be seen
+                edge = ~gone[e[:, 0]] | ~gone[e[:, 1]]
+                gone[e[edge].ravel()] = False
         never = [int(all(gone[v] for v in f.vertices)) for f in c.data.polygons]
         c.data.attributes.new("never", "INT", "FACE").data.foreach_set("value", never)
         print(f"SLIM {o.name}: {sum(never)} of {len(never)} faces can never be seen")
@@ -359,6 +363,7 @@ def leaves(o, target):
     c = o.copy()
     c.data = o.data.copy()
     bpy.context.scene.collection.objects.link(c)
+    c["slim_way"] = "leaves"
     now = count(c.data)
     if now <= target:
         return c
@@ -387,6 +392,8 @@ def leaves(o, target):
         if acc >= 1:
             acc -= 1
             chosen.add(i)
+    if not chosen and cards:
+        chosen.add(order[0])
     grow = min(2.2, 1 / math.sqrt(keep))
     dead = []
     for i, card in enumerate(cards):
@@ -400,6 +407,21 @@ def leaves(o, target):
     bmesh.ops.delete(bm, geom=dead, context="FACES")
     bm.to_mesh(c.data)
     bm.free()
+    for p in c.data.polygons:
+        p.use_smooth = True
+    if len(c.data.vertices):
+        pts = coords(c.data)
+        lo, hi = pts.min(0), pts.max(0)
+        centre, radii = (lo + hi) * 0.5, np.maximum((hi - lo) * 0.5, 1e-4)
+        rel = (pts - centre[None, :]) / radii[None, :]
+        rel[:, 2] += 0.35
+        vol = rel / np.maximum(np.linalg.norm(rel, axis=1, keepdims=True), 1e-6)
+        c.data.update()
+        raw_n = coords(c.data, "normal")
+        raw_n *= np.where((raw_n * vol).sum(1, keepdims=True) < 0, -1.0, 1.0)
+        blended = 0.80 * vol + 0.20 * raw_n
+        blended /= np.maximum(np.linalg.norm(blended, axis=1, keepdims=True), 1e-6)
+        c.data.normals_split_custom_set_from_vertices(blended.tolist())
     print(f"SLIM {o.name}: {len(cards)} cards -> {len(chosen)}, each x{grow:.2f}")
     return c
 
@@ -1304,7 +1326,7 @@ def main(job):
     out.mkdir(parents=True, exist_ok=True)
     name = job.get("name") or Path(job["model"]).stem
     kind, use = job.get("kind", "prop"), job.get("use", "normal")
-    budget = job.get("triangles") or PRESETS[kind][use]
+    budget = job.get("triangles") or PRESETS.get(kind, PRESETS["prop"])[use]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=job["model"], disable_bone_shape=True)
     for o in list(bpy.data.objects):
@@ -1375,6 +1397,7 @@ def main(job):
                 n["slim_of"] = o["slim_of"]
         for o in cards:
             c = leaves(o, part["cards"] * count(o.data) / total["cards"])
+            lighter(c, size)
             c["slim_of"] = o["slim_of"]
             made.append(c)
         bent, hairs = [], []

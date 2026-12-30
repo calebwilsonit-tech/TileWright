@@ -69,12 +69,21 @@ def vessel(job, words, colour, profile):
     faces += [tuple(reversed(range(count))), tuple(range(len(verts)-count, len(verts)))]
     mesh = bpy.data.meshes.new("Turned profile")
     mesh.from_pydata(verts, [], faces)
+    uv = mesh.uv_layers.new(name="UVMap").uv
+    for poly in mesh.polygons:
+        for loop_idx in poly.loop_indices:
+            v = mesh.vertices[mesh.loops[loop_idx].vertex_index].co
+            u = (math.atan2(v.y, v.x) / math.tau) % 1.0
+            uv[loop_idx].vector = (u, v.z / max(height, 1e-6))
     obj = bpy.data.objects.new(job["name"], mesh)
     bpy.context.scene.collection.objects.link(obj)
     material = bpy.data.materials.new("Glaze")
+    material.use_nodes = True
     colour = colour or "#508987"
-    material.diffuse_color = [*(np.array(list(bytes.fromhex(colour[1:]))) / 255) ** 2.2, 1]
-    material.roughness = 0.28
+    linear = [*(np.array(list(bytes.fromhex(colour[1:]))) / 255) ** 2.2, 1]
+    bsdf = material.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = linear
+    bsdf.inputs["Roughness"].default_value = 0.28
     mesh.materials.append(material)
     for p in mesh.polygons[:-2]:
         p.use_smooth = True
@@ -83,5 +92,10 @@ def vessel(job, words, colour, profile):
 
 job = tw_common.job()
 tw_common.empty_scene()
-(character if job["kind"] == "character" else vessel)(job, *reference(job))
+if job["kind"] == "vegetation":
+    import foliage
+
+    foliage.build_procedural_vegetation(job["glb"], job.get("prompt", ""), int(job.get("seed", 1)), job.get("height"))
+else:
+    (character if job["kind"] == "character" else vessel)(job, *reference(job))
 tw_common.write_json(job["report"], tw_common.model_report(job["glb"]))

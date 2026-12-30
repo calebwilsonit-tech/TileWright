@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssetTool, type ToolkitOptions } from './toolkit';
 import { cli } from './cli';
 import { localHome, workerDiagnostics } from './local';
+import { ASSET_KINDS } from './specs';
 import manifest from '../py/gen3d/manifest.json' with { type: 'json' };
 
 let root: string;
@@ -35,14 +36,22 @@ it('pins all model files and uses only safetensors for weights', () => {
   }
 });
 
-it('keeps worker errors after a carriage-return progress redraw, across chunks', () => {
+it('keeps worker errors after a carriage-return progress redraw, across chunks, without dropping error lines', () => {
   const log = workerDiagnostics();
-  log.write(Buffer.from('Loading:  78%|██████  | 78/100 [00:06<00:01, 12it/s]\rLoading: 100%|'));
-  const error = Buffer.from('██████████| 100/100 [00:08<00:00, 12it/s]\rComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory');
+  log.write(Buffer.from('\x1b[2KLoading:  78%|██████  | 78/100 [00:06<00:01, 12it/s]\rLoading: 100%|'));
+  const error = Buffer.from('██████████| 100/100 [00:08<00:00, 12it/s]\rComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory\n');
   const split = error.indexOf(Buffer.from('—')) + 1;
   log.write(error.subarray(0, split));
   log.write(error.subarray(split));
-  expect(log.finish()).toBe('ComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory');
+  // Byte-unit tqdm bars and unknown-total tqdm bars are noise, while errors glued after a bar or containing pipes are kept.
+  log.write(Buffer.from('model.safetensors:  45%|████▌     | 1.2G/2.7G [00:08<00:10, 150MB/s]\rFetching: 12it [00:03, 3.5it/s]\r'));
+  log.write(Buffer.from('100%|██████████| 4/4 [00:01<00:00, 2.0it/s]RuntimeError: bad tensor shape\n'));
+  log.write(Buffer.from('ValueError: 50%|pipe| 1/2 [details]\n'));
+  expect(log.finish()).toBe([
+    'ComfyUI failed: VaeDecodeShapeTrellis: CUDA allocation failed — out of memory',
+    'RuntimeError: bad tensor shape',
+    'ValueError: 50%|pipe| 1/2 [details]',
+  ].join('\n'));
 });
 
 it('routes vehicle generation through the object pipeline and publishes the reduced levels', async () => {
@@ -65,6 +74,83 @@ it('routes vehicle generation through the object pipeline and publishes the redu
   const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: opts };
   expect(await cli(['generate', 'pickup', '--method', 'local', '--kind', 'vehicle', '--seed', '13', '--lods', '1', '--prompt', 'bronze pickup'], io)).toBe(0);
   expect(await fs.readFile(path.join(root, 'assets/models/pickup.glb'), 'utf8')).toBe('level');
+});
+
+it('supports triangle reduction and LOD baking for every asset kind through reduce_model and CLI', async () => {
+  const minimalGlb = () => {
+    const chunk = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, scenes: [{ nodes: [] }] }));
+    const pad = Buffer.alloc((4 - (chunk.length % 4)) % 4, 32);
+    const header = Buffer.alloc(20);
+    header.write('glTF', 0, 'ascii');
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(20 + chunk.length + pad.length, 8);
+    header.writeUInt32LE(chunk.length + pad.length, 12);
+    header.write('JSON', 16, 'ascii');
+    return Buffer.concat([header, chunk, pad]);
+  };
+  await fs.mkdir(path.join(root, 'assets/models'), { recursive: true });
+  await fs.writeFile(path.join(root, 'assets/models/source.glb'), minimalGlb());
+  expect(ASSET_KINDS).toEqual(['character', 'creature', 'vehicle', 'weapon', 'prop', 'vegetation', 'building', 'terrain']);
+  for (const kind of ASSET_KINDS) {
+    const seen: Record<string, unknown>[] = [];
+    const opts = options();
+    opts.run = async ({ kind: jobKind, job }) => {
+      expect(jobKind).toBe('slim_blender');
+      seen.push(job);
+      for (let i = 0; i < (job.lods as number[]).length; i++) {
+        await fs.writeFile(path.join(String(job.out), `${String(job.name)}-lod${i}.glb`), minimalGlb());
+      }
+      return { report: { before: 10000, budget: 4000, lods: [{ triangles: 3800 }, { triangles: 1500 }, { triangles: 460 }] }, log: '' };
+    };
+    const outName = `slim-${kind}`;
+    const res = await runAssetTool('reduce_model', { name: outName, kind, model: 'assets/models/source.glb', use: 'normal', lods: [1, 0.4, 0.12] }, opts);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ kind, use: 'normal', lods: [1, 0.4, 0.12] });
+    expect(res.files).toEqual([
+      `assets/models/${outName}.glb`,
+      `assets/models/${outName}-lod1.glb`,
+      `assets/models/${outName}-lod2.glb`,
+      `assets/models/${outName}-slim.json`,
+    ]);
+    const lod0 = await fs.readFile(path.join(root, `assets/models/${outName}.glb`));
+    const json = JSON.parse(lod0.subarray(20, 20 + lod0.readUInt32LE(12)).toString('utf8')) as { scenes: { extras?: { tw_lods?: number } }[] };
+    expect(json.scenes[0]!.extras?.tw_lods).toBe(2);
+  }
+});
+
+it('upgrades local vegetation with botanical leaf cards before LOD baking and supports code-built vegetation', async () => {
+  const opts = options();
+  opts.local!.ask = async () => true;
+  await runAssetTool('install_local_3d', {}, opts);
+  const steps: string[] = [];
+  opts.local!.worker = async ([script, job]) => {
+    steps.push(script!);
+    const spec = JSON.parse(await fs.readFile(job!, 'utf8')) as { out: string; kind: string; height?: number };
+    expect(spec).toMatchObject({ kind: 'vegetation', height: 6.5 });
+    await fs.writeFile(spec.out, 'raw-tree');
+  };
+  opts.run = async ({ kind, job }) => {
+    steps.push(kind);
+    if (kind === 'tw_foliage') {
+      expect(await fs.readFile(String(job.model), 'utf8')).toBe('raw-tree');
+      await fs.writeFile(String(job.glb), 'hybrid-tree');
+      return { report: { foliage: { species: 'oak', leafCards: 1000 } }, log: '' };
+    }
+    if (kind === 'tw_generate') {
+      expect(job.kind).toBe('vegetation');
+      await fs.writeFile(String(job.glb), 'code-shrub');
+      return { report: {}, log: '' };
+    }
+    expect(kind).toBe('slim_blender');
+    await fs.writeFile(path.join(String(job.out), `${String(job.name)}-lod0.glb`), 'reduced');
+    return { report: { before: 7000, budget: 6000, lods: [{ triangles: 5900 }] }, log: '' };
+  };
+  const io = { cwd: root, out: vi.fn(), err: vi.fn(), confirm: null, toolkit: opts };
+  expect(await cli(['generate', 'oak', '--method', 'local', '--kind', 'vegetation', '--height', '6.5', '--lods', '1', '--prompt', 'gnarled oak tree'], io)).toBe(0);
+  expect(steps).toEqual(['pipeline.py', 'tw_foliage', 'slim_blender']);
+  steps.length = 0;
+  expect(await cli(['generate', 'bush', '--method', 'code', '--kind', 'vegetation', '--height', '1.3', '--triangles', '4000', '--lods', '1', '--prompt', 'bushy berry shrub'], io)).toBe(0);
+  expect(steps).toEqual(['tw_generate', 'slim_blender']);
 });
 
 it('never takes acceptance from tool arguments or --allow-download', async () => {
@@ -102,7 +188,14 @@ it.skipIf(process.platform !== 'linux')('refuses in the worker itself what is no
   execFileSync('python3', ['-I', '-B', fileURLToPath(new URL('./person_test.py', import.meta.url))]);
 });
 
-const gen3d = path.join(localHome({ root: '' }), 'venv/bin/python');
+it.skipIf(process.platform !== 'linux')('prepares object turnaround views, honors drawing-only input, and handles OOM fallback in system Python', () => {
+  execFileSync('python3', ['-I', '-B', fileURLToPath(new URL('./local_pipeline_test.py', import.meta.url))], { stdio: 'pipe' });
+});
+
+const gen3d = [process.env.TW_GEN3D, localHome({ root: '' }), path.join(os.homedir(), '.local/share/tilewright-gen3d')]
+  .filter((dir): dir is string => !!dir)
+  .map((dir) => path.join(dir, 'venv/bin/python'))
+  .find((py) => existsSync(py)) ?? path.join(localHome({ root: '' }), 'venv/bin/python');
 it.skipIf(!existsSync(gen3d))('joins a bare neck to bare shoulders in one clean ring, and leaves a collar alone (needs the installed Local method)', () => {
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./neck_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('neck: ok');
 });
@@ -113,7 +206,7 @@ it.skipIf(!existsSync(gen3d))('takes the overhang, the warts and the slit of a n
   expect(execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./torso_test.py', import.meta.url))], { encoding: 'utf8' })).toContain('torso: ok');
 });
 it.skipIf(!existsSync(gen3d))('prepares object views, falls back when the graphics memory runs out, and paints only what a view sees (needs the installed Local method)', () => {
-  execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./local_pipeline_test.py', import.meta.url))], { stdio: 'pipe' });
+  execFileSync(gen3d, ['-I', '-B', fileURLToPath(new URL('./local_pipeline_test.py', import.meta.url))], { stdio: 'pipe', env: { ...process.env, TW_REQUIRE_VISION: '1' } });
 });
 it.skipIf(!existsSync(gen3d))('draws the example drawing again, pixel for pixel, from the script beside it (needs the installed Local method)', async () => {
   const from = fileURLToPath(new URL('../py/face/drawn/examples/', import.meta.url));

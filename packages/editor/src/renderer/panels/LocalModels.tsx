@@ -92,7 +92,7 @@ export function LocalModels() {
     {method === 'reduce' ? <label>Source model <select value={model} onChange={e => setModel(e.target.value)}>
       <option value="">Choose a model…</option>{models.filter(m => /\.glb$/i.test(m)).map(m => <option key={m}>{m}</option>)}
     </select></label> : <>
-      {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours. For props, try a vase, bottle, pot or planter. A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
+      {method === 'code' && <div>Code uses human, elf, goblin, alien or orc presets and outfit colours, procedural trees and shrubs (vegetation), or turned props (vase, bottle, pot, planter). A drawing supplies colours and proportions. Local supports free-form prompts and all asset types.</div>}
       {method === 'local' && !installed && <div>Install the optional models below or select Code.</div>}
       {method === 'local' && kind === 'character' && <>
         <div>Makes a person with a generated face, hair and body, ready to walk and talk. {base ? 'Say only who it is: age, build, skin, face and hair.' : 'Say who it is, then “wearing” and the clothes.'} Leave the budget on Automatic to keep the face sliders in the Inspector.</div>

@@ -431,6 +431,13 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByText('✕ Close').click();
     await approve(client, page, 'reduce_model', { name: 'small', kind: 'prop', model: 'assets/models/pot.glb', triangles: 1000 }, 'reduce model');
     await expect.poll(status).toContain('small-lod2.glb');
+    // Universal triangle reduction across non-character asset types (vegetation, building, vehicle, terrain) via MCP
+    await approve(client, page, 'generate_asset', { name: 'oak', kind: 'vegetation', method: 'local', prompt: 'gnarled oak tree', height: 6.5 }, 'generate asset');
+    await expect.poll(status).toContain('oak-lod2.glb');
+    for (const [name, kind, triangles] of [['oak-low', 'vegetation', 1500], ['barn-low', 'building', 4000], ['truck-low', 'vehicle', 9000], ['ridge-low', 'terrain', 6000]] as const) {
+      await approve(client, page, 'reduce_model', { name, kind, model: 'assets/models/oak.glb', triangles, lods: [1, 0.4] }, 'reduce model');
+      await expect.poll(status).toContain(`${name}-lod1.glb`);
+    }
     const models = path.join(workDir, 'MCP Scene', 'assets', 'models');
     await writeFile(path.join(workDir, 'MCP Scene', 'style.png'), 'fixture');
     await approve(client, page, 'generate_asset', { name: 'keeper', kind: 'character', method: 'local', prompt: 'keeper', drawing: 'style.png' }, 'generate asset');
