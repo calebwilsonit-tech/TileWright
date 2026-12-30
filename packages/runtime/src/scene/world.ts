@@ -6,18 +6,37 @@ export interface EntityInit {
   components?: Record<string, unknown>;
 }
 
+// Record even direct writes to entity.components. Removal can leave a harmless
+// false positive: the set only rules out components never added to this scene.
+class ComponentMap extends Map<string, unknown> {
+  readonly #seen: Set<string>;
+
+  constructor(seen: Set<string>) {
+    super();
+    this.#seen = seen;
+  }
+
+  override set(key: string, value: unknown): this {
+    this.#seen.add(key);
+    return super.set(key, value);
+  }
+}
+
 export class Entity {
   /** False once destroyed. Stale handles must check this (or use EntityRef). */
   alive = true;
   /** True until the world flushes a spawn that happened mid-tick. */
   pending = false;
   readonly tags = new Set<string>();
-  readonly components = new Map<string, unknown>();
+  readonly components: Map<string, unknown>;
 
   constructor(
     readonly id: EntityId,
     public name: string,
-  ) {}
+    seen?: Set<string>,
+  ) {
+    this.components = seen ? new ComponentMap(seen) : new Map();
+  }
 
   has(component: string): boolean {
     return this.components.has(component);
@@ -73,6 +92,7 @@ export class EntityRef {
  */
 export class World {
   private nextId = 1;
+  private readonly seenComponents = new Set<string>();
   private readonly entities = new Map<EntityId, Entity>();
   private readonly doomed: Entity[] = [];
   private readonly spawned: Entity[] = [];
@@ -92,7 +112,7 @@ export class World {
   }
 
   spawn(init: EntityInit = {}): Entity {
-    const e = new Entity(this.nextId++, init.name ?? `entity_${this.nextId - 1}`);
+    const e = new Entity(this.nextId++, init.name ?? `entity_${this.nextId - 1}`, this.seenComponents);
     for (const t of init.tags ?? []) e.tags.add(t);
     for (const [k, v] of Object.entries(init.components ?? {})) e.components.set(k, v);
     this.entities.set(e.id, e);
@@ -137,6 +157,7 @@ export class World {
 
   /** Entities that have every listed component. */
   query(...components: string[]): Entity[] {
+    for (const component of components) if (!this.seenComponents.has(component)) return [];
     // Walkers query nearby actors on each update. Build only the matching snapshot.
     const out: Entity[] = [];
     entities: for (const e of this.entities.values()) {
@@ -165,6 +186,7 @@ export class World {
 
   clear(): void {
     this.entities.clear();
+    this.seenComponents.clear();
     this.doomed.length = 0;
     this.spawned.length = 0;
   }
