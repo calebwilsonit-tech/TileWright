@@ -442,9 +442,25 @@ class AppStore {
     window.setTimeout(() => this.set({ notices: this.state.notices.filter((x) => x.id !== n.id) }), kind === 'info' ? 3500 : 7000);
   }
 
+  private busyCount = 0;
+
+  /** Wait until any in-flight guarded or navigation operation finishes. */
+  private waitIdle(): Promise<void> {
+    if (!this.state.busy && !this.state.navigating) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const off = this.subscribe(() => {
+        if (!this.state.busy && !this.state.navigating) {
+          off();
+          resolve();
+        }
+      });
+    });
+  }
+
   /** Run `fn`, showing a plain-English message instead of crashing if it fails. */
   async guard<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
-    this.set({ busy: true });
+    this.busyCount++;
+    if (this.busyCount === 1) this.set({ busy: true });
     try {
       return await fn();
     } catch (e) {
@@ -452,14 +468,18 @@ class AppStore {
       this.notify('error', msg);
       return undefined;
     } finally {
-      this.set({ busy: false });
+      this.busyCount--;
+      if (this.busyCount === 0) this.set({ busy: false });
     }
   }
 
   // ---- startup ----
 
   async init(): Promise<void> {
-    api().editorClose(() => this.requestCloseProject());
+    api().editorClose(async () => {
+      while (this.state.busy || this.state.navigating) await this.waitIdle();
+      return this.requestCloseProject();
+    });
     const info = await api().info();
     const settings = await api().settings.get();
     const recent = await api().recent.list();

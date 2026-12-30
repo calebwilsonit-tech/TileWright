@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { chmod, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 export interface Session {
   port: number;
@@ -60,20 +59,58 @@ export function authenticates(header: string | undefined, token: string): boolea
   return tokenPattern.test(supplied) && timingSafeEqual(Buffer.from(supplied, 'hex'), Buffer.from(token, 'hex'));
 }
 
+function runTool(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(Buffer.concat(out).toString('utf8'));
+      else reject(new Error(`${command} exited with code ${code}: ${Buffer.concat(err).toString('utf8').trim() || Buffer.concat(out).toString('utf8').trim()}`));
+    });
+  });
+}
+
+let cachedWindowsSid: Promise<string> | undefined;
+
+function currentWindowsSid(): Promise<string> {
+  if (!cachedWindowsSid) {
+    cachedWindowsSid = runTool('whoami.exe', ['/user', '/fo', 'csv', '/nh']).then((stdout) => {
+      const match = stdout.match(/(S-1-[0-9-]+)/);
+      if (!match) throw new Error(`Could not determine Windows user SID from whoami output: ${stdout.trim()}`);
+      return match[1]!;
+    });
+    void cachedWindowsSid.catch(() => { cachedWindowsSid = undefined; });
+  }
+  return cachedWindowsSid;
+}
+
 // Windows ignores POSIX modes. Protect the dedicated directory before putting any credential in it.
-const restrictWindows = (dir: string) => promisify(execFile)('powershell.exe', [
-  '-NoProfile', '-NonInteractive', '-Command', [
-    '$ErrorActionPreference = "Stop"',
-    '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
-    '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
-    '$acl.SetOwner($sid)',
-    '$acl.SetAccessRuleProtection($true, $false)',
-    '$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")',
-    '$acl.AddAccessRule($rule)',
-    // Windows PowerShell's .NET Framework API also works when the Set-Acl module cannot load.
-    '[System.IO.DirectoryInfo]::new($env:TILEWRIGHT_MCP_PRIVATE_DIR).SetAccessControl($acl)',
-  ].join('\n'),
-], { windowsHide: true, env: { ...process.env, TILEWRIGHT_MCP_PRIVATE_DIR: dir } });
+async function restrictWindows(dir: string): Promise<void> {
+  try {
+    const sid = await currentWindowsSid();
+    await runTool('icacls.exe', [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`]);
+    return;
+  } catch {
+    // Fall back to Windows PowerShell's .NET ACL API if icacls/whoami is unavailable.
+  }
+  await runTool('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', [
+      '$ErrorActionPreference = "Stop"',
+      '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+      '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
+      '$acl.SetOwner($sid)',
+      '$acl.SetAccessRuleProtection($true, $false)',
+      '$rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")',
+      '$acl.AddAccessRule($rule)',
+      // Windows PowerShell's .NET Framework API also works when the Set-Acl module cannot load.
+      '[System.IO.DirectoryInfo]::new($env:TILEWRIGHT_MCP_PRIVATE_DIR).SetAccessControl($acl)',
+    ].join('\n'),
+  ], { ...process.env, TILEWRIGHT_MCP_PRIVATE_DIR: dir });
+}
 
 export async function writeSession(file: string, session: Session): Promise<void> {
   const dir = path.dirname(file);

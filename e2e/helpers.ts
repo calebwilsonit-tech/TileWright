@@ -106,19 +106,50 @@ export async function fitSnapshotViewport(page: Page, snapshot: string): Promise
   const png = fs.readFileSync(snapshot);
   // The PNG header stores the width and height in pixels.
   const target = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
-  const canvas = page.getByTestId('viewport').locator('canvas');
-  const canvasSize = () => canvas.evaluate((el) => ({ width: el.clientWidth, height: el.clientHeight }));
+  const host = page.getByTestId('viewport');
+  const canvasSize = () => host.evaluate((el) => {
+    const c = el.querySelector('canvas');
+    return {
+      width: c?.clientWidth ?? 0,
+      height: c?.clientHeight ?? 0,
+      attrWidth: c?.width ?? 0,
+      attrHeight: c?.height ?? 0,
+      hostWidth: el.clientWidth,
+      hostHeight: el.clientHeight,
+    };
+  });
+  const waitSettled = async (wantViewport?: { width: number; height: number }) => {
+    if (wantViewport) {
+      await page.waitForFunction(
+        ({ width, height }) => window.innerWidth === width && window.innerHeight === height,
+        wantViewport,
+      ).catch(() => undefined);
+    }
+    let prev = '';
+    for (let i = 0; i < 12; i++) {
+      await waitForGameFrame(page);
+      const cur = await canvasSize();
+      const key = JSON.stringify(cur);
+      if (key === prev && cur.width === cur.hostWidth && cur.height === cur.hostHeight && cur.width > 0 && cur.height > 0) return cur;
+      prev = key;
+    }
+    return canvasSize();
+  };
+  let current = await waitSettled();
   for (let attempt = 0; attempt < 8; attempt++) {
-    const current = await canvasSize();
     if (current.width === target.width && current.height === target.height) return;
     const viewport = page.viewportSize()!;
-    await page.setViewportSize({
+    const next = {
       width: viewport.width + target.width - current.width,
       height: viewport.height + target.height - current.height,
-    });
-    await waitForGameFrame(page);
+    };
+    await page.setViewportSize(next);
+    current = await waitSettled(next);
   }
-  await expect.poll(canvasSize).toEqual(target);
+  await expect.poll(async () => {
+    const s = await canvasSize();
+    return { width: s.width, height: s.height };
+  }).toEqual(target);
 }
 
 /** Page coordinates of a cell centre. */

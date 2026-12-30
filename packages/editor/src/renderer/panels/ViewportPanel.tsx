@@ -79,7 +79,7 @@ export function ViewportPanel() {
       if (cancelled) return;
       viewportRef.current = vp;
       exposeForTests('__viewport', vp);
-      if (store.doc) vp.setDoc(store.doc);
+      if (store.doc && vp.doc !== store.doc) vp.setDoc(store.doc);
     });
     return () => {
       cancelled = true;

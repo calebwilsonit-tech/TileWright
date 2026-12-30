@@ -156,6 +156,11 @@ export class ViewportController {
     };
     this.raf = requestAnimationFrame(loop);
     if (store.doc) this.setDoc(store.doc);
+    this.applyLayerView();
+    if (store.state.mode === 'play') {
+      this.startPlay();
+      if (this.play) this.play.runner.paused = store.state.paused;
+    }
   }
 
   get camera() {
