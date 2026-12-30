@@ -75,7 +75,7 @@ export function ShaderEditor({ material, apply }: { material: Material3D; apply(
         return (
           <div key={stage}>
             <label>{stage} shader
-              <textarea rows={5} spellCheck={false} value={stage === 'Vertex' ? vertex : fragment} onChange={(e) => change(e.target.value)} />
+              <textarea rows={5} spellCheck={false} value={stage === 'Vertex' ? vertex : fragment} onChange={(e) => { readToken.current[stage]++; change(e.target.value); }} />
             </label>
             <input type="file" aria-label={'Load ' + stage + ' shader'} accept=".glsl,.vert,.frag,.vs,.fs,.txt"
               onChange={(e) => {

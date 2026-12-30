@@ -6,6 +6,10 @@ Tilewright 3D is a free, open-source game engine and all-in-one studio for **Win
 
 > **Latest Release:** `v0.10.0` — Native installers & portable builds available for **Windows** (`.exe` / `.zip`) and **Linux** (`AppImage` / `.tar.gz`) on the [Releases page](https://github.com/calebwilsonit-tech/TileWright/releases).
 
+![The Tilewright Home hub](docs/images/home-hub.jpg)
+
+![The Tilewright studio editor with 3D viewport, grouped Tools menu, and live Custom GLSL preview](docs/images/editor-studio-ui.jpg)
+
 ![The Tilewright editor playing Gravity Courier](docs/images/editor-gravity-courier.png)
 
 *Tilewright combines a clean studio viewport, Scene Tree, Inspector, Sprite & Tile Studios, UI Designer, and built-in Playbot/diagnostics — supporting both full 3D worlds and 100% of original 2D isometric Tilewright projects.*
