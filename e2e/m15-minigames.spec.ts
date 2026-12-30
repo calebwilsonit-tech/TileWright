@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { launchEditor, shot } from './helpers';
+import { launchEditor, openPanel, shot } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /** Step the game by hand with these buttons held. */
 async function steps(page: Page, snapshot: Record<string, number>, ticks: number): Promise<void> {

@@ -56,12 +56,67 @@ export async function createProjectViaUi(page: Page, name: string, template: str
   await page.waitForTimeout(400);
 }
 
+/** Open a panel tab if already docked, or open it via the Tools menu. */
+export async function openPanel(page: Page, name: string): Promise<void> {
+  const tab = page.locator('.dv-tab').getByText(name, { exact: true });
+  if ((await tab.count()) > 0) {
+    await tab.click();
+    return;
+  }
+  const MENU_ID: Record<string, string> = {
+    Events: 'events',
+    Graph: 'graphs',
+    Story: 'story',
+    Data: 'data',
+    Mixer: 'mixer',
+    Playbot: 'playbot',
+    'What fired': 'trace',
+    Claude: 'assistant',
+    Generate: 'generate',
+    Structures: 'structures',
+    Library: 'library',
+    Hub: 'hub',
+    Layers: 'layers',
+    History: 'history',
+    Assets: 'assets',
+    Console: 'console',
+    Problems: 'problems',
+    Inspector: 'inspector',
+  };
+  const id = MENU_ID[name];
+  if (!id) throw new Error(`Unknown panel: ${name}`);
+  await page.getByTestId('menu-tools').click();
+  await page.getByTestId(`menu-tool-${id}`).click();
+  await expect(tab).toBeVisible();
+}
+
+/** Click an item inside the top editor menu bar. */
+export async function clickMenu(
+  page: Page,
+  menu: 'file' | 'edit' | 'view' | 'scene' | 'project' | 'tools' | 'help',
+  itemTestId: string,
+): Promise<void> {
+  await page.getByTestId(`menu-${menu}`).click();
+  await page.getByTestId(itemTestId).click();
+}
+
+/** Ensure the Viewport tab is active (in case a full-size tool tab was opened over it). */
+export async function ensureViewport(page: Page): Promise<void> {
+  const vpTab = page.locator('.dv-tab', { hasText: /^Viewport$/ });
+  if ((await vpTab.count()) > 0) {
+    const active = await vpTab.evaluate((el) => el.classList.contains('dv-active-tab'));
+    if (!active) await vpTab.click();
+  }
+}
+
 /** Page coordinates of a cell centre. */
 export async function cellXY(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  await ensureViewport(page);
   return page.evaluate(([cx, cy]) => window.__viewport!.cellToClient(cx!, cy!), [x, y]);
 }
 
 export async function clickCell(page: Page, x: number, y: number, mods: ('Shift' | 'Alt' | 'Control')[] = []): Promise<void> {
+  await ensureViewport(page);
   const p = await cellXY(page, x, y);
   for (const m of mods) await page.keyboard.down(m);
   await page.mouse.click(p.x, p.y);
@@ -69,6 +124,7 @@ export async function clickCell(page: Page, x: number, y: number, mods: ('Shift'
 }
 
 export async function dragCells(page: Page, from: [number, number], to: [number, number], mods: ('Shift' | 'Alt' | 'Control')[] = []): Promise<void> {
+  await ensureViewport(page);
   const a = await cellXY(page, ...from);
   const b = await cellXY(page, ...to);
   for (const m of mods) await page.keyboard.down(m);
@@ -81,6 +137,7 @@ export async function dragCells(page: Page, from: [number, number], to: [number,
 }
 
 export async function pickTool(page: Page, id: string): Promise<void> {
+  await ensureViewport(page);
   await page.locator('.dv-tab').getByText('Tools', { exact: true }).click();
   await page.getByTestId(`tool-${id}`).click();
 }

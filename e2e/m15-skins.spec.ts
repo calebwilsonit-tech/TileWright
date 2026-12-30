@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { launchEditor, shot, ui } from './helpers';
+import { launchEditor, openPanel, shot, ui } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 async function press(page: Page, snapshot: Record<string, number>, ticks: number): Promise<void> {
   await page.evaluate(

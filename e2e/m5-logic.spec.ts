@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cellXY, clickCell, createProjectViaUi, launchEditor, pickTool, shot } from './helpers';
+import { cellXY, clickCell, createProjectViaUi, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 type Snapshot = Record<string, number>;
 const GRID_PLUS_X: Snapshot = { move_right: 1, move_down: 1 };
@@ -107,7 +107,7 @@ test('M5: build a plate-and-gate puzzle with wires and an event row, entirely in
   await pickTool(page, 'select');
 
   // ---- an event row: when the gate is open, set "solved" to 1 ----
-  await page.locator('.dv-tab', { hasText: 'Events' }).click();
+  await openPanel(page, 'Events');
   await page.getByTestId('add-row').click();
   const rowId = await page.evaluate(() => window.__store!.doc!.events.at(-1)!.id);
   await page.getByTestId(`cond-type-${rowId}-0`).selectOption('signal');

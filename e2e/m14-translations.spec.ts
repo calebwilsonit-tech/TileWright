@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor, root, screenLayer, shot, ui } from './helpers';
+import { launchEditor, openPanel, root, screenLayer, shot, ui } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 type Snapshot = Record<string, number>;
 async function play(page: Page, snapshot: Snapshot, ticks: number): Promise<void> {

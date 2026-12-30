@@ -2,9 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, dragCells, launchEditor, pickTool } from './helpers';
+import { createProjectViaUi, dragCells, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /** A tenth of a second of a 440 Hz tone as a 16-bit mono WAV file. */
 function chime(): Uint8Array {

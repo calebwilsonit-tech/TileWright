@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -36,7 +36,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   const projectDir = path.join(workDir, 'Claude Game');
 
   // ---- a deliberately broken event sheet, made with the Events panel ----
-  await page.locator('.dv-tab', { hasText: 'Events' }).click();
+  await openPanel(page, 'Events');
   await page.getByTestId('add-row').click();
   const rowId = await page.evaluate(() => window.__store!.doc!.events.at(-1)!.id);
   await page.getByTestId(`add-action-${rowId}`).selectOption('spawn');
@@ -109,7 +109,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   // ---- (b) fix it: Claude proposes, nothing changes until Apply, and it is one undo step ----
   const fixedRows = [{ comment: 'Say hello at the start', conditions: [{ type: 'start' }], actions: [{ type: 'setVariable', params: { name: 'ready' } }] }];
   mock.enqueue({ content: [tool('t3', 'set_event_sheet', { rows: fixedRows })] }, { content: [{ type: 'text', text: 'I replaced the broken row with one that sets "ready" when the game starts.' }] });
-  await page.locator('.dv-tab', { hasText: 'Events' }).click();
+  await openPanel(page, 'Events');
   await page.getByTestId('events-fix').click(); // with a key, the question is sent straight away
   const card = page.getByTestId('proposal').last();
   await expect(card).toContainText('Change the event sheet');
@@ -122,15 +122,15 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   await expect(page.getByTestId('chat-assistant').last()).toContainText('I replaced the broken row');
   await idle(page);
   expect(toolResults(mock.requests.at(-1)!.body)[0]!.text).toContain('Applied.');
-  await page.getByTestId('btn-undo').click(); // one undo step brings the broken sheet back...
+  await clickMenu(page, 'edit', 'menu-undo'); // one undo step brings the broken sheet back...
   expect(await page.evaluate(() => window.__store!.doc!.events.at(-1)!.actions[0]!.type)).toBe('spawn');
-  await page.getByTestId('btn-redo').click();
+  await clickMenu(page, 'edit', 'menu-redo');
   expect(await page.evaluate(() => window.__store!.doc!.events.at(-1)!.actions[0]!.type)).toBe('setVariable');
-  await page.locator('.dv-tab', { hasText: 'Events' }).click();
+  await openPanel(page, 'Events');
   await expect(page.getByTestId('event-problems')).toHaveCount(0);
 
   // ---- (c) build a plate-and-gate room from one sentence ----
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('assistant-new').click();
   await expect(page.getByTestId('chat-empty')).toBeVisible();
   const wall = { tile: 5, height: 3 };
@@ -162,7 +162,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
     { content: [tool('b7', 'get_problems', {}), tool('b8', 'run_puzzle_check', { deep: true }), tool('b9', 'run_playbot', { mode: 'solve_to_goal' })] },
     { content: [{ type: 'text', text: 'The room is built. The checks found nothing wrong and the playbot reached the exit by pushing the crate onto the plate.' }] },
   );
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('mode-build').click();
   await send(page, 'Make a room where a crate on a plate opens a gate to the exit.');
   await expect(page.getByTestId('proposal').first()).toContainText('Paint');
@@ -277,7 +277,7 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   const again = await launchEditor(base, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await again.page.getByTestId('recent-item').first().click();
   await again.page.getByTestId('editor-shell').waitFor();
-  await again.page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(again.page, 'Claude');
   await expect(again.page.getByTestId('key-saved')).toBeVisible();
   await again.page.getByTestId('key-remove').click();
   await expect(again.page.getByTestId('key-box')).toBeVisible();

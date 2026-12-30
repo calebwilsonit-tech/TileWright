@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor } from './helpers';
+import { launchEditor, openPanel } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 test('M14: the finished sample game opens as a copy, passes every check, and its playthrough still reaches the exit', async () => {
   test.setTimeout(150_000);

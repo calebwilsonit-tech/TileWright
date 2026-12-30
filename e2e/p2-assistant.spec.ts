@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -36,7 +36,7 @@ test('Phase 2: Claude builds a small room in four different genres from one sent
   const mock = await MockAnthropic.start();
   const { app, page, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Genre One', 'empty');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -77,7 +77,7 @@ test('Phase 2: Claude builds a small room in four different genres from one sent
   // ---------- 2. town builder ----------
   await page.evaluate(() => window.__store!.closeProject());
   await createProjectViaUi(page, 'Genre Two', 'empty');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   mock.enqueue(
     {
       content: [
@@ -103,7 +103,7 @@ test('Phase 2: Claude builds a small room in four different genres from one sent
   // ---------- 3. roguelike: a generated dungeon from a seed ----------
   await page.evaluate(() => window.__store!.closeProject());
   await createProjectViaUi(page, 'Genre Three', 'empty');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   mock.enqueue(
     {
       content: [
@@ -123,7 +123,7 @@ test('Phase 2: Claude builds a small room in four different genres from one sent
   // ---------- 4. point and click ----------
   await page.evaluate(() => window.__store!.closeProject());
   await createProjectViaUi(page, 'Genre Four', 'empty');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   mock.enqueue(
     {
       content: [

@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, launchEditor, pickTool } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 test('Phase 2: tables, custom components and custom behaviours are made in the Data panel, used on an object, and run in the game', async () => {
   test.setTimeout(180_000);

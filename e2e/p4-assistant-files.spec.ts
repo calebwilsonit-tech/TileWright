@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 /**
@@ -131,7 +131,7 @@ test('Round 2 section 7: Claude reads PDFs, every kind of picture, scenes, scree
   const { page, app, workDir, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Reading', 'empty-iso');
   const dir = path.join(workDir, 'Reading');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();

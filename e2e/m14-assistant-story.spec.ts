@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -24,7 +24,7 @@ test('M14: Claude writes a conversation, items, regions and a translation as app
   const { app, page, workDir, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Story Game', 'starter-room');
   const projectDir = path.join(workDir, 'Story Game');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -97,7 +97,7 @@ test('M14: Claude writes a conversation, items, regions and a translation as app
   await idle(page);
 
   // the whole region change was one undo step, and a bad request is explained so Claude can correct it
-  await page.getByTestId('btn-undo').click();
+  await clickMenu(page, 'edit', 'menu-undo');
   expect(await page.evaluate(() => window.__store!.doc!.regions.length)).toBe(0);
   mock.enqueue(
     { content: [tool('x1', 'write_dialogue', { name: 'Broken', start: 'nowhere', nodes: [{ id: 'a', type: 'end' }] })] },

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 const byName = (page: Page, name: string): Promise<string> => page.evaluate((n) => window.__store!.doc!.entities.find((e) => e.name === n)!.id, name);
 
@@ -19,7 +19,7 @@ async function dragEntities(page: Page, a: string, b: string): Promise<void> {
   await page.mouse.up();
 }
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 test('M9: check a level for bypasses, let the bot play it, record a playthrough, use the debugging aids, and read a crash report', async () => {
   test.setTimeout(240_000);
@@ -103,7 +103,7 @@ test('M9: check a level for bypasses, let the bot play it, record a playthrough,
   await expect(page.getByTestId('project-check')).toContainText('all clear');
 
   // ---- debugging aids while playing ----
-  await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+  await openPanel(page, 'Layers');
   for (const id of ['view-triggers', 'view-lights', 'view-depth', 'view-profiler']) await page.getByTestId(id).click();
   expect(await page.evaluate(() => window.__store!.state.view.profiler)).toBe(true);
   await page.getByTestId('btn-play').click();

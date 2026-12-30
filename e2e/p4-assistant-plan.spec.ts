@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 /**
@@ -29,7 +29,7 @@ test('Round 2 section 7.8: the steps of a plan are ticked off, the person can st
   const mock = await MockAnthropic.start();
   const { page, app, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Steps', 'empty-iso');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -73,7 +73,7 @@ test('Round 2 section 7.8: the steps of a plan are ticked off, the person can st
 
   // roll back to the start of step 2: the crate that step took away is there again, and steps 2 and 3 are not done
   await page.getByTestId('plan-rollback-2').click();
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click(); // (the project was opened again)
+  await openPanel(page, 'Claude'); // (the project was opened again)
   await page.waitForFunction(() => window.__store!.doc !== null);
   expect(await names()).toContain('Crate A');
   await expect(page.getByTestId('plan-step-1')).toHaveAttribute('data-status', 'done');

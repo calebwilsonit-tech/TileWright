@@ -11,9 +11,12 @@ import { loadAllPrefabs } from '../packages/editor/src/renderer/project/prefabs'
 import { loadCutscenes, loadData, loadDialogues, loadUiDoc } from '../packages/editor/src/renderer/project/story';
 import { loadComponents, loadCustomBehaviors, loadTables } from '../packages/editor/src/renderer/project/blocks';
 import { nodeFs } from './slice-bot';
-import { clickCell, pickTool, root } from './helpers';
+import { clickCell, openPanel, pickTool, root } from './helpers';
 
-export const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+export const tab = (page: Page, name: string) => ({
+  click: () => openPanel(page, name),
+  count: () => page.locator('.dv-tab').getByText(name, { exact: true }).count(),
+});
 
 export const SAMPLES_DIR = path.join(root, 'samples');
 

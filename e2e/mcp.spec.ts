@@ -5,7 +5,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { toolDefinitions } from '../packages/assistant/src/tools';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MCP_FLAGS as flags, approve, call, connect, parse, pending, sessionFile, words } from './mcp-client';
 import { MockAnthropic } from './mock-anthropic';
 
@@ -278,7 +278,7 @@ test('MCP plan approval leaves the built-in assistant retry and rollback state i
     const session = sessionFile(app, path.join(base, 'userdata'));
     const mcp = client = await connect(['--session', session]);
     other = await connect(['--session', session]);
-    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await openPanel(page, 'Claude');
     await page.getByTestId('key-input').fill('sk-ant-api03-TESTKEY-0123456789abcdef');
     await page.getByTestId('key-save').click();
     await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -319,7 +319,7 @@ test('MCP plan approval leaves the built-in assistant retry and rollback state i
     await page.getByTestId('plan-rollback-1').click();
     await expect.poll(() => readFile(path.join(workDir, 'Plan Isolation/builtin.md'), 'utf8').catch(() => null)).toBeNull();
 
-    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await openPanel(page, 'Claude');
     await page.getByTestId('assistant-permission').selectOption('auto');
     await page.getByTestId('assistant-new').click();
     expect((await call(mcp, 'plan_step', { step: 1, status: 'start' })).isError).toBeFalsy();

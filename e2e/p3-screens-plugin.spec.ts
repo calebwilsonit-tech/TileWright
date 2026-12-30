@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 
 /**
  * Phase 3, step 2, in the real editor: the game's own screens are ordinary designer screens. A new project plays with the
@@ -16,7 +16,7 @@ test('Phase 3: the pause menu is a designer screen you can customize, compare, r
   await createProjectViaUi(page, 'Menus', 'empty');
   await page.evaluate(() => window.__store!.updateProjectSettings({ plugins: ['inventory'] })); // (the inventory button comes with that plugin)
   // the pause button is a Quick Action every new scene starts with, so it can be seen and changed
-  await page.locator('.dv-tab').getByText('Events', { exact: true }).click();
+  await openPanel(page, 'Events');
   await expect(page.getByText('the "pause" button is pressed').first()).toBeVisible();
   await expect(page.getByText('open the pause screen').first()).toBeVisible();
   await page.getByTestId('btn-ws-ui').click();

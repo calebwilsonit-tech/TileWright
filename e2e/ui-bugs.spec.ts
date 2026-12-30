@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, openPanel } from './helpers';
 
 /** Measure effective background luminance and WCAG contrast ratio of an element against its painted background. */
 async function measureReadability(locator: Locator): Promise<{ bgLum: number; fgLum: number; contrast: number; fg: string; bg: string }> {
@@ -51,12 +51,12 @@ test('UI bug 1: changing accessibility settings does not open command palette, a
     await createProjectViaUi(page, 'Palette Bug Check', 'starter-room');
 
     // Open Layers collision legend so we also verify colour-blind updates still fire
-    await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+    await openPanel(page, 'Layers');
     await page.getByTestId('view-collision').check();
     await expect(page.getByTestId('collision-legend')).toContainText('green walk');
 
     // Change accessibility settings in the editor
-    await page.getByTestId('btn-access').click();
+    await clickMenu(page, 'view', 'menu-access');
     await expect(page.getByTestId('accessibility-dialog')).toBeVisible();
     await page.getByTestId('acc-zoom').selectOption('1.25');
     await page.getByTestId('acc-colourblind').check();
@@ -88,7 +88,7 @@ test('UI bug 2: ModelImporterModal and SceneTreePanel stay readable in Light the
     await createProjectViaUi(page, 'Light Theme Check', 'world-3d-mocap');
 
     // Switch to Light theme
-    await page.getByTestId('btn-theme').click();
+    await clickMenu(page, 'view', 'menu-theme');
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe('light');
 
     // Open ModelImporterModal and verify light surfaces + readable contrast across tabs

@@ -2,7 +2,7 @@ import { _electron as electron, expect, test, type Page } from '@playwright/test
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, screenLayer, shot, ui } from './helpers';
+import { cellInfo, cellXY, clickCell, clickMenu, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, screenLayer, shot, ui } from './helpers';
 import { newSliceGame, nodeFs, playSlice } from './slice-bot';
 import { newPlaythrough, replayPlaythrough } from '@tilewright/playbot';
 import { serializeGame } from '@tilewright/runtime';
@@ -94,7 +94,7 @@ async function behaviourField(page: Page, behaviour: string, key: string, value:
   await f.press('Enter');
 }
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 test('M13: build the Last Storytender slice with the editor only, check it, let the playbot finish it, play it, and export it', async () => {
   test.setTimeout(900_000);
@@ -233,7 +233,7 @@ test('M13: build the Last Storytender slice with the editor only, check it, let 
   // =========================================================================================
   // THE DUNGEON
   // =========================================================================================
-  await page.getByTestId('btn-new-scene').click();
+  await clickMenu(page, 'file', 'menu-new-scene');
   await field(page, 'new-scene-name', 'Dungeon');
   await expect(page.getByTestId('scene-select')).toHaveValue('scenes/dungeon.scene.json');
   await page.getByTestId('tile-stone').click();
