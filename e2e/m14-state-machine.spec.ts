@@ -41,7 +41,7 @@ test('M14: a guard\'s moods are drawn as a state machine in the Inspector, edite
   await expect(page.getByTestId('sm-problems')).toHaveCount(0);
 
   // ---- edit a state: rename it, take a behaviour away ----
-  await page.getByTestId('sm-state-chase').locator('rect').click();
+  await page.getByTestId('sm-state-chase').click();
   await expect(page.getByTestId('sm-state-form')).toBeVisible();
   await page.getByTestId('sm-name').fill('Hunt');
   await page.getByTestId('sm-name').press('Enter');
@@ -77,7 +77,7 @@ test('M14: a guard\'s moods are drawn as a state machine in the Inspector, edite
   await page.screenshot({ path: shot('m14-state-machine-big.png') });
   await page.getByTestId('sm-big').click();
   await page.getByTestId('sm-delete-arrow').click();
-  await page.getByTestId(`sm-state-${added.id}`).locator('rect').click();
+  await page.getByTestId(`sm-state-${added.id}`).click();
   await page.getByTestId('sm-delete-state').click();
   expect((await machine(page)).states).toHaveLength(4);
   await expect(page.getByTestId('sm-problems')).toHaveCount(0);
