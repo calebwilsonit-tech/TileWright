@@ -285,7 +285,7 @@ export class IsoRenderer {
     }
     for (let i = 0; i < map.heights.length; i++) if (map.heights[i]! > this.maxLevel) this.maxLevel = map.heights[i]!;
     for (const s of map.stacks.values()) for (const b of s.blocks) this.maxLevel = Math.max(this.maxLevel, b.z + 1);
-    this.flatGroundMode = this.allowFlatGround && this.isFlatGroundMap(map);
+    this.flatGroundMode = this.allowFlatGround && this.canBatchFlatGround(map);
     this.flatLayer.visible = this.groundVisible;
     this.flatLayer.alpha = this.xray ? 0.3 : 1;
     this.ensureChunks(true);
@@ -299,13 +299,19 @@ export class IsoRenderer {
     return !def.wall && !def.anim && !def.outline && !def.hidden && !def.art && !def.leftArt && !def.rightArt && !def.rim;
   }
 
-  private isFlatGroundMap(map: TileMap): boolean {
-    if (this.sliceTop !== null || this.maxLevel !== 0 || map.stacks.size > 0) return false;
+  private canBatchFlatGround(map: TileMap): boolean {
+    if (this.sliceTop !== null || this.xray || map.stacks.size > 0) return false;
     const len = map.tiles.length;
     for (let i = 0; i < len; i++) {
-      if (!this.isFlatGroundCell(map, i)) return false;
+      if ((map.flags[i]! & FLAG.PIT) !== 0 || map.slopes[i] !== 0 || map.decks[i] !== 0) return false;
     }
     return true;
+  }
+
+  private hasFlatGroundAt(map: TileMap, x: number, y: number): boolean {
+    if (!map.inBounds(x, y)) return false;
+    const idx = y * map.width + x;
+    return map.tiles[idx]! !== 0 && this.isFlatGroundCell(map, idx);
   }
 
   private buildFlatChunk(map: TileMap, cx: number, cy: number, key: number): void {
@@ -318,8 +324,9 @@ export class IsoRenderer {
     const items: { x: number; y: number; tile: number; depth: number }[] = [];
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
-        const tile = map.getTile(x, y);
-        if (tile === 0) continue;
+        const idx = y * map.width + x;
+        const tile = map.tiles[idx]!;
+        if (tile === 0 || !this.isFlatGroundCell(map, idx)) continue;
         const rot = rotateGridCell(x, y, this.iso);
         items.push({ x, y, tile, depth: rot.x + rot.y });
       }
@@ -471,7 +478,15 @@ export class IsoRenderer {
         const key = cy * perRow + cx;
         if (this.builtChunks.has(key) || !touches(cx, cy, 0)) continue;
         this.builtChunks.add(key);
-        if (this.flatGroundMode) this.buildFlatChunk(map, cx, cy, key);
+        if (this.flatGroundMode) {
+          this.buildFlatChunk(map, cx, cy, key);
+          for (let y = cy * c; y < Math.min(map.height, (cy + 1) * c); y++) {
+            for (let x = cx * c; x < Math.min(map.width, (cx + 1) * c); x++) {
+              const idx = y * map.width + x;
+              if ((map.tiles[idx]! !== 0 || map.getStack(x, y)) && !this.isFlatGroundCell(map, idx)) this.buildCell(map, x, y);
+            }
+          }
+        }
         else for (let y = cy * c; y < Math.min(map.height, (cy + 1) * c); y++) for (let x = cx * c; x < Math.min(map.width, (cx + 1) * c); x++) if (map.getTile(x, y) !== 0 || map.getStack(x, y)) this.buildCell(map, x, y);
       }
     }
@@ -480,7 +495,10 @@ export class IsoRenderer {
       const cy = Math.floor(key / perRow);
       if (touches(cx, cy, margin)) continue;
       this.builtChunks.delete(key);
-      if (this.flatGroundMode) this.clearFlatChunk(key);
+      if (this.flatGroundMode) {
+        this.clearFlatChunk(key);
+        for (let y = cy * c; y < Math.min(map.height, (cy + 1) * c); y++) for (let x = cx * c; x < Math.min(map.width, (cx + 1) * c); x++) this.clearCell(map, x, y);
+      }
       else for (let y = cy * c; y < Math.min(map.height, (cy + 1) * c); y++) for (let x = cx * c; x < Math.min(map.width, (cx + 1) * c); x++) this.clearCell(map, x, y);
     }
   }
@@ -512,18 +530,36 @@ export class IsoRenderer {
       for (const c of cells) {
         if (!map.inBounds(c.x, c.y)) continue;
         const idx = c.y * map.width + c.x;
-        if (map.getStack(c.x, c.y) || !this.isFlatGroundCell(map, idx)) {
+        if (map.getStack(c.x, c.y) || (map.flags[idx]! & FLAG.PIT) !== 0 || map.slopes[idx] !== 0 || map.decks[idx] !== 0) {
           this.rebuildTiles();
           return;
         }
       }
       const perRow = Math.ceil(map.width / CHUNK);
       const dirtyChunks = new Set<number>();
+      const lVec = unrotateVec(0, 1, this.view);
+      const rVec = unrotateVec(1, 0, this.view);
+      const checkNonFlat = new Map<number, { x: number; y: number }>();
       for (const c of cells) {
-        if (!map.inBounds(c.x, c.y) || !this.cellBuilt(c.x, c.y)) continue;
-        dirtyChunks.add(Math.floor(c.y / CHUNK) * perRow + Math.floor(c.x / CHUNK));
+        if (!map.inBounds(c.x, c.y)) continue;
+        this.maxLevel = Math.max(this.maxLevel, map.topHeight(c.x, c.y));
+        if (this.cellBuilt(c.x, c.y)) {
+          dirtyChunks.add(Math.floor(c.y / CHUNK) * perRow + Math.floor(c.x / CHUNK));
+          checkNonFlat.set(c.y * map.width + c.x, c);
+        }
+        // Adjacent cells behind this one may need their chunk skirt or column subterranean skirt updated.
+        for (const [bx, by] of [[c.x - lVec.x, c.y - lVec.y], [c.x - rVec.x, c.y - rVec.y]] as const) {
+          if (!map.inBounds(bx, by) || !this.cellBuilt(bx, by)) continue;
+          dirtyChunks.add(Math.floor(by / CHUNK) * perRow + Math.floor(bx / CHUNK));
+          checkNonFlat.set(by * map.width + bx, { x: bx, y: by });
+        }
       }
       for (const key of dirtyChunks) this.buildFlatChunk(map, key % perRow, Math.floor(key / perRow), key);
+      for (const c of checkNonFlat.values()) {
+        this.clearCell(map, c.x, c.y);
+        const idx = c.y * map.width + c.x;
+        if (map.tiles[idx]! !== 0 && !this.isFlatGroundCell(map, idx)) this.buildCell(map, c.x, c.y);
+      }
       return;
     }
     for (const c of cells) {
@@ -632,8 +668,10 @@ export class IsoRenderer {
   }
 
   setXray(on: boolean): void {
+    if (this.xray === on) return;
     this.xray = on;
     this.flatLayer.alpha = on ? 0.3 : 1;
+    if (this.tileMap && this.allowFlatGround) this.rebuildTiles();
   }
 
   /** Turn the world a quarter turn at a time on screen. Everything is drawn again; the caller recentres the camera. */
@@ -739,7 +777,20 @@ export class IsoRenderer {
     } else if (def.hidden) {
       // ground that is walked on but drawn by something else (a picture laid under the world by a screen layer)
     } else {
-      this.drawCell(g, { n: 0, e: 0, s: 0, w: 0 }, bottom, def);
+      let sideBottom: { left: number; right: number } | undefined;
+      let skip: { left: boolean; right: boolean } | undefined;
+      if (this.flatGroundMode) {
+        const lVec = unrotateVec(0, 1, this.view);
+        const rVec = unrotateVec(1, 0, this.view);
+        const lFlat = this.hasFlatGroundAt(map, x + lVec.x, y + lVec.y);
+        const rFlat = this.hasFlatGroundAt(map, x + rVec.x, y + rVec.y);
+        if (lFlat || rFlat) {
+          // Front neighbour is a batched flat cell at z=0: its top face covers this column's z=[-1,0] skirt.
+          skip = { left: lFlat && height === 0, right: rFlat && height === 0 };
+          sideBottom = { left: lFlat ? -height : bottom, right: rFlat ? -height : bottom };
+        }
+      }
+      this.drawCell(g, { n: 0, e: 0, s: 0, w: 0 }, bottom, def, undefined, skip, sideBottom);
       if (def.anim) this.addAnimation(g, def);
       if (def.outline) for (let z = 0; z < height; z++) this.drawOutline(g, map, x, y, z, tile, def, z + 1 - height);
     }
@@ -838,26 +889,26 @@ export class IsoRenderer {
   }
 
   /** A column top with per-corner heights, plus the two camera-facing sides down to `bottom`. */
-  private drawCell(g: Graphics, c: Corners, bottom: number, def: TileDef, faces?: { top: TileDef; left: TileDef; right: TileDef }, skip?: { left: boolean; right: boolean }): void {
+  private drawCell(g: Graphics, c: Corners, bottom: number, def: TileDef, faces?: { top: TileDef; left: TileDef; right: TileDef }, skip?: { left: boolean; right: boolean }, sideBottom?: { left: number; right: number }): void {
     const P = (fx: number, fy: number, h: number): [number, number] => this.local(fx, fy, h);
     const [nx, ny] = P(0, 0, c.n);
     const [ex, ey] = P(1, 0, c.e);
     const [sx, sy] = P(1, 1, c.s);
     const [wx, wy] = P(0, 1, c.w);
     const sides = this.visibleSides();
-    const side = (corners: [Corner, Corner], fill: number | { texture: Texture; textureSpace: 'local' }): void => {
+    const side = (corners: [Corner, Corner], fill: number | { texture: Texture; textureSpace: 'local' }, low: number): void => {
       const [a, b] = corners;
       const A = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a]);
       const B = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b]);
-      const Ab = P(CORNER_AT[a][0], CORNER_AT[a][1], bottom);
-      const Bb = P(CORNER_AT[b][0], CORNER_AT[b][1], bottom);
+      const Ab = P(CORNER_AT[a][0], CORNER_AT[a][1], low);
+      const Bb = P(CORNER_AT[b][0], CORNER_AT[b][1], low);
       if (typeof fill === 'number') {
         g.poly([A[0], A[1], B[0], B[1], Bb[0], Bb[1], Ab[0], Ab[1]]).fill(fill);
         return;
       }
       // a picture on a face is repeated for every level the face is tall (a cliff of three levels shows it three times)
       const per = Math.max(0.5, def.faceLevels ?? 1);
-      const total = Math.max(per, c[a] - bottom);
+      const total = Math.max(per, c[a] - low);
       for (let top = 0; top < total - 1e-6; top += per) {
         const hiA = P(CORNER_AT[a][0], CORNER_AT[a][1], c[a] - top);
         const hiB = P(CORNER_AT[b][0], CORNER_AT[b][1], c[b] - top);
@@ -866,8 +917,8 @@ export class IsoRenderer {
         g.poly([hiA[0], hiA[1], hiB[0], hiB[1], loB[0], loB[1], loA[0], loA[1]]).fill(fill);
       }
     };
-    if (!skip?.left) side(sides.left, this.sideFill(faces?.left ?? def, 'left'));
-    if (!skip?.right) side(sides.right, this.sideFill(faces?.right ?? def, 'right'));
+    if (!skip?.left) side(sides.left, this.sideFill(faces?.left ?? def, 'left'), sideBottom?.left ?? bottom);
+    if (!skip?.right) side(sides.right, this.sideFill(faces?.right ?? def, 'right'), sideBottom?.right ?? bottom);
     const top = faces?.top ?? def;
     g.poly([nx, ny, ex, ey, sx, sy, wx, wy]).fill(this.topFill(top));
     g.poly([nx, ny, ex, ey, sx, sy, wx, wy]).stroke({ width: 1, color: shade(top.top, 0.85), alpha: this.hasTileArt(top) ? 0.15 : 0.6 });

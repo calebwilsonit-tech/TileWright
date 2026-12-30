@@ -72,6 +72,23 @@ export function terrainCollider3D(terrain: Terrain3D): RAPIER.ColliderDesc | nul
     ?.setTranslation(terrain.offsetX, terrain.baseY, terrain.offsetZ) ?? null;
 }
 
+function cylinderPrism3D(halfHeight: number, radius: number, segments = 24): RAPIER.ColliderDesc {
+  const pts = new Float32Array(segments * 6);
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const x = Math.cos(a) * radius;
+    const z = Math.sin(a) * radius;
+    const o = i * 6;
+    pts[o] = x;
+    pts[o + 1] = -halfHeight;
+    pts[o + 2] = z;
+    pts[o + 3] = x;
+    pts[o + 4] = halfHeight;
+    pts[o + 5] = z;
+  }
+  return RAPIER.ColliderDesc.convexHull(pts) ?? RAPIER.ColliderDesc.cylinder(halfHeight, radius);
+}
+
 export function colliderDesc3D(col: Collider3D, scale: Vector3): RAPIER.ColliderDesc | null {
   const sx = Math.abs(scale.x);
   const sy = Math.abs(scale.y);
@@ -85,7 +102,9 @@ export function colliderDesc3D(col: Collider3D, scale: Vector3): RAPIER.Collider
       return RAPIER.ColliderDesc.capsule(Math.max(0, (col.height || 1.75) * sy / 2 - r), r);
     }
     case 'cylinder':
-      return RAPIER.ColliderDesc.cylinder(Math.max(minSize, (col.height || 1.75) * sy / 2), Math.max(minSize, radius * Math.max(sx, sz)));
+      // Rapier 0.12's analytical Cylinder-vs-Cuboid GJK/EPA misses contacts at near-level angles and can blast bodies
+      // through thin heightfields; a 24-sided convex prism uses exact polyhedron SAT with identical height and radius.
+      return cylinderPrism3D(Math.max(minSize, (col.height || 1.75) * sy / 2), Math.max(minSize, radius * Math.max(sx, sz)));
     case 'convex':
     case 'trimesh': {
       const { vertices, indices } = col;
@@ -128,7 +147,11 @@ export function colliderBounds3D(matrix: Matrix4, col: Collider3D): Box3 {
     return bounds.set(center.clone().sub(extent), center.clone().add(extent));
   }
   if (shape instanceof RAPIER.Cuboid) bounds.set(new Vector3().copy(shape.halfExtents).negate(), new Vector3().copy(shape.halfExtents));
-  else if (shape instanceof RAPIER.Cylinder) {
+  else if (col.shape === 'cylinder') {
+    const r = Math.max(minSize, (col.radius || 0.45) * Math.max(Math.abs(scale.x), Math.abs(scale.z)));
+    const hh = Math.max(minSize, (col.height || 1.75) * Math.abs(scale.y) / 2);
+    bounds.set(new Vector3(-r, -hh, -r), new Vector3(r, hh, r));
+  } else if (shape instanceof RAPIER.Cylinder) {
     bounds.set(new Vector3(-shape.radius, -shape.halfHeight, -shape.radius), new Vector3(shape.radius, shape.halfHeight, shape.radius));
   } else if (col.vertices?.length) {
     for (let i = 0; i < col.vertices.length; i += 3) {

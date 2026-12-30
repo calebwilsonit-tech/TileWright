@@ -176,6 +176,7 @@ export class PlaySession {
   }
   private readonly debugLayer = new Container();
   private readonly debugG = new Graphics();
+  private debugHasGeometry = false;
   private readonly fpsEl = document.createElement('div');
 
   constructor(private readonly o: PlayOptions) {
@@ -667,47 +668,52 @@ export class PlaySession {
     const flags = this.o.flags();
     const { sim, o } = this;
     o.renderer.debugDepth = flags.depth;
-    const g = this.debugG.clear();
     const iso = o.renderer.iso;
-    if (flags.ai || flags.triggers) {
-      for (const e of sim.world.all()) {
-        const comps = Object.fromEntries(e.components) as Record<string, unknown>;
-        const shapes = shapesOf(comps);
-        if (flags.triggers && shapes.footprint) drawFootprint(g, shapes.footprint, iso);
-        if (flags.ai) {
-          if (shapes.cone) drawCone(g, { ...shapes.cone, hot: true }, iso);
-          const t = comps.transform as { h: number } | undefined;
-          const live = [comps['state:chase'], comps['state:patrol']] as ({ nav?: { path?: { x: number; y: number }[] } } | undefined)[];
-          for (const s of live) {
-            const path = s?.nav?.path;
-            if (path && path.length > 0 && t) drawPath(g, { points: path.map((p) => ({ x: p.x, y: p.y, h: t.h + 0.05 })), loop: false, hot: true }, iso);
+    const drawWires = flags.wires !== false && sim.runtime.wires.length + this.nodeCount > 0;
+    const needDebug = flags.ai || flags.triggers || flags.lights || flags.gravity === true || drawWires;
+    if (needDebug || this.debugHasGeometry) {
+      const g = this.debugG.clear();
+      this.debugHasGeometry = needDebug;
+      if (flags.ai || flags.triggers) {
+        for (const e of sim.world.all()) {
+          const comps = Object.fromEntries(e.components) as Record<string, unknown>;
+          const shapes = shapesOf(comps);
+          if (flags.triggers && shapes.footprint) drawFootprint(g, shapes.footprint, iso);
+          if (flags.ai) {
+            if (shapes.cone) drawCone(g, { ...shapes.cone, hot: true }, iso);
+            const t = comps.transform as { h: number } | undefined;
+            const live = [comps['state:chase'], comps['state:patrol']] as ({ nav?: { path?: { x: number; y: number }[] } } | undefined)[];
+            for (const s of live) {
+              const path = s?.nav?.path;
+              if (path && path.length > 0 && t) drawPath(g, { points: path.map((p) => ({ x: p.x, y: p.y, h: t.h + 0.05 })), loop: false, hot: true }, iso);
+            }
           }
         }
       }
-    }
-    if (flags.lights) {
-      // (the same reach the editor shows while editing, from what each object says about itself)
-      for (const e of sim.world.all()) {
-        const l = shapesOf(Object.fromEntries(e.components) as Record<string, unknown>).light;
-        if (l) drawLightRadius(g, l, iso);
-      }
-    }
-    if (flags.wires !== false && sim.runtime.wires.length + this.nodeCount > 0) {
-      // wires and the lines from action nodes to what they change, lit while a signal runs through them
-      const ends = sim.world.all().map((e) => ({ id: e.get<{ sceneId?: string }>('meta')?.sceneId ?? String(e.id), components: Object.fromEntries(e.components) as Record<string, unknown> }));
-      const fired = sim.runtime.scratch.get('fired') as Map<string, number> | undefined;
-      const lit = (id: string): number => {
-        if (id.startsWith('ref:')) {
-          const at = fired?.get(`e:${id.split(':')[1]}`);
-          return at === undefined ? 0 : Math.max(0, 1 - (sim.tick - at) / 30);
+      if (flags.lights) {
+        // (the same reach the editor shows while editing, from what each object says about itself)
+        for (const e of sim.world.all()) {
+          const l = shapesOf(Object.fromEntries(e.components) as Record<string, unknown>).light;
+          if (l) drawLightRadius(g, l, iso);
         }
-        const on = this.wireOn.get(id);
-        return on === undefined ? 0 : Math.max(0, 1 - (sim.tick - on) / 30);
-      };
-      for (const w of wireShapes(ends, sim.runtime.wires, [], lit)) drawWire(g, w, iso);
+      }
+      if (drawWires) {
+        // wires and the lines from action nodes to what they change, lit while a signal runs through them
+        const ends = sim.world.all().map((e) => ({ id: e.get<{ sceneId?: string }>('meta')?.sceneId ?? String(e.id), components: Object.fromEntries(e.components) as Record<string, unknown> }));
+        const fired = sim.runtime.scratch.get('fired') as Map<string, number> | undefined;
+        const lit = (id: string): number => {
+          if (id.startsWith('ref:')) {
+            const at = fired?.get(`e:${id.split(':')[1]}`);
+            return at === undefined ? 0 : Math.max(0, 1 - (sim.tick - at) / 30);
+          }
+          const on = this.wireOn.get(id);
+          return on === undefined ? 0 : Math.max(0, 1 - (sim.tick - on) / 30);
+        };
+        for (const w of wireShapes(ends, sim.runtime.wires, [], lit)) drawWire(g, w, iso);
+      }
+      if (flags.gravity) this.drawGravityDebug(g, iso);
     }
-    if (flags.gravity) this.drawGravityDebug(g, iso);
-    this.debugLayer.visible = flags.ai || flags.triggers || flags.lights || flags.gravity === true || (flags.wires !== false && (sim.runtime.wires.length > 0 || this.nodeCount > 0));
+    this.debugLayer.visible = needDebug;
 
     this.drawScreensOverlay(flags.screens === true);
     // profiler: switched on only while it is shown
