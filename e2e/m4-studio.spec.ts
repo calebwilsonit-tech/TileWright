@@ -157,6 +157,7 @@ test('M4: draw and animate a character in the sprite studio, then walk it around
   await page.getByTestId('clip-all').press('Enter');
   await page.getByTestId('clip-name').fill('walk');
   await page.getByTestId('clip-add').click();
+  await expect(page.getByTestId('clip-walk')).toHaveClass(/\bon\b/);
   await page.getByTestId('clip-all').fill('2-3');
   await page.getByTestId('clip-all').press('Enter');
   await page.getByTestId('clip-mirror').click();

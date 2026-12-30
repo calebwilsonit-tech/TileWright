@@ -288,6 +288,11 @@ async function sub(r: Recorder, inside: Seen, label: string): Promise<void> {
     // (the first row of Load is the autosave, which is empty here and inert; the first row of the new Load is the first save there is)
     if (/^save/i.test(label)) {
       await r.press(KEYS.ok);
+      await r.page.waitForFunction(() => {
+        const focused = document.querySelector('[data-testid^="tw-screen-"] [data-focus="1"], .tw-row.on');
+        return Boolean(focused && !/\bempty\b/i.test(focused.textContent ?? ''));
+      }, undefined, { timeout: 5000 }).catch(() => undefined);
+      await waitForGameFrame(r.page);
       await r.look(`${label}: first row chosen`);
     }
     await r.press(KEYS.down);

@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, GraphicsContext, Matrix, Rectangle, Sprite as PixiSprite, Text, Texture } from 'pixi.js';
+import { Application, Container, Graphics, Matrix, Rectangle, Sprite as PixiSprite, Text, Texture } from 'pixi.js';
 import { ANIMATOR, type Animator } from '../anim/animator';
 import { outlineEdges } from './outline';
 import type { CellMark } from '../story/cutscene';
@@ -76,8 +76,8 @@ interface EntityView {
   side?: string;
   /** How far the picture is turned right now (it eases to where gravity says is up). */
   angle?: number;
-  /** True when `gfx` borrows a cached GraphicsContext shared across identical procedural shapes. */
-  sharedContext?: boolean;
+  /** True when `gfx` borrows a cached Texture shared across identical procedural shapes. */
+  sharedTexture?: boolean;
 }
 
 interface LabelView {
@@ -200,7 +200,7 @@ export class IsoRenderer {
   private maxLevel = 0;
   private nextTileId = 0;
   private readonly entityViews = new Map<number, EntityView>();
-  private readonly shapeContexts = new Map<string, GraphicsContext>();
+  private readonly shapeTextures = new Map<string, { texture: Texture; ax: number; ay: number }>();
   private readonly sprites = new Map<string, SpriteSheetTextures>();
   /** Sprites kept whole (not trimmed) for covering the top faces of tiles, and the textures made from them on first use. */
   private readonly artSources = new Map<string, SpriteData>();
@@ -359,6 +359,7 @@ export class IsoRenderer {
     }
     const mid = rotateGrid((cx + 0.5) * c, (cy + 0.5) * c, this.iso);
     g.zIndex = Math.round((mid.x + mid.y) * 100);
+    g.cacheAsTexture({ resolution: this.app.renderer.resolution, antialias: false });
     this.flatLayer.addChild(g);
     this.flatChunks.set(key, { gfx: g, cells });
   }
@@ -1087,7 +1088,7 @@ export class IsoRenderer {
     }
     for (const [id, v] of this.entityViews) {
       if (!seen.has(id)) {
-        if (v.sharedContext) (v.gfx as Graphics).destroy({ context: false });
+        if (v.sharedTexture) v.gfx.destroy({ texture: false });
         else v.gfx.destroy({ children: true });
         this.entityViews.delete(id);
       }
@@ -1399,7 +1400,7 @@ export class IsoRenderer {
     let v = this.entityViews.get(e.id);
     if (!v || v.signature !== signature) {
       if (v) {
-        if (v.sharedContext) (v.gfx as Graphics).destroy({ context: false });
+        if (v.sharedTexture) v.gfx.destroy({ texture: false });
         else v.gfx.destroy({ children: true });
       }
       if (sheet) {
@@ -1421,14 +1422,20 @@ export class IsoRenderer {
           body.addChild(v.spr2);
         }
       } else {
-        let ctx = this.shapeContexts.get(signature);
-        if (!ctx) {
-          ctx = new GraphicsContext();
-          this.drawSprite(ctx, s);
-          this.shapeContexts.set(signature, ctx);
+        let cached = this.shapeTextures.get(signature);
+        if (!cached) {
+          const tmp = new Graphics();
+          this.drawSprite(tmp, s);
+          const b = tmp.getLocalBounds();
+          const frame = new Rectangle(Math.floor(b.minX) - 1, Math.floor(b.minY) - 1, Math.max(1, Math.ceil(b.width) + 2), Math.max(1, Math.ceil(b.height) + 2));
+          const texture = this.app.renderer.generateTexture({ target: tmp, frame, resolution: this.app.renderer.resolution, antialias: true });
+          tmp.destroy();
+          cached = { texture, ax: -frame.x / frame.width, ay: -frame.y / frame.height };
+          this.shapeTextures.set(signature, cached);
         }
-        const gfx = new Graphics(ctx);
-        v = { gfx, signature, sharedContext: true };
+        const spr = new PixiSprite(cached.texture);
+        spr.anchor.set(cached.ax, cached.ay);
+        v = { gfx: spr, signature, sharedTexture: true };
       }
       this.world.addChild(v.gfx);
       this.entityViews.set(e.id, v);
@@ -1462,7 +1469,7 @@ export class IsoRenderer {
   }
 
   /** Geometry is relative to the feet point (the entity's grid position at its height). */
-  private drawSprite(g: GraphicsContext, s: Sprite): void {
+  private drawSprite(g: Graphics, s: Sprite): void {
     const pt = (dx: number, dy: number, dh: number): [number, number] => {
       const p = relToScreen(dx, dy, dh, this.iso);
       return [p.x, p.y];
@@ -1497,10 +1504,10 @@ export class IsoRenderer {
 
   destroy(): void {
     for (const v of this.entityViews.values()) {
-      if (v.sharedContext) (v.gfx as Graphics).destroy({ context: false });
+      if (v.sharedTexture) v.gfx.destroy({ texture: false });
     }
-    for (const ctx of this.shapeContexts.values()) ctx.destroy();
-    this.shapeContexts.clear();
+    for (const entry of this.shapeTextures.values()) entry.texture.destroy(true);
+    this.shapeTextures.clear();
     this.app.destroy(true, { children: true });
     this.ready = false;
   }

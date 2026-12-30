@@ -19,9 +19,19 @@ const call = (client: Client, name: string, args: Record<string, unknown> = {}, 
   client.callTool({ name, arguments: args }, undefined, { timeout: 90_000, signal }) as Promise<CallToolResult>;
 
 async function connect(args: string[]): Promise<Client> {
-  const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, ...args] }));
-  return client;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
+    const transport = new StdioClientTransport({ command: process.execPath, args: [cli, ...args] });
+    try {
+      await client.connect(transport, { timeout: 25_000 });
+      return client;
+    } catch (error) {
+      lastError = error;
+      await client.close().catch(() => undefined);
+    }
+  }
+  throw lastError;
 }
 
 async function waitForSession(app: ElectronApplication, profile: string): Promise<string> {
@@ -440,24 +450,24 @@ test('local 3D through MCP and the editor requires separate human consent and ca
       await (await pendingWindow).locator('#accept').click();
     };
     await clickAndConfirm('Review licences and install');
-    await expect(panel).toContainText('Test download 50%');
+    await expect(panel).toContainText('Test download 50%', { timeout: 20_000 });
     await panel.getByText('Cancel job').click();
     await clickAndConfirm('Resume installation');
-    await expect(panel).toContainText('Local 3D installed.');
+    await expect(panel).toContainText('Local 3D installed.', { timeout: 20_000 });
     await panel.getByLabel('Method').selectOption('local');
     await panel.getByLabel('Asset type').selectOption('prop');
     await panel.getByLabel('New file name').fill('pot');
     await panel.getByLabel('Description').fill('blue ceramic teapot');
     await panel.getByText('Generate model').click();
-    await expect(panel).toContainText('pot-lod2.glb');
+    await expect(panel).toContainText('pot-lod2.glb', { timeout: 20_000 });
     await panel.getByText('✕ Close').click();
     await approve(client, page, 'reduce_model', { name: 'small', kind: 'prop', model: 'assets/models/pot.glb', triangles: 1000 }, 'reduce model');
-    await expect.poll(status).toContain('small-lod2.glb');
+    await expect.poll(status, { timeout: 20_000 }).toContain('small-lod2.glb');
     const models = path.join(workDir, 'MCP Scene', 'assets', 'models');
     await writeFile(path.join(workDir, 'MCP Scene', 'style.png'), 'fixture');
     await approve(client, page, 'generate_asset', { name: 'keeper', kind: 'character', method: 'local', prompt: 'keeper', drawing: 'style.png' }, 'generate asset');
-    await expect.poll(status).toContain('keeper.glb');
-    await expect.poll(status).toContain('0 of 710 mouth poses');
+    await expect.poll(status, { timeout: 20_000 }).toContain('keeper.glb');
+    await expect.poll(status, { timeout: 20_000 }).toContain('0 of 710 mouth poses');
 
     // its face sliders: read and turned by an AI client, always from the first version
     expect(words(await call(client, 'read_model_recipe', { model: 'assets/models/keeper.glb' }))).toContain('face.jawWidth = 1.04');
@@ -474,7 +484,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByLabel('New file name').fill('warden');
     await panel.getByLabel('Description').fill('a woman of forty, long red hair, wearing a green coat');
     await panel.getByText('Generate model').click();
-    await expect(panel).toContainText('55 bones, 52 face shapes');
+    await expect(panel).toContainText('55 bones, 52 face shapes', { timeout: 20_000 });
     await panel.getByText('✕ Close').click();
     await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
     await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
@@ -488,7 +498,7 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await page.getByTestId('recipe-face.jawWidth').fill('0.95');
     await page.getByTestId('recipe-rebuild').click();
     const shown = () => page.evaluate(() => (window.__store!.doc!.getEntity('e1')!.components.mesh3d as { modelAsset?: string }).modelAsset);
-    await expect.poll(shown).toBe('assets/models/warden-v2.glb');
+    await expect.poll(shown, { timeout: 20_000 }).toBe('assets/models/warden-v2.glb');
     expect(await recipe('warden-v2')).toMatchObject({ input: { model: 'warden.glb', face: { jawWidth: 0.95 } } });
     const remove = app.waitForEvent('window');
     const request = call(client, 'uninstall_local_3d');

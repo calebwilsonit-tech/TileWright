@@ -102,6 +102,10 @@ test('Phase 2: screens are designed in the UI designer - widgets, layout, bindin
   expect(dropped).toMatchObject({ type: 'text', anchor: 'br' });
   expect(dropped.x).toBeLessThan(0);
   // dragging the selected widget in the picture moves it, and a handle resizes it
+  await expect.poll(async () => {
+    const s = await page.getByTestId('ui-selbox').boundingBox();
+    return Boolean(s && s.x > box!.x + box!.width * 0.5 && s.y > box!.y + box!.height * 0.5);
+  }).toBe(true);
   const sel = await page.getByTestId('ui-selbox').boundingBox();
   await page.mouse.move(sel!.x + sel!.width / 2, sel!.y + sel!.height / 2);
   await page.mouse.down();

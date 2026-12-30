@@ -460,9 +460,9 @@ export function ClipsSection() {
             onChange={(v) => doc.updateClip(clip.name, 'Toggle mirroring', (c) => (c.mirror = v))}
           />
           <p className="hint">Frames are numbers like 1, 2, 3 or 2-5. “Every direction” is used for any direction left empty below.</p>
-          <TextField testId="clip-all" label="Every direction" value={formatFrameList(clip.all)} onCommit={(v) => setList(clip, 'all', v)} />
+          <TextField key={`${clip.name}:all`} testId="clip-all" label="Every direction" value={formatFrameList(clip.all)} onCommit={(v) => setList(clip, 'all', v)} />
           {FACING_NAMES.map((d) => (
-            <TextField key={d} testId={`clip-dir-${d}`} label={DIR_LABEL[d]} value={formatFrameList(clip.dirs[d] ?? [])} onCommit={(v) => setList(clip, d, v)} placeholder={clip.mirror && (d === 'W' || d === 'SW' || d === 'NW') ? 'mirrors the other side' : ''} />
+            <TextField key={`${clip.name}:${d}`} testId={`clip-dir-${d}`} label={DIR_LABEL[d]} value={formatFrameList(clip.dirs[d] ?? [])} onCommit={(v) => setList(clip, d, v)} placeholder={clip.mirror && (d === 'W' || d === 'SW' || d === 'NW') ? 'mirrors the other side' : ''} />
           ))}
           {error && (
             <p className="warn-text" role="alert" data-testid="clip-error">
