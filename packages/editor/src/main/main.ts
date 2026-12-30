@@ -133,7 +133,13 @@ function registerIpc(): void {
     await fs.mkdir(dir, { recursive: true });
     return allow(await fs.realpath(dir));
   });
-  ipcMain.handle('projects:check-destination', (_e, dir: string) => assertOutsideEngine(resolveInside(dir)));
+  ipcMain.handle('projects:check-destination', async (_e, dir: string) => {
+    const resolved = resolveInside(dir);
+    await assertOutsideEngine(resolved);
+    const st = await fs.lstat(resolved).catch(() => null);
+    if (st?.isSymbolicLink()) throw new Error('That project folder cannot be a symbolic link.');
+    allow(resolved);
+  });
 
   ipcMain.handle('project:unsaved', async (e, detail: string) => {
     const parent = BrowserWindow.fromWebContents(e.sender);

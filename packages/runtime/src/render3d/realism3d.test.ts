@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { MAX_BEAMS_3D, applyCaustics3D, applyMaterialRealism3D, buildRain3D, makeBeamUniforms3D, makeCausticUniforms, materialRealism3D, mirrorBoxY, realisticEnvironment3D, setBeams3D } from './realism3d';
-import { computeSunShadowBias, hideCulled, shareGlbImages } from './renderer3d';
+import { SKY_DOME_RADIUS_3D, computeSunShadowBias, hideCulled, shareGlbImages, skyDomeScaleForCamera } from './renderer3d';
 import { GltfHumanoidAdapter } from './humanoid-rig';
 import { createAdvancedMaterial3D, environmentIblCacheKey, needsPostPipeline3D } from './visuals3d';
 import { defaultEnvironment3D, defaultTerrain3D, defaultWater3D, makeMaterial3D, resolveRain3D } from './types';
@@ -207,5 +207,19 @@ describe('sun shadow bias and IBL reflection cache key', () => {
     expect(environmentIblCacheKey({ ...base, sunX: 20, sunY: 40, sunZ: -30 })).toBe(kBase);
     expect(environmentIblCacheKey({ ...base, iblPreset: 'none' })).toBe('none');
     expect(environmentIblCacheKey({ ...base, iblPreset: 'studio' })).toBe('studio');
+  });
+
+  it('keeps the sky dome strictly inside both orthographic and short-far camera clipping planes', () => {
+    expect(SKY_DOME_RADIUS_3D).toBeGreaterThan(200);
+    // Default orthographic far (600) and perspective far (500) hold the full sky dome without clipping.
+    expect(SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(600)).toBeLessThan(600);
+    expect(SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(500)).toBeLessThan(500);
+    // Even if a custom orthographic or perspective camera sets far < SKY_DOME_RADIUS_3D (e.g. 300 or 120),
+    // the scaled sky radius stays strictly inside the camera far plane so GPU depth clipping never punches a hole.
+    for (const far of [300, 120, 40]) {
+      const scaledRadius = SKY_DOME_RADIUS_3D * skyDomeScaleForCamera(far);
+      expect(scaledRadius).toBeGreaterThan(10);
+      expect(scaledRadius).toBeLessThan(far);
+    }
   });
 });

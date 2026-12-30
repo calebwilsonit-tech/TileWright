@@ -227,6 +227,18 @@ interface VehicleContactShadow3D {
   lastKey: string;
 }
 
+export const SKY_DOME_RADIUS_3D = 340;
+
+/**
+ * Scales the camera-centered sky dome so its surface stays strictly inside any active camera's
+ * far clipping plane (perspective or orthographic) without GPU depth clipping punching a hole.
+ */
+export function skyDomeScaleForCamera(far: number, baseRadius = SKY_DOME_RADIUS_3D): number {
+  if (!Number.isFinite(far) || far <= 0 || baseRadius <= 0) return 1;
+  const maxSafeRadius = Math.max(10, far * 0.85);
+  return Math.min(baseRadius, maxSafeRadius) / baseRadius;
+}
+
 /** Texel-calibrated sun shadow bias: prevents acne on sloped terrain without detaching shadows at tyres. */
 export function computeSunShadowBias(
   shadowSoftness: number,
@@ -617,6 +629,7 @@ export class Renderer3D {
   private readonly caustics = makeCausticUniforms();
   private iblTarget: THREE.WebGLRenderTarget | null = null;
   private iblSig = '';
+  private iblGen = 0;
   private postProcess: PostProcessPipeline3D | null = null;
   private showHelpers = false;
   private showNavMesh = false;
@@ -675,11 +688,11 @@ export class Renderer3D {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 400);
+    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 500);
     this.camera.position.set(16, 13, 24);
     this.camera.lookAt(8, 0, 8);
 
-    this.orthoCamera = new THREE.OrthographicCamera(-12, 12, 8, -8, -100, 300);
+    this.orthoCamera = new THREE.OrthographicCamera(-12, 12, 8, -8, -400, 600);
     this.orthoCamera.position.set(22, 22, 22);
     this.orthoCamera.lookAt(8, 0, 8);
     this.activeCamera = this.camera;
@@ -714,7 +727,7 @@ export class Renderer3D {
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(340, 32, 24), this.skyMat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(SKY_DOME_RADIUS_3D, 32, 24), this.skyMat);
     this.skyMesh.frustumCulled = false;
     this.skyMesh.renderOrder = -1000;
     this.scene.add(this.skyMesh);
@@ -953,12 +966,12 @@ export class Renderer3D {
     const nextIblSig = environmentIblCacheKey(this.env);
     if (nextIblSig !== this.iblSig) {
       this.iblSig = nextIblSig;
-      const expectedSig = nextIblSig;
+      const gen = ++this.iblGen;
       this.iblTarget?.dispose();
       this.iblTarget = null;
       this.scene.environment = null;
       buildEnvironmentIBL(this.renderer, this.env, this.loadAssetBytes, (rt) => {
-        if (this.disposed || this.iblSig !== expectedSig) {
+        if (this.disposed || this.iblGen !== gen) {
           rt?.dispose();
           return;
         }
@@ -2774,6 +2787,9 @@ export class Renderer3D {
     this.activeCamera.updateMatrixWorld();
     this.activeCamera.getWorldPosition(_camPos);
     this.skyMesh.position.copy(_camPos);
+    const activeFar = 'far' in this.activeCamera ? (this.activeCamera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far : SKY_DOME_RADIUS_3D;
+    const skyScale = skyDomeScaleForCamera(activeFar);
+    this.skyMesh.scale.setScalar(skyScale);
     this.aimSun();
     this.applyCullingAndLod();
     this.syncBeams();

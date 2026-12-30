@@ -45,6 +45,29 @@ export function projectText(p: ProjectData): string {
   return JSON.stringify(p, null, 2) + '\n';
 }
 
+const WIN_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+/**
+ * Validates that a template-supplied relative file path stays strictly inside `projectDir`
+ * across POSIX and Windows path conventions. Rejects traversal segments, absolute paths,
+ * drive/UNC prefixes, backslashes, alternate data streams, control chars, and Windows device names.
+ */
+export function resolveTemplatePath(projectDir: string, rel: string): string {
+  if (!rel || rel.startsWith('/') || rel.endsWith('/') || rel.includes('\\') || rel.includes(':')) {
+    throw new UserError(`Template path "${rel}" must stay inside the new project folder.`);
+  }
+  if ([...rel].some((ch) => ch.charCodeAt(0) < 32)) {
+    throw new UserError(`Template path "${rel}" contains an invalid control character.`);
+  }
+  const parts = rel.split('/');
+  for (const seg of parts) {
+    if (!seg || seg === '.' || seg === '..' || WIN_DEVICE_NAME.test(seg) || /[<>:"|?*]/.test(seg) || /[. ]$/.test(seg)) {
+      throw new UserError(`Template path "${rel}" must stay inside the new project folder.`);
+    }
+  }
+  return joinPath(projectDir, ...parts);
+}
+
 /** Create `<parentDir>/<name>/` with a project file and a first scene from a template. */
 export async function createProject(fs: ProjectFs, parentDir: string, name: string, templateId: string): Promise<OpenProject> {
   const folder = safeFolderName(name);
@@ -56,13 +79,16 @@ export async function createProject(fs: ProjectFs, parentDir: string, name: stri
   // a new project plays with every behaviour that changed after older ones were made (see compat.ts); older projects keep theirs
   const project = { ...made.project, compat: currentFlags() };
   const { scene, files, binaryFiles } = made;
+  const textEntries = Object.entries(files ?? {}).map(([rel, text]) => [resolveTemplatePath(dir, rel), text] as const);
+  const binaryEntries = Object.entries(binaryFiles ?? {}).map(([rel, data]) => [resolveTemplatePath(dir, rel), data] as const);
+  if (binaryEntries.length > 0 && !fs.writeBinary) {
+    throw new UserError(`Template "${templateId}" includes binary assets, but binary file writing is unavailable.`);
+  }
   await fs.write(joinPath(dir, MAIN_SCENE_PATH), stringifyScene(scene));
-  for (const [rel, text] of Object.entries(files ?? {})) await fs.write(joinPath(dir, ...rel.split('/')), text);
-  if (fs.writeBinary) {
-    for (const [rel, data] of Object.entries(binaryFiles ?? {})) {
-      const bytes = typeof data === 'function' ? await data() : data;
-      await fs.writeBinary(joinPath(dir, ...rel.split('/')), bytes);
-    }
+  for (const [dest, text] of textEntries) await fs.write(dest, text);
+  for (const [dest, data] of binaryEntries) {
+    const bytes = typeof data === 'function' ? await data() : data;
+    await fs.writeBinary!(dest, bytes);
   }
   await fs.write(joinPath(dir, PROJECT_FILE), projectText(project));
   await fs.write(joinPath(dir, '.gitignore'), '.tilewright/\n');

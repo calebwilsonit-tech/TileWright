@@ -1,4 +1,8 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { resolveInsideAny, resolveInsideProject } from '@tilewright/assistant/src/sandbox';
 import '../../bundled';
 import { newScene, stringifyScene } from '@tilewright/runtime';
 import {
@@ -9,6 +13,7 @@ import {
   loadScene,
   openProject,
   readAutosave,
+  resolveTemplatePath,
   safeFolderName,
   saveProject,
   saveScene,
@@ -198,5 +203,56 @@ describe('scene paths', () => {
     expect(scenePathFor('Cave Level', [])).toBe('scenes/cave-level.scene.json');
     expect(scenePathFor('Cave Level', ['scenes/cave-level.scene.json'])).toBe('scenes/cave-level-2.scene.json');
     expect(scenePathFor('???', [])).toBe('scenes/scene.scene.json');
+  });
+});
+
+describe('template path containment', () => {
+  it('resolves valid relative template paths on both POSIX and Windows roots', () => {
+    expect(resolveTemplatePath('/home/projects/My Game', 'assets/models/rally-car.glb')).toBe('/home/projects/My Game/assets/models/rally-car.glb');
+    expect(resolveTemplatePath('C:\\Games\\My Game', 'assets/models/rally-car.glb')).toBe('C:\\Games\\My Game\\assets\\models\\rally-car.glb');
+  });
+
+  it('rejects traversal, absolute, Windows drive/UNC, backslash, and device paths', () => {
+    const bad = [
+      '',
+      '../sibling/project.json',
+      '..\\sibling\\project.json',
+      'assets/../../escape.glb',
+      './assets/model.glb',
+      '/etc/passwd',
+      'C:\\Windows\\win.ini',
+      'C:evil.txt',
+      '\\\\server\\share\\file.glb',
+      'assets\\models\\car.glb',
+      'assets/model.glb:stream',
+      'assets/CON.txt',
+      'assets/bad\0name.glb',
+    ];
+    for (const rel of bad) {
+      expect(() => resolveTemplatePath('/projects/My Game', rel), rel).toThrow(UserError);
+      expect(() => resolveTemplatePath('C:\\Games\\My Game', rel), rel).toThrow(UserError);
+    }
+  });
+
+  it('blocks symlink escapes via the sandbox gate even under an authorized parent folder', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-tpl-sandbox-'));
+    try {
+      const sibling = path.join(root, 'Sibling');
+      const project = path.join(root, 'NewGame');
+      fs.mkdirSync(sibling, { recursive: true });
+      fs.mkdirSync(path.join(project, 'assets'), { recursive: true });
+      fs.symlinkSync(sibling, path.join(project, 'assets', 'models'), 'dir');
+      const dest = resolveTemplatePath(project, 'assets/models/rally-car.glb');
+      expect(() => resolveInsideProject(project, 'assets/models/rally-car.glb', { fs })).toThrow(/link/i);
+      expect(() => resolveInsideAny(new Set([root, project]), dest, { fs })).toThrow(/link/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails explicitly when a template requires binary assets and writeBinary is unavailable', async () => {
+    const base = memoryFs();
+    const withoutBinary: ProjectFs = { read: base.read, write: base.write, exists: base.exists, remove: base.remove };
+    await expect(createProject(withoutBinary, '/projects', 'Desert Test', 'desert-rally')).rejects.toThrow(/binary file writing is unavailable/i);
   });
 });
