@@ -24,13 +24,10 @@ async function connect(args: string[]): Promise<Client> {
   return client;
 }
 
-function sessionFile(app: ElectronApplication, profile: string): string {
-  return path.join(profile, 'mcp', `session-${app.process().pid}.json`);
-}
-
 async function waitForSession(app: ElectronApplication, profile: string): Promise<string> {
-  const file = sessionFile(app, profile);
-  const userData = await app.evaluate(({ app }) => app.getPath('userData'));
+  // Playwright launches Electron through a command shell on Windows.
+  const { pid, userData } = await app.evaluate(({ app }) => ({ pid: process.pid, userData: app.getPath('userData') }));
+  const file = path.join(profile, 'mcp', `session-${pid}.json`);
   await expect.poll(() => access(file).then(() => true, () => false), {
     message: `MCP session at ${file} (Electron user data: ${userData})`,
   }).toBe(true);

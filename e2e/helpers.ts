@@ -1,4 +1,4 @@
-import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,16 +19,37 @@ export interface Launched {
   errors: string[];
 }
 
-/** Hosted runners need a software WebGL driver for both the editor and exported games. */
-export function launchElectron(options: NonNullable<Parameters<typeof electron.launch>[0]>): Promise<ElectronApplication> {
-  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1') return electron.launch(options);
+type LaunchOptions = NonNullable<Parameters<typeof electron.launch>[0]>;
+let activeTest: TestInfo | undefined;
+const runningApps = new Set<ElectronApplication>();
+
+/** Launch an editor or exported game and clean up any apps left by the preceding test in this worker. */
+export async function launchElectron(options: LaunchOptions): Promise<ElectronApplication> {
+  const currentTest = test.info();
+  if (activeTest !== currentTest) {
+    activeTest = currentTest;
+    const previous = [...runningApps];
+    runningApps.clear();
+    await Promise.all(previous.map(async (app) => {
+      await app.evaluate(({ app }) => app.exit()).catch(() => undefined);
+      await app.close().catch(() => undefined);
+    }));
+  }
+  const app = await electron.launch(useHostedGraphics(options));
+  runningApps.add(app);
+  app.once('close', () => runningApps.delete(app));
+  return app;
+}
+
+function useHostedGraphics(options: LaunchOptions): LaunchOptions {
+  if (process.env.TILEWRIGHT_E2E_SOFTWARE_GL !== '1') return options;
   // Mesa llvmpipe on Linux and Direct3D WARP on Windows leave WebGL2 enabled on virtual displays.
   const driver = process.platform === 'win32' ? 'd3d11-warp' : 'gl';
   const args = (options.args ?? []).filter((arg) =>
     !arg.startsWith('--use-gl=') && !arg.startsWith('--use-angle=') && arg !== '--enable-unsafe-swiftshader' && arg !== '--ignore-gpu-blocklist');
   args.push('--use-gl=angle', `--use-angle=${driver}`, '--ignore-gpu-blocklist');
   const env = { ...process.env, ...options.env, ...(process.platform === 'linux' ? { LIBGL_ALWAYS_SOFTWARE: '1' } : {}) };
-  return electron.launch({ ...options, args, env });
+  return { ...options, args, env };
 }
 
 /** Start the editor with a throwaway user-data folder and a fixed answer for folder dialogs. */

@@ -27,11 +27,7 @@ export async function startEditorMcp(editor: WebContents): Promise<void> {
     if (event.isMainFrame && !event.isSameDocument) reset();
   });
   editor.on('render-process-gone', reset);
-  // The stdio client uses the profile path supplied on the command line, which can differ from Electron's app-data path.
-  const profileSwitch = '--user-data-dir=';
-  const profile = [...process.argv].reverse().find((arg) => arg.startsWith(profileSwitch))?.slice(profileSwitch.length) ??
-    app.commandLine.getSwitchValue('user-data-dir');
-  const dir = profile ? path.resolve(profile, 'mcp') : sessionDirectory();
+  const dir = app.commandLine.hasSwitch('user-data-dir') ? path.join(app.getPath('userData'), 'mcp') : sessionDirectory();
   const stop = await startBridge(instanceSessionFile(dir, process.pid), (request, signal) => {
     if (!ready()) {
       if (request.method === 'list') return Promise.resolve([]);

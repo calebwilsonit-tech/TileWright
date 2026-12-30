@@ -53,6 +53,20 @@ export async function padTap(page: Page, button: number, ms = 110): Promise<void
   await Promise.all([page.waitForTimeout(70), waitForGameTicks(page)]);
 }
 
+/** Sample exactly one pressed tick so a slow renderer cannot turn a tap into a held button. */
+export async function padPress(page: Page, button: number): Promise<void> {
+  await page.evaluate((b) => {
+    const pad = (window as unknown as { __pad: { buttons: { pressed: boolean; value: number }[] } }).__pad;
+    const sim = window.__play!.sim;
+    const at = sim.tick;
+    pad.buttons[b] = {
+      get pressed() { return sim.tick === at; },
+      get value() { return Number(sim.tick === at); },
+    };
+  }, button);
+  await waitForGameTicks(page, 2);
+}
+
 /** Lean a stick (axes 0 and 1 the left one, 2 and 3 the right one) for a while. */
 export async function padStick(page: Page, axis: number, value: number, ms = 300): Promise<void> {
   await page.evaluate(([a, v]) => ((window as unknown as { __pad: { axes: number[] } }).__pad.axes[a!] = v!), [axis, value]);

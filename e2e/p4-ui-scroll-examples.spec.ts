@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createProjectViaUi, launchEditor, shot } from './helpers';
-import { add, fakePad, noBrowserControls, outline, padTap, setText } from './ui-helpers';
+import { add, fakePad, noBrowserControls, outline, padPress, padTap, setText } from './ui-helpers';
 
 /**
  * Add-on, section 2 (scrolling), the examples besides the long settings menu, each built in the UI designer only: a horizontal item
@@ -185,15 +185,15 @@ test('Add-on: a snapping carousel, a credits roll, a chat log that sticks to the
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 1 of 3');
   await page.screenshot({ path: shot('p4-scroll-bag-1.png') });
-  await padTap(page, 5); // the right shoulder button: a page
+  await padPress(page, 5); // the right shoulder button: a page
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 2 of 3');
   const y = await attr(page, 'tw-ui-Slots', 'data-scroll-y');
   expect(y).toBeGreaterThan(100);
-  await padTap(page, 5);
+  await padPress(page, 5);
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 3 of 3');
-  await padTap(page, 4);
+  await padPress(page, 4);
   await page.waitForTimeout(400);
   await expect(page.getByTestId('tw-ui-Page counter')).toHaveText('Page 2 of 3');
   await page.screenshot({ path: shot('p4-scroll-bag-2.png') });

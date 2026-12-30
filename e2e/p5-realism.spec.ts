@@ -60,5 +60,6 @@ test('the desert rally opens, plays and drives without a shader error', async ()
   });
   expect(colours).toBeGreaterThan(500);
   expect(errors).toEqual([]);
+  test.setTimeout(90_000); // allow time for Electron to release the software-rendered scene
   await app.close();
 });

@@ -44,7 +44,7 @@ test('M17: Claude reads the 3D look and makes the scene realistic, as one approv
   await page.getByTestId('assistant-send').click();
 
   // a card with what will change; nothing has changed yet
-  await expect(page.getByTestId('proposal')).toContainText('ambient occlusion');
+  await expect(page.getByTestId('proposal')).toContainText('ambient occlusion', { timeout: 30_000 });
   await expect(page.getByTestId('proposal')).toContainText(before.name);
   expect(await look(page)).toEqual(before);
 

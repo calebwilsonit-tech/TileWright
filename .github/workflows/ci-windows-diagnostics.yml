@@ -3,7 +3,7 @@ name: Windows startup diagnostics
 on:
   push:
     branches: [fix/ci]
-    paths: [.github/workflows/ci-windows-diagnostics.yml]
+    paths: [.github/workflows/ci-windows-diagnostics.yml, e2e/mcp.spec.ts]
 
 jobs:
   startup:
