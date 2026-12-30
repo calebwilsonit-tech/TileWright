@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OneEuroFilter, QuatSmoother } from './filters';
 import { MocapRetargeter } from './retarget';
 import { MocapClipPlayer, mergeMocapClips, sampleMocapClip } from './player';
+import { clipLoopSeam, detectBestLoopWindow, makeSeamlessLoopClip, poseDistance, trimAndLoopMocapClip, trimMocapClip } from './postprocess';
 import { ANIMATION_TEMPLATES, POSE_PRESETS, eulerPoseToHumanoidPose, humanoidPoseToEulerPose, keyframesToMocapClip, mirrorEulerPose } from './poses';
 import { MocapClipSchema, type Landmark3D } from './types';
 import { MocapTracker, buildDemoMocapFrame } from './tracker';
@@ -366,5 +367,122 @@ describe('MocapClip sampling, Zod schema & MocapHub', () => {
     expect(t3.sx).toBe(1);
     expect(m3.humanoid).toBeDefined();
     expect(env.enabled).toBe(true);
+  });
+});
+
+describe('Clip trimming, auto-cycle detection & quaternion SLERP seamless looping', () => {
+  const qEuler = (x: number, y: number, z: number): [number, number, number, number] => {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
+    return [q.x, q.y, q.z, q.w];
+  };
+
+  function makeWalkClip(durationSec = 3.0, fps = 30, periodSec = 1.0): ReturnType<typeof MocapClipSchema.parse> {
+    const frames = [];
+    const total = Math.round(durationSec * fps);
+    for (let i = 0; i <= total; i++) {
+      const t = Math.round((i / fps) * 1000) / 1000;
+      // Lead-in ramp 0..0.4s, clean periodic walk 0.4..2.4s (2 full cycles), cooldown 2.4..3.0s
+      const env = t < 0.4 ? t / 0.4 : t > 2.4 ? Math.max(0.2, 1 - (t - 2.4) / 0.6) : 1;
+      const phase = ((t - 0.4) / periodSec) * Math.PI * 2;
+      const swing = Math.sin(phase) * 0.55 * env;
+      const knee = Math.max(0, -Math.cos(phase)) * 0.6 * env;
+      const oppKnee = Math.max(0, Math.cos(phase)) * 0.6 * env;
+      frames.push({
+        t,
+        bones: {
+          hips: qEuler(0, Math.sin(phase) * 0.1 * env, 0),
+          leftUpperLeg: qEuler(swing, 0, 0),
+          leftLowerLeg: qEuler(knee, 0, 0),
+          rightUpperLeg: qEuler(-swing, 0, 0),
+          rightLowerLeg: qEuler(oppKnee, 0, 0),
+          leftUpperArm: qEuler(-swing * 0.7, 0, 0.1),
+          rightUpperArm: qEuler(swing * 0.7, 0, -0.1),
+        },
+        hipsOffset: [0, Math.abs(Math.sin(phase)) * 0.04 * env, 0] as [number, number, number],
+        blendshapes: { mouthSmileLeft: 0.2 + 0.3 * (0.5 + 0.5 * Math.sin(phase)) },
+      });
+    }
+    return MocapClipSchema.parse({
+      name: 'pad-walk',
+      captureMode: 'body',
+      fps,
+      duration: durationSec,
+      loop: false,
+      trimStart: 0,
+      trimEnd: durationSec,
+      frames,
+    });
+  }
+
+  it('trims deterministically to exact [startSec, endSec] bounds and round-trips through JSON + Zod', () => {
+    const raw = makeWalkClip(3.0, 30, 1.0);
+    const trimmed = trimMocapClip(raw, 0.5, 1.5);
+    expect(trimmed.duration).toBeCloseTo(1.0, 3);
+    expect(trimmed.trimStart).toBe(0);
+    expect(trimmed.trimEnd).toBeCloseTo(1.0, 3);
+    expect(trimmed.frames[0]!.t).toBe(0);
+    expect(trimmed.frames[trimmed.frames.length - 1]!.t).toBeCloseTo(1.0, 3);
+    for (let i = 1; i < trimmed.frames.length; i++) {
+      expect(trimmed.frames[i]!.t).toBeGreaterThan(trimmed.frames[i - 1]!.t);
+    }
+    const roundTripped = MocapClipSchema.parse(JSON.parse(JSON.stringify(trimmed)));
+    expect(roundTripped).toEqual(trimmed);
+  });
+
+  it('auto-detects a full repeating walk cycle (matching phase velocity, not a half-cycle mirror)', () => {
+    const raw = makeWalkClip(3.0, 30, 1.0);
+    const win = detectBestLoopWindow(raw, { minDurationSec: 0.4, maxDurationSec: 1.4 });
+    const span = win.endSec - win.startSec;
+    // Period is 1.0s (a half-cycle is 0.5s with opposite leg velocity — must pick ~1.0s full stride!)
+    expect(span).toBeGreaterThan(0.85);
+    expect(span).toBeLessThan(1.15);
+    expect(win.score).toBeLessThan(0.08);
+  });
+
+  it('eliminates start-to-end pose & blendshape discontinuity via quaternion SLERP seamless loop blending', () => {
+    // Construct a clip with a stark jump between t=0 and t=1.2
+    const frames = [];
+    for (let i = 0; i <= 36; i++) {
+      const t = Math.round((i / 30) * 1000) / 1000;
+      const frac = i / 36;
+      frames.push({
+        t,
+        bones: {
+          leftUpperArm: qEuler(-1.1 * frac, 0.3 * frac, 0.1),
+          rightUpperLeg: qEuler(0.8 * frac, 0, 0),
+          head: qEuler(0, 0.5 * frac, 0),
+        },
+        hipsOffset: [0, 0.12 * frac, 0] as [number, number, number],
+        blendshapes: { jawOpen: 0.9 * frac, mouthSmileLeft: 0.1 + 0.7 * frac },
+      });
+    }
+    const disjoint = MocapClipSchema.parse({ name: 'disjoint', fps: 30, duration: 1.2, loop: false, frames });
+    const beforeSeam = clipLoopSeam(disjoint);
+    expect(beforeSeam).toBeGreaterThan(0.6);
+
+    const seamless = makeSeamlessLoopClip(disjoint, { crossfadeSec: 0.24 });
+    expect(seamless.loop).toBe(true);
+    const afterSeam = clipLoopSeam(seamless);
+    expect(afterSeam).toBeLessThan(0.005);
+
+    // Sampling right before wrap (t = 1.199) and right after wrap (t = 0.001) must be virtually identical!
+    const nearEnd = sampleMocapClip(seamless, 1.195, true);
+    const nearStart = sampleMocapClip(seamless, 0.005, true);
+    expect(poseDistance(nearEnd, nearStart)).toBeLessThan(0.04);
+
+    // All bone quaternions remain unit length
+    for (const f of seamless.frames) {
+      for (const q of Object.values(f.bones)) {
+        const len = Math.hypot(q[0], q[1], q[2], q[3]);
+        expect(len).toBeCloseTo(1, 3);
+      }
+    }
+
+    // Pipeline with lead-in trim preserves smooth wrap
+    const rawWalk = makeWalkClip(3.0, 30, 1.0);
+    const res = trimAndLoopMocapClip(rawWalk, { startSec: 0.5, endSec: 1.35, loop: true, crossfadeSec: 0.2 });
+    expect(res.loopBlended).toBe(true);
+    expect(res.seamBeforeRad).toBeGreaterThan(0.2);
+    expect(res.seamAfterRad).toBeLessThan(0.005);
   });
 });

@@ -39,6 +39,7 @@ import { validateScene } from '../model/validate';
 import { assistantFiles } from '../project/assistant-files';
 import { scriptPath } from '../project/scripts';
 import { prepare3DAction, read3DNodes } from './scene3d-tools';
+import { prepareVideoToAnimation } from './video-anim-tools';
 import { prepareProjectWrite } from './project-write-tools';
 import { gameState, preparePlayAction, takeScreenshot } from './play-tools';
 import { typecheckScripts } from './script-typecheck';
@@ -815,7 +816,7 @@ export async function prepareAction(name: string, input: Record<string, unknown>
     case 'run_playthroughs':
       return runGameCheck(name, input);
     default: {
-      const story = (await prepare3DAction(name, input)) ?? (await prepareProjectWrite(name, input)) ?? preparePlayAction(name, input) ?? (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? (await prepareAssetAction(name, input)) ?? preparePlan(name, input);
+      const story = (await prepare3DAction(name, input)) ?? (await prepareVideoToAnimation(name, input)) ?? (await prepareProjectWrite(name, input)) ?? preparePlayAction(name, input) ?? (await prepareStoryAction(name, input)) ?? prepareSystemsAction(name, input) ?? prepareBlockAction(name, input) ?? (await prepareImageAction(name, input)) ?? (await prepareAssetAction(name, input)) ?? preparePlan(name, input);
       return story ?? fail(`"${name}" is not a tool that changes the project.`);
     }
   }

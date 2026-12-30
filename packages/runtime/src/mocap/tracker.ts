@@ -49,7 +49,7 @@ export class MocapTracker {
   private poseLandmarker: PoseLandmarker | null = null;
   private faceLandmarker: FaceLandmarker | null = null;
   private handLandmarker: HandLandmarker | null = null;
-  private visionReady = false;
+  private visionFileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null = null;
   private loadingPromise: Promise<void> | null = null;
 
   private readonly retargeter = new MocapRetargeter();
@@ -145,16 +145,27 @@ export class MocapTracker {
     this.retargeter.clearCalibration();
   }
 
-  /** Lazily initialize local MediaPipe WASM + Pose, Face, and Hand Landmarkers. */
-  async ensureModelsLoaded(): Promise<void> {
-    if (this.visionReady) return;
-    if (this.loadingPromise) return this.loadingPromise;
+  /** Lazily initialize only the local MediaPipe WASM + Pose, Face, and Hand Landmarkers needed by current options. */
+  async ensureModelsLoaded(needed?: { body?: boolean; face?: boolean; hands?: boolean }): Promise<void> {
+    const needBody = needed?.body ?? this.options.trackBody;
+    const needFace = needed?.face ?? this.options.trackFace;
+    const needHands = needed?.hands ?? this.options.trackHands;
+    const missingBody = needBody && !this.poseLandmarker;
+    const missingFace = needFace && !this.faceLandmarker;
+    const missingHands = needHands && !this.handLandmarker;
+    if (!missingBody && !missingFace && !missingHands) return;
+    if (this.loadingPromise) {
+      await this.loadingPromise;
+      return this.ensureModelsLoaded({ body: needBody, face: needFace, hands: needHands });
+    }
 
     this.loadingPromise = (async () => {
       this.setStatus('loading');
       const base = (this.options.modelBasePath || './mediapipe').replace(/\/$/, '');
-      const wasmPath = `${base}/wasm`;
-      const vision = await FilesetResolver.forVisionTasks(wasmPath);
+      if (!this.visionFileset) {
+        this.visionFileset = await FilesetResolver.forVisionTasks(`${base}/wasm`);
+      }
+      const vision = this.visionFileset;
 
       const loadWithFallback = async <T>(create: (delegate: 'GPU' | 'CPU') => Promise<T>): Promise<T> => {
         try {
@@ -164,51 +175,70 @@ export class MocapTracker {
         }
       };
 
-      const [pose, face, hand] = await Promise.all([
-        loadWithFallback((delegate) =>
-          PoseLandmarker.createFromOptions(vision, {
-            baseOptions: { modelAssetPath: `${base}/models/pose_landmarker_lite.task`, delegate },
-            runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.35,
-            minPosePresenceConfidence: 0.35,
-            minTrackingConfidence: 0.35,
+      const tasks: Promise<void>[] = [];
+      if (missingBody) {
+        tasks.push(
+          loadWithFallback((delegate) =>
+            PoseLandmarker.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: `${base}/models/pose_landmarker_lite.task`, delegate },
+              runningMode: 'VIDEO',
+              numPoses: 1,
+              minPoseDetectionConfidence: 0.35,
+              minPosePresenceConfidence: 0.35,
+              minTrackingConfidence: 0.35,
+            }),
+          ).then((pose) => {
+            silenceMediaPipeTelemetry(pose);
+            this.poseLandmarker = pose;
           }),
-        ),
-        loadWithFallback((delegate) =>
-          FaceLandmarker.createFromOptions(vision, {
-            baseOptions: { modelAssetPath: `${base}/models/face_landmarker.task`, delegate },
-            runningMode: 'VIDEO',
-            numFaces: 1,
-            outputFaceBlendshapes: true,
-            outputFacialTransformationMatrixes: true,
-            minFaceDetectionConfidence: 0.22,
-            minFacePresenceConfidence: 0.22,
-            minTrackingConfidence: 0.22,
+        );
+      }
+      if (missingFace) {
+        tasks.push(
+          loadWithFallback((delegate) =>
+            FaceLandmarker.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: `${base}/models/face_landmarker.task`, delegate },
+              runningMode: 'VIDEO',
+              numFaces: 1,
+              outputFaceBlendshapes: true,
+              outputFacialTransformationMatrixes: true,
+              minFaceDetectionConfidence: 0.22,
+              minFacePresenceConfidence: 0.22,
+              minTrackingConfidence: 0.22,
+            }),
+          ).then((face) => {
+            silenceMediaPipeTelemetry(face);
+            this.faceLandmarker = face;
           }),
-        ),
-        loadWithFallback((delegate) =>
-          HandLandmarker.createFromOptions(vision, {
-            baseOptions: { modelAssetPath: `${base}/models/hand_landmarker.task`, delegate },
-            runningMode: 'VIDEO',
-            numHands: 2,
-            minHandDetectionConfidence: 0.45,
-            minHandPresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+        );
+      }
+      if (missingHands) {
+        tasks.push(
+          loadWithFallback((delegate) =>
+            HandLandmarker.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: `${base}/models/hand_landmarker.task`, delegate },
+              runningMode: 'VIDEO',
+              numHands: 2,
+              minHandDetectionConfidence: 0.45,
+              minHandPresenceConfidence: 0.45,
+              minTrackingConfidence: 0.45,
+            }),
+          ).then((hand) => {
+            silenceMediaPipeTelemetry(hand);
+            this.handLandmarker = hand;
           }),
-        ),
-      ]);
-
-      this.poseLandmarker = pose;
-      this.faceLandmarker = face;
-      this.handLandmarker = hand;
-      this.visionReady = true;
-    })().catch((err) => {
-      this.loadingPromise = null;
-      const msg = err instanceof Error ? err.message : String(err);
-      this.setStatus('error', `Could not load AI tracking models: ${msg}`);
-      throw err;
-    });
+        );
+      }
+      await Promise.all(tasks);
+    })()
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.setStatus('error', `Could not load AI tracking models: ${msg}`);
+        throw err;
+      })
+      .finally(() => {
+        this.loadingPromise = null;
+      });
 
     return this.loadingPromise;
   }
@@ -296,64 +326,123 @@ export class MocapTracker {
     clipName: string,
     onProgress?: (pct: number) => void,
     sampleFps = 24,
+    opts?: { startSec?: number; endSec?: number; maxDurationSec?: number },
   ): Promise<MocapClip> {
     await this.ensureModelsLoaded();
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
+    video.preload = 'auto';
     video.src = url;
+
+    const seekVideo = (targetSec: number): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (Math.abs(video.currentTime - targetSec) < 1e-4 && video.readyState >= 2) {
+          resolve();
+          return;
+        }
+        let done = false;
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          video.removeEventListener('seeked', finish);
+          video.removeEventListener('error', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, 4000);
+        video.addEventListener('seeked', finish);
+        video.addEventListener('error', finish);
+        video.currentTime = targetSec;
+      });
 
     try {
       await new Promise<void>((resolve, reject) => {
-        video.onloadedmetadata = () => resolve();
-        video.onerror = () => reject(new Error('Could not decode that video file.'));
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for video metadata.')), 10_000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Could not decode that video file.'));
+        };
       });
 
-      const duration = Math.min(120, Math.max(0.1, video.duration || 1));
-      const step = 1 / Math.max(5, Math.min(60, sampleFps));
+      // Handle Chromium .webm files whose EBML header omits duration (reported as Infinity)
+      let rawDuration = video.duration;
+      if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+        await seekVideo(1e7);
+        rawDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime;
+        await seekVideo(0);
+      }
+      if (!Number.isFinite(rawDuration) || rawDuration <= 0.02) {
+        throw new Error('Could not determine a valid duration for that video file.');
+      }
+
+      const maxDur = Math.max(1, Math.min(300, opts?.maxDurationSec ?? 120));
+      const fullDuration = Math.min(maxDur, rawDuration);
+      const fps = Math.max(5, Math.min(30, Math.round(sampleFps)));
+      const step = 1 / fps;
+
+      // When an explicit window is requested, decode only [startSec - leadIn, endSec] for speed & low RAM.
+      const leadIn = 0.5;
+      const decodeStart = opts?.startSec !== undefined ? Math.max(0, Math.min(fullDuration, opts.startSec - leadIn)) : 0;
+      const decodeEnd = opts?.endSec !== undefined ? Math.max(decodeStart + step, Math.min(fullDuration, opts.endSec)) : fullDuration;
+      const span = Math.max(step, decodeEnd - decodeStart);
+
       const frames: MocapClipFrame[] = [];
+      let lastValidBones: Record<string, QuatTuple> | null = null;
+      let lastValidHips: [number, number, number] | undefined;
+      let lastValidBs: Record<string, number> | undefined;
       this.retargeter.reset();
 
       let tsMs = Math.ceil(performance.now()) + 1000;
-      for (let t = 0; t <= duration; t += step) {
-        video.currentTime = Math.min(duration, t);
-        await new Promise<void>((resolve) => {
-          const onSeeked = (): void => {
-            video.removeEventListener('seeked', onSeeked);
-            resolve();
-          };
-          video.addEventListener('seeked', onSeeked);
-        });
-        tsMs += Math.round(step * 1000);
-        const frame = this.inferVideoElement(video, tsMs, t);
+      for (let t = decodeStart; t <= decodeEnd + 1e-4; t += step) {
+        const clampedT = Math.min(decodeEnd, t);
+        await seekVideo(clampedT);
+        tsMs += Math.max(1, Math.round(step * 1000));
+        const frame = this.inferVideoElement(video, tsMs, clampedT);
         this.emitFrame(frame);
+
+        const hasBones = Object.keys(frame.pose.bones).length > 0;
+        const hasBs = Object.keys(frame.pose.blendshapes ?? {}).length > 0;
+        if (hasBones) {
+          lastValidBones = { ...(frame.pose.bones as Record<string, QuatTuple>) };
+          lastValidHips = frame.pose.hipsOffset ? [...frame.pose.hipsOffset] : undefined;
+        }
+        if (hasBs) {
+          lastValidBs = { ...(frame.pose.blendshapes ?? {}) };
+        }
         frames.push({
-          t: Math.round(t * 1000) / 1000,
-          bones: frame.pose.bones as Record<string, QuatTuple>,
-          hipsOffset: frame.pose.hipsOffset,
-          blendshapes: frame.pose.blendshapes,
+          t: Math.round(clampedT * 1000) / 1000,
+          bones: hasBones ? (frame.pose.bones as Record<string, QuatTuple>) : (lastValidBones ? { ...lastValidBones } : {}),
+          hipsOffset: hasBones ? frame.pose.hipsOffset : (lastValidHips ? [...lastValidHips] : undefined),
+          blendshapes: hasBs ? frame.pose.blendshapes : (lastValidBs ? { ...lastValidBs } : undefined),
         });
-        onProgress?.(Math.min(1, t / duration));
+        onProgress?.(Math.min(1, (clampedT - decodeStart) / span));
       }
 
+      const clipEnd = frames.length > 0 ? frames[frames.length - 1]!.t : Math.round(fullDuration * 1000) / 1000;
       return {
         schemaVersion: 1,
         name: clipName || 'video-mocap',
         captureMode: this.captureMode,
-        fps: sampleFps,
-        duration: Math.round(duration * 1000) / 1000,
+        fps,
+        duration: Math.round(clipEnd * 1000) / 1000,
         hasBody: this.options.trackBody,
         hasFace: this.options.trackFace,
         hasHands: this.options.trackHands,
         loop: true,
         trimStart: 0,
-        trimEnd: Math.round(duration * 1000) / 1000,
+        trimEnd: Math.round(clipEnd * 1000) / 1000,
         audioOffset: 0,
         createdAt: new Date().toISOString(),
         frames,
       };
     } finally {
+      video.src = '';
       URL.revokeObjectURL(url);
     }
   }
@@ -643,8 +732,34 @@ export class MocapTracker {
     this.poseLandmarker = null;
     this.faceLandmarker = null;
     this.handLandmarker = null;
-    this.visionReady = false;
+    this.visionFileset = null;
   }
+}
+
+/**
+ * Disable @mediapipe/tasks-vision's hardcoded outbound telemetry logger (odml.pa.googleapis.com)
+ * so offline Electron sessions never phone home or trigger CSP connect-src errors on timer/close.
+ */
+function silenceMediaPipeTelemetry(task: unknown): void {
+  const seen = new Set<unknown>();
+  const visit = (obj: unknown, depth: number): void => {
+    if (!obj || typeof obj !== 'object' || depth > 3 || seen.has(obj)) return;
+    seen.add(obj);
+    const rec = obj as Record<string, unknown>;
+    if (typeof rec.flush === 'function' && typeof rec.close === 'function' && 'error' in rec === false) {
+      rec.error = new Error('Offline mode');
+      for (const [k, v] of Object.entries(rec)) {
+        if (Array.isArray(v)) rec[k] = [];
+        else if (typeof v === 'number' && v > 0) {
+          clearInterval(v);
+          rec[k] = undefined;
+        }
+      }
+      return;
+    }
+    for (const val of Object.values(rec)) visit(val, depth + 1);
+  };
+  visit(task, 0);
 }
 
 /** Generate a lively, natural synthetic MocapFrame for Demo Mode and automated testing. */

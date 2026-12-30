@@ -2,21 +2,29 @@ import { Icon } from '../components/Icons';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   AVATAR_PRESETS,
   FEATURED_BLENDSHAPES,
+  GltfHumanoidAdapter,
   MOCAP_GESTURES,
   MocapClipPlayer,
   MocapTracker,
   ProceduralHumanoidAvatar,
+  applyLooks3D,
+  clipLoopSeam,
+  detectBestLoopWindow,
   mergeMocapClips,
   mocapHub,
+  trimAndLoopMocapClip,
   type HumanoidAppearance,
+  type HumanoidPoseTarget,
   type MocapCaptureMode,
   type MocapClip,
   type MocapFrame,
   type TrackerStatus,
 } from '@tilewright/runtime';
+import { api, joinPath } from '../project/api';
 import { resolveProjectAudioUrl } from '../project/mocap';
 import { store, useApp } from '../app/store';
 
@@ -35,6 +43,7 @@ export function MocapStudioView() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const mocapClips = useApp((s) => s.mocapClips);
+  const models3d = useApp((s) => s.models3d);
   const audioAssets = useApp((s) => s.audioAssets);
   const selection = useApp((s) => s.selection);
 
@@ -76,6 +85,8 @@ export function MocapStudioView() {
   const [armDepthGain, setArmDepthGain] = useState(mocapHub.tracker.options.armDepthGain);
   const [stability, setStability] = useState(mocapHub.tracker.options.stability);
   const [avatarPresetKey, setAvatarPresetKey] = useState<string>('cyber');
+  const [previewModelAsset, setPreviewModelAsset] = useState<string | null>(null);
+  const [previewModelInfo, setPreviewModelInfo] = useState<string>('');
   const [previewAppearance, setPreviewAppearance] = useState<Partial<HumanoidAppearance>>(AVATAR_PRESETS.cyber!.appearance);
 
   // Live telemetry snapshot
@@ -83,15 +94,19 @@ export function MocapStudioView() {
 
   // Recorded / loaded clip editing & playback
   const [activeClip, setActiveClip] = useState<MocapClip | null>(null);
+  const [clipUndoStack, setClipUndoStack] = useState<MocapClip[]>([]);
   const [clipName, setClipName] = useState('my-mocap-take');
   const [clipPlaying, setClipPlaying] = useState(false);
   const [clipTime, setClipTime] = useState(0);
   const [clipLoop, setClipLoop] = useState(true);
   const [clipSpeed, setClipSpeed] = useState(1);
+  const [trimStartSec, setTrimStartSec] = useState(0);
+  const [trimEndSec, setTrimEndSec] = useState(0);
+  const [loopCrossfadeSec, setLoopCrossfadeSec] = useState(0.18);
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
 
   const playerRef = useRef<MocapClipPlayer | null>(null);
-  const avatarRef = useRef<ProceduralHumanoidAvatar | null>(null);
+  const avatarRef = useRef<HumanoidPoseTarget | null>(null);
   const clipPlayingRef = useRef(false);
   clipPlayingRef.current = clipPlaying;
 
@@ -200,9 +215,68 @@ export function MocapStudioView() {
     scene.add(floor);
     scene.add(new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e293b));
 
-    const avatar = new ProceduralHumanoidAvatar(previewAppearance);
-    scene.add(avatar.root);
-    avatarRef.current = avatar;
+    const avatarGroup = new THREE.Group();
+    scene.add(avatarGroup);
+    let disposed = false;
+
+    const mountProcedural = (): void => {
+      if (avatarRef.current) {
+        avatarGroup.remove(avatarRef.current.root);
+        avatarRef.current.dispose();
+        avatarRef.current = null;
+      }
+      const avatar = new ProceduralHumanoidAvatar(previewAppearance);
+      avatarGroup.add(avatar.root);
+      avatarRef.current = avatar;
+      setPreviewModelInfo('');
+    };
+
+    if (previewModelAsset && store.state.project) {
+      setPreviewModelInfo('Loading 3D model…');
+      const projectDir = store.state.project.dir;
+      const assetRel = previewModelAsset;
+      void (async () => {
+        try {
+          const bytes = await api().fs.readBinary(joinPath(projectDir, ...assetRel.split('/')));
+          if (disposed) return;
+          const loader = new GLTFLoader();
+          const gltf = await loader.parseAsync(bytes.slice().buffer, '');
+          if (disposed) return;
+          applyLooks3D(gltf.scene);
+          gltf.scene.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) {
+              m.castShadow = true;
+              m.receiveShadow = true;
+            }
+          });
+          const adapter = new GltfHumanoidAdapter(gltf.scene);
+          if (disposed) {
+            adapter.dispose();
+            return;
+          }
+          if (avatarRef.current) {
+            avatarGroup.remove(avatarRef.current.root);
+            avatarRef.current.dispose();
+          }
+          avatarGroup.add(adapter.root);
+          avatarRef.current = adapter;
+          setPreviewModelInfo(
+            `${adapter.foundBones.length}/17 rig · ${adapter.totalBoneCount} bones (${adapter.fingerBoneCount} fingers) · ${adapter.foundMorphNames.length} morphs`,
+          );
+          if (playerRef.current) {
+            const pose = playerRef.current.seek(playerRef.current.time);
+            adapter.applyPose(pose, { body: true, face: true, rootMotion: true });
+          }
+        } catch (err) {
+          if (disposed) return;
+          setPreviewModelInfo(`Model load error: ${err instanceof Error ? err.message : String(err)}`);
+          mountProcedural();
+        }
+      })();
+    } else {
+      mountProcedural();
+    }
 
     const ro = new ResizeObserver(() => {
       const w = host.clientWidth;
@@ -223,9 +297,9 @@ export function MocapStudioView() {
       const dt = Math.min(0.1, (now - prev) / 1000);
       prev = now;
 
-      if (clipPlayingRef.current && playerRef.current) {
+      if (clipPlayingRef.current && playerRef.current && avatarRef.current) {
         const pose = playerRef.current.step(dt);
-        avatar.applyPose(pose, { body: true, face: true, rootMotion: true });
+        avatarRef.current.applyPose(pose, { body: true, face: true, rootMotion: true });
         if (now - lastScrubUi > 50) {
           lastScrubUi = now;
           setClipTime(playerRef.current.time);
@@ -237,15 +311,19 @@ export function MocapStudioView() {
     raf = requestAnimationFrame(loop);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       orbit.dispose();
-      avatar.dispose();
-      avatarRef.current = null;
+      if (avatarRef.current) {
+        avatarGroup.remove(avatarRef.current.root);
+        avatarRef.current.dispose();
+        avatarRef.current = null;
+      }
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [previewAppearance]);
+  }, [previewAppearance, previewModelAsset]);
 
   const startWebcam = async (): Promise<void> => {
     setClipPlaying(false);
@@ -351,16 +429,52 @@ export function MocapStudioView() {
     }
   };
 
-  const loadClipForPreview = (clip: MocapClip, localAudioUrl?: string | null): void => {
+  const loadClipForPreview = (clip: MocapClip, localAudioUrl?: string | null, resetUndo = true): void => {
     setActiveClip(clip);
+    if (resetUndo) setClipUndoStack([]);
     setClipName(clip.name);
     setClipLoop(clip.loop);
+    setTrimStartSec(0);
+    setTrimEndSec(Math.round(clip.duration * 100) / 100);
     const p = new MocapClipPlayer(clip, clip.loop);
     p.speed = clipSpeed;
     playerRef.current = p;
     setClipTime(0);
     setClipPlaying(true);
     void playPreviewAudioForClip(clip, localAudioUrl);
+  };
+
+  const applyTrimAndLoop = (): void => {
+    if (!activeClip) return;
+    const end = Math.max(trimStartSec + 0.05, Math.min(activeClip.duration, trimEndSec || activeClip.duration));
+    const res = trimAndLoopMocapClip(activeClip, {
+      startSec: trimStartSec,
+      endSec: end,
+      loop: clipLoop,
+      crossfadeSec: loopCrossfadeSec,
+    });
+    setClipUndoStack((prev) => [...prev.slice(-9), activeClip]);
+    loadClipForPreview(res.clip, pendingAudioPreviewUrl, false);
+    store.notify(
+      'info',
+      `Trimmed "${res.clip.name}" to ${res.startSec.toFixed(2)}s–${res.endSec.toFixed(2)}s (${res.clip.duration.toFixed(2)}s)${res.loopBlended ? ` with seamless SLERP loop (seam ${res.seamBeforeRad.toFixed(2)} → ${res.seamAfterRad.toFixed(2)} rad)` : ''}.`,
+    );
+  };
+
+  const autoFindCycle = (): void => {
+    if (!activeClip) return;
+    const win = detectBestLoopWindow(activeClip);
+    setTrimStartSec(Math.round(win.startSec * 100) / 100);
+    setTrimEndSec(Math.round(win.endSec * 100) / 100);
+    setClipLoop(true);
+    store.notify('info', `Detected best repeating cycle: ${win.startSec.toFixed(2)}s – ${win.endSec.toFixed(2)}s (seam ${win.score.toFixed(2)} rad). Click "Apply Trim & Loop" to bake.`);
+  };
+
+  const undoClipTrim = (): void => {
+    if (clipUndoStack.length === 0) return;
+    const prev = clipUndoStack[clipUndoStack.length - 1]!;
+    setClipUndoStack((s) => s.slice(0, -1));
+    loadClipForPreview(prev, pendingAudioPreviewUrl, false);
   };
 
   const handleVideoImport = async (file: File): Promise<void> => {
@@ -756,23 +870,50 @@ export function MocapStudioView() {
       {/* CENTER COLUMN: Live 3D Avatar Preview Stage + Clip Timeline & Send to Game */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, overflowY: 'auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h3 style={{ margin: 0, fontSize: 15 }}><Icon name="person" size={13} /> Live 3D Avatar</h3>
             <select
+              data-testid="mocap-preview-avatar-select"
               aria-label="Preview Avatar Style"
-              value={avatarPresetKey}
+              value={previewModelAsset ? `model:${previewModelAsset}` : avatarPresetKey}
               onChange={(e) => {
                 const k = e.target.value;
-                setAvatarPresetKey(k);
-                const p = AVATAR_PRESETS[k];
-                if (p) setPreviewAppearance(p.appearance);
+                if (k.startsWith('model:')) {
+                  setPreviewModelAsset(k.slice(6));
+                } else {
+                  setPreviewModelAsset(null);
+                  setAvatarPresetKey(k);
+                  const p = AVATAR_PRESETS[k];
+                  if (p) setPreviewAppearance(p.appearance);
+                }
               }}
               style={{ fontSize: 12 }}
             >
-              {Object.entries(AVATAR_PRESETS).map(([k, p]) => (
-                <option key={k} value={k}>{p.label}</option>
-              ))}
+              {models3d.filter((m) => /\.(glb|gltf|vrm)$/i.test(m)).length > 0 && (
+                <optgroup label="Project 3D Characters (.glb)">
+                  {models3d
+                    .filter((m) => /\.(glb|gltf|vrm)$/i.test(m))
+                    .map((m) => (
+                      <option key={m} value={`model:${m}`}>
+                        {m.split('/').pop()}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+              <optgroup label="Built-in Stylized Avatars">
+                {Object.entries(AVATAR_PRESETS).map(([k, p]) => (
+                  <option key={k} value={k}>{p.label}</option>
+                ))}
+              </optgroup>
             </select>
+            {previewModelInfo && (
+              <span
+                data-testid="mocap-model-rig-info"
+                style={{ fontSize: 11, padding: '2px 7px', borderRadius: 8, background: 'rgba(56,189,248,0.16)', color: '#7dd3fc' }}
+              >
+                {previewModelInfo}
+              </span>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button data-testid="btn-put-myself-in-game" onClick={() => void captureSelfAvatar()} title="Scan your face & colors from the webcam onto your 3D avatar!">
@@ -885,6 +1026,82 @@ export function MocapStudioView() {
                   style={{ flex: 1 }}
                 />
                 <span style={{ fontSize: 11.5, opacity: 0.75 }}>{activeClip.frames.length} frames</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, paddingTop: 4, borderTop: '1px solid var(--line)' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  In
+                  <input
+                    data-testid="input-trim-start"
+                    type="number"
+                    min={0}
+                    max={Math.max(0, activeClip.duration)}
+                    step={0.05}
+                    value={trimStartSec}
+                    style={{ width: 60 }}
+                    onChange={(e) => setTrimStartSec(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <button data-testid="btn-trim-set-in" className="small" onClick={() => setTrimStartSec(Math.round(clipTime * 100) / 100)}>
+                  Set In
+                </button>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  Out
+                  <input
+                    data-testid="input-trim-end"
+                    type="number"
+                    min={0}
+                    max={Math.max(0.05, activeClip.duration)}
+                    step={0.05}
+                    value={trimEndSec}
+                    style={{ width: 60 }}
+                    onChange={(e) => setTrimEndSec(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <button data-testid="btn-trim-set-out" className="small" onClick={() => setTrimEndSec(Math.round(clipTime * 100) / 100)}>
+                  Set Out
+                </button>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Quaternion SLERP crossfade duration for seamless looping">
+                  Fade
+                  <input
+                    data-testid="input-loop-crossfade"
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={loopCrossfadeSec}
+                    style={{ width: 52 }}
+                    onChange={(e) => setLoopCrossfadeSec(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                  s
+                </label>
+                <button data-testid="btn-auto-cycle" className="small" onClick={autoFindCycle} title="Find the best repeating walk/run cycle automatically">
+                  Auto-Find Cycle
+                </button>
+                <button data-testid="btn-apply-trim-loop" className="small primary" onClick={applyTrimAndLoop}>
+                  Apply Trim{clipLoop ? ' & Seamless Loop' : ''}
+                </button>
+                {clipUndoStack.length > 0 && (
+                  <button data-testid="btn-undo-trim" className="small" onClick={undoClipTrim}>
+                    Undo Trim
+                  </button>
+                )}
+                {(() => {
+                  const seam = clipLoopSeam(activeClip);
+                  const seamless = seam < 0.025;
+                  return (
+                    <span
+                      data-testid="mocap-loop-seam"
+                      style={{
+                        padding: '1px 6px',
+                        borderRadius: 6,
+                        background: seamless ? 'rgba(34,197,94,0.18)' : 'rgba(250,204,21,0.18)',
+                        color: seamless ? '#86efac' : '#fde047',
+                      }}
+                    >
+                      Loop seam: {seam.toFixed(2)} rad{seamless ? ' (Seamless)' : ''}
+                    </span>
+                  );
+                })()}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
                 <span style={{ padding: '1px 6px', borderRadius: 6, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>

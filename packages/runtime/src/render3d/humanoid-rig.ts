@@ -543,13 +543,19 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   readonly root = new THREE.Group();
   private readonly boneMap = new Map<HumanoidBoneName, THREE.Object3D>();
   private readonly restQuats = new Map<HumanoidBoneName, THREE.Quaternion>();
+  private readonly allBoneRest = new Map<THREE.Object3D, { position: THREE.Vector3; quaternion: THREE.Quaternion }>();
   private readonly restHipsPos = new THREE.Vector3();
   private turns = new Map<HumanoidBoneName, Retarget>();
   /** Metres of the pose's hip movement to this skeleton's hips parent's own units. */
   private readonly hipsFrame = new THREE.Matrix3();
   private readonly morphMeshes: THREE.Mesh[] = [];
+  private readonly morphLookup = new Map<THREE.Mesh, Map<string, number>>();
+  private readonly drivenMorphs = new Map<THREE.Mesh, Set<number>>();
   readonly foundBones: HumanoidBoneName[] = [];
   readonly foundMorphCount: number;
+  readonly foundMorphNames: string[];
+  readonly totalBoneCount: number;
+  readonly fingerBoneCount: number;
 
   constructor(model: THREE.Object3D, normalizeHeight = 1.76, ownSize = false) {
     // Auto-normalize scale & ground-align models imported from online AI generators or asset stores
@@ -576,28 +582,58 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
 
     this.root.add(model);
     let morphCount = 0;
+    const uniqueMorphs = new Set<string>();
+    const allBones: THREE.Object3D[] = [];
+    let fingerCount = 0;
 
     model.traverse((obj) => {
       if ((obj as THREE.Bone).isBone || obj.type === 'Bone') {
-        const clean = obj.name.trim();
-        for (const [canonical, regexes] of Object.entries(BONE_PATTERNS) as [HumanoidBoneName, RegExp[]][]) {
-          if (this.boneMap.has(canonical)) continue;
-          if (regexes.some((rx) => rx.test(clean))) {
-            this.boneMap.set(canonical, obj);
-            this.restQuats.set(canonical, obj.quaternion.clone());
-            this.foundBones.push(canonical);
-            if (canonical === 'hips') this.restHipsPos.copy(obj.position);
-            break;
-          }
-        }
+        allBones.push(obj);
+        this.allBoneRest.set(obj, { position: obj.position.clone(), quaternion: obj.quaternion.clone() });
+        if (/(thumb|index|middle|ring|little|pinky)/i.test(obj.name)) fingerCount++;
       }
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
         this.morphMeshes.push(mesh);
+        const lowerMap = new Map<string, number>();
+        for (const [k, idx] of Object.entries(mesh.morphTargetDictionary)) {
+          uniqueMorphs.add(k);
+          lowerMap.set(k.toLowerCase(), idx);
+        }
+        this.morphLookup.set(mesh, lowerMap);
+        this.drivenMorphs.set(mesh, new Set());
         morphCount += Object.keys(mesh.morphTargetDictionary).length;
       }
     });
+
+    // Priority-ordered bone matching: exact canonical names always beat loose fallback regexes.
+    const usedBones = new Set<THREE.Object3D>();
+    for (const [canonical, regexes] of Object.entries(BONE_PATTERNS) as [HumanoidBoneName, RegExp[]][]) {
+      let bestBone: THREE.Object3D | null = null;
+      let bestRank = Infinity;
+      for (const boneObj of allBones) {
+        if (usedBones.has(boneObj)) continue;
+        const clean = boneObj.name.trim();
+        const rank = regexes.findIndex((rx) => rx.test(clean));
+        if (rank !== -1 && rank < bestRank) {
+          bestRank = rank;
+          bestBone = boneObj;
+          if (rank === 0) break;
+        }
+      }
+      if (bestBone) {
+        usedBones.add(bestBone);
+        this.boneMap.set(canonical, bestBone);
+        this.restQuats.set(canonical, bestBone.quaternion.clone());
+        this.foundBones.push(canonical);
+        if (canonical === 'hips') this.restHipsPos.copy(bestBone.position);
+      }
+    }
+
     this.foundMorphCount = morphCount;
+    this.foundMorphNames = [...uniqueMorphs].sort();
+    this.totalBoneCount = allBones.length;
+    this.fingerBoneCount = fingerCount;
 
     this.turns = retargets(this.root, this.boneMap);
     const hips = this.boneMap.get('hips');
@@ -622,30 +658,51 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
       const turn = this.turns.get(name);
       if (q && turn) {
         _q.set(q[0], q[1], q[2], q[3]);
+        if (_q.lengthSq() > 1e-8) _q.normalize();
+        else _q.identity();
         bone.quaternion.copy(turn.before).multiply(_q).multiply(turn.after);
       }
     }
 
     if (applyBody && applyRoot && pose.hipsOffset) {
       const hips = this.boneMap.get('hips');
-      if (hips) hips.position.fromArray(pose.hipsOffset).applyMatrix3(this.hipsFrame).add(this.restHipsPos);
+      if (hips) {
+        const clampedY = Math.max(-0.55, Math.min(0.85, Number.isFinite(pose.hipsOffset[1]) ? pose.hipsOffset[1] : 0));
+        const ox = Number.isFinite(pose.hipsOffset[0]) ? pose.hipsOffset[0] : 0;
+        const oz = Number.isFinite(pose.hipsOffset[2]) ? pose.hipsOffset[2] : 0;
+        hips.position.set(ox, clampedY, oz).applyMatrix3(this.hipsFrame).add(this.restHipsPos);
+      }
     }
 
     if (applyFace && pose.blendshapes && this.morphMeshes.length > 0) {
+      const entries = Object.entries(pose.blendshapes);
       for (const mesh of this.morphMeshes) {
         const dict = mesh.morphTargetDictionary!;
         const infl = mesh.morphTargetInfluences!;
-        for (const [key, val] of Object.entries(pose.blendshapes)) {
-          const idx = dict[key] ?? dict[key.toLowerCase()];
-          if (idx !== undefined) infl[idx] = val;
+        const lower = this.morphLookup.get(mesh);
+        const prevDriven = this.drivenMorphs.get(mesh)!;
+        const nextDriven = new Set<number>();
+        const setWeight = (idx: number, raw: number): void => {
+          if (!Number.isFinite(raw)) return;
+          infl[idx] = Math.max(0, Math.min(1, raw));
+          nextDriven.add(idx);
+        };
+        for (const [key, val] of entries) {
+          const idx = dict[key] ?? lower?.get(key.toLowerCase());
+          if (idx !== undefined) setWeight(idx, val);
         }
         const jaw = pose.blendshapes['jawOpen'] ?? 0;
-        if (dict['viseme_aa'] !== undefined && dict['jawOpen'] === undefined) infl[dict['viseme_aa']] = jaw;
-        if (dict['aa'] !== undefined && dict['jawOpen'] === undefined) infl[dict['aa']] = jaw;
+        if (dict['viseme_aa'] !== undefined && dict['jawOpen'] === undefined) setWeight(dict['viseme_aa'], jaw);
+        if (dict['aa'] !== undefined && dict['jawOpen'] === undefined) setWeight(dict['aa'], jaw);
         const blink = ((pose.blendshapes['eyeBlinkLeft'] ?? 0) + (pose.blendshapes['eyeBlinkRight'] ?? 0)) * 0.5;
-        if (dict['blink'] !== undefined) infl[dict['blink']] = blink;
+        if (dict['blink'] !== undefined && dict['eyeBlinkLeft'] === undefined && dict['eyeBlinkRight'] === undefined) setWeight(dict['blink'], blink);
         const smile = ((pose.blendshapes['mouthSmileLeft'] ?? 0) + (pose.blendshapes['mouthSmileRight'] ?? 0)) * 0.5;
-        if (dict['happy'] !== undefined) infl[dict['happy']] = smile;
+        if (dict['happy'] !== undefined && dict['mouthSmileLeft'] === undefined && dict['mouthSmileRight'] === undefined) setWeight(dict['happy'], smile);
+
+        for (const oldIdx of prevDriven) {
+          if (!nextDriven.has(oldIdx)) infl[oldIdx] = 0;
+        }
+        this.drivenMorphs.set(mesh, nextDriven);
       }
     }
   }
@@ -655,6 +712,10 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   }
 
   resetPose(): void {
+    for (const [bone, rest] of this.allBoneRest) {
+      bone.quaternion.copy(rest.quaternion);
+      bone.position.copy(rest.position);
+    }
     for (const [name, bone] of this.boneMap) {
       const rest = this.restQuats.get(name);
       if (rest) bone.quaternion.copy(rest);
@@ -663,6 +724,7 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
     if (hips) hips.position.copy(this.restHipsPos);
     for (const mesh of this.morphMeshes) {
       mesh.morphTargetInfluences?.fill(0);
+      this.drivenMorphs.get(mesh)?.clear();
     }
   }
 

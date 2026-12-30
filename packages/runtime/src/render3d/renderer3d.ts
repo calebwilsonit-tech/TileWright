@@ -197,6 +197,8 @@ interface EntityNode3D {
   /** Cached local bounding box for fast frustum & occlusion culling without recomputing every frame. */
   localBox: THREE.Box3;
   avatar?: HumanoidPoseTarget;
+  /** True while mocap body pose owns the skeleton (pauses baked GLTF clip animation so unmapped bones stay at bind pose). */
+  mocapBodyActive?: boolean;
   animator?: ModelAnimator;
   face: ModelFace;
   light?: THREE.Light;
@@ -1492,14 +1494,23 @@ export class Renderer3D {
       this.syncEntityParticles(e, node, dt);
       this.syncEntityScatter(e, node);
       if (this.showHelpers) this.syncEntityHelpers(e, node);
-      node.animator?.update(dt);
+      const pending = this.pendingPoses.get(e.id);
+      const bodyOwnedByMocap = Boolean(pending && pending.body && node.avatar && (node.follow || node.activeTier === 'high'));
+      if (bodyOwnedByMocap) {
+        if (!node.mocapBodyActive) {
+          node.avatar?.resetPose();
+          node.mocapBodyActive = true;
+        }
+      } else {
+        node.mocapBodyActive = false;
+        node.animator?.update(dt);
+      }
       const face = node.face.weights(e.get<Face3D>(C3D.Face3D), this.elapsed, e.id);
       if (face) {
         setMorphs(node.group, face);
         if (node.avatar instanceof ProceduralHumanoidAvatar) node.avatar.applyPose({ bones: {}, blendshapes: face }, { body: false });
       }
 
-      const pending = this.pendingPoses.get(e.id);
       if (pending && node.avatar && (node.follow || node.activeTier === 'high')) {
         node.avatar.applyPose(pending.pose, pending);
       }

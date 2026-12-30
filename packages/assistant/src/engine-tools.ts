@@ -114,4 +114,21 @@ export const ENGINE_TOOL_SPECS: ToolSpec[] = [
   { name: 'stop_play', kind: 'act', description: 'Stop the current Play session and return to editing.', schema: z.strictObject({}) },
   { name: 'send_game_input', kind: 'act', description: 'Hold one or more raw game controls for a bounded time. Input goes only to the current game session, and releases automatically. Requires approval.', schema: z.strictObject({ inputs: z.array(rawInput).min(1).max(12), durationMs: z.number().int().min(30).max(3000).optional() }) },
   { name: 'get_game_state', kind: 'read', description: 'Read the active play session, tick, player and live objects, with 2D and 3D transforms, velocity and vehicle telemetry. Pass target to inspect an object by scene ID, runtime ID or name.', schema: z.strictObject({ target: ref.optional(), ...page }) },
+  {
+    name: 'video_to_animation',
+    kind: 'act',
+    description: 'Convert a project .mp4 or .webm video into a trimmed, seamlessly looped 3D humanoid animation clip (assets/mocap/<name>.mocap.json) using offline AI pose/face tracking, and optionally assign it to a 3D character node with undo.',
+    schema: z.strictObject({
+      video: z.string().min(1).max(400).describe('Project-relative path to a .mp4 or .webm video inside the open project, e.g. assets/video/walk.mp4.'),
+      name: z.string().trim().min(1).max(80).describe('Output animation clip name (saved to assets/mocap/<name>.mocap.json).'),
+      mode: z.enum(['full', 'body', 'face']).optional().describe('Capture mode: "body" (default, 33-joint body motion), "full" (body + 52 ARKit face expressions), or "face" (head + 52 face expressions).'),
+      startSec: z.number().min(0).max(600).optional().describe('Optional trim start time in seconds.'),
+      endSec: z.number().positive().max(600).optional().describe('Optional trim end time in seconds (must be greater than startSec).'),
+      loop: z.boolean().optional().describe('Apply quaternion SLERP seamless loop crossfading and set loop=true on the clip (default true).'),
+      autoTrimLoop: z.boolean().optional().describe('When true and startSec/endSec are omitted, automatically detect the best repeating walk/run cycle window before crossfading.'),
+      crossfadeSec: z.number().min(0).max(2).optional().describe('Optional seamless loop SLERP crossfade duration in seconds (default ~15% of trimmed clip).'),
+      fps: z.number().int().min(5).max(30).optional().describe('Video sampling rate in FPS (5..30, default 24).'),
+      target: ref.optional().describe('Optional 3D node ID or unique name from list_3d_nodes to immediately assign the new animation clip to (configures mocapAvatar with undo).'),
+    }),
+  },
 ];

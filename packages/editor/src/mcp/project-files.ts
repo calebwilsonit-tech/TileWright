@@ -6,6 +6,64 @@ import { cleanRelative, secretReason } from '../../../assistant/src/path-rules';
 
 const privateDirs = new Set(['.git', '.tilewright', 'node_modules', 'dist', 'release', 'exports', 'saves']);
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
+export const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
+const VIDEO_EXT = /\.(mp4|webm)$/i;
+
+export function isSupportedVideoPath(relative: string): boolean {
+  return VIDEO_EXT.test(relative.trim());
+}
+
+export async function checkProjectVideoFile(
+  root: string,
+  relative: string,
+  deny: readonly string[],
+  maxBytes = MAX_VIDEO_BYTES,
+): Promise<{ file: string; size: number; mime: 'video/mp4' | 'video/webm' }> {
+  if (!isSupportedVideoPath(relative)) {
+    throw new Error('Video input must be a .mp4 or .webm file inside the project.');
+  }
+  const file = await projectPath(root, relative, deny);
+  const fd = await open(file, constants.O_RDONLY | NO_FOLLOW | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = await fd.stat();
+    if (!st.isFile() || st.nlink !== 1) throw new Error('Video tools can only read regular project files.');
+    if (st.size <= 0) throw new Error('That video file is empty.');
+    if (st.size > maxBytes) throw new Error(`The video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB size limit.`);
+    const mime = relative.trim().toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+    return { file, size: st.size, mime };
+  } finally {
+    await fd.close();
+  }
+}
+
+export async function readProjectVideoBytes(
+  root: string,
+  relative: string,
+  deny: readonly string[],
+  maxBytes = MAX_VIDEO_BYTES,
+): Promise<Uint8Array> {
+  if (!isSupportedVideoPath(relative)) {
+    throw new Error('Video input must be a .mp4 or .webm file inside the project.');
+  }
+  const file = await projectPath(root, relative, deny);
+  const fd = await open(file, constants.O_RDONLY | NO_FOLLOW | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = await fd.stat();
+    if (!st.isFile() || st.nlink !== 1) throw new Error('Video tools can only read regular project files.');
+    if (st.size <= 0) throw new Error('That video file is empty.');
+    if (st.size > maxBytes) throw new Error(`The video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB size limit.`);
+    const buffer = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await fd.read(buffer, offset, buffer.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    return buffer.subarray(0, offset);
+  } finally {
+    await fd.close();
+  }
+}
 
 export async function projectPath(root: string, relative: string, deny: readonly string[], folder = false): Promise<string> {
   const clean = folder && (relative === '' || relative === '.') ? '' : cleanRelative(relative);
