@@ -141,11 +141,11 @@ const door = {
     open: (job: unknown) => invoke<{ windows: number }>('preview:open', job),
   },
   samples: {
-    list: () => invoke<{ id: string; name: string }[]>('sample:list'),
+    list: () => invoke<{ id: string; name: string; thumbnail?: string }[]>('sample:list'),
     copy: (id: string, parentDir: string) => invoke<string>('sample:copy', id, parentDir),
   },
   recent: {
-    list: () => invoke<{ dir: string; name: string; opened: number }[]>('recent:list'),
+    list: () => invoke<{ dir: string; name: string; opened: number; thumbnail?: string }[]>('recent:list'),
     add: (dir: string, name: string) => invoke<void>('recent:add', dir, name),
     remove: (dir: string) => invoke<void>('recent:remove', dir),
     allow: (dir: string) => invoke<string>('recent:open-allowed', dir),

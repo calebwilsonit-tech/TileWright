@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readContainedThumbnail } from './thumbnail';
 
 interface Deps {
   /** Throws unless the path is inside a folder the user chose. */
@@ -32,14 +33,25 @@ export function registerSamples(deps: Deps): void {
     }
   };
 
+  const readThumb = (id: string): Promise<string | undefined> =>
+    readContainedThumbnail(path.join(root, id), [
+      [['.tilewright', 'thumbnail.jpg'], 'image/jpeg'],
+      [['.tilewright', 'thumbnail.png'], 'image/png'],
+      [['thumbnail.jpg'], 'image/jpeg'],
+      [['thumbnail.png'], 'image/png'],
+    ]);
+
   ipcMain.handle('sample:list', async () => {
-    const out: { id: string; name: string }[] = [];
+    const out: { id: string; name: string; thumbnail?: string }[] = [];
     const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => null);
     if (!entries) return out; // a build without samples
     for (const e of entries) {
       if (!e.isDirectory() || !/^[a-z0-9-]+$/.test(e.name)) continue;
       const name = await nameOf(e.name);
-      if (name) out.push({ id: e.name, name });
+      if (name) {
+        const thumbnail = await readThumb(e.name);
+        out.push(thumbnail ? { id: e.name, name, thumbnail } : { id: e.name, name });
+      }
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   });

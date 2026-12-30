@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor } from './helpers';
 
 type GameWindow = { __game: { session: { sim: { tick: number; world: { all(): { name: string; get<T>(n: string): T | undefined }[] } } } } };
 
@@ -11,7 +11,7 @@ test('M14: the game runs in a window of its own beside the editor, restarts with
 
   const open = async (): Promise<Page> => {
     const next = app.waitForEvent('window');
-    await page.getByTestId('btn-run-window').click();
+    await clickMenu(page, 'project', 'menu-run-window');
     const win = await next;
     await win.waitForFunction(() => (window as unknown as { __game?: unknown }).__game !== undefined, undefined, { timeout: 60_000 });
     return win;
@@ -26,7 +26,8 @@ test('M14: the game runs in a window of its own beside the editor, restarts with
   await first.waitForTimeout(600);
   expect(await first.evaluate(() => (window as unknown as GameWindow).__game.session.sim.tick)).toBeGreaterThan(t0 + 20); // it is running
   expect(await crateX(first)).toBe(11.5);
-  await expect(page.getByTestId('btn-run-window')).toBeVisible(); // and the editor is still there to use
+  await expect(page.getByTestId('editor-shell')).toBeVisible();
+  await expect(page.getByTestId('btn-play')).toBeVisible(); // and the editor is still there to use
 
   // it is the exported game's page: no editor code, and a file bridge limited to its own folders
   const probe = await first.evaluate(async () => {

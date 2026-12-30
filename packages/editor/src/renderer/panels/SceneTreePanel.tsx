@@ -1,22 +1,23 @@
 import { useState } from 'react';
 import { C3D, makeTransform3D, type EntityData, type Mesh3D, type Transform3D } from '@tilewright/runtime';
 import { store, useApp } from '../app/store';
+import { Icon, type IconName } from '../components/Icons';
 
-function iconFor(e: EntityData): string {
-  if (e.components.mocapAvatar) return '🧍';
-  if (e.components[C3D.Sprite3D]) return '🖼️';
-  if (e.components[C3D.Camera3D]) return '🎥';
-  if (e.components[C3D.Light3D]) return '💡';
-  if (e.components[C3D.Particles3D]) return '✨';
+function iconNameFor(e: EntityData): IconName {
+  if (e.components.mocapAvatar) return 'person';
+  if (e.components[C3D.Sprite3D]) return 'image';
+  if (e.components[C3D.Camera3D]) return 'camera';
+  if (e.components[C3D.Light3D]) return 'light';
+  if (e.components[C3D.Particles3D]) return 'sparkles';
   const m = e.components[C3D.Mesh3D] as Mesh3D | undefined;
-  if (m?.shape === 'humanoid') return '🧍';
-  if (m?.shape === 'spriteRig') return '🪄';
-  if (m?.shape === 'gltf') return '🗿';
-  if (m?.shape === 'sphere') return '⚪';
-  if (m?.shape === 'empty') return '📁';
-  if (m) return '🧊';
-  if (e.tags.includes('player')) return '⭐';
-  return '◆';
+  if (m?.shape === 'humanoid') return 'person';
+  if (m?.shape === 'spriteRig') return 'wand';
+  if (m?.shape === 'gltf') return 'box';
+  if (m?.shape === 'sphere') return 'sphere';
+  if (m?.shape === 'empty') return 'folder';
+  if (m) return 'cube';
+  if (e.tags.includes('player')) return 'person';
+  return 'cube';
 }
 
 interface TreeNode {
@@ -118,14 +119,9 @@ export function SceneTreePanel() {
         <div
           className={`scene-tree-row${isSel ? ' selected' : ''}`}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '4px 6px',
-            paddingLeft: 8 + depth * 16,
-            cursor: 'pointer',
-            borderRadius: 4,
-            background: isSel ? 'var(--accent-bg, rgba(56, 189, 248, 0.2))' : 'transparent',
+            paddingLeft: 8 + depth * 14,
+            background: isSel ? 'var(--accent)' : 'transparent',
+            color: isSel ? 'var(--accent-fg)' : undefined,
             opacity: vis ? 1 : 0.45,
           }}
           onClick={(ev) => {
@@ -136,19 +132,20 @@ export function SceneTreePanel() {
             }
           }}
         >
-          <span style={{ fontSize: 13 }}>{iconFor(e)}</span>
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5 }}>
+          <Icon name={iconNameFor(e)} size={14} style={{ flexShrink: 0 }} />
+          <span className="scene-tree-name" title={e.name || e.id}>
             {e.name || e.id}
           </span>
           {e.components.mocapAvatar ? (
-            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 8, background: 'rgba(168,85,247,0.28)', color: '#d8b4fe' }}>
+            <span className="scene-tree-badge">
               MOCAP
             </span>
           ) : null}
           {mesh && (
             <button
+              className="scene-tree-vis"
               title={vis ? 'Hide 3D mesh' : 'Show 3D mesh'}
-              style={{ padding: '0 4px', fontSize: 11, opacity: 0.75 }}
+              aria-label={vis ? `Hide ${e.name || e.id}` : `Show ${e.name || e.id}`}
               onClick={(ev) => {
                 ev.stopPropagation();
                 doc.updateEntities([e.id], 'Toggle 3D visibility', (ent) => {
@@ -157,7 +154,7 @@ export function SceneTreePanel() {
                 });
               }}
             >
-              {vis ? '👁' : '🚫'}
+              <Icon name={vis ? 'eye' : 'eyeOff'} size={13} />
             </button>
           )}
         </div>
@@ -167,8 +164,8 @@ export function SceneTreePanel() {
   };
 
   return (
-    <div className="panel-body" data-testid="scene-tree-panel" style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
-      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div className="panel-body scene-tree-panel" data-testid="scene-tree-panel">
+      <div className="scene-tree-actions">
         <button
           data-testid="btn-add-3d-node"
           className="primary"
@@ -212,10 +209,10 @@ export function SceneTreePanel() {
       {addOpen && (
         <div className="tw-inline-menu">
           <div className="tw-pop-label">Characters &amp; 2D-in-3D</div>
-          <button className="tw-pop-item" onClick={() => addNode('humanoid')}>🧍 3D Mocap Humanoid</button>
-          <button className="tw-pop-item" onClick={() => addNode('spriteRig')}>🪄 2D Sprite → Rigged 3D</button>
-          <button className="tw-pop-item" onClick={() => addNode('sprite3d')}>🖼️ 2D Sprite (HD-2D / 2.5D)</button>
-          <button className="tw-pop-item" onClick={() => void importGltf()}>🗿 Import 3D Model (.GLB/.FBX/.OBJ/.STL)</button>
+          <button className="tw-pop-item" onClick={() => addNode('humanoid')}><Icon name="person" size={14} /> 3D Mocap Humanoid</button>
+          <button className="tw-pop-item" onClick={() => addNode('spriteRig')}><Icon name="wand" size={14} /> 2D Sprite → Rigged 3D</button>
+          <button className="tw-pop-item" onClick={() => addNode('sprite3d')}><Icon name="image" size={14} /> 2D Sprite (HD-2D / 2.5D)</button>
+          <button className="tw-pop-item" onClick={() => void importGltf()}><Icon name="download" size={14} /> Import 3D Model (.GLB/.FBX/.OBJ/.STL)</button>
 
           <div className="tw-pop-label" style={{ marginTop: 6 }}>Primitives</div>
           <div className="tw-pop-grid">
@@ -231,9 +228,9 @@ export function SceneTreePanel() {
 
           <div className="tw-pop-label" style={{ marginTop: 6 }}>Scene &amp; FX</div>
           <div className="tw-pop-grid">
-            <button onClick={() => addNode('light')}>💡 Light</button>
-            <button onClick={() => addNode('camera')}>🎥 Camera</button>
-            <button onClick={() => addNode('particles')}>✨ Particles</button>
+            <button className="tw-btn-icon" onClick={() => addNode('light')}><Icon name="light" size={13} /> Light</button>
+            <button className="tw-btn-icon" onClick={() => addNode('camera')}><Icon name="camera" size={13} /> Camera</button>
+            <button className="tw-btn-icon" onClick={() => addNode('particles')}><Icon name="sparkles" size={13} /> Particles</button>
           </div>
         </div>
       )}
@@ -246,22 +243,23 @@ export function SceneTreePanel() {
             gap: 4,
             padding: 8,
             borderRadius: 6,
-            background: 'var(--bg-2, #181c24)',
-            border: '1px solid var(--line, #334155)',
+            background: 'var(--panel-2)',
+            color: 'var(--fg)',
+            border: '1px solid var(--line)',
           }}
         >
-          <button className="primary" disabled={!selectedId} onClick={() => void saveSelectedAsPrefab()}>
-            💾 Save Selected (+ Children) as Prefab
+          <button className="primary tw-btn-icon" disabled={!selectedId} onClick={() => void saveSelectedAsPrefab()}>
+            <Icon name="save" size={13} /> Save Selected (+ Children) as Prefab
           </button>
           {prefabNames.length === 0 ? (
-            <div style={{ fontSize: 11.5, opacity: 0.72, padding: '4px 2px' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', padding: '4px 2px' }}>
               No prefabs yet — select any enemy/prop and save it as a reusable Prefab!
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 160, overflowY: 'auto' }}>
               {prefabNames.map((name) => (
-                <button key={name} style={{ textAlign: 'left' }} onClick={() => placePrefab(name)}>
-                  🧩 Place "{name}"
+                <button key={name} className="tw-btn-icon" style={{ textAlign: 'left' }} onClick={() => placePrefab(name)}>
+                  <Icon name="puzzle" size={13} /> Place "{name}"
                 </button>
               ))}
             </div>
@@ -270,14 +268,15 @@ export function SceneTreePanel() {
       )}
 
       <input
+        className="scene-tree-filter"
         type="search"
+        aria-label="Filter 3D nodes and tags"
         placeholder="Filter 3D nodes & tags..."
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        style={{ width: '100%' }}
       />
 
-      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <div className="scene-tree-list">
         {roots.length === 0 ? (
           <p className="hint">No nodes yet. Click "+ 3D Node" to build your 3D world.</p>
         ) : (
@@ -286,11 +285,10 @@ export function SceneTreePanel() {
       </div>
 
       {selectedId && (
-        <div style={{ borderTop: '1px solid var(--line, #2a3240)', paddingTop: 6, fontSize: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ opacity: 0.75 }}>Parent:</span>
+        <div className="scene-tree-parent">
+          <label>
+            <span style={{ color: 'var(--muted)' }}>Parent:</span>
             <select
-              style={{ flex: 1 }}
               value={(doc.getEntity(selectedId)?.components[C3D.Transform3D] as Transform3D | undefined)?.parent ?? ''}
               onChange={(e) => reparent(selectedId, e.target.value)}
               disabled={mode === 'play'}

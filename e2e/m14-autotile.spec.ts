@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /** Which sides of a cell's top face have a rim (0 when it shows a plain tile). */
 const rimAt = (page: Page, x: number, y: number) =>

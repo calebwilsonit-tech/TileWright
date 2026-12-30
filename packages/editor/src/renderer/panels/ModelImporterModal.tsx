@@ -1,8 +1,10 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { LocalModels } from './LocalModels';
 import { useEffect, useState } from 'react';
 import { AVATAR_PRESETS, C3D, makeMesh3D, type HumanoidAppearance } from '@tilewright/runtime';
 import { api } from '../project/api';
 import { store, useApp } from '../app/store';
+import { Icon } from '../components/Icons';
 
 interface MakerCard {
   name: string;
@@ -96,6 +98,15 @@ export function ModelImporterModal() {
     return () => document.removeEventListener('tw:open-model-hub', onOpen);
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   if (!open) return null;
 
   const handleDownloadUrl = async (): Promise<void> => {
@@ -178,71 +189,57 @@ export function ModelImporterModal() {
   };
 
   return (
-    <div
-      data-testid="model-importer-modal"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 200,
-        background: 'rgba(5, 8, 16, 0.72)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-    >
+    <ModalBackdrop testId="model-importer-modal" dismiss={() => setOpen(false)}>
       <div
+        role="dialog"
+        aria-label="3D Models"
         style={{
-          width: 'min(780px, 95vw)',
+          width: 'min(1040px, 95vw)',
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
-          background: 'var(--bg-2, #161b26)',
-          color: 'var(--fg, #e2e8f0)',
-          border: '1px solid var(--line, #334155)',
+          background: 'var(--panel)',
+          color: 'var(--fg)',
+          border: '1px solid var(--line)',
           borderRadius: 12,
           overflow: 'hidden',
           boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #2a3444' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <div>
-            <strong style={{ fontSize: 15.5 }}>🌐 3D Models &amp; Put Yourself in the Game</strong>
-            <div style={{ fontSize: 12, opacity: 0.75 }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
+            <strong className="tw-btn-icon" style={{ fontSize: 15.5 }}><Icon name="globe" size={16} /> 3D Models &amp; Put Yourself in the Game</strong>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
           </div>
-          <button onClick={() => setOpen(false)}>✕ Close</button>
+          <button className="tw-btn-icon" onClick={() => setOpen(false)}><Icon name="close" size={13} /> Close</button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, padding: '10px 16px', borderBottom: '1px solid #2a3444', flexWrap: 'wrap' }}>
-          <button className={tab === 'create' ? 'primary' : ''} onClick={() => setTab('create')}>Create or optimize 3D</button>
-          <button className={tab === 'import' ? 'primary' : ''} onClick={() => setTab('import')}>
-            📥 Paste URL / Drop File
+        <div className="specialist-tabs model-tabs">
+          <button className={tab === 'create' ? 'selected' : ''} onClick={() => setTab('create')}><Icon name="cube" size={13} /> Create or optimize 3D</button>
+          <button className={tab === 'import' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('import')}>
+            <Icon name="download" size={13} /> Import file or URL
           </button>
-          <button className={tab === 'ai' ? 'primary' : ''} onClick={() => setTab('ai')}>
-            🤖 AI 3D Model &amp; Selfie Makers
+          <button className={tab === 'ai' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('ai')}>
+            <Icon name="sparkles" size={13} /> AI 3D Model makers
           </button>
-          <button className={tab === 'presets' ? 'primary' : ''} onClick={() => setTab('presets')}>
-            🎭 Built-in Stylized Avatars
+          <button className={tab === 'presets' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('presets')}>
+            <Icon name="person" size={13} /> Built-in Stylized Avatars
           </button>
           <button
-            className="primary"
+            className="tw-btn-icon"
             style={{ marginLeft: 'auto' }}
             onClick={() => {
               setOpen(false);
               store.set({ workspace: 'mocap' });
             }}
           >
-            📸 Put Myself In Game (Webcam Scan)
+            <Icon name="camera" size={13} /> Put Myself In Game
           </button>
         </div>
 
         <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {err && (
-            <div style={{ padding: 10, borderRadius: 6, background: 'rgba(220,38,38,0.2)', border: '1px solid #ef4444', color: '#fecaca', fontSize: 12.5 }}>
+            <div style={{ padding: 10, borderRadius: 6, background: 'var(--panel-2)', border: '1px solid var(--bad)', color: 'var(--bad)', fontSize: 12.5 }}>
               {err}
             </div>
           )}
@@ -251,7 +248,7 @@ export function ModelImporterModal() {
           {tab === 'import' && (
             <>
               {/* Online URL Downloader */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.55)', border: '1px solid #334155' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
                 <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)</strong>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -265,8 +262,9 @@ export function ModelImporterModal() {
                       if (e.key === 'Enter') void handleDownloadUrl();
                     }}
                   />
-                  <button data-testid="btn-download-model-url" className="primary" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
-                    {busy ? 'Downloading…' : '⬇ Import into Game'}
+                  <button data-testid="btn-download-model-url" className="primary tw-btn-icon" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
+                    <Icon name="download" size={13} />
+                    <span>{busy ? 'Downloading…' : 'Import into Game'}</span>
                   </button>
                 </div>
                 <label className="field check" style={{ margin: 0 }}>
@@ -284,8 +282,8 @@ export function ModelImporterModal() {
                 onDragLeave={() => setDragOver(false)}
                 onDrop={(e) => void handleDrop(e)}
                 style={{
-                  border: `2px dashed ${dragOver ? '#38bdf8' : '#475569'}`,
-                  background: dragOver ? 'rgba(56,189,248,0.12)' : 'rgba(15,23,42,0.35)',
+                  border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--line)'}`,
+                  background: dragOver ? 'var(--panel-2)' : 'var(--bg)',
                   borderRadius: 10,
                   padding: '26px 16px',
                   textAlign: 'center',
@@ -295,9 +293,9 @@ export function ModelImporterModal() {
                   gap: 8,
                 }}
               >
-                <div style={{ fontSize: 28 }}>📦</div>
+                <Icon name="box" size={28} style={{ color: 'var(--accent-text)' }} />
                 <strong style={{ fontSize: 13.5 }}>Drag &amp; Drop any .GLB, .GLTF, or .VRM file here</strong>
-                <div style={{ fontSize: 12, opacity: 0.75 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                   Tilewright 3D automatically scales it to human height, grounds its feet at Y = 0, and maps its bones + face blendshapes.
                 </div>
                 <button disabled={busy} onClick={() => void handleBrowse()}>
@@ -313,6 +311,7 @@ export function ModelImporterModal() {
                     {models3d.map((rel) => (
                       <button
                         key={rel}
+                        className="tw-btn-icon"
                         onClick={() => {
                           store.setRenderMode('3d');
                           const created = store.add3DNode('gltf', { modelAsset: rel });
@@ -320,7 +319,7 @@ export function ModelImporterModal() {
                           setOpen(false);
                         }}
                       >
-                        🗿 Place {rel.split('/').pop()}
+                        <Icon name="cube" size={13} /> Place {rel.split('/').pop()}
                       </button>
                     ))}
                   </div>
@@ -337,8 +336,8 @@ export function ModelImporterModal() {
                   style={{
                     padding: 12,
                     borderRadius: 8,
-                    background: 'rgba(15,23,42,0.55)',
-                    border: '1px solid #334155',
+                    background: 'var(--panel-2)',
+                    border: '1px solid var(--line)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
@@ -346,15 +345,16 @@ export function ModelImporterModal() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
-                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                    <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 8, background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--accent-text)' }}>
                       {m.tag}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, opacity: 0.88 }}>{m.desc}</div>
-                  <div style={{ fontSize: 11.5, opacity: 0.7 }}>{m.how}</div>
+                  <div style={{ fontSize: 12 }}>{m.desc}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{m.how}</div>
                   <div style={{ marginTop: 'auto', paddingTop: 4 }}>
-                    <button className="small primary" onClick={() => openExternal(m.url)}>
-                      Open {m.name} ↗
+                    <button className="small tw-btn-icon" onClick={() => openExternal(m.url)}>
+                      <span>Open {m.name}</span>
+                      <Icon name="external" size={12} />
                     </button>
                   </div>
                 </div>
@@ -375,8 +375,9 @@ export function ModelImporterModal() {
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
-                    background: 'rgba(15,23,42,0.55)',
-                    border: '1px solid #334155',
+                    background: 'var(--panel-2)',
+                    color: 'var(--fg)',
+                    border: '1px solid var(--line)',
                   }}
                 >
                   <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
@@ -388,19 +389,19 @@ export function ModelImporterModal() {
                           height: 14,
                           borderRadius: '50%',
                           background: `#${c.toString(16).padStart(6, '0')}`,
-                          border: '1px solid rgba(255,255,255,0.25)',
+                          border: '1px solid var(--line)',
                         }}
                       />
                     ))}
                   </div>
                   <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span style={{ fontSize: 11, opacity: 0.72 }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
                 </button>
               ))}
             </div>
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

@@ -1,13 +1,13 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useState } from 'react';
 import { api } from '../project/api';
 import { DEFAULT_ACCESSIBILITY, ZOOMS, applyAccessibility, cleanAccessibility, type Accessibility } from './accessibility';
-import { store, useApp } from './store';
+import { store } from './store';
 
 /** Text size, colour-blind-safe colours and less motion. Changes apply at once and are remembered. */
 export function AccessibilityDialog() {
   const [open, setOpen] = useState(false);
   const [a, setA] = useState<Accessibility>(DEFAULT_ACCESSIBILITY);
-  const uiStyle = useApp((s) => s.uiStyle);
 
   useEffect(() => {
     const show = (): void => {
@@ -26,7 +26,7 @@ export function AccessibilityDialog() {
     void store.saveSetting('accessibility', next);
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog" role="dialog" aria-label="Accessibility" data-testid="accessibility-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Accessibility</h2>
         <label className="field">
@@ -47,15 +47,6 @@ export function AccessibilityDialog() {
           <input data-testid="acc-motion" type="checkbox" checked={a.reduceMotion} onChange={(e) => change({ reduceMotion: e.target.checked })} />
           <span>Less motion in the editor (no pulsing)</span>
         </label>
-        <label className="field check">
-          <input
-            data-testid="acc-ui-style"
-            type="checkbox"
-            checked={uiStyle === 'studio'}
-            onChange={(e) => store.setUiStyle(e.target.checked ? 'studio' : 'classic')}
-          />
-          <span>Use refreshed Studio UI (glass surfaces, layered elevation, softer accents)</span>
-        </label>
         <p className="hint">Every key in the editor can be changed under Shortcuts, and the game&rsquo;s own controls can be remapped from its pause menu (Settings, Controls).</p>
         <div className="row end">
           <button className="primary" data-testid="acc-close" onClick={() => setOpen(false)}>
@@ -63,6 +54,6 @@ export function AccessibilityDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

@@ -238,7 +238,7 @@ export interface AppState {
   uiStyle: 'classic' | 'studio';
   notices: Notice[];
   log: { time: number; kind: Notice['kind']; text: string }[];
-  recent: { dir: string; name: string; opened: number }[];
+  recent: { dir: string; name: string; opened: number; thumbnail?: string }[];
   busy: boolean;
   navigating: boolean;
   projectsFolder: string;
@@ -292,6 +292,8 @@ export interface AppState {
   gizmoMode: GizmoMode;
   /** Transform gizmo coordinate space ('world' or 'local'). */
   gizmoSpace: 'world' | 'local';
+  /** Active 3D terrain sculpting brush radius (m) and strength. */
+  terrainBrush: { radius: number; strength: number };
   /** Saved AI motion-capture clips in assets/mocap/. */
   mocapClips: string[];
   /** Imported 3D models (.glb/.gltf/.vrm) in assets/models/. */
@@ -374,6 +376,7 @@ const initial: AppState = {
   renderMode: '3d',
   gizmoMode: 'translate',
   gizmoSpace: 'world',
+  terrainBrush: { radius: 3.0, strength: 0.35 },
   mocapClips: [],
   models3d: [],
   garments: [],
@@ -648,6 +651,8 @@ class AppStore {
     if (!(await this.confirmDeparture(true))) return false;
     const scene = this.state.project?.dir === p.dir ? await loadScene(realFs, p.dir, path) : target;
     const { studio } = await import('../studio/store');
+    const { tutorial } = await import('../tutorial/store');
+    tutorial.close();
     this.stopProjectWatch();
     window.clearInterval(this.autosaveTimer);
     window.clearTimeout(this.recompileTimer);
@@ -686,6 +691,13 @@ class AppStore {
     this.startProjectWatch(p.dir);
     await studio.loadAssets();
     for (const problem of studio.state.problems) this.notify('warn', problem);
+    const thumbFile = joinPath(p.dir, '.tilewright', 'thumbnail.jpg');
+    window.setTimeout(() => {
+      if (this.state.project?.dir !== p.dir || this.state.screen !== 'editor') return;
+      void realFs.exists(thumbFile).then((has) => {
+        if (!has && this.state.project?.dir === p.dir) void this.captureProjectThumbnail();
+      });
+    }, 900);
     return true;
   }
 
@@ -814,9 +826,64 @@ class AppStore {
     });
     if (ok) {
       this.notify('info', 'Saved.');
+      void this.captureProjectThumbnail();
       window.setTimeout(() => void this.runAnalysis(false), 0); // quick puzzle check after every save
     }
     return ok === true;
+  }
+
+  /** Capture a 480x270 JPEG thumbnail of the live viewport into `.tilewright/thumbnail.jpg` for the Home Hub. */
+  async captureProjectThumbnail(): Promise<boolean> {
+    const p = this.state.project;
+    if (!p || this.state.screen !== 'editor') return false;
+    try {
+      let base64: string | null = null;
+      if (this.state.renderMode === '3d') {
+        const { viewport3DRef } = await import('../viewport/viewport3d');
+        base64 = viewport3DRef.current?.screenshot() ?? null;
+      } else {
+        const { viewportRef } = await import('./commands');
+        base64 = (await viewportRef.current?.screenshot()) ?? null;
+      }
+      if (!base64) return false;
+      const bytes = await new Promise<Uint8Array | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const tw = 480;
+            const th = 270;
+            const canvas = document.createElement('canvas');
+            canvas.width = tw;
+            canvas.height = th;
+            const ctx = canvas.getContext('2d');
+            if (!ctx || img.width <= 0 || img.height <= 0) return resolve(null);
+            const scale = Math.max(tw / img.width, th / img.height);
+            const sw = tw / scale;
+            const sh = th / scale;
+            const sx = (img.width - sw) / 2;
+            const sy = (img.height - sh) / 2;
+            ctx.drawImage(img, sx, sy, sw, sh, 0, 0, tw, th);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            const comma = dataUrl.indexOf(',');
+            if (comma < 0) return resolve(null);
+            const bin = atob(dataUrl.slice(comma + 1));
+            const out = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            resolve(out);
+          } catch {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = `data:image/png;base64,${base64}`;
+      });
+      if (!bytes || bytes.byteLength === 0 || this.state.project?.dir !== p.dir) return false;
+      this.suppressWatchUntil = Date.now() + 1000;
+      await api().fs.writeBinary(joinPath(p.dir, '.tilewright', 'thumbnail.jpg'), bytes);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async newSceneInProject(name: string): Promise<boolean> {
@@ -835,7 +902,7 @@ class AppStore {
     });
   }
 
-  private async confirmDeparture(leavingProject: boolean): Promise<boolean> {
+  private async confirmDeparture(leavingProject: boolean, onDiscard?: () => void): Promise<boolean> {
     if (!this.state.project) return true;
     await this.autosaveWrite;
     const pendingRecovery = this.state.recovery !== null;
@@ -854,6 +921,7 @@ class AppStore {
         return !scene || (await this.save());
       },
       async () => {
+        onDiscard?.();
         if (scene) await clearAutosave(realFs, this.state.project!.dir, this.state.scenePath!);
         if (leavingProject) {
           for (const key of this.pendingWrites.keys()) this.cancelPendingWrite(key);
@@ -871,8 +939,12 @@ class AppStore {
   async requestCloseProject(): Promise<boolean> {
     return this.navigate('Closing the project', async () => {
       if (!this.state.project) return true;
-      if (!(await this.confirmDeparture(true))) return false;
+      let discarded = false;
+      if (!(await this.confirmDeparture(true, () => { discarded = true; }))) return false;
+      if (!discarded) await this.captureProjectThumbnail().catch(() => false);
       const { studio } = await import('../studio/store');
+      const { tutorial } = await import('../tutorial/store');
+      tutorial.close();
       this.stopProjectWatch();
       window.clearInterval(this.autosaveTimer);
       window.clearTimeout(this.recompileTimer);
@@ -883,7 +955,8 @@ class AppStore {
       this.scriptsAllowed = false;
       this.scriptSources = new Map();
       await this.recompileScripts();
-      this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, recovery: null, selection: [], mode: 'edit' });
+      const recent = await api().recent.list().catch(() => this.state.recent);
+      this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, recovery: null, selection: [], mode: 'edit', recent });
       return true;
     });
   }
@@ -1814,6 +1887,13 @@ class AppStore {
 
   setGizmoSpace(gizmoSpace: 'world' | 'local'): void {
     this.set({ gizmoSpace });
+  }
+
+  setTerrainBrush(patch: Partial<{ radius: number; strength: number }>): void {
+    const cur = this.state.terrainBrush;
+    const radius = Math.max(0.5, Math.min(20, patch.radius ?? cur.radius));
+    const strength = Math.max(0.05, Math.min(2, patch.strength ?? cur.strength));
+    this.set({ terrainBrush: { radius, strength } });
   }
 
   async loadMocapAssets(): Promise<void> {

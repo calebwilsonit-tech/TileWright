@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 /**
@@ -35,7 +35,7 @@ test('Round 2 section 7.7: Claude draws with shapes, SVG and fills, makes tiles 
   await createProjectViaUi(page, 'Drawing', 'empty-iso');
   const dir = path.join(workDir, 'Drawing');
   await page.evaluate(() => window.__store!.updateProjectSettings({ plugins: ['combat', 'inventory', 'story', 'ai', 'lighting', 'storytender', 'example-assistant'] }));
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();

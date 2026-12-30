@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { add, fakePad, noBrowserControls, padTap, setText } from './ui-helpers';
 
 /**
@@ -7,7 +7,7 @@ import { add, fakePad, noBrowserControls, padTap, setText } from './ui-helpers';
  * overview with fog of war and units to click, a hand-drawn world picture with pins from a table, and a dungeon map that fills in
  * room by room (and is kept in the save).
  */
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 const px = (page: Page, x: number, y: number): Promise<{ x: number; y: number }> => page.evaluate(([a, b]) => window.__studioPx!(a!, b!), [x, y]);
 
 test('Add-on: a strategy overview: fog of war, enemies seen only in sight, units to click and to page through with a pad', async () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { launchEditor, shot } from './helpers';
+import { clickMenu, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -29,7 +29,7 @@ test('M17: Claude reads the 3D look and makes the scene realistic, as one approv
   // software WebGL2, for a machine without a graphics card
   const { app, page, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url }, ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']);
   await create3D(page, 'Look Game', 'world-3d-mocap');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -56,7 +56,7 @@ test('M17: Claude reads the 3D look and makes the scene realistic, as one approv
   await page.waitForTimeout(2000);
   await page.screenshot({ path: shot('m17-assistant-realistic.png') });
 
-  await page.getByTestId('btn-undo').click(); // one step takes all of it back
+  await clickMenu(page, 'edit', 'menu-undo'); // one step takes all of it back
   expect(await look(page)).toEqual(before);
   expect(errors).toEqual([]);
   await app.close();

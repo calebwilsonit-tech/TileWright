@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 const band = (page: Page, x: number, y: number) =>
   page.evaluate(([cx, cy]) => {
@@ -35,7 +35,7 @@ test('M15: a blocker can cover every height or only some levels, shown as a walk
   expect(await band(page, 14, 10)).toEqual({ flag: true, band: { low: 3, high: 5 } });
 
   // ---- the same cells seen by walkers at different heights ----
-  await page.locator('.dv-tab').getByText('Layers', { exact: true }).click();
+  await openPanel(page, 'Layers');
   await page.getByTestId('view-collision').click();
   await page.getByTestId('view-collision-level').selectOption('4');
   expect(await page.evaluate(() => window.__store!.state.view.collisionLevel)).toBe(4);

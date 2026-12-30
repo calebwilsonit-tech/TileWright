@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -11,7 +11,7 @@ test('M15: Claude writes minigames, skins, a world map and the sound mix, edits 
   const mock = await MockAnthropic.start();
   const { app, page, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Tool Game', 'starter-room');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -84,10 +84,10 @@ test('M15: Claude writes minigames, skins, a world map and the sound mix, edits 
   expect(labels[0]).toBe('Claude: edit event rows');
   expect(labels).toContain('Claude: change the minigames');
   expect(labels).toContain('Claude: change the world map');
-  await page.getByTestId('btn-undo').click(); // the event row
+  await clickMenu(page, 'edit', 'menu-undo'); // the event row
   expect(await page.evaluate(() => window.__store!.doc!.events.length)).toBe(1);
-  await page.getByTestId('btn-undo').click(); // the prefab
-  await page.getByTestId('btn-undo').click(); // the world map: it was the last story change
+  await clickMenu(page, 'edit', 'menu-undo'); // the prefab
+  await clickMenu(page, 'edit', 'menu-undo'); // the world map: it was the last story change
   expect(await page.evaluate(() => window.__store!.worldMap)).toBeNull();
   expect(await page.evaluate(() => window.__store!.skins.length)).toBe(1);
   expect(errors).toEqual([]);

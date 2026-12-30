@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { cellInfo, cellXY, clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 type Snapshot = Record<string, number>;
 const GRID_PLUS_X: Snapshot = { move_right: 1, move_down: 1 };
@@ -86,7 +86,7 @@ test('M3: build a small game with the editor tools (mouse and keyboard only), sa
   expect(counts).toEqual({ e: 2, r: 1 });
 
   // ---- the walk test says the far bank is reachable from the west bank (over the bridge) ----
-  await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+  await openPanel(page, 'Layers');
   await page.getByTestId('view-collision').check();
   await pickTool(page, 'walktest');
   await clickCell(page, 5, 16);
@@ -119,7 +119,7 @@ test('M3: build a small game with the editor tools (mouse and keyboard only), sa
   await page.screenshot({ path: shot('m3-built.png') });
 
   // ---- close the project and reopen it from the recent list ----
-  await page.getByText('Tilewright 3D', { exact: true }).first().click();
+  await page.getByTestId('btn-home').click();
   await page.getByTestId('project-screen').waitFor();
   await page.getByTestId('recent-item').first().click();
   await page.getByTestId('editor-shell').waitFor();

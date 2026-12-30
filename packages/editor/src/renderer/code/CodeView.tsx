@@ -146,12 +146,28 @@ export default function CodeView() {
 
   // the watch window
   useEffect(() => {
-    const id = window.setInterval(() => {
+    if (mode !== 'play') {
+      setValues({});
+      return;
+    }
+    let cancelled = false;
+    const poll = (): void => {
       const { me, game } = watchContext();
-      void Promise.all(watches.map(async (w) => [w, await evaluateWatch(w, me, game)] as const)).then((pairs) => setValues(Object.fromEntries(pairs)));
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [watches]);
+      if (!me && !game) {
+        setValues({});
+        return;
+      }
+      void Promise.all(watches.map(async (w) => [w, await evaluateWatch(w, me, game)] as const)).then((pairs) => {
+        if (!cancelled) setValues(Object.fromEntries(pairs));
+      });
+    };
+    poll();
+    const id = window.setInterval(poll, 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [watches, mode]);
 
   const saveWatches = (next: string[]): void => {
     setWatches(next);
@@ -240,11 +256,18 @@ export default function CodeView() {
             </ul>
           </div>
           <div className="code-col" data-testid="watch-window">
-            <h4>Watch {mode === 'play' ? '' : '(while the game runs)'}</h4>
+            <h4>Watch</h4>
+            {mode !== 'play' && <p className="hint">Start Play to watch values</p>}
             <ul className="plain">
               {watches.map((w) => (
                 <li key={w} className="watch">
-                  <code>{w}</code> = <span data-testid={`watch-value-${w}`}>{values[w] ?? ''}</span>{' '}
+                  <code>{w}</code>
+                  {mode === 'play' && (
+                    <>
+                      {' '}
+                      = <span data-testid={`watch-value-${w}`}>{values[w] ?? ''}</span>
+                    </>
+                  )}{' '}
                   <button className="small" aria-label={`Stop watching ${w}`} onClick={() => saveWatches(watches.filter((x) => x !== w))}>
                     x
                   </button>

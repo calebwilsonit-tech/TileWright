@@ -15,7 +15,9 @@ test('M1: the square walks on the tiled floor and the camera follows', async () 
     if (m.type() === 'error') errors.push(m.text());
   });
 
-  await page.getByTestId('open-sample-m1').click();
+  await page.evaluate(() => {
+    window.location.hash = '#sample-m1';
+  });
   await page.waitForFunction(() => window.__sample !== undefined);
   await page.waitForTimeout(300);
   await page.screenshot({ path: shot('m1-start.png') });

@@ -25,6 +25,6 @@ export function applyAccessibility(a: Accessibility): void {
   document.documentElement.classList.toggle('reduce-motion', a.reduceMotion);
   setColourBlindSafe(a.colourBlind);
   exposeForTests('__palette', PALETTE);
-  document.dispatchEvent(new CustomEvent('tw:palette'));
+  document.dispatchEvent(new CustomEvent('tw:colour-palette'));
   void import('./commands').then((m) => m.viewportRef.current?.requestRedraw());
 }

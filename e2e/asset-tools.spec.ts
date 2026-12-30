@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 /**
@@ -46,7 +46,7 @@ test('asset tools: a modelling script runs only when allowed, and Blender’s fi
     await createProjectViaUi(page, 'Model Game', 'empty-iso');
     const models = path.join(workDir, 'Model Game', 'assets', 'models');
     const made = () => (fs.existsSync(models) ? fs.readdirSync(models).sort() : []);
-    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await openPanel(page, 'Claude');
     await page.getByTestId('key-input').fill(KEY);
     await page.getByTestId('key-save').click();
     await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -131,7 +131,7 @@ test('asset tools: the question before a script runs shows all of it, and the an
     const project = path.join(workDir, 'Asking Game');
     const models = path.join(project, 'assets', 'models');
     const made = () => (fs.existsSync(models) ? fs.readdirSync(models).sort() : []);
-    await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+    await openPanel(page, 'Claude');
     await page.getByTestId('key-input').fill(KEY);
     await page.getByTestId('key-save').click();
     await expect(page.getByTestId('key-saved')).toBeVisible();

@@ -1,4 +1,5 @@
-import { FACING_NAMES, GRAVITY_DIRS, GRAVITY_NAMES, type Animator, type EntityData, type GravityDir, type RegionData } from '@tilewright/runtime';
+import { C3D, FACING_NAMES, GRAVITY_DIRS, GRAVITY_NAMES, type Animator, type EntityData, type GravityDir, type RegionData } from '@tilewright/runtime';
+import { Icon } from '../components/Icons';
 import { behaviorList } from '@tilewright/behaviors';
 import { CollisionLayerFields } from './CollisionLayers';
 import { MissingPluginData } from './MissingPluginData';
@@ -22,7 +23,7 @@ const SHAPES = [
   { value: 'box', label: 'Box' },
   { value: 'diamond', label: 'Flat diamond' },
 ];
-const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals', 'transform3d', 'mesh3d', 'light3d', 'camera3d', 'particles3d', 'body3d', 'vehicle3d', 'dirt3d']);
+const KNOWN = new Set(['transform', 'sprite', 'collider', 'playerController', 'body', 'animator', 'meta', 'signals', 'transform3d', 'mesh3d', 'face3d', 'light3d', 'camera3d', 'particles3d', 'body3d', 'vehicle3d', 'dirt3d']);
 const isHidden = (k: string): boolean => KNOWN.has(k) || k.startsWith('state:') || behaviorList().some((b) => b.id === k);
 
 function comp<T extends Rec>(e: EntityData, name: string): T | undefined {
@@ -140,14 +141,20 @@ function EntityInspector({ ids }: { ids: string[] }) {
       (x.components[name] as Rec)[key] = value;
     });
 
+  const hasTransform3D = Boolean(e.components[C3D.Transform3D]);
+  const show2DPosition = Boolean(t) && (!is3D || !hasTransform3D);
+
   return (
     <div data-testid="inspector-entity">
-      <h3>{e.name}</h3>
+      <h3 className="tw-btn-icon" style={{ textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--fg)' }}>
+        <Icon name={e.tags.includes('player') || e.components.mocapAvatar ? 'person' : 'cube'} size={15} />
+        <span>{e.name}</span>
+      </h3>
       <PrefabBanner entity={e} />
       <TextField testId="insp-name" label="Name" value={e.name} onCommit={(v) => edit('Rename object', (x) => (x.name = v.trim() || x.name))} />
       <TextField label="Tags (comma separated)" value={e.tags.join(', ')} onCommit={(v) => edit('Change tags', (x) => (x.tags = v.split(',').map((q) => q.trim()).filter(Boolean)))} />
-      {t && (
-        <fieldset>
+      {show2DPosition && t && (
+        <fieldset data-testid="insp-position-2d">
           <legend>Position</legend>
           <NumberField testId="insp-x" label="X" step={0.5} value={t.x} onCommit={(v) => setC('transform', 'x', v, 'Move object')} />
           <NumberField testId="insp-y" label="Y" step={0.5} value={t.y} onCommit={(v) => setC('transform', 'y', v, 'Move object')} />
@@ -242,12 +249,9 @@ function SceneInspector() {
   const resize = (w: number, h: number): void => {
     if (w !== doc.map.width || h !== doc.map.height) doc.resizeMap(w, h);
   };
-  return (
-    <div data-testid="inspector-scene">
-      <h3>Scene</h3>
-      <TextField label="Scene name" value={doc.name} onCommit={(v) => doc.rename(v.trim() || doc.name)} />
-      {is3D && <SceneEnvironment3DSection />}
-      <fieldset>
+  const mapControls2D = (
+    <>
+      <fieldset data-testid="scene-map-size-2d">
         <legend>Map size (cells)</legend>
         <NumberField testId="scene-w" label="Width" min={4} max={256} value={doc.map.width} onCommit={(v) => resize(Math.round(v), doc.map.height)} />
         <NumberField testId="scene-h" label="Height" min={4} max={256} value={doc.map.height} onCommit={(v) => resize(doc.map.width, Math.round(v))} />
@@ -278,6 +282,17 @@ function SceneInspector() {
         {doc.blockRules.runtime && <NumberField testId="scene-blocks-limit" label="Most edits one run may make" min={1} max={100000} value={doc.blockRules.limit} onCommit={(v) => doc.setBlockRules({ ...doc.blockRules, limit: Math.round(v) })} />}
         <p className="hint">Off, nothing changes the blocks while the game runs. On, Quick Actions "Place a block" and "Break a block" and the scripts' setBlock and breakBlock work, up to the limit; what they did is saved with the game.</p>
       </fieldset>
+    </>
+  );
+  return (
+    <div data-testid="inspector-scene">
+      <h3>Scene</h3>
+      <TextField label="Scene name" value={doc.name} onCommit={(v) => doc.rename(v.trim() || doc.name)} />
+      {is3D ? (
+        <SceneEnvironment3DSection />
+      ) : (
+        mapControls2D
+      )}
       <p className="hint">
         {doc.entities.length} object{doc.entities.length === 1 ? '' : 's'}, {doc.regions.length} region{doc.regions.length === 1 ? '' : 's'}. Project: {project?.project.name}
       </p>

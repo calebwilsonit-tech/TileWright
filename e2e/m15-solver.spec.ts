@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 const byName = (page: Page, name: string): Promise<string> => page.evaluate((n) => window.__store!.doc!.entities.find((e) => e.name === n)!.id, name);
 
@@ -12,7 +12,7 @@ async function dragEntities(page: Page, a: string, b: string): Promise<void> {
   await page.mouse.up();
 }
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 test('M15: the puzzle solver searches echoes, plates, levers and crates until the bot can reach the goal', async () => {
   test.setTimeout(240_000);

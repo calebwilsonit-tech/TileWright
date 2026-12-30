@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useMemo, useState } from 'react';
 import { actionPinsOf, behaviorList, eventPinsOf } from '@tilewright/behaviors';
 import { store, useApp } from './store';
@@ -43,7 +44,7 @@ export function ConnectDialog() {
 
   if (!canSignal && !canAction) {
     return (
-      <div className="modal-backdrop" onMouseDown={close}>
+      <ModalBackdrop dismiss={close}>
         <div className="dialog" role="alertdialog" aria-label="Cannot connect" data-testid="connect-impossible" onMouseDown={(e) => e.stopPropagation()}>
           <h2>These two cannot be wired</h2>
           <p>
@@ -55,7 +56,7 @@ export function ConnectDialog() {
             <button onClick={close}>OK</button>
           </div>
         </div>
-      </div>
+      </ModalBackdrop>
     );
   }
 
@@ -78,7 +79,7 @@ export function ConnectDialog() {
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
+    <ModalBackdrop dismiss={close}>
       <div className="dialog" role="dialog" aria-label="Connect with a wire" data-testid="connect-dialog" onMouseDown={(ev2) => ev2.stopPropagation()}>
         <h2>Connect with a wire</h2>
         <div className="row">
@@ -145,6 +146,6 @@ export function ConnectDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

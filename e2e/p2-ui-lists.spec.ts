@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickCell, createProjectViaUi, launchEditor, pickTool } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name), count: () => page.locator('.dv-tab').getByText(name, { exact: true }).count() });
 const outline = (page: Page, name: string) => page.getByTestId(`ui-outline-${name}`);
 const add = (page: Page, type: string) => page.getByTestId(`ui-palette-${type}`).click();
 

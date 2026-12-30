@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 
 /**
  * The one test that talks to the real Anthropic API. It is skipped unless you provide a key:
@@ -16,7 +16,7 @@ test('live: Claude answers a question about the open scene using the editor tool
   test.setTimeout(180_000);
   const { app, page } = await launchEditor();
   await createProjectViaUi(page, 'Live Game', 'starter-room');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(key!);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();

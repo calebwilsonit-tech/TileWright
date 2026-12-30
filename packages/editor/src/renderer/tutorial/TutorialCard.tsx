@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { TUTORIAL_STEPS } from './steps';
 import { tutorial, useTutorial } from './store';
 
 /** The tutorial's card: where you are, what to do, and a gentle pulse around the things to use. */
@@ -8,7 +7,9 @@ export function TutorialCard() {
   const index = useTutorial((s) => s.index);
   const finishedAt = useTutorial((s) => s.finishedAt);
   const startedAt = useTutorial((s) => s.startedAt);
-  const step = TUTORIAL_STEPS[index];
+  useTutorial((s) => s.lesson);
+  const steps = tutorial.steps;
+  const step = steps[index];
   const manual = step !== undefined && step.done === undefined;
 
   useEffect(() => {
@@ -35,14 +36,14 @@ export function TutorialCard() {
   }, [active, index, step]);
 
   if (!active || !step) return null;
-  const last = index === TUTORIAL_STEPS.length - 1;
+  const last = index === steps.length - 1;
   const minutes = finishedAt ? Math.max(1, Math.round((finishedAt - startedAt) / 60_000)) : null;
   return (
     <aside className="tutorial-card" role="complementary" aria-label="Tutorial" data-testid="tutorial" data-step={step.id}>
       <p className="tutorial-progress" data-testid="tutorial-progress">
-        Step {index + 1} of {TUTORIAL_STEPS.length}
+        Step {index + 1} of {steps.length}
         <span className="bar" aria-hidden="true">
-          <span style={{ width: `${((index + 1) / TUTORIAL_STEPS.length) * 100}%` }} />
+          <span style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
         </span>
       </p>
       <h3 data-testid="tutorial-title">{step.title}</h3>

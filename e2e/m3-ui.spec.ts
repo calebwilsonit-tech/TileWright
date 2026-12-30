@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cellInfo, clickCell, createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { cellInfo, clickCell, clickMenu, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 async function entityId(page: import('@playwright/test').Page, name: string): Promise<string> {
   return page.evaluate((n) => window.__store!.doc!.entities.find((e) => e.name === n)!.id, name);
@@ -63,7 +63,7 @@ test('M3: objects, inspector, copy/paste, problems, palette, shortcuts, themes, 
   expect(await page.evaluate(() => window.__store!.state.view.grid)).toBe(!gridBefore);
 
   // ---- rebind a shortcut and use it ----
-  await page.getByRole('button', { name: 'Shortcuts' }).click();
+  await clickMenu(page, 'view', 'menu-shortcuts');
   await page.getByTestId('rebind-view.grid').click();
   await page.keyboard.press('F2');
   await expect(page.getByTestId('keys-view.grid')).toHaveText('F2');
@@ -78,7 +78,7 @@ test('M3: objects, inspector, copy/paste, problems, palette, shortcuts, themes, 
   await expect(page.getByTestId('tool-options')).toContainText('Paint the chosen tile');
 
   // ---- a locked layer refuses edits, with an explanation ----
-  await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+  await openPanel(page, 'Layers');
   await page.getByTestId('lock-ground').check();
   const tileBefore = (await cellInfo(page, 3, 3)).tile;
   await page.getByTestId('tile-stone').click();
@@ -99,19 +99,19 @@ test('M3: objects, inspector, copy/paste, problems, palette, shortcuts, themes, 
   await expect(page.getByTestId('reg-camera')).toBeChecked();
 
   // ---- heights are shown on request ----
-  await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+  await openPanel(page, 'Layers');
   await page.getByTestId('view-heights').check();
   await page.screenshot({ path: shot('m3-ui.png') });
 
   // ---- theme ----
-  await page.getByTestId('btn-theme').click();
+  await clickMenu(page, 'view', 'menu-theme');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('light');
   await page.screenshot({ path: shot('m3-light.png') });
-  await page.getByTestId('btn-theme').click();
+  await clickMenu(page, 'view', 'menu-theme');
 
   // ---- a second scene ----
-  await page.getByTestId('btn-save').click();
-  await page.getByTestId('btn-new-scene').click();
+  await clickMenu(page, 'file', 'menu-save');
+  await clickMenu(page, 'file', 'menu-new-scene');
   await page.getByTestId('new-scene-name').fill('Cave Level');
   await page.getByTestId('new-scene-ok').click();
   await expect(page.getByTestId('scene-select').locator('option')).toHaveCount(2);

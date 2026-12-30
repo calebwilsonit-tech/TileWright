@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useRef, useState } from 'react';
 import { compositeFrame, type SpriteData } from '@tilewright/runtime';
 import { store } from '../app/store';
@@ -113,7 +114,7 @@ export function SpriteList({ onOpen, guard }: { onOpen(name: string): void; guar
 /** Asks what to do with unsaved drawing changes before leaving a sprite. */
 function UnsavedDialog({ name, onSave, onDiscard, onCancel }: { name: string; onSave(): void; onDiscard(): void; onCancel(): void }) {
   return (
-    <div className="modal-backdrop">
+    <ModalBackdrop>
       <div className="dialog" role="alertdialog" aria-label="Unsaved sprite" data-testid="sprite-unsaved">
         <h2>Save changes to “{name}”?</h2>
         <p>You drew on this sprite since the last save.</p>
@@ -127,7 +128,7 @@ function UnsavedDialog({ name, onSave, onDiscard, onCancel }: { name: string; on
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 

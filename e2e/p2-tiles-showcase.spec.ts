@@ -211,6 +211,7 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   await p2.getByTestId('opt-zfrom').fill('0');
   await p2.getByTestId('opt-zto').fill('2');
   await dragCells(p2, [6, 6], [12, 11]);
+  await tab(p2, 'Structures').click();
   await expect(p2.getByTestId('structures-box')).toContainText('7 x 6 cells, levels 0 to 2');
   const levels = async (from: number, to: number): Promise<void> => {
     await p2.getByTestId('box-z1').fill(String(Math.max(from, to)));
@@ -237,9 +238,11 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   // the floor goes (the ground is the floor), and the front wall gets an arch
   await p2.getByTestId('opt-zto').fill('0');
   await dragCells(p2, [7, 7], [11, 10]);
+  await tab(p2, 'Structures').click();
   await p2.getByTestId('box-clear').click();
   await p2.getByTestId('opt-zto').fill('1');
   await dragCells(p2, [9, 11], [9, 11]);
+  await tab(p2, 'Structures').click();
   await p2.getByTestId('box-clear').click();
   expect((await column(9, 11)).map((b) => b[0])).toEqual([2]); // nothing under the lintel
   expect((await column(9, 8)).map((b) => b[0])).toEqual([2]); // only the roof over the room

@@ -216,7 +216,7 @@ export class Viewport3DController {
 
     on(window, 'keydown', (e: KeyboardEvent) => {
       if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
-      if (isTyping(e)) return;
+      if (isTyping(e) || document.querySelector('[aria-modal=true]')) return;
       if (store.state.mode === 'play') return;
 
       const k = e.key.toLowerCase();
@@ -254,6 +254,7 @@ export class Viewport3DController {
       }),
     );
     if (store.doc) this.setDoc(store.doc);
+    this.setBrushParams(store.state.terrainBrush.radius, store.state.terrainBrush.strength);
     this.syncGizmoState();
 
     this.lastTime = performance.now();
@@ -306,6 +307,7 @@ export class Viewport3DController {
       this.garments = store.state.garments;
       this.renderer3d.refreshOutfits();
     }
+    this.setBrushParams(store.state.terrainBrush.radius, store.state.terrainBrush.strength);
     this.syncGizmoState();
     this.editDirty = true;
   }
@@ -506,6 +508,10 @@ export class Viewport3DController {
   setBrushParams(radius: number, strength: number): void {
     this.brushRadius = Math.max(0.5, Math.min(20, radius));
     this.brushStrength = Math.max(0.05, Math.min(2, strength));
+  }
+
+  getBrushParams(): { radius: number; strength: number } {
+    return { radius: this.brushRadius, strength: this.brushStrength };
   }
 
   setShowHelpers(on: boolean): void {

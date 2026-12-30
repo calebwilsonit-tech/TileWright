@@ -44,7 +44,7 @@ export function rallyHeights(): number[] {
 /** A lit desert race that uses every technique in docs/realism.md, one object or setting for each. */
 export const desertRally: TemplateDef = {
   id: 'desert-rally',
-  name: 'Desert Rally (realism showcase)',
+  name: 'Desert Rally',
   description: 'Drive a rusted buggy across dunes and through a mirror-still pool. Procedural sand, rock and rust, soft shadows, ambient occlusion, reflections, caustics, volumetric dust, bloom and ACES, with no texture files.',
   build(name) {
     // the terrain is the ground: the tile map underneath is left open
