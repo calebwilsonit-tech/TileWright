@@ -64,7 +64,38 @@ rows, cols = np.nonzero(changed)
 assert (cols / size).mean() > 0.5 and 0.25 < (rows / size).mean() < 0.62, ((cols / size).mean(), (rows / size).mean())
 was = pics["colour"].copy()
 skinmarks.painted(pics, v, tris, uv[tris], skin("a scaly orc", "orc"), 0.0)
-assert np.abs(pics["colour"] - was).max() < 1e-3  # nothing under the cloth
+assert np.array_equal(pics["colour"], was)  # nothing under the cloth
+
+# mixed skin/cloth mask: positioned scars, birthmarks and single moles change 0 colour and 0 normal pixels under cloth
+where_chest, _ = skinmarks.spot(v, n, free, bones, "chest", "left")
+center_v = int(np.argmin(np.linalg.norm(v - where_chest, axis=1)))
+center_u, center_w = uv[center_v] * size
+yy, xx = np.mgrid[:size, :size].astype(np.float32)
+# underwear boundary cuts directly through the mark (right of center_u is bare, left of center_u - 4 is cloth, with a 4 px feather)
+bare_mask = np.clip((xx - (center_u - 4.0)) / 4.0, 0.0, 1.0).astype(np.float32)
+cloth_px = bare_mask == 0.0
+skin_px = bare_mask == 1.0
+for prompt in ("a man with a scar on his left chest", "a man with a birthmark on his left chest", "a man with a mole on his left chest"):
+    base_c = np.full((size, size, 3), (0.68, 0.56, 0.48), np.float32)
+    base_n = np.full((size, size, 3), (0.48, 0.52, 0.99), np.float32)
+    mpics = {"colour": base_c.copy(), "normal": base_n.copy()}
+    done = skinmarks.placed(mpics, body, marks(prompt), bones, bare_mask, free)
+    assert len(done) == 1, (prompt, done)
+    assert np.abs(mpics["colour"][skin_px] - base_c[skin_px]).max() > 0.01, prompt  # painted onto bare skin
+    assert int((mpics["colour"][cloth_px] != base_c[cloth_px]).any(axis=-1).sum()) == 0, prompt
+    assert int((mpics["normal"][cloth_px] != base_n[cloth_px]).any(axis=-1).sum()) == 0, prompt
+
+# deduplication & cap on repeated / pathological mark prompts
+dup_marks = {"scars": {"much": 0.75, "at": [["chest", "left"]] * 50, "one": True}}
+dpics = {"colour": np.full((size, size, 3), 0.7, np.float32), "normal": np.full((size, size, 3), (0.5, 0.5, 1), np.float32)}
+done_dup = skinmarks.placed(dpics, body, dup_marks, bones, bare_mask, free)
+assert len(done_dup) == 1, done_dup
+
+all_places = [[p, s] for p in ("chest", "back", "belly", "side", "shoulder", "arm", "forearm", "thigh", "knee", "shin", "calf") for s in ("left", "right")]
+many_marks = {k: {"much": 1.0, "at": list(all_places), "one": True} for k in ("birthmark", "moles", "scars")}
+cpics = {"colour": np.full((size, size, 3), 0.7, np.float32), "normal": np.full((size, size, 3), (0.5, 0.5, 1), np.float32)}
+done_cap = skinmarks.placed(cpics, body, many_marks, bones, np.ones((size, size), np.float32), free)
+assert len(done_cap) == skinmarks.MAX_PLACED, (len(done_cap), skinmarks.MAX_PLACED)
 
 # muscles: more, less, or untouched to the last bit
 lump = 6 * np.sin(v[:, 1] / 12) * (np.abs(v[:, 1] + 550) < 200)

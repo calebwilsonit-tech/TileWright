@@ -9,6 +9,7 @@ from neck import smooth
 from torso import noise
 
 SPREAD = ("chest", "shoulder", "forearm", "belly", "back", "thigh", "arm", "side")  # where scars without a place are, one after the other
+MAX_PLACED = 12  # cap total positioned marks per character so repeated prompts stay bounded
 
 
 def scattered(v, tris, apart, seed):
@@ -293,7 +294,9 @@ def painted(pics, v, faces, tex, skin, much):
     dot = float(np.sqrt(size(A.verts[A.tris]) / size(room)))
     much = much if np.isscalar(much) else cv2.resize(np.asarray(much, np.float32), (whole, whole))[..., None]
     gy, gx = np.gradient(got[..., 0], dot)
-    pics["colour"] = pt.enc(np.clip(hands.lin(np.asarray(pics["colour"], np.float32)) * np.exp(got[..., 1:] * much), 0, 1)).astype(np.float32)
+    orig_colour = np.asarray(pics["colour"], np.float32)
+    new_colour = pt.enc(np.clip(hands.lin(orig_colour) * np.exp(got[..., 1:] * much), 0, 1)).astype(np.float32)
+    pics["colour"] = new_colour if np.isscalar(much) and much > 0 else np.where(much > 0, new_colour, orig_colour)
     normal = np.asarray(pics["normal"], np.float32).copy()
     normal[..., :2] -= 0.5 * np.clip(np.stack([gx, gy], 2), -0.9, 0.9) * much
     pics["normal"] = normal
@@ -301,7 +304,7 @@ def painted(pics, v, faces, tex, skin, much):
 
 
 def placed(pics, body, marks, bones, bare, free):
-    """Scars, and single moles and birthmarks that were given a place on the body. `free`: which corners are bare skin."""
+    """Scars, and single moles and birthmarks that were given a place on the body. `bare`: optional full-resolution 0..1 skin mask; `free`: which corners are bare skin."""
     import paint as pt
     from face.maths import vertex_normals
     from neck import drawn_on
@@ -309,6 +312,8 @@ def placed(pics, body, marks, bones, bare, free):
     n, done = vertex_normals(body.verts, np.array(body.faces)), []
     taken = pt.Atlas(body.verts, body.faces, body.tex, pics["colour"].shape[0]).mask
     for key in ("birthmark", "moles", "scars"):
+        if len(done) >= MAX_PLACED:
+            break
         if key not in marks or key == "moles" and not marks[key]["one"]:
             continue
         m, spots = marks[key], []
@@ -319,7 +324,9 @@ def placed(pics, body, marks, bones, bare, free):
                 spots += [(p, "left" if i % 2 == 0 else "right") for i, p in enumerate(SPREAD[: {0.45: 3, 0.75: 5}.get(m["much"], 8)] if key == "scars" else ("shoulder",))]
             else:
                 spots += [(place, side or "left")] + ([] if m["one"] or side else [(place, "right")])
-        for i, (place, side) in enumerate(spots):
+        for i, (place, side) in enumerate(dict.fromkeys(spots)):
+            if len(done) >= MAX_PLACED:
+                break
             got = spot(body.verts, n, free, bones, place, side)
             if got is None:
                 print(f"skin: no bare place for a {key} on the {side} {place}")
@@ -327,10 +334,11 @@ def placed(pics, body, marks, bones, bare, free):
             turn = (0.65, -0.5, 1.1, -0.9, 0.35, 1.3, -0.2, 0.9)[i % 8] * (1 if side == "left" else -1)
             if key == "scars":
                 long = (34, 27, 31, 24, 36, 29, 33, 22)[i % 8]
-                drawn_on(pics, body, *got, long + 7, taken, scar(turn, long, 2.5, i + 1.0))
+                drawn_on(pics, body, *got, long + 7, taken, scar(turn, long, 2.5, i + 1.0), mask=bare)
             else:
                 size = 13.0 if key == "birthmark" else 2.6
-                drawn_on(pics, body, *got, size * 1.6 + 2, taken, blot(size, (-0.28, -0.62, -0.66) if key == "birthmark" else (-0.85, -1.15, -1.2), 0.0 if key == "birthmark" else 0.6, i + 1.0))
+                drawn_on(pics, body, *got, size * 1.6 + 2, taken, blot(size, (-0.28, -0.62, -0.66) if key == "birthmark" else (-0.85, -1.15, -1.2), 0.0 if key == "birthmark" else 0.6, i + 1.0), mask=bare)
             done.append(f"{key} {side} {place} at {got[0].round()}")
     if done:
         print("skin: " + "; ".join(done))
+    return done

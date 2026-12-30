@@ -231,9 +231,10 @@ def nipples(v, tris, arm, bones, p, c):
     return spots
 
 
-def drawn_on(pics, body, at, frame, reach, taken, paint):
+def drawn_on(pics, body, at, frame, reach, taken, paint, mask=None):
     """A small thing painted onto the body: `paint` gets the places round `at` (right and up, mm), how far they are, and their colour (linear), and gives the
-    new colour, the slope of the surface right and up there, and how much of what was there goes. Changes the body's pictures."""
+    new colour, the slope of the surface right and up there, and how much of what was there goes. `mask`: optional full-resolution 0..1 skin mask; nothing
+    changes where it is 0. Changes the body's pictures."""
     import cv2
     from scipy.spatial import cKDTree
 
@@ -242,27 +243,55 @@ def drawn_on(pics, body, at, frame, reach, taken, paint):
 
     v, faces, whole = body.verts, np.array(body.faces), pics["colour"].shape[0]
     near = np.flatnonzero(np.linalg.norm(v[faces] - at, axis=2).min(1) < reach + 5)
+    if not len(near):
+        return
     A = pt.Atlas(v, faces[near], [body.tex[i] for i in near], whole)
     ys, xs = np.nonzero(A.mask)
+    if not len(ys):
+        return
     q = (A.pos[ys, xs] - at) @ frame.T
-    d = np.where((A.nrm[ys, xs] @ frame[2] > 0.2) & (np.abs(q[:, 2]) < 30), np.linalg.norm(q[:, :2], axis=1), 99.0)
-    c, slope, clear = paint(q[:, :2], d, hands.lin(pics["colour"][ys, xs]))
+    d = np.where((A.nrm[ys, xs] @ frame[2] > 0.2) & (np.abs(q[:, 2]) < 30), np.linalg.norm(q[:, :2], axis=1), reach + 1.0)
+    old_lin = hands.lin(pics["colour"][ys, xs])
+    c, slope, clear = paint(q[:, :2], d, old_lin)
     fine = A.nrm.copy()
     lean = A.nrm[ys, xs] + slope @ frame[:2]
     fine[ys, xs] = lean / np.maximum(np.linalg.norm(lean, axis=1, keepdims=True), 1e-9)
     fine = pt.tangent_normals(A, fine)[ys, xs] * 0.5 + 0.5
     flat = np.float32([0.5, 0.5, 1])
+    if mask is not None:
+        mask = np.asarray(mask, np.float32)
+        if mask.shape != (whole, whole):
+            mask = cv2.resize(mask, (whole, whole), interpolation=cv2.INTER_LINEAR)
+        mask = np.clip(mask, 0.0, 1.0)
+        w = np.where(d < reach, mask[ys, xs], np.float32(0.0))
+    else:
+        w = (d < reach).astype(np.float32)
+    active = w > 0
     touched = np.zeros((whole, whole), bool)
-    touched[ys, xs] = d < reach
-    for key, new in (("colour", pt.enc(np.clip(c, 0, 1))), ("normal", flat + (pics["normal"][ys, xs] - flat) * (1 - clear) + fine - flat)):
-        pics[key][ys, xs] = np.where((d < reach)[:, None], new, pics[key][ys, xs])
+    touched[ys, xs] = active
+    if not active.any():
+        return
+    w3 = w[:, None]
+    new_col = pt.enc(np.clip(old_lin * (1 - w3) + c * w3, 0, 1))
+    new_nrm = flat + (pics["normal"][ys, xs] - flat) * (1 - clear * w3) + (fine - flat) * w3
+    for key, new in (("colour", new_col), ("normal", new_nrm)):
+        pics[key][ys, xs] = np.where(active[:, None], new, pics[key][ys, xs])
     # past the edge of a piece of the layout the picture goes on as it is at the edge
-    rows, cols = np.nonzero(cv2.dilate(touched.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool) & ~taken)
+    dilated = cv2.dilate(touched.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool) & ~taken
+    if mask is not None:
+        dilated &= mask > 0
+    rows, cols = np.nonzero(dilated)
     on = np.stack(np.nonzero(touched), 1)
-    if len(rows):
+    if len(rows) and len(on):
         i = cKDTree(on).query(np.stack([rows, cols], 1))[1]
-        for key in ("colour", "normal"):
-            pics[key][rows, cols] = pics[key][tuple(on[i].T)]
+        src = tuple(on[i].T)
+        if mask is None:
+            for key in ("colour", "normal"):
+                pics[key][rows, cols] = pics[key][src]
+        else:
+            gw = mask[rows, cols][:, None]
+            for key in ("colour", "normal"):
+                pics[key][rows, cols] = pics[key][rows, cols] * (1 - gw) + pics[key][src] * gw
 
 
 def marked(pics, body, spots, taken):
@@ -546,10 +575,11 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     up = lambda x: cv2.resize(pt.grow(hands._onto(A, ys, xs, x.astype(np.float32)), A.mask, 8), (whole, whole))  # noqa: E731
     is_skin, rng = np.ones(len(p), np.float32), np.random.default_rng(0)
     skin = lambda x: np.ones(x.shape[:-1], np.float32)  # noqa: E731
-    deep, bare, wear, spots, pit = np.full(len(p), -500.0), np.ones((whole, whole), np.float32), None, [], None
+    deep, bare, prot, wear, spots, pit = np.full(len(p), -500.0), np.ones((whole, whole), np.float32), np.zeros((whole, whole), np.float32), None, [], None
     if cloth is None:
         v, tris = body.verts, np.array(body.faces)
         plain = blank(v, arms(v, vertex_normals(v, tris), bones), bones)
+        prot_pre = up(blank(p, arms(p, A.nrm[ys, xs], bones), bones))
         torso.shaped(v, tris, (1 - plain) * smooth(0, 25, top - v[:, 1]) * smooth(20, 90, v[:, 1] - max(bones["leftFoot"][1], bones["rightFoot"][1])), build, bones)
         eased(v, tris, 0.6 * plain, 40)
         levelled(v, tris, plain * smooth(bones["hips"][1], bones["spine"][1], v[:, 1]))
@@ -611,13 +641,19 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
         bare, line = rows[..., 0], rows[..., 1]
         del B
 
-    # what plain skin has of its own
+    # what plain skin has of its own (and, for creatures, where the protected blank regions lie)
     B = pt.Atlas(v, body.faces, body.tex, whole)
     own_ = np.zeros((whole, whole, 3), np.float32)
     for j in range(0, whole, 256):
         m = B.mask[j : j + 256]
-        own_[j : j + 256][m] = np.stack(torso.skin(B.pos[j : j + 256][m]), 1)
+        if m.any():
+            q = B.pos[j : j + 256][m]
+            own_[j : j + 256][m] = np.stack(torso.skin(q), 1)
+            if cloth is None:
+                prot[j : j + 256][m] = blank(q.astype(float), arms(q.astype(float), B.nrm[j : j + 256][m], bones), bones)
     own_ = pt.grow(own_, B.mask, 8)
+    if cloth is None:
+        prot = np.clip(np.maximum(prot_pre, pt.grow(prot, B.mask, 8)), 0.0, 1.0)
     del B
     size_ = lambda q: np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()  # noqa: E731
     dot = float(np.sqrt(size_(v[tris]) / size_(np.pad(np.array(body.tex, float) * whole, ((0, 0), (0, 0), (0, 1))))))  # how many mm a dot of the pictures is
@@ -640,28 +676,34 @@ def evened(pics, body, goal, cloth=None, bones=None, top=0.0, chest=False, size=
     gain = plain / np.maximum(near, 1e-4) * np.clip((near / np.maximum(broad(good, 14.0, 64, 120000), 1e-4)) ** 0.55, 0.6, 1.6)
     print(f"skin: {(deep < 0).mean() * 100:.0f}% of the body is bare")
     light, tint = (0.03, 0.02) if wear is None else (0.012, 0.008)  # what the pictures hold beyond that is their light, their seams and blotches
-    was, f, own = hands.lin(colour), bare[..., None], skin(colour)[..., None]
+    open_skin = (bare * (1.0 - prot)).astype(np.float32)
+    was, f, open_f, own = hands.lin(colour), bare[..., None], open_skin[..., None], skin(colour)[..., None]
     gain = up(np.clip(gain, 0.3, 4))
     new = f * calm(own * was * gain + (1 - own) * plain, plain, tint, light)
     if "tattoos" in marks and (ink := inked(even := was * gain, plain, p, up, bones, marks["tattoos"]["at"], dot)) is not None:
-        new = new * (1 - ink) + f * ink * np.minimum(even, plain * 1.1)  # nobody but the pictures knows what it looks like
-    flat = np.float32(0.94) if wear else up(np.maximum(0.85, 0.95 * blank(p, arms(p, A.nrm[ys, xs], bones), bones)))[..., None]  # a creature may keep a little
-    flat = flat * np.float32((1 - 0.22 * max(build, 0)) * (1 - 0.45 * formed))  # carved deep is what was asked for
+        ink = ink * open_f
+        new = new * (1 - ink) + ink * np.minimum(even, plain * 1.1)  # nobody but the pictures knows what it looks like
+    keep = np.float32((1 - 0.22 * max(build, 0)) * (1 - 0.45 * formed))  # carved deep is what was asked for
     if wear is not None:
+        flat = np.float32(0.94) * keep
         cloths = np.median(c[(is_skin < 0.1) & (deep > 8)], 0)
         new += (1 - f) * calm((1 - own) * was + own * cloths, cloths, 0.008, 0.02) * (1 - line[..., None])
-    new *= np.exp((own_[..., 1:2] + own_[..., 2:] * np.float32([0.6, -0.5, -0.5])) * f)
+    else:
+        flat = (np.float32(0.85) * keep * (1 - prot) + np.float32(0.95) * prot)[..., None]  # protected creature regions stay >=95% smooth
+    new *= np.exp((own_[..., 1:2] + own_[..., 2:] * np.float32([0.6, -0.5, -0.5])) * open_f)
     pics["colour"] = pt.enc(np.clip(new, 0, 1)).astype(np.float32)
     # a plain body: the generated one is carved deeper than skin is
     pics["normal"] = (pics["normal"] * (1 - flat) + np.float32([0.5, 0.5, 1]) * flat).astype(np.float32)
     gy, gx = np.gradient(own_[..., 0], dot)  # and skin's own fine lines, everywhere alike
-    pics["normal"][..., :2] -= 0.5 * np.stack([gx, gy], 2) * f
+    pics["normal"][..., :2] -= 0.5 * np.stack([gx, gy], 2) * open_f
     if spots:
         marked(pics, body, spots, mask)
     if pit:
-        drawn_on(pics, body, *pit, 34, mask, lambda q, d, c: (*torso.sunk(q, c), 1 - smooth(8, 16, d)[:, None]))
+        drawn_on(pics, body, *pit, 34, mask, lambda q, d, c: (*torso.sunk(q, c), 1 - smooth(8, 16, d)[:, None]), mask=bare)
     half = cv2.resize(bare, pics["surface"].shape[1::-1])
+    prot_half = cv2.resize(prot, pics["surface"].shape[1::-1])
     own = 0.4 * (1 - half)  # skin shines alike all over, and the folds that shaded it are gone
     pics["surface"][..., 1] = pics["surface"][..., 1] * own + (1 - own) * (0.52 * half + 0.9 * (1 - half))
-    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 - 0.7 * (1 - 0.5 * max(build, 0)) * half)
-    return bare
+    ao_clear = (0.7 * (1 - 0.5 * max(build, 0)) * (1 - prot_half) + 0.95 * prot_half) * half
+    pics["surface"][..., 0] = 1 - (1 - pics["surface"][..., 0]) * (1 - ao_clear)
+    return open_skin

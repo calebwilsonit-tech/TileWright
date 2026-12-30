@@ -39,7 +39,7 @@ def read(prompt):
     t = spoken(prompt or "")
     if not t:
         return {"problem": WHO}
-    for pattern, problem in (("young", ADULTS), ("lewd", NEUTRAL), ("clothed", CLOTHES)):
+    for pattern, problem in (("young", ADULTS), ("age_compare", ADULTS), ("lewd", NEUTRAL), ("clothed", CLOTHES)):
         if found(RULES[pattern], t):
             return {"problem": problem}
 
@@ -59,8 +59,8 @@ def read(prompt):
     if strange:
         return {"problem": f'"{strange[:40]}" is not a word a base body\'s description can have. Use only plain words for age, build, skin, face and hair.'}
 
-    words = re.findall("[a-z]+", rest)
-    has = lambda names: any(w in names for w in words)  # noqa: E731
+    orig_words = re.findall("[a-z]+", t)
+    has = lambda names: any(w in names for w in orig_words)  # noqa: E731
     woman, man, elf = has(RULES["woman"]), has(RULES["man"]), has(RULES["elf"])
     if woman and man:
         return {"problem": "Describe one person: a man or a woman."}

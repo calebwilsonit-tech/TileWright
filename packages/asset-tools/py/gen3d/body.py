@@ -876,8 +876,10 @@ def marked(marks, pics, body, head, face, wiped, their, at, about, bones, naked)
             skinmarks.painted(their, hv, hf, ht, skin, 0.6)
     uv = np.array(body.tex, float)
     room = (np.clip(uv, 0, 1 - 1e-6) * len(naked)).astype(int)
-    free = np.zeros(len(body.verts))
-    np.maximum.at(free, tris.ravel(), naked[room[..., 1], room[..., 0]].ravel())
+    seen = np.zeros(len(body.verts), bool)
+    seen[tris.ravel()] = True
+    free = np.where(seen, 1.0, 0.0)
+    np.minimum.at(free, tris.ravel(), naked[room[..., 1], room[..., 0]].ravel())
     skinmarks.placed(pics, body, marks, bones, naked, free)
 
 

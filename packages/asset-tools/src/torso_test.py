@@ -20,7 +20,12 @@ v = np.stack([x, y - 0.5 * pec, curve + pec + wart - slit], 1)
 at = np.arange(len(x)).reshape(len(h), -1)
 quads = np.stack([at[:-1, :-1], at[:-1, 1:], at[1:, 1:], at[1:, :-1]], -1).reshape(-1, 4)
 tris = np.concatenate([quads[:, :3], quads[:, [0, 2, 3]]])
-bones = {"hips": (0, -760, -160), "spine": (0, -670, -150), "chest": (0, -500, -140), "leftUpperArm": (200, -260, -160), "rightUpperArm": (-200, -260, -160), "leftFoot": (90, -1700, -160), "rightFoot": (-90, -1700, -160)}
+bones = {
+    "hips": (0, -760, -160), "spine": (0, -670, -150), "chest": (0, -500, -140),
+    "leftUpperArm": (200, -260, -160), "rightUpperArm": (-200, -260, -160),
+    "leftHand": (560, -680, -160), "rightHand": (-560, -680, -160),
+    "leftFoot": (90, -1700, -160), "rightFoot": (-90, -1700, -160),
+}
 bones = {k: np.array(q, float) for k, q in bones.items()}
 free, limb = (y > -730).astype(float), np.zeros(len(x))
 
@@ -58,6 +63,29 @@ kept = [t.copy() for t in taken]
 assert not torso.unfolded(taken, v, tris, place, frame) and np.array_equal(taken, kept)
 # cloth over it: nothing to paint
 assert torso.settled(was.copy(), tris, limb, bones, (y > -600).astype(float)) is None
+
+# muscular torso with wrist bones passed: stronger muscle relief and wrist fade-out verified directly
+musc = was.copy()
+mplace, _ = torso.settled(musc, tris, limb, bones, free, build=1.0)
+assert mplace is not None and np.array_equal(musc[free == 0], was[free == 0])
+# direct wrist fade-out test on a forearm tube ending at leftHand
+a_ang, a_len = np.meshgrid(np.linspace(-np.pi, np.pi, 37), np.arange(0.0, 261.0, 6.0))
+a_r = 45.0 + 4.0 * np.sin(a_len / 11.0)  # muscle-scale ripples along the forearm
+arm_v = np.stack([a_len, a_r * np.sin(a_ang), a_r * np.cos(a_ang)], -1).reshape(-1, 3)
+arm_at = np.arange(len(arm_v)).reshape(a_ang.shape)
+arm_q = np.stack([arm_at[:-1, :-1], arm_at[:-1, 1:], arm_at[1:, 1:], arm_at[1:, :-1]], -1).reshape(-1, 4)
+arm_tris = np.concatenate([arm_q[:, :3], arm_q[:, [0, 2, 3]]])
+arm_bones = {"leftHand": np.array([0.0, 0.0, 0.0]), "rightHand": np.array([-900.0, 0.0, 0.0])}
+arm_was = arm_v.copy()
+torso.shaped(arm_v, arm_tris, np.ones(len(arm_v)), 1.0, arm_bones)
+d_wrist = np.linalg.norm(arm_was - arm_bones["leftHand"], axis=1)
+moved = np.linalg.norm(arm_v - arm_was, axis=1)
+near_wrist = d_wrist <= 50.0
+mid_arm = (d_wrist > 75.0) & (d_wrist < 125.0)
+far_arm = (d_wrist > 165.0) & (arm_was[:, 0] < 235.0)
+assert near_wrist.any() and mid_arm.any() and far_arm.any()
+assert np.array_equal(arm_v[near_wrist], arm_was[near_wrist])  # exact 0 displacement within 50 mm of wrist
+assert moved[far_arm].mean() > 0.4 and moved[mid_arm].mean() < moved[far_arm].mean(), (moved[mid_arm].mean(), moved[far_arm].mean())
 
 # the skin's own pattern is one through all of space, and a small thing
 p = np.random.default_rng(0).uniform(-900, 900, (20000, 3)).astype(np.float32)

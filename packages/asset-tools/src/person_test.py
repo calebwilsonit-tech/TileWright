@@ -88,6 +88,22 @@ assert at("a woman without freckles or scars, with a mole on her chin") == {"mol
 assert at("a scaly, leathery orc", "orc") == {"scaly": [("body", None)], "leathery": [("body", None)]}
 assert not at("a man wearing scaly leathery armour") and not at("a woman with smooth skin, 60 years old") and not at("a 300 year old elf man", "elf") and not at("a man in a rough cloak")
 assert wish.read("a man of 80")["marks"]["wrinkles"]["much"] > wish.read("a man of 55")["marks"]["wrinkles"]["much"] > 0 and not at("a man of 40")
+# belly as mark location never triggers soft/heavy build; genuine belly build still does
+for text in ("a man with a scar on the belly", "a man with a scar under the belly", "a man with a belly tattoo", "a man with a belly scar", "a man with a belly birthmark", "a man with a scarred belly"):
+    got = wish.read(text)
+    assert got["build"] == 0 and not got["round"], (text, got)
+for text in ("a muscular man with a scar on the belly", "a muscular man with a scar across his belly", "a muscular man with a belly tattoo", "a muscular man with a belly birthmark", "a muscular man with freckles on his chest and belly"):
+    got = wish.read(text)
+    assert got["build"] == build("a muscular man") and not got["round"], (text, got)
+assert at("a man with a belly tattoo") == {"tattoos": [("belly", None)]}
+assert at("a woman with a scar under the left collarbone") == {"scars": [("chest", "left")]}
+assert build("a man with a belly") == -0.6 and wish.read("a man with a belly")["round"]
+# explicit wrinkle negation overrides age-derived default; rough face does not force whole-body wrinkles
+for text in ("a man, 65 years old, no wrinkles", "a 70 year old woman without wrinkles", "an elderly man, not wrinkled", "a 65 year old man with rough skin, no wrinkles"):
+    assert "wrinkles" not in wish.read(text)["marks"], (text, wish.read(text)["marks"])
+for text in ("a man with a rough face", "a man with weathered cheeks"):
+    assert "wrinkles" not in wish.read(text)["marks"], (text, wish.read(text)["marks"])
+assert wish.read("a man with rough skin")["marks"]["wrinkles"]["much"] == 0.35
 much = lambda text, k: wish.read(text)["marks"][k]["much"]  # noqa: E731
 assert much("a very muscular man with freckles", "freckles") == 0.75 and much("a man covered in freckles", "freckles") == 1 == much("a man with lots of scars", "scars") and much("a man with a few scars", "scars") < 0.5
 # and every picture is told

@@ -26,13 +26,17 @@ SKIN = {
 OF = {word: key for key, words in SKIN.items() for word in words}
 FACE = {"face", "faced", "cheek", "cheeks", "brow", "brows", "browed", "eyebrow", "eyebrows", "forehead", "nose", "nosed", "chin", "jaw", "jawed", "jawline", "lip", "lips", "mouth", "eye", "eyes", "eyed", "temple", "temples", "ear", "ears", "eared", "head", "skull", "scalp", "features", "cheekbones", "neck", "throat"}
 PLACES = {
-    "chest": "chest", "shoulder": "shoulder", "shoulders": "shoulder", "arm": "arm", "arms": "arm", "forearm": "forearm", "forearms": "forearm", "back": "back", "belly": "belly", "stomach": "belly", "abdomen": "belly", "waist": "side",
+    "chest": "chest", "collarbone": "chest", "collarbones": "chest", "shoulder": "shoulder", "shoulders": "shoulder", "arm": "arm", "arms": "arm", "forearm": "forearm", "forearms": "forearm", "back": "back", "belly": "belly", "stomach": "belly", "abdomen": "belly", "waist": "side",
     "side": "side", "ribs": "side", "hip": "side", "hips": "side", "leg": "thigh", "legs": "thigh", "thigh": "thigh", "thighs": "thigh", "knee": "knee", "knees": "knee", "shin": "shin", "shins": "shin", "calf": "calf", "calves": "calf",
     "body": "body", "torso": "body", "skin": "body", "hand": "hand", "hands": "hand",
 }
 WHO = {"man", "woman", "male", "female", "lady", "gentleman", "person", "human", "elf", "orc", "goblin", "alien", "creature", "adult", "build", "built", "body", "bodied", "figure", "frame", "physique", "skin", "skinned", "arms", "arm", "legs", "chest", "torso", "back", "shoulders", "shouldered", "muscles", "limbs", "warrior", "fighter", "soldier", "knight", "king", "queen", "wizard", "witch", "monk"}
 # what else a word may stand before: then it is no word for the body
-OTHER = FACE | {"hair", "haired", "beard", "bearded", "moustache", "mustache", "stubble", "curls", "waves", "lashes", "eyelashes", "voice", "smile", "gaze", "look", "expression", "hand", "hands", "finger", "fingers", "tail", "horn", "horns", "horned", "tusk", "tusks", "tusked", "teeth", "scar", "scars", "tattoo", "tattoos", "wrinkles", "freckles",
+MARK_NOUNS = {"scar", "scars", "tattoo", "tattoos", "birthmark", "birthmarks", "mole", "moles", "freckle", "freckles", "wrinkle", "wrinkles", "spots", "stripes", "scales", "warts"}
+MARK_ADJS = set(OF) - MARK_NOUNS
+PREPS = {"on", "across", "over", "down", "along", "around", "through", "under", "below", "above", "near"}
+LOC_FILL = {"his", "her", "their", "its", "the", "a", "an", "one", "both", "left", "right", "upper", "lower", "middle", "side", "of", "whole", "and"} | set(PLACES) | FACE
+OTHER = FACE | MARK_NOUNS | {"hair", "haired", "beard", "bearded", "moustache", "mustache", "stubble", "curls", "waves", "lashes", "eyelashes", "voice", "smile", "gaze", "look", "expression", "hand", "hands", "finger", "fingers", "tail", "horn", "horns", "horned", "tusk", "tusks", "tusked", "teeth",
                 "cloak", "coat", "armour", "armor", "shirt", "boots", "hat", "leather", "jacket", "trousers", "gloves", "robe", "robes", "dress", "cape", "belt", "sword", "axe", "shield", "bag", "helmet", "cloth", "clothes", "fur", "scarf", "vest", "tunic", "suit"}
 BREAK = {"with", "of", "has", "is", "are", "but", "who", "in", "on", "over", "across", "at", "having"}
 # where a thing is: "on his left shoulder", "across the cheek and nose"
@@ -53,9 +57,23 @@ def _where(rest):
 
 def read(prompt, kind="realistic", base=False):
     """{"build": -1..1, "round": heavy or not, "marks": {what: {"much": 0..1, "at": [[place, side]]}}, "age", "drop": what the portrait need not be told}."""
-    text = base_body.spoken(prompt or "")
-    text = NONE.sub(" ", re.split(r"\b(?:wearing|dressed|clad|clothed)\b", text)[0])
+    raw = re.split(r"\b(?:wearing|dressed|clad|clothed)\b", base_body.spoken(prompt or ""))[0]
+    negated = {w for m in NONE.finditer(raw) for w in re.findall(r"[a-z]+", m[0])}
+    no_wrinkles = any(w in SKIN["wrinkles"] for w in negated)
+    text = NONE.sub(" ", raw)
     words = [(m[0], m.start(), m.end()) for m in re.finditer(r"[a-z]+(?:-[a-z]+)*|[,.;:()]", text)]
+
+    def is_place_target(i):
+        """True when a body-part noun (e.g. belly) is the target of a location preposition or a skin-mark adjective."""
+        if i > 0 and words[i - 1][0] in MARK_ADJS:
+            return True
+        for prev, _, _ in reversed(words[:i]):
+            if prev in PREPS:
+                return True
+            if prev in LOC_FILL:
+                continue
+            return False
+        return False
 
     def before(i):
         """What a word stands before: "body", a thing, or a place."""
@@ -77,7 +95,7 @@ def read(prompt, kind="realistic", base=False):
 
     up, down, heavy, marks, drop, smooth = [], [], False, {}, [], False
     for i, (w, a, b) in enumerate(words):
-        if w in BUILD and before(i) not in OTHER and not (w == "defined" and before(i) in FACE):
+        if w in BUILD and before(i) not in OTHER and not (w == "defined" and before(i) in FACE) and not (w in PLACES and is_place_target(i)):
             how, k = strength(i), BUILD[w]
             k = float(max(-1, min(1, k * {"more": 1.45, "less": 0.6, None: 1}[how])))
             (up if k > 0 else down).append(k)
@@ -89,6 +107,9 @@ def read(prompt, kind="realistic", base=False):
             continue
         noun = w in ("freckle", "mole", "scar", "birthmark", "tattoo", "wrinkle") or w.endswith("s")
         at = _where(text[b:]) if noun else []
+        if noun and not at and i > 0 and words[i - 1][0] in PLACES and PLACES[words[i - 1][0]] != "body":
+            side = words[i - 2][0] if i > 1 and words[i - 2][0] in ("left", "right") else None
+            at = [(PLACES[words[i - 1][0]], side)]
         if not noun:
             on = before(i)
             if on in FACE:
@@ -101,7 +122,10 @@ def read(prompt, kind="realistic", base=False):
         much = {"more": 1.0, "less": 0.45, None: 0.75}[strength(i)]
         old = marks.setdefault(key, {"much": 0, "at": [], "one": True})
         # a single one without a place is seen on the face, where a portrait puts it
-        old["at"] += [list(q) for q in (at or ([("face", None)] if one else [("body", None)]))]
+        for q in at or ([("face", None)] if one else [("body", None)]):
+            q = list(q)
+            if q not in old["at"]:
+                old["at"].append(q)
         old["much"], old["one"] = max(old["much"], much), old["one"] and one
         if at and one and all(p != "face" for p, _ in at):
             m = WHERE.match(text[b:])
@@ -109,10 +133,10 @@ def read(prompt, kind="realistic", base=False):
                 head = re.search(r"(?:, ?|and |with )*(?:\b(?:a|an|one|two|three|\d|long|short|deep|thin|small|large|big|old|faint|dark|round|black) )*$", text[:a])
                 drop.append(text[head.start() : b + m.end()].strip(" ,"))
     age = _age(text, kind == "realistic")
-    lines = 0 if smooth or age is None else max(0.0, min(1.0, (age - 45) / 35))
+    lines = 0.0 if smooth or no_wrinkles or age is None else max(0.0, min(1.0, (age - 45) / 35))
     if "wrinkles" in marks and any(p == "body" for p, _ in marks["wrinkles"]["at"]):
         lines = max(lines, marks["wrinkles"]["much"])
-    if "rough" in marks:
+    if not no_wrinkles and "rough" in marks and any(p == "body" for p, _ in marks["rough"]["at"]):
         lines = max(lines, 0.35)
     marks.pop("wrinkles", None) if not lines else marks.update(wrinkles={"much": round(lines, 2), "at": [["body", None]], "one": False})
     lean = 0.1 if up and max(up) >= 0.55 and any(w == "lean" and before(i) not in OTHER for i, (w, _, _) in enumerate(words)) else 0
