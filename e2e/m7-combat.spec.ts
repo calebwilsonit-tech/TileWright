@@ -176,7 +176,12 @@ test('M7: a stealth guard with a patrol route and a two-phase boss with an arena
 
   // ---- play: sneak, get heard, win the fight ----
   await page.getByTestId('btn-play').click();
-  await page.waitForFunction(() => window.__play !== undefined);
+  await page.waitForFunction(() => {
+    if (!window.__play) return false;
+    window.__store!.set({ paused: true });
+    window.__play.runner.paused = true;
+    return true;
+  });
   await play(page, {}, 5);
   await expect(page.getByTestId('tw-hearts')).toBeVisible();
   let st = await status(page);
@@ -203,14 +208,14 @@ test('M7: a stealth guard with a patrol route and a two-phase boss with an arena
   expect(st.player.hp).toBeGreaterThan(0);
 
   // the boss waits until we enter its arena
-  await play(page, GRID_MINUS_X, 70);
-  await play(page, GRID_PLUS_Y, 30);
+  for (let i = 0; i < 6 && (await status(page)).player.x > 15; i++) await play(page, GRID_MINUS_X, 25);
+  for (let i = 0; i < 4 && (await status(page)).player.y < 18.5; i++) await play(page, GRID_PLUS_Y, 15);
   st = await status(page);
   expect(st.boss!.active).toBe(false);
   const bossStill = await page.evaluate(() => window.__play!.sim.world.all().find((e) => e.name === 'Boss')!.get<{ x: number; y: number }>('transform')!);
   expect(bossStill.x).toBeCloseTo(bossStart.x, 1);
   expect(bossStill.y).toBeCloseTo(bossStart.y, 1);
-  await play(page, GRID_PLUS_Y, 60); // into the arena
+  for (let i = 0; i < 6 && (await status(page)).player.y < 22.5; i++) await play(page, GRID_PLUS_Y, 20); // into the arena
   await play(page, {}, 3);
   st = await status(page);
   expect(st.boss!.active).toBe(true);

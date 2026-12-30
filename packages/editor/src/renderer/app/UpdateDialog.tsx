@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../project/api';
 
@@ -139,7 +140,7 @@ export function UpdateDialog() {
   const busy = state.status === 'checking' || state.status === 'downloading';
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => !busy && setOpen(false)}>
+    <ModalBackdrop dismiss={() => !busy && setOpen(false)}>
       <div className="dialog update-dialog" role="dialog" aria-label="Tilewright updates" data-testid="update-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Tilewright updates</h2>
         <p className="hint">
@@ -216,6 +217,6 @@ export function UpdateDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

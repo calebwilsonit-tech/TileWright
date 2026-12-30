@@ -140,10 +140,16 @@ export function sortBoxes(boxes: readonly DepthBox[], cfg: IsoConfig = DEFAULT_I
 
   // Sweep along screen X to find overlapping pairs without testing every pair.
   const byLeft = [...nodes].sort((p, q) => p.left - q.left);
-  let active: Node[] = [];
+  const active: Node[] = [];
   for (const n of byLeft) {
-    active = active.filter((o) => o.right > n.left);
-    for (const o of active) {
+    let keep = 0;
+    for (let i = 0; i < active.length; i++) {
+      const o = active[i]!;
+      if (o.right > n.left) active[keep++] = o;
+    }
+    active.length = keep;
+    for (let i = 0; i < keep; i++) {
+      const o = active[i]!;
       if (o.bottom <= n.top || n.bottom <= o.top) continue; // no vertical overlap
       const r = relation(o.box, n.box);
       if (r === 1) {

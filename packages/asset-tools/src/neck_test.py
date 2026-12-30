@@ -88,4 +88,77 @@ pics = {"colour": np.full((1024, 1024, 3), 0.7, np.float32), "normal": np.full((
 neck.marked(pics, one, spots, np.ones((1024, 1024), bool))
 dark = (pics["colour"][..., 1] < 0.66).sum() * (520 / 1024) ** 2 / 2  # square millimetres, each
 assert 150 < dark < 550, dark
+
+# creature protected regions stay >=95% smooth and unchanged even under max muscularity + scaly/tattooed/scarred prompt
+import asked  # noqa: E402
+import paint as pt  # noqa: E402
+import skinmarks  # noqa: E402
+from wear import arms  # noqa: E402
+
+turn, high = np.meshgrid(np.linspace(-np.pi, np.pi, 73), np.arange(-1080, -219, 15.0))
+cv = np.stack([165 * np.sin(turn), high, -110 + 110 * np.cos(turn)], -1).reshape(-1, 3)
+cat = np.arange(len(cv)).reshape(turn.shape)
+cq = np.stack([cat[:-1, :-1], cat[:-1, 1:], cat[1:, 1:], cat[1:, :-1]], -1).reshape(-1, 4)
+ctris = np.concatenate([cq[:, :3], cq[:, [0, 2, 3]]])
+cuv = np.stack([0.04 + 0.92 * (turn / 2 / np.pi + 0.5), 0.04 + 0.92 * (high + 1080) / 860], -1).reshape(-1, 2)
+cbones = {
+    "hips": (0, -860, -110), "spine": (0, -720, -110), "chest": (0, -540, -110),
+    "leftUpperArm": (180, -280, -110), "leftLowerArm": (420, -480, -110), "leftHand": (600, -680, -110),
+    "leftUpperLeg": (90, -900, -110), "leftLowerLeg": (90, -1300, -110), "leftFoot": (90, -1700, -110),
+}
+cbones |= {k.replace("left", "right"): (-x, y, z) for k, (x, y, z) in cbones.items() if k.startswith("left")}
+cbones = {k: np.array(q, float) for k, q in cbones.items()}
+init_nrm = np.float32([0.25, 0.75, 0.85])
+flat_nrm = np.float32([0.5, 0.5, 1.0])
+wish = asked.read("a very muscular, chiseled, heavily scaly, tattooed, heavily scarred orc with a scar on the chest and back", "orc")
+assert wish["build"] == 1.0 and wish["marks"]["scaly"]["much"] == 1.0
+
+for csize, work_size in ((256, 256), (256, 64), (512, 128)):
+    cbody = Part("body", cv.copy(), ctris, [cuv[t] for t in ctris], "body")
+    # build a ground-truth map of protected vs unprotected pixels on the full-res output atlas
+    catlas = pt.Atlas(cbody.verts, cbody.faces, cbody.tex, csize)
+    cys, cxs = np.nonzero(catlas.mask)
+    cprot = np.zeros((csize, csize), np.float32)
+    cprot[cys, cxs] = neck.blank(catlas.pos[cys, cxs].astype(float), arms(catlas.pos[cys, cxs].astype(float), catlas.nrm[cys, cxs], cbones), cbones)
+    prot_px = catlas.mask & (cprot >= 1.0 - 1e-6)
+    open_px = catlas.mask & (cprot == 0.0) & (catlas.pos[..., 2] < -140) & (catlas.pos[..., 1] > -800) & (catlas.pos[..., 1] < -350)
+    assert prot_px.sum() > 200 and open_px.sum() > 200, (csize, work_size, prot_px.sum(), open_px.sum())
+
+    cpics = {
+        "colour": np.full((csize, csize, 3), (0.35, 0.55, 0.30), np.float32),
+        "normal": np.broadcast_to(init_nrm, (csize, csize, 3)).copy(),
+        "surface": np.full((csize, csize, 3), (0.3, 0.8, 0.0), np.float32),
+    }
+    # put dark tattoo-like patches on both protected chest and unprotected back
+    cpics["colour"][prot_px] = np.float32([0.08, 0.12, 0.07])
+    cpics["colour"][open_px] = np.float32([0.08, 0.12, 0.07])
+    naked = neck.evened(cpics, cbody, [0.35, 0.55, 0.30], cloth=None, bones=cbones, top=-200.0, size=work_size, wish=wish)
+    # protected regions are excluded from bare skin, keep >=95% normal smoothing, smooth AO, and no tattoo recovery
+    assert naked[prot_px].max() == 0.0 and naked[open_px].min() == 1.0, (csize, work_size, naked[prot_px].max(), naked[open_px].min())
+    init_dev = np.linalg.norm(init_nrm - flat_nrm)
+    prot_dev = np.linalg.norm(cpics["normal"][prot_px] - flat_nrm, axis=1)
+    open_dev = np.linalg.norm(cpics["normal"][open_px] - flat_nrm, axis=1)
+    assert prot_dev.max() <= 0.05001 * init_dev, (csize, work_size, prot_dev.max(), 0.05001 * init_dev)  # >=95% flattened
+    assert open_dev.mean() > 5.0 * prot_dev.mean(), (csize, work_size, open_dev.mean(), prot_dev.mean())
+    assert cpics["surface"][..., 0][prot_px].min() > 0.95, (csize, work_size, cpics["surface"][..., 0][prot_px].min())  # smooth AO
+    assert cpics["surface"][..., 0][prot_px].mean() > cpics["surface"][..., 0][open_px].mean() + 0.2
+    assert cpics["colour"][prot_px, 1].min() > 0.45  # plain even creature skin, no dark tattoo recovered on protected chest
+
+    # procedural scales + positioned scars must leave 0 protected pixels changed while painting unprotected regions
+    prot_col_before = cpics["colour"][prot_px].copy()
+    prot_nrm_before = cpics["normal"][prot_px].copy()
+    open_col_before = cpics["colour"][open_px].copy()
+    cskin = skinmarks.Skin(cbody.verts, ctris, wish["marks"], cbones)
+    assert cskin.any()
+    skinmarks.painted(cpics, cbody.verts, cbody.faces, cbody.tex, cskin, naked)
+    cuv_arr = np.array(cbody.tex, float)
+    croom = (np.clip(cuv_arr, 0, 1 - 1e-6) * len(naked)).astype(int)
+    cseen = np.zeros(len(cbody.verts), bool)
+    cseen[ctris.ravel()] = True
+    cfree = np.where(cseen, 1.0, 0.0)
+    np.minimum.at(cfree, ctris.ravel(), naked[croom[..., 1], croom[..., 0]].ravel())
+    skinmarks.placed(cpics, cbody, wish["marks"], cbones, naked, cfree)
+    assert int((cpics["colour"][prot_px] != prot_col_before).any(axis=-1).sum()) == 0, (csize, work_size)
+    assert int((cpics["normal"][prot_px] != prot_nrm_before).any(axis=-1).sum()) == 0, (csize, work_size)
+    assert np.abs(cpics["colour"][open_px] - open_col_before).max() > 0.05, (csize, work_size)  # unprotected skin did receive scales/scars
 print("neck: ok")

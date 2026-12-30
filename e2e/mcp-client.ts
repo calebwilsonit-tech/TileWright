@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { root } from './helpers';
 
@@ -18,11 +19,31 @@ export const call = (client: Client, name: string, args: Record<string, unknown>
   client.callTool({ name, arguments: args }, undefined, { timeout: 90_000, signal }) as Promise<CallToolResult>;
 
 export async function connect(args: string[]): Promise<Client> {
-  const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, ...args] }));
-  // a project that has only just been opened: its editor takes a moment to listen
-  if (args.includes('--session')) await expect.poll(async () => words(await call(client, 'list_garments')), { timeout: 30_000 }).not.toContain('Open a project');
-  return client;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const client = new Client({ name: 'tilewright-e2e', version: '1.0.0' });
+    try {
+      await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, ...args] }), { timeout: 25_000 });
+      // a project that has only just been opened: its editor takes a moment to listen
+      if (args.includes('--session')) await expect.poll(async () => words(await call(client, 'list_garments')), { timeout: 30_000 }).not.toContain('Open a project');
+      return client;
+    } catch (error) {
+      lastError = error;
+      await client.close().catch(() => undefined);
+    }
+  }
+  throw lastError;
+}
+
+export async function waitForSession(app: ElectronApplication, profile: string): Promise<string> {
+  // Playwright launches Electron through a command shell on Windows.
+  const { pid, userData } = await app.evaluate(({ app }) => ({ pid: process.pid, userData: app.getPath('userData') }));
+  const file = path.join(profile, 'mcp', `session-${pid}.json`);
+  await expect.poll(() => access(file).then(() => true, () => false), {
+    message: `MCP session at ${file} (Electron user data: ${userData})`,
+    timeout: 20_000,
+  }).toBe(true);
+  return file;
 }
 
 export function sessionFile(app: ElectronApplication, profile: string): string {

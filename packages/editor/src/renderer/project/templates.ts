@@ -26,8 +26,8 @@ export type Template = TemplateDef;
 /** Showcase 3D + AI Face & Body Mocap starter world: ready to play & drive with your webcam! */
 const world3dMocap: Template = {
   id: 'world-3d-mocap',
-  name: '3D World + AI Face & Body Mocap',
-  description: 'A lit 3D courtyard with a Mocap-ready 3D Hero, a Smile-Activated Magic Gate, a Wave-Activated Floating Crystal, dynamic lights, and 3D camera — ready for webcam tracking or recorded mocap clips!',
+  name: '3D adventure',
+  description: 'Press Play and hold W to reach the green pad and lift the gate. Try face and body capture anytime.',
   build(name) {
     const map = new TileMap(24, 24);
     for (let y = 0; y < 24; y++) {
@@ -123,18 +123,20 @@ const world3dMocap: Template = {
             d: 0.45,
             material: { color: 0x6366f1, emissive: 0x312e81, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.4, opacity: 0.92, transparent: true, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true },
           }),
-          label: { text: 'Smile on camera to open!', color: 0x7dd3fc, size: 13, bold: true, italic: false, underline: false, lift: 1.1 },
+          label: { text: 'Hold W to reach the green pad', color: 0xffffff, size: 17, bold: true, italic: false, underline: false, lift: 1.1 },
           bob3d: { amplitudeY: 0.04, speed: 1.8, liftOnSignal: 2.8 },
         },
       },
       {
         id: 'e4',
-        name: 'Smile Gesture Sensor',
+        name: 'Green pressure pad',
         tags: ['sensor'],
         components: {
-          transform: { x: 10, y: 11, h: 0, facing: 2 },
-          [C3D.Transform3D]: makeTransform3D({ x: 10, y: 0, z: 11 }),
-          [C3D.Mesh3D]: makeMesh3D({ shape: 'cylinder', radius: 0.35, h: 0.2, material: { color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.2, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true } }),
+          transform: { x: 12, y: 11.6, h: 0, facing: 2 },
+          [C3D.Transform3D]: makeTransform3D({ x: 12, y: 0, z: 11.6 }),
+          [C3D.Mesh3D]: makeMesh3D({ shape: 'cylinder', radius: 0.95, h: 0.12, material: { color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.2, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true } }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 1.8, h: 2.5, d: 2, offsetY: 1.25, isTrigger: true }),
+          triggerVolume3d: { filterTag: 'player', once: false, message: 'Gate unlocked! Follow the steps to the blue crystal.' },
           mocapGestureTrigger: { gesture: 'smile', threshold: 0.42, holdSeconds: 0.1, message: 'You smiled! The Magic Gate opens!' },
         },
       },
@@ -154,6 +156,8 @@ const world3dMocap: Template = {
           }),
           [C3D.Light3D]: makeLight3D({ kind: 'point', color: 0x38bdf8, intensity: 4.5, distance: 14 }),
           [C3D.Particles3D]: makeParticles3D({ color: 0x38bdf8, endColor: 0xc084fc, rate: 22, speed: 1.4, gravity: 0.6 }),
+          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 2, h: 3, d: 2, isTrigger: true }),
+          triggerVolume3d: { filterTag: 'player', once: true, message: 'Crystal reached! Press Esc to return to the editor.' },
           rotator3d: { speedX: 15, speedY: 95, speedZ: 0, requireSignal: false },
           bob3d: { amplitudeY: 0.28, speed: 2.6, liftOnSignal: 1.6 },
         },
@@ -174,7 +178,10 @@ const world3dMocap: Template = {
 
     const scene = {
       ...sceneFrom(map, entities),
-      wires: [{ id: 'w1', from: { entity: 'e4', output: 'triggered' }, to: { entity: 'e3', input: 'lift' } }],
+      wires: [
+        { id: 'w1', from: { entity: 'e4', output: 'triggered' }, to: { entity: 'e3', input: 'lift' } },
+        { id: 'w2', from: { entity: 'e4', output: 'occupied' }, to: { entity: 'e3', input: 'lift' } },
+      ],
       env3d: defaultEnvironment3D({
         enabled: true,
         skyColor: 0x13203d,
@@ -189,6 +196,12 @@ const world3dMocap: Template = {
       }),
     };
 
+    scene.events.push({
+      id: 'courtyard-goal', enabled: true, comment: 'First objective', mode: 'all', once: false, forEach: '', breakpoint: false, repeat: 1,
+      conditions: [{ type: 'sceneStart', params: {}, negate: false }],
+      actions: [{ type: 'message', params: { text: 'Hold W to step on the green pad, then climb the steps to the blue crystal.' } }],
+      children: [],
+    });
     return {
       project: { ...baseProject(name, []), renderMode: '3d' as const },
       scene,
@@ -199,7 +212,7 @@ const world3dMocap: Template = {
 /** Nothing at all: a flat field and a camera. No player, no rules, no packs. Every genre starts from here. */
 const empty: Template = {
   id: 'empty',
-  name: 'Empty (nothing in it)',
+  name: 'Blank',
   description: 'A flat grass field. No player, no rules, nothing switched on: build any kind of game from here.',
   build(name) {
     const map = new TileMap(32, 32);
@@ -221,7 +234,7 @@ const emptyIso: Template = {
 
 const starterRoom: Template = {
   id: 'starter-room',
-  name: 'Starter room (heights)',
+  name: '2D starter room',
   description: 'A small walled room with a raised platform, stairs, a pit and a crate: a tour of the world tools.',
   build(name) {
     const map = new TileMap(24, 24);
@@ -273,7 +286,7 @@ const puzzleDungeon: Template = {
 /** 2.5D Side-Scroller starter: 2D Sprite Studio hero running & jumping across 3D platforms with real shadows & parallax! */
 const sideScroller25d: Template = {
   id: 'side-scroller-25d',
-  name: '2.5D Side-Scroller (2D Sprites + 3D World)',
+  name: '2.5D side-scroller',
   description: 'A front-facing 2.5D platformer mixing crisp 2D Sprite Studio characters with 3D platforms, shadows, double-jump physics, and parallax depth.',
   build(name) {
     const map = new TileMap(36, 12);
@@ -373,7 +386,7 @@ const sideScroller25d: Template = {
 /** Non-Isometric Top-Down / HD-2D Hybrid starter (Octopath Traveler / Zelda / Cult of the Lamb style). */
 const hd2dTopDown: Template = {
   id: 'hd2d-top-down',
-  name: 'Top-Down / HD-2D Hybrid (Non-Isometric 2.5D)',
+  name: '2.5D top-down',
   description: 'A non-isometric top-down / HD-2D world combining 2D Sprite Studio billboards with real 3D lighting, shadows, Bloom, and 3D buildings.',
   build(name) {
     const map = new TileMap(22, 22);

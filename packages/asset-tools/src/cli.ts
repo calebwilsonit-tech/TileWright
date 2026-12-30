@@ -17,6 +17,8 @@ export const HELP = `tilewright-assets: make, check and look at 3D models with t
   generate <name> --method code|local --kind KIND [--prompt TEXT] [--drawing PATH] [--sheet sheet.json]
                                        [--seed N] [--height M] [--texture 512|1024|2048|4096] [--lods 1,0.4,0.12] [--base]
                                        --base: a Local character in plain underwear, to put clothes on
+                                       Say build and skin in the prompt: soft, heavy, lean, athletic, muscular,
+                                       very muscular; freckles, moles, scars, tattoos, wrinkled, leathery, scaly
   reduce <source.glb> --name NAME --kind KIND [--use hero|normal|background] [--triangles N] [--lods 1,0.4,0.12]
   status                               is Blender installed?
   install [--allow-download]           download it (about 390 MB, checksum verified)

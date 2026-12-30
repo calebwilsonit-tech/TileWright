@@ -15,6 +15,7 @@ import { registerPlugins } from './plugins';
 import { registerPreview } from './preview';
 import { registerUpdater } from './updater';
 import { assertOutsideEngine } from './settings-projects';
+import { readContainedThumbnail } from './thumbnail';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -254,7 +255,7 @@ function registerIpc(): void {
     try {
       projectWatcher = fsSync.watch(safeDir, { recursive: true }, (_eventType, filename) => {
         const rel = filename ? String(filename).replace(/\\/g, '/') : '';
-        if (!rel || rel.startsWith('.git/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
+        if (!rel || rel.startsWith('.git/') || rel.startsWith('.tilewright/') || rel.startsWith('saves/') || rel.includes('.autosave') || /(?:^|\/)\.tw-[a-f0-9-]+\.tmp$/.test(rel) || rel.startsWith('node_modules/')) {
           return;
         }
         projectWatchLastRel = rel;
@@ -345,13 +346,20 @@ function registerIpc(): void {
     await fs.writeFile(userFile('settings.json'), JSON.stringify(settings, null, 2), 'utf8');
   });
 
+  const readThumbDataUrl = (dir: string): Promise<string | undefined> =>
+    readContainedThumbnail(dir, [
+      [['.tilewright', 'thumbnail.jpg'], 'image/jpeg'],
+      [['.tilewright', 'thumbnail.png'], 'image/png'],
+    ]);
+
   ipcMain.handle('recent:list', async () => {
     const list = await readJsonFile<{ dir: string; name: string; opened: number }[]>(userFile('recent.json'), []);
-    const out: typeof list = [];
+    const out: { dir: string; name: string; opened: number; thumbnail?: string }[] = [];
     for (const r of list) {
       try {
         await fs.access(path.join(r.dir, 'project.json'));
-        out.push(r);
+        const thumbnail = await readThumbDataUrl(r.dir);
+        out.push(thumbnail ? { ...r, thumbnail } : r);
       } catch {
         /* folder was moved or deleted: drop it from the list */
       }
@@ -390,8 +398,9 @@ function createWindow(): BrowserWindow {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'Tilewright 3D',
-    backgroundColor: '#1b1d23',
+    title: 'Tilewright',
+    backgroundColor: '#14161b',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
@@ -433,9 +442,10 @@ function createWindow(): BrowserWindow {
     for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close();
   });
 
-  if (process.argv.includes('--enable-mcp')) {
+  if (process.argv.includes('--enable-mcp') || app.commandLine.hasSwitch('enable-mcp')) {
     void startEditorMcp(win.webContents).catch((e: unknown) => {
       const message = e instanceof Error ? e.message : String(e);
+      console.error('Could not start Tilewright MCP:', e);
       if (!win.isDestroyed()) dialog.showErrorBox('Could not start Tilewright MCP', message);
     });
   }

@@ -123,11 +123,11 @@ export interface TilewrightApi {
     open(job: PreviewJob): Promise<{ windows: number }>;
   };
   samples: {
-    list(): Promise<{ id: string; name: string }[]>;
+    list(): Promise<{ id: string; name: string; thumbnail?: string }[]>;
     copy(id: string, parentDir: string): Promise<string>;
   };
   recent: {
-    list(): Promise<{ dir: string; name: string; opened: number }[]>;
+    list(): Promise<{ dir: string; name: string; opened: number; thumbnail?: string }[]>;
     add(dir: string, name: string): Promise<void>;
     remove(dir: string): Promise<void>;
     allow(dir: string): Promise<string>;

@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  TILEWRIGHT_E2E_SOFTWARE_GL: '1'
+
 jobs:
   test:
     strategy:
@@ -24,12 +27,40 @@ jobs:
       - run: npm test
       - name: Compatibility corpus (nothing made before may break)
         run: npm run compat
+
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: Install Electron before launching test workers
+        run: npx --no-install install-electron
+      - name: Install the Linux software renderer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dri
       - name: E2E (Linux needs a virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:e2e
+        run: xvfb-run --auto-servernum npm run test:e2e -- --shard=${{ matrix.shard }}/4
       - name: E2E
         if: runner.os != 'Linux'
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-${{ matrix.os }}-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
 
   # Golden pictures of the compatibility corpus are kept per operating system. Run this by hand (Actions, "CI", Run workflow) on a
   # system that has none committed, download the artifact, and commit the pictures it holds into e2e/compat-screens.spec.ts-snapshots.
@@ -43,6 +74,11 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      - run: npx --no-install install-electron
+      - name: Install the Linux software renderer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dri
       - run: npm run build -w @tilewright/editor
       - run: xvfb-run --auto-servernum npx playwright test e2e/compat-screens.spec.ts --update-snapshots
         env:
@@ -55,7 +91,7 @@ jobs:
   windows-build:
     # builds the editor installer exactly as docs/BUILDING.md describes, and keeps it as a download
     runs-on: windows-latest
-    needs: test
+    needs: [test, e2e]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,11 +99,18 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      - run: npx --no-install install-electron
       - run: npm run dist:win
       - name: Test packaged game export and MCP
         run: npx playwright test e2e/packaged-export.spec.ts e2e/mcp.spec.ts --grep packaged
         env:
           TILEWRIGHT_PACKAGED_EXE: packages/editor/release/win-unpacked/Tilewright.exe
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-packaged-windows
+          path: test-results/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: tilewright-windows

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { reshapePerson } from './generation';
 import { allowedPath, projectDeny } from './guard';
+import { projectRelative } from './paths';
 
 import { CHARACTER_FIELDS, changeRecipe, nextVersion, readRecipe, recipeFile, getValue, type Recipe } from './recipe';
 import type { BlenderJob, RunResult } from './run';
@@ -25,7 +26,6 @@ const REMAKES = ['make_character', 'make_humanoid', 'make_face'];
 
 const answer = (text: string, files: string[] = []): AssetResult => ({ text, images: [], files });
 const exists = (file: string): Promise<boolean> => fs.stat(file).then(() => true, () => false);
-const relative = (root: string, file: string): string => path.relative(root, file).split(path.sep).join('/');
 
 async function makeCharacter(input: Record<string, unknown>, dir: string, opts: ToolkitOptions, blender: Blender): Promise<AssetResult> {
   const { name, replace, ...settings } = input as { name: string; replace?: boolean } & Record<string, unknown>;
@@ -43,9 +43,10 @@ async function makeCharacter(input: Record<string, unknown>, dir: string, opts: 
     const recipe: Recipe = { tool: 'make_humanoid', input: { name, ...settings }, fields };
     await fs.writeFile(recipePath, `${JSON.stringify(recipe, null, 2)}\n`);
     const size = (await fs.stat(glb)).size;
+    const files = await Promise.all([projectRelative(opts.root, glb), projectRelative(opts.root, recipePath)]);
     return answer(
-      `Made ${relative(opts.root, glb)}: ${facts.style}, ${facts.height.toFixed(2)} m, ${facts.triangles} triangles, ${(size / 1048576).toFixed(1)} MB, ${facts.bones} bones, ${facts.blendshapes.length} face blendshapes, clips ${facts.clips.join(', ')} (walks at ${facts.speeds.walk} m/s, runs at ${facts.speeds.run}). ${facts.wrong.length ? `Not right yet: ${facts.wrong.join('; ')}.` : 'All checks passed.'}`,
-      [relative(opts.root, glb), relative(opts.root, recipePath)],
+      `Made ${files[0]}: ${facts.style}, ${facts.height.toFixed(2)} m, ${facts.triangles} triangles, ${(size / 1048576).toFixed(1)} MB, ${facts.bones} bones, ${facts.blendshapes.length} face blendshapes, clips ${facts.clips.join(', ')} (walks at ${facts.speeds.walk} m/s, runs at ${facts.speeds.run}). ${facts.wrong.length ? `Not right yet: ${facts.wrong.join('; ')}.` : 'All checks passed.'}`,
+      files,
     );
   } finally {
     await fs.rm(out, { recursive: true, force: true });
@@ -79,7 +80,7 @@ export async function characterTool(name: string, value: Record<string, unknown>
   const folder = path.dirname(file);
   const taken = new Set((await fs.readdir(folder)).map((f) => f.replace(/\.(glb|recipe\.json)$/i, '')));
   const next = nextVersion(path.basename(file).replace(/\.glb$/i, ''), (n) => taken.has(n));
-  const there = { ...opts, modelsDir: relative(opts.root, folder) };
+  const there = { ...opts, modelsDir: await projectRelative(opts.root, folder) };
   if (generated) return reshapePerson({ ...recipe, input }, next, there, blender);
   return again(recipe.tool, { ...input, name: next, replace: undefined }, there);
 }

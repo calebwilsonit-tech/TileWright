@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useMemo, useState } from 'react';
 import type { UiDoc } from '@tilewright/runtime';
 import { host } from '@tilewright/behaviors';
@@ -56,7 +57,7 @@ export function BindButton({ doc, widgetId, onPick, wrap, label = 'Bind to…', 
         {label}
       </button>
       {open && (
-        <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+        <ModalBackdrop dismiss={() => setOpen(false)}>
           <div className="dialog bind-dialog" role="dialog" aria-label="Bind to" data-testid="bind-dialog" onMouseDown={(e) => e.stopPropagation()}>
             <h2>Bind to…</h2>
             <input data-testid="bind-search" autoFocus placeholder="Search: gold, health, Shop, music…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -88,7 +89,7 @@ export function BindButton({ doc, widgetId, onPick, wrap, label = 'Bind to…', 
               <button onClick={() => setOpen(false)}>Cancel</button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </>
   );

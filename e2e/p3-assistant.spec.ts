@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel, shot } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 const KEY = 'sk-ant-api03-TESTKEY-0123456789abcdef';
@@ -35,7 +35,7 @@ async function setUp(name: string, extraPacks: string[] = []) {
   await createProjectViaUi(page, name, 'empty-iso');
   const projectDir = path.join(workDir, name);
   if (extraPacks.length > 0) await page.evaluate((packs) => window.__store!.updateProjectSettings({ plugins: packs }), ['combat', 'inventory', 'story', 'ai', 'lighting', 'storytender', ...extraPacks]);
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();
@@ -271,7 +271,7 @@ test('Phase 3: the permission levels, a plan before big changes, rolling a run b
   await expect(page.getByTestId('run-card')).toContainText('2 changes made without asking');
   await page.screenshot({ path: shot('p3-assistant-run.png') });
   await page.getByTestId('run-rollback').click();
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click(); // (the project was opened again, so the windows are as they start)
+  await openPanel(page, 'Claude'); // (the project was opened again, so the windows are as they start)
   await expect(page.getByTestId('run-state')).toContainText('Back as it was');
   await page.waitForFunction(() => window.__store!.doc !== null);
   expect(await sceneCount()).toBe(before);
@@ -280,7 +280,7 @@ test('Phase 3: the permission levels, a plan before big changes, rolling a run b
 
   // ---- do it, I can undo: changes go in at once ----
   await page.getByTestId('assistant-new').click();
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('assistant-permission').selectOption('auto');
   mock.enqueue({ content: [place('a1', 'Crate D')] }, { content: [{ type: 'text', text: 'Placed.' }] });
   await send(page, 'One more crate.');
@@ -289,7 +289,7 @@ test('Phase 3: the permission levels, a plan before big changes, rolling a run b
 
   // ---- even then, taking things away, changing plugins and using the network are asked about ----
   await page.getByTestId('assistant-new').click();
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('assistant-permission').selectOption('auto');
   const withD = await sceneCount();
   mock.enqueue(
@@ -353,7 +353,7 @@ test('Phase 3: Claude builds with blocks and turns gravity, and both are one und
   expect(answers[1]!.text).not.toContain('Bodies collide with every block'); // a new project has that switch on, so there is nothing to warn about
   // taking the run back puts everything as it was
   await page.getByTestId('run-rollback').click();
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click(); // (the project was opened again, so the windows are as they start)
+  await openPanel(page, 'Claude'); // (the project was opened again, so the windows are as they start)
   await expect(page.getByTestId('run-state')).toContainText('Back as it was');
   await page.waitForFunction(() => window.__store!.doc !== null);
   const after = await page.evaluate(() => ({ gravity: window.__store!.doc!.gravity, wall: window.__store!.doc!.map.blockAt(4, 3, 2)?.tile ?? 0 }));

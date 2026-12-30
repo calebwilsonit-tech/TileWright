@@ -47,7 +47,9 @@ test('M2: bridge, stairs, ledge drop, pit respawn and wall fade, played through 
     if (m.type() === 'error') errors.push(m.text());
   });
 
-  await page.getByTestId('open-sample-m2').click();
+  await page.evaluate(() => {
+    window.location.hash = '#sample-m2';
+  });
   await page.waitForFunction(() => window.__sample !== undefined);
   await page.waitForTimeout(300);
   await play(page, {}, 5);

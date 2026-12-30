@@ -2,9 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, dragCells, launchEditor, pickTool } from './helpers';
+import { createProjectViaUi, dragCells, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /** A tenth of a second of a 440 Hz tone as a 16-bit mono WAV file. */
 function chime(): Uint8Array {
@@ -37,7 +37,8 @@ test('M14: a sound file added in the Assets panel plays as a room\'s music, bad 
 
   // add the file through the Assets panel
   await tab(page, 'Assets').click();
-  await expect(page.getByText('No sounds yet.')).toBeVisible();
+  await page.getByTestId('assets-panel').getByRole('tab', { name: 'Sounds' }).click();
+  await expect(page.getByText('No sounds in this project yet.')).toBeVisible();
   await page.getByTestId('sound-add').click();
   await expect(page.getByTestId('sound-chime')).toBeVisible();
   const dir = await page.evaluate(() => window.__store!.state.project!.dir);

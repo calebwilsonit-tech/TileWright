@@ -1,8 +1,8 @@
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor, shot, ui } from './helpers';
+import { createProjectViaUi, launchEditor, launchElectron, shot, ui } from './helpers';
 
 const SPINNER_BAD = `export default defineScript({
   name: 'Spinner',
@@ -26,7 +26,7 @@ function walk(dir: string): string[] {
 }
 
 async function launchGame(exe: string, userData: string) {
-  const app = await electron.launch({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
+  const app = await launchElectron({ executablePath: exe, args: [], env: { ...process.env, TILEWRIGHT_GAME_TEST: '1', TILEWRIGHT_GAME_USERDATA: userData } });
   const page = await app.firstWindow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -128,16 +128,25 @@ test('M12: export a game from the editor, run it with no editor, see its script 
       const t = (n: string) => s.world.all().find((e) => e.name === n)!.get<{ x: number; y: number; facing: number }>('transform')!;
       return { tick: s.tick, player: { x: t('Player').x, y: t('Player').y }, crateFacing: t('Crate').facing };
     });
+  // Wait for at least one full draw/RAF cycle to complete before measuring steady-state tick rate.
+  await expect.poll(async () => (await state()).tick, { timeout: 15_000 }).toBeGreaterThan(0);
+  const readyTick = (await state()).tick;
+  await expect.poll(async () => (await state()).tick, { timeout: 15_000 }).toBeGreaterThan(readyTick);
   const a = await state();
-  await g.page.waitForTimeout(1200);
+  await expect.poll(async () => {
+    const cur = await state();
+    return cur.tick > a.tick + 30 && cur.crateFacing !== a.crateFacing;
+  }, { timeout: 1_500, intervals: [100] }).toBe(true); // the game is running and the script made the crate turn
   const b = await state();
-  expect(b.tick).toBeGreaterThan(a.tick + 30); // the game is running
-  expect(b.crateFacing).not.toBe(a.crateFacing); // and the script made the crate turn
   await g.page.keyboard.down('ArrowRight');
-  await g.page.waitForTimeout(700);
-  await g.page.keyboard.up('ArrowRight');
-  const c = await state();
-  expect(Math.hypot(c.player.x - b.player.x, c.player.y - b.player.y)).toBeGreaterThan(0.5); // the real keyboard moves the player
+  try {
+    await expect.poll(async () => {
+      const { player } = await state();
+      return Math.hypot(player.x - b.player.x, player.y - b.player.y);
+    }, { timeout: 1_000, intervals: [100] }).toBeGreaterThan(0.5); // the real keyboard moves the player
+  } finally {
+    await g.page.keyboard.up('ArrowRight');
+  }
   await g.page.screenshot({ path: shot('m12-exported-game.png') });
 
   // the pause menu's video settings: a game in its own window can go full screen (the editor's Play cannot offer that)
@@ -198,8 +207,14 @@ test('M12: export a game from the editor, run it with no editor, see its script 
   const log = fs.readFileSync(path.join(userData2, 'logs', logs[0]!), 'utf8');
   expect(log).toContain('Cave Quest 1.2');
   expect(log).toContain('Boom from the script');
-  await bad.page.getByTestId('game-crash-quit').click();
-  await bad.app.waitForEvent('close', { timeout: 30_000 }).catch(() => undefined);
+  const closeButton = bad.page.getByTestId('game-crash-quit');
+  await expect(closeButton).toBeVisible();
+  await Promise.all([
+    bad.app.waitForEvent('close', { timeout: 30_000 }),
+    closeButton.click().catch((error: unknown) => {
+      if (!bad.page.isClosed()) throw error;
+    }),
+  ]);
 
   expect(errors).toEqual([]);
   await app.close();

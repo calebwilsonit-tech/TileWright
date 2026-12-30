@@ -2,7 +2,8 @@ import { exposeForTests } from './project/api';
 import { useEffect, useRef, useState } from 'react';
 import { startWalkingSquare, type SampleHandle } from '../../../../samples/m1-walking-square/game';
 import { startMultilevelRoom, type M2Handle } from '../../../../samples/m2-multilevel-room/game';
-import { useApp, store } from './app/store';
+import { store, useApp } from './app/store';
+import { Icon, LogoMark } from './components/Icons';
 import { EditorShell } from './app/EditorShell';
 import { ProjectScreen } from './screens/ProjectScreen';
 import { MocapStudioView } from './mocap/MocapStudioView';
@@ -106,15 +107,27 @@ export function App() {
       />
     );
   }
-  if (!ready) return <main className="welcome" data-testid="welcome"><h1>Tilewright 3D</h1></main>;
+  if (!ready) return <main className="welcome" data-testid="welcome"><h1>Tilewright</h1></main>;
   if (screen === 'projects' && (workspace === 'mocap' || workspace === 'anim3d')) {
     return (
       <div className="shell" style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-        <header className="toolbar">
-          <strong className="brand">Tilewright 3D · {workspace === 'mocap' ? 'AI Mocap Studio' : '3D Keyframe Animator'}</strong>
-          <button onClick={() => store.set({ workspace: 'world' })}>← Back to Projects</button>
-          <button className={workspace === 'mocap' ? 'on' : ''} onClick={() => store.set({ workspace: 'mocap' })}>🎥 AI Mocap</button>
-          <button className={workspace === 'anim3d' ? 'on' : ''} onClick={() => store.set({ workspace: 'anim3d' })}>🎬 3D Anim</button>
+        <header className="toolbar slim">
+          <span className="tw-btn-icon" style={{ fontWeight: 600 }}>
+            <LogoMark size={14} />
+            <span>Tilewright · {workspace === 'mocap' ? 'AI Mocap Studio' : '3D Keyframe Animator'}</span>
+          </span>
+          <button className="tw-btn-icon" onClick={() => store.set({ workspace: 'world' })}>
+            <Icon name="home" size={14} />
+            <span>Home</span>
+          </button>
+          <div className="tw-seg">
+            <button className={workspace === 'mocap' ? 'on' : ''} onClick={() => store.set({ workspace: 'mocap' })}>
+              AI Mocap
+            </button>
+            <button className={workspace === 'anim3d' ? 'on' : ''} onClick={() => store.set({ workspace: 'anim3d' })}>
+              3D Anim
+            </button>
+          </div>
         </header>
         {workspace === 'mocap' ? <MocapStudioView /> : <Animator3DView />}
         <ModelImporterModal />

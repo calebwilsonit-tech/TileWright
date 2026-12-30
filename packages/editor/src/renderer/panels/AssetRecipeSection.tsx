@@ -6,6 +6,7 @@ import { store } from '../app/store';
 import { api } from '../project/api';
 import { glbInfo, type GlbInfo } from './glb-info';
 import { CheckField, SelectField } from './fields';
+import { FaceExpressionsSection } from './FaceExpressionsSection';
 
 /**
  * What an imported model offers, and, for a generated one, the settings it was made from. Changing settings and rebuilding
@@ -99,6 +100,7 @@ export function AssetRecipeSection({ entity, model, clip, edit }: { entity: Enti
           onChange={(v) => edit('Change blinking', (x) => (x.components[C3D.Face3D] = { weights: {}, ...(x.components[C3D.Face3D] as Face3D | undefined), autoBlink: v }))}
         />
       )}
+      {info.shapes.length > 0 && <FaceExpressionsSection entity={entity} shapes={info.shapes} edit={edit} />}
       {groups.size > 0 && (
         <details data-testid="recipe-settings">
           <summary>Change this generated model</summary>

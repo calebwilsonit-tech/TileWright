@@ -2,9 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /**
  * Phase 3, step 2: a screen you made from a plugin's is an ordinary asset, so it can be kept in the personal library and

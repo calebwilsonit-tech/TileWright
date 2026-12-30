@@ -156,6 +156,11 @@ export class ViewportController {
     };
     this.raf = requestAnimationFrame(loop);
     if (store.doc) this.setDoc(store.doc);
+    this.applyLayerView();
+    if (store.state.mode === 'play') {
+      this.startPlay();
+      if (this.play) this.play.runner.paused = store.state.paused;
+    }
   }
 
   get camera() {
@@ -265,13 +270,28 @@ export class ViewportController {
     this.dirty = true;
   }
 
-  /** Page coordinates (for real mouse events) of the middle of a cell's top face. Used by end-to-end tests. */
+  /** Page coordinates (for real mouse events) of an unobstructed point on a cell's top face. Used by end-to-end tests. */
   cellToClient(cx: number, cy: number): { x: number; y: number } {
     const map = this.doc?.map;
     const h = map && map.inBounds(cx, cy) ? cellTopHeight(map, cx, cy) : 0;
-    const v = this.camera.worldToView(gridToScreen(cx + 0.5, cy + 0.5, h, this.renderer.iso));
     const rect = this.renderer.canvas.getBoundingClientRect();
-    return { x: rect.left + v.x, y: rect.top + v.y };
+    const offsets: [number, number][] = [[0.5, 0.5], [0.3, 0.3], [0.25, 0.5], [0.5, 0.25], [0.7, 0.7]];
+    let fallback: { x: number; y: number } | null = null;
+    for (const [ox, oy] of offsets) {
+      const v = this.camera.worldToView(gridToScreen(cx + ox, cy + oy, h, this.renderer.iso));
+      const px = Math.round(rect.left + v.x);
+      const py = Math.round(rect.top + v.y);
+      fallback ??= { x: px, y: py };
+      let ok = true;
+      for (const dx of [-1, 0, 1]) {
+        for (const dy of [-1, 0, 1]) {
+          const hit = this.pickCell(px - rect.left + dx, py - rect.top + dy);
+          if (!hit || hit.x !== cx || hit.y !== cy) ok = false;
+        }
+      }
+      if (ok) return { x: px, y: py };
+    }
+    return fallback!;
   }
 
   /** Draw again on the next frame (after something moved the camera from outside). */

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, pickTool, shot } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 test('M14: text size, colour-blind-safe overlay colours and less motion are one dialog away, apply at once and are remembered', async () => {
   test.setTimeout(150_000);
@@ -20,7 +20,7 @@ test('M14: text size, colour-blind-safe overlay colours and less motion are one 
   // the overlays change colour with the editor open
   await createProjectViaUi(page, 'Access Game', 'starter-room');
   expect(await page.evaluate(() => (window as unknown as { __palette: { walkable: number; blocked: number } }).__palette)).toMatchObject({ walkable: 0x56b4e9, blocked: 0xd55e00 });
-  await page.locator('.dv-tab', { hasText: 'Layers' }).click();
+  await openPanel(page, 'Layers');
   await page.getByTestId('view-collision').check();
   await pickTool(page, 'walktest');
   await expect(page.getByTestId('collision-legend')).toContainText('light blue walk');
@@ -28,8 +28,8 @@ test('M14: text size, colour-blind-safe overlay colours and less motion are one 
   await page.getByTestId('view-collision').uncheck();
   await pickTool(page, 'select');
 
-  // the dialog is also on the toolbar, and each change is undone as easily
-  await page.getByTestId('btn-access').click();
+  // the dialog is also on the View menu, and each change is undone as easily
+  await clickMenu(page, 'view', 'menu-access');
   await page.getByTestId('acc-colourblind').uncheck();
   expect(await page.evaluate(() => (window as unknown as { __palette: { walkable: number } }).__palette.walkable)).toBe(0x2ec27e);
   await page.getByTestId('acc-colourblind').check();

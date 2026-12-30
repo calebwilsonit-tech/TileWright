@@ -38,8 +38,10 @@ test('Phase 3 sample: gravity room - the floor, a wall and the ceiling in a room
   await page.getByTestId('opt-zfrom').fill('0');
   await page.getByTestId('opt-zto').fill('2');
   await dragCells(page, [6, 8], [8, 8]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-fill').click();
   await dragCells(page, [7, 8], [7, 8]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-z1').fill('1');
   await page.getByTestId('box-z1').press('Enter');
   await page.getByTestId('box-clear').click(); // the doorway: the two lower blocks of the middle column are gone, the lintel stays
@@ -48,12 +50,14 @@ test('Phase 3 sample: gravity room - the floor, a wall and the ceiling in a room
   await page.getByTestId('opt-zfrom').fill('1');
   await page.getByTestId('opt-zto').fill('1');
   await dragCells(page, [10, 3], [10, 3]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-fill').click(); // a block with nothing under it, a level up: too low to walk under
   await tile('stone');
   await tab(page, 'Structures').click();
   await page.getByTestId('opt-zfrom').fill('0');
   await page.getByTestId('opt-zto').fill('3');
   await dragCells(page, [0, 6], [0, 6]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-fill').click(); // a pillar that sticks out of the west wall
 
   // ---- stairs and a step with the Blocks tool, a bridge, and blocker cells ----
@@ -122,6 +126,7 @@ test('Phase 3 sample: gravity room - the floor, a wall and the ceiling in a room
   await page.getByTestId('opt-zfrom').fill('5');
   await page.getByTestId('opt-zto').fill('5');
   await dragCells(page, [0, 0], [13, 13]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-fill').click();
   expect(await page.evaluate(() => window.__store!.doc!.map.blockAt(5, 5, 5)?.tile)).toBe(2);
   await page.evaluate(() => window.__store!.select([]));

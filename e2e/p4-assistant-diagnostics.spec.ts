@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor } from './helpers';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
 import { MockAnthropic, type MockBlock } from './mock-anthropic';
 
 /**
@@ -29,7 +29,7 @@ test('Round 2 section 7.9: the Console, the profiler, the whole-project check an
   const mock = await MockAnthropic.start();
   const { page, app, errors } = await launchEditor(undefined, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });
   await createProjectViaUi(page, 'Diag', 'empty-iso');
-  await page.locator('.dv-tab', { hasText: 'Claude' }).click();
+  await openPanel(page, 'Claude');
   await page.getByTestId('key-input').fill(KEY);
   await page.getByTestId('key-save').click();
   await expect(page.getByTestId('key-saved')).toBeVisible();

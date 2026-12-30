@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickCell, createProjectViaUi, dragCells, launchEditor, pickTool } from './helpers';
+import { clickCell, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 async function fillCanvas(page: Page, swatch: number): Promise<void> {
   await page.getByTestId(`swatch-${swatch}`).click();
@@ -26,6 +26,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await page.getByTestId('ts-col-trunk').click();
   await page.getByTestId('ts-fade-canopy').click();
   await page.getByTestId('studio-save').click();
+  await expect.poll(() => page.evaluate(() => window.__studio!.assets.get('oak')?.meta?.collision?.w ?? 0)).toBeCloseTo(0.6);
   const oak = await page.evaluate(() => window.__studio!.assets.get('oak')!.meta!);
   expect(oak.kind).toBe('prop');
   expect(oak.footprint).toEqual({ w: 2, d: 2 });
@@ -85,6 +86,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await pickTool(page, 'blockbox');
   await page.getByTestId('opt-zto').fill('2');
   await dragCells(page, [2, 14], [6, 17]);
+  await tab(page, 'Structures').click();
   await expect(page.getByTestId('structures-box')).toContainText('5 x 4 cells, levels 0 to 2');
   await tab(page, 'Tiles').click();
   await page.getByTestId('tile-brick').click();
@@ -97,6 +99,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   expect(await levelsAt(2, 15)).toEqual([0, 1, 2]); // a wall
   // a doorway in the front wall: take out the two lower blocks of one wall column
   await dragCells(page, [4, 17], [4, 17]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-z1').fill('1');
   await page.getByTestId('box-z1').press('Enter');
   await page.getByTestId('box-clear').click();
@@ -122,6 +125,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await page.getByTestId('opt-zfrom').fill('0');
   await page.getByTestId('opt-zto').fill('2');
   await dragCells(page, [2, 14], [6, 17]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('structure-name').fill('Hut');
   await page.getByTestId('structure-save').click();
   await expect(page.getByTestId('structure-Hut')).toContainText('1 objects');
@@ -151,6 +155,7 @@ test('Phase 2: tall props with fading canopies, scattered with spacing; wall att
   await pickTool(page, 'blockbox');
   await page.getByTestId('opt-zto').fill('2');
   await dragCells(page, [6, 15], [6, 15]);
+  await tab(page, 'Structures').click();
   await page.getByTestId('box-clear').click();
   await tab(page, 'Problems').click();
   await expect(page.getByTestId('problems-panel')).toContainText('hangs in the air');

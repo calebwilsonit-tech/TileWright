@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor } from './helpers';
+import { launchEditor, openPanel } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 const items = (page: Page) => page.evaluate(() => (window.__store!.dataList('items') as { id: string; name: string }[]).map((i) => i.name));
 
 test('M15: story edits (items, conversations, skins, the map) are undone and redone with Ctrl+Z / Ctrl+Y like everything else', async () => {

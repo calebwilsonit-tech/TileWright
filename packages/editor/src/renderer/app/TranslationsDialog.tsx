@@ -1,3 +1,4 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useMemo, useState } from 'react';
 import { csvToStrings, stringsToCsv, type LanguageData } from '@tilewright/runtime';
 import { api, joinPath } from '../project/api';
@@ -113,7 +114,7 @@ export function TranslationsDialog() {
   const rows = sources.filter((s) => !onlyMissing || !(lang?.strings[s.text] ?? '').trim());
 
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
+    <ModalBackdrop dismiss={close}>
       <div className="dialog wide translations" role="dialog" aria-label="Translations" data-testid="translations-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Translations</h2>
         <p className="hint">The text you wrote is the original. Add a language, then type its version of each line; lines left empty show the original. Players pick their language in Settings.</p>
@@ -192,6 +193,6 @@ export function TranslationsDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

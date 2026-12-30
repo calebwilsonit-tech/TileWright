@@ -292,7 +292,7 @@ export function simulateVehicle3D(
     const mount = new Vector3().copy(wheel.connection).multiply(scale).applyQuaternion(rotation).add(origin);
     const length = Math.max(0, wheel.restLength + wheel.travel);
     const ray = new rapier.Ray(mount, down);
-    const hit = world.castRayAndGetNormal(ray, wheel.radius + length, false, rapier.QueryFilterFlags.EXCLUDE_SENSORS, collider.collisionGroups(), undefined, rigid);
+    const hit = world.castRayAndGetNormal(ray, wheel.radius + length, false, rapier.QueryFilterFlags.EXCLUDE_SENSORS, collider.collisionGroups(), undefined, rigid, (col) => !col.isSensor());
     if (!hit || new Vector3().copy(hit.normal).dot(up) < 0.25) {
       wheelNow.suspensionLength = length;
       contacts.push(null);

@@ -37,7 +37,7 @@ function spoken(prompt: string): string {
 export function readBaseBody(prompt: string): BaseBody | { problem: string } {
   const text = spoken(prompt);
   if (!text) return { problem: 'Say in a few words who the base body is, e.g. "a 40 year old man with short grey hair".' };
-  for (const [pattern, problem] of [[rules.young, ADULTS], [rules.lewd, NEUTRAL], [rules.clothed, CLOTHES]] as const) {
+  for (const [pattern, problem] of [[rules.young, ADULTS], [rules.age_compare, ADULTS], [rules.lewd, NEUTRAL], [rules.clothed, CLOTHES]] as const) {
     if (new RegExp(pattern).test(text)) return { problem };
   }
 
@@ -52,7 +52,8 @@ export function readBaseBody(prompt: string): BaseBody | { problem: string } {
   if (strange) return { problem: `"${strange.slice(0, 40)}" is not a word a base body's description can have. Use only plain words for age, build, skin, face and hair.` };
 
   const words = (part: string): string[] => part.match(/[a-z]+/g) ?? [];
-  const has = (names: string[]): boolean => words(rest).some((w) => names.includes(w));
+  const origWords = words(text);
+  const has = (names: string[]): boolean => origWords.some((w) => names.includes(w));
   const [woman, man, elf] = [has(rules.woman), has(rules.man), has(rules.elf)];
   if (woman && man) return { problem: 'Describe one person: a man or a woman.' };
   // who it is stands before what it is like: "an orc with a scar" is an orc, "a woman with an orc scar" is a woman

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, shot, waitForGameTicks } from './helpers';
 import { ASPECTS, add, fakePad, fitGame, noBrowserControls, padTap, setText } from './ui-helpers';
 
 /**
@@ -77,7 +77,7 @@ test('Add-on: a styled two-thumb slider and a searchable drop-down, by keys, pad
   const vars = (): Promise<Record<string, unknown>> => page.evaluate(() => ({ ...window.__play!.sim.runtime.vars }));
   const tap = async (k: string): Promise<void> => {
     await page.keyboard.press(k);
-    await page.waitForTimeout(110);
+    await waitForGameTicks(page, 2);
   };
 
   // keys: the low thumb, then Interact chooses the high one, a big step, the pad's d-pad

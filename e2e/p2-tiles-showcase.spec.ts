@@ -92,9 +92,8 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   await page.getByTestId('frame-add').click();
   await fill(page, 1);
   await page.getByTestId('ts-clip').click();
-  await page.waitForTimeout(500);
   await page.getByTestId('studio-save').click();
-  expect(await page.evaluate(() => window.__studio!.assets.get('water')!.frames.length)).toBe(2); // clipping keeps every frame
+  await expect.poll(() => page.evaluate(() => window.__studio!.assets.get('water')?.frames.length)).toBe(2); // clipping keeps every frame
   await page.getByTestId('ts-tile-name').fill('Lake water');
   await page.getByTestId('ts-tile-name').press('Enter');
   await page.getByTestId('ts-animate').check();
@@ -211,6 +210,7 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   await p2.getByTestId('opt-zfrom').fill('0');
   await p2.getByTestId('opt-zto').fill('2');
   await dragCells(p2, [6, 6], [12, 11]);
+  await tab(p2, 'Structures').click();
   await expect(p2.getByTestId('structures-box')).toContainText('7 x 6 cells, levels 0 to 2');
   const levels = async (from: number, to: number): Promise<void> => {
     await p2.getByTestId('box-z1').fill(String(Math.max(from, to)));
@@ -237,9 +237,11 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
   // the floor goes (the ground is the floor), and the front wall gets an arch
   await p2.getByTestId('opt-zto').fill('0');
   await dragCells(p2, [7, 7], [11, 10]);
+  await tab(p2, 'Structures').click();
   await p2.getByTestId('box-clear').click();
   await p2.getByTestId('opt-zto').fill('1');
   await dragCells(p2, [9, 11], [9, 11]);
+  await tab(p2, 'Structures').click();
   await p2.getByTestId('box-clear').click();
   expect((await column(9, 11)).map((b) => b[0])).toEqual([2]); // nothing under the lintel
   expect((await column(9, 8)).map((b) => b[0])).toEqual([2]); // only the roof over the room
@@ -270,13 +272,14 @@ test('Phase 2 sample: tiles and props - sets, cliffs, water, snow, a tree, wall 
     const t = window.__play!.sim.world.all().find((e) => e.name.startsWith('oak'))!;
     return { id: t.id, ...(t.get('transform') as { x: number; y: number }) };
   });
-  expect(await p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id)).toBeGreaterThan(0.9); // nobody is behind it
+  const canopyAlpha = () => p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id);
+  await expect.poll(async () => (await canopyAlpha()) ?? 0).toBeGreaterThan(0.9); // nobody is behind it
   await p2.evaluate((t) => {
     const me = window.__play!.sim.world.withTag('player')[0]!.get('transform') as { x: number; y: number; h: number };
     me.x = t.x - 1.4; // just beyond the 2 x 2 footprint, on the far side from the camera
     me.y = t.y - 1.4;
   }, tree);
-  await expect.poll(() => p2.evaluate((id) => window.__viewport!.renderer.canopyAlpha(id), tree.id)).toBeLessThan(0.5);
+  await expect.poll(async () => (await canopyAlpha()) ?? 1).toBeLessThan(0.5);
   await p2.screenshot({ path: shot('p2-showcase-canopy.png') });
   await p2.getByTestId('btn-stop').click();
 

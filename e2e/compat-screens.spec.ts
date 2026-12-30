@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launchEditor, root } from './helpers';
+import { fitSnapshotViewport, launchEditor, root, waitForGameFrame } from './helpers';
 
 /**
  * Rule A of phase 3, the pictures: every scene of every project in the compatibility corpus (the samples, the
@@ -56,9 +56,11 @@ for (const p of projects()) {
         await page.evaluate((s) => window.__store!.openScene(s), scene);
         await page.waitForFunction((s) => window.__store!.state.scenePath === s, scene);
         await page.evaluate(() => window.__store!.select([]));
-        await page.evaluate(() => window.__viewport!.frameMap());
         await page.waitForTimeout(500);
         const name = `${p.kind}-${p.id}-${scene.replace(/^scenes\//, '').replace(/\.scene\.json$/, '')}.png`.replace(/\s+/g, '_');
+        await fitSnapshotViewport(page, test.info().snapshotPath(name, { kind: 'screenshot' }));
+        await page.evaluate(() => window.__viewport!.frameMap());
+        await waitForGameFrame(page);
         await expect(page.getByTestId('viewport').locator('canvas')).toHaveScreenshot(name, { maxDiffPixelRatio: 0.02 });
       }
     } finally {

@@ -12,6 +12,7 @@ import { CHARACTER_SLIDERS, DEFAULT_ANGLES, assetToolSpec, renderNames } from '.
 import { faceFields, readRecipe, recipeFile, sheetFields, type RecipeField } from './recipe';
 import { commitFiles, type Write } from './commit';
 import { allowedPath, checkReferences, projectDeny } from './guard';
+import { projectRelative } from './paths';
 import { formatReport, type ModelReport } from './report';
 
 /**
@@ -197,7 +198,7 @@ async function fromRecipe(input: RecipeModel, tool: 'make_face' | 'make_characte
     await fs.copyFile(made, glb);
     await fs.writeFile(beside, `${JSON.stringify({ tool, input: { name, ...keep }, fields }, null, 2)}\n`);
     const report = run.report as ModelReport;
-    const files = [relative(opts.root, glb), relative(opts.root, beside)];
+    const files = await Promise.all([projectRelative(opts.root, glb), projectRelative(opts.root, beside)]);
     return result([`Made ${files[0]} (what it was made from is ${files[1]}).`, formatReport(report)].join('\n'), { files, report });
   } finally {
     await fs.rm(out, { recursive: true, force: true });
@@ -264,7 +265,7 @@ async function saveStyle({ name, style, replace }: { name: string; style: Json; 
   await blender({ kind: 'tw_face', job: { onlyRead: true, args: { sheet: {}, style, styles: await projectStyles(opts) } } }, opts);
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, `${JSON.stringify(style, null, 2)}\n`);
-  const saved = relative(opts.root, file);
+  const saved = await projectRelative(opts.root, file);
   return result(`Saved ${saved}. Characters use it with "style": "${name}".`, { files: [saved] });
 }
 

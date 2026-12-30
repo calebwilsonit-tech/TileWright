@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, shot, waitForGameTicks } from './helpers';
 import { ASPECTS, fakePad, fitGame, noBrowserControls, padTap } from './ui-helpers';
 
 /**
@@ -24,7 +24,7 @@ test('Add-on: no browser control in any of the game’s screens, at four shapes;
       sim.runtime.ui.stack = [n];
       sim.runtime.vars.difficulty_locked = 0;
     }, name);
-    await page.waitForTimeout(500);
+    await expect(page.getByTestId(`tw-screen-${name}`)).toBeVisible();
   };
   /** Is the chosen widget in view: inside the screen and inside every scrolling window around it? */
   const focusedInView = (): Promise<{ ok: boolean; what: string }> =>
@@ -59,6 +59,7 @@ test('Add-on: no browser control in any of the game’s screens, at four shapes;
     expect(rows).toBeGreaterThan(8);
     for (let i = 0; i < rows + 2; i++) {
       await page.keyboard.press('ArrowDown');
+      await waitForGameTicks(page, 2);
       await page.waitForTimeout(190);
       const v = await focusedInView();
       expect(v.ok, `${shape.id}: Settings, key press ${i}: ${v.what} is in view`).toBe(true);
@@ -76,6 +77,7 @@ test('Add-on: no browser control in any of the game’s screens, at four shapes;
     expect(controls, `${shape.id}: the Controls screen lists the controls`).toBeGreaterThan(8);
     for (let i = 0; i < controls + 2; i++) {
       await page.keyboard.press('ArrowDown');
+      await waitForGameTicks(page, 2);
       await page.waitForTimeout(170);
       const v = await focusedInView();
       expect(v.ok, `${shape.id}: Controls, key press ${i}: ${v.what} is in view`).toBe(true);

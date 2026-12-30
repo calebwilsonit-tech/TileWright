@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 async function play(page: Page, ticks: number): Promise<void> {
   await page.evaluate((n) => {
@@ -156,7 +156,7 @@ test('M10: write a script in the code editor, use it on an object, change it whi
 
   // ---- an event sheet becomes code ----
   await page.getByTestId('btn-ws-world').click();
-  await page.locator('.dv-tab').getByText('Events', { exact: true }).click();
+  await openPanel(page, 'Events');
   await page.getByTestId('add-row').click();
   await page.getByTestId('events-to-code').click();
   await expect(page.getByTestId('code-view')).toBeVisible();

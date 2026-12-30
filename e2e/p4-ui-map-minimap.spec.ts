@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { createProjectViaUi, launchEditor, shot, waitForGameFrame, waitForGameTicks } from './helpers';
 import { ASPECTS, add, fitGame, noBrowserControls, outline, setText } from './ui-helpers';
 
 /**
@@ -88,7 +88,8 @@ test('Add-on: a corner minimap that rotates with the camera and shows enemy dots
   await page.screenshot({ path: shot('p4-minimap-turn0.png') });
   const turn = async (n: number): Promise<void> => {
     await page.evaluate((r) => (window.__play!.sim.runtime.view.rotation = r as 0 | 1 | 2 | 3), n);
-    await page.waitForTimeout(450);
+    await waitForGameTicks(page);
+    await waitForGameFrame(page);
   };
   await turn(1);
   const quarter = await read();

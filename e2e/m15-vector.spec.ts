@@ -126,8 +126,9 @@ test('M15: draw with vector shapes in the sprite studio, edit them later, and th
   await page.keyboard.press('Control+s');
   const file = path.join(workDir, 'Vector Game', 'assets', 'sprites', 'logo.sprite.json');
   await expect.poll(() => fs.existsSync(file)).toBe(true);
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  expect(saved.layers.map((l: { kind?: string }) => l.kind)).toEqual([undefined, 'vector']);
+  const readSprite = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  await expect.poll(() => readSprite().layers.map((layer: { kind?: string }) => layer.kind)).toEqual([undefined, 'vector']);
+  const saved = readSprite();
   const vectorId = saved.layers[1].id as string;
   expect(saved.frames[0].vectors[vectorId].length).toBeGreaterThan(0);
   expect(typeof saved.frames[0].cels[vectorId]).toBe('string');

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clickCell, createProjectViaUi, launchEditor, pickTool, screenLayer, shot, ui } from './helpers';
+import { clickCell, clickMenu, createProjectViaUi, launchEditor, openPanel, pickTool, screenLayer, shot, ui } from './helpers';
 
 type Snapshot = Record<string, number>;
 const GRID_PLUS_X: Snapshot = { move_right: 1, move_down: 1 };
@@ -66,7 +66,7 @@ test('M8: build a small story (items, a conversation, a cutscene, a lantern, a p
   const projectDir = path.join(workDir, 'Story Game');
 
   // ---- the story panel: two items ----
-  await page.locator('.dv-tab').getByText('Story', { exact: true }).click();
+  await openPanel(page, 'Story');
   await page.getByTestId('item-add').click();
   await field(page, 'item-id-0', 'key');
   await field(page, 'item-name-0', 'Brass key');
@@ -147,7 +147,7 @@ test('M8: build a small story (items, a conversation, a cutscene, a lantern, a p
   await expect(page.getByTestId('problem-count')).toHaveText('No problems');
 
   // ---- a second scene: the cave, with a way back ----
-  await page.getByTestId('btn-new-scene').click();
+  await clickMenu(page, 'file', 'menu-new-scene');
   await field(page, 'new-scene-name', 'Cave');
   await expect(page.getByTestId('scene-select')).toHaveValue('scenes/cave.scene.json');
   await pickTool(page, 'place');
@@ -162,6 +162,7 @@ test('M8: build a small story (items, a conversation, a cutscene, a lantern, a p
   await field(page, 'bf-spawn', '15.5,17.5');
   await page.keyboard.press('Control+s');
   await expect.poll(() => fs.existsSync(path.join(projectDir, 'scenes', 'cave.scene.json'))).toBe(true);
+  await expect(page.getByTestId('dirty')).toHaveText('Saved');
   await page.getByTestId('scene-select').selectOption('scenes/main.scene.json');
   await expect(page.getByTestId('scene-select')).toHaveValue('scenes/main.scene.json');
   await expect.poll(() => page.evaluate(() => window.__store!.doc?.entities.some((e) => e.name === 'Villager'))).toBe(true);

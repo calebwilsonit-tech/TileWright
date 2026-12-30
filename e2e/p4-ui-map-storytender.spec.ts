@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProjectViaUi, launchEditor, shot } from './helpers';
+import { clickMenu, createProjectViaUi, launchEditor, shot } from './helpers';
 import { ASPECTS, add, fakePad, fitGame, noBrowserControls, outline, padTap, setText } from './ui-helpers';
 
 /**
@@ -8,7 +8,7 @@ import { ASPECTS, add, fakePad, fitGame, noBrowserControls, outline, padTap, set
  * close to where the player stands are left out, choosing a lit lamp travels there; and all of it is moved with a gamepad.
  */
 async function sceneNamed(page: Page, name: string): Promise<void> {
-  await page.getByTestId('btn-new-scene').click();
+  await clickMenu(page, 'file', 'menu-new-scene');
   await page.getByTestId('new-scene-name').fill(name);
   await page.getByTestId('new-scene-ok').click();
   await page.waitForTimeout(300);

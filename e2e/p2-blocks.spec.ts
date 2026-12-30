@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createProjectViaUi, dragCells, launchEditor, pickTool, shot } from './helpers';
+import { clickMenu, createProjectViaUi, dragCells, launchEditor, openPanel, pickTool, shot } from './helpers';
 
 const block = (page: Page, x: number, y: number, z: number, face: 'top' | 'left' | 'right') => page.evaluate(([a, b, c, f]) => window.__viewport!.blockToClient(a as number, b as number, c as number, f as 'top' | 'left' | 'right'), [x, y, z, face] as const);
 
@@ -75,7 +75,7 @@ test('Phase 2: single blocks are edited at any height: gaps for arches, a window
   expect(await runs(page, 12, 12)).toEqual(['2-3:5']);
 
   // slicing: only the blocks below level 2 are shown; x-ray fades the world
-  await page.locator('.dv-tab').getByText('Layers', { exact: true }).click();
+  await openPanel(page, 'Layers');
   const tilesBefore = await page.evaluate(() => window.__viewport!.renderer.stats().tiles);
   await page.getByTestId('view-slice').fill('1');
   await page.getByTestId('view-slice').press('Enter');
@@ -86,11 +86,12 @@ test('Phase 2: single blocks are edited at any height: gaps for arches, a window
   await expect.poll(() => page.evaluate(() => window.__viewport!.renderer.stats().tiles)).toBe(tilesBefore);
 
   // saved in the scene file, and the scene opens again with the same blocks
-  await page.getByTestId('btn-save').click();
+  await clickMenu(page, 'file', 'menu-save');
   const file = path.join(dir, 'scenes', 'main.scene.json');
   await expect.poll(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).map.stacks?.length).toBeGreaterThan(0);
   const saved = JSON.parse(fs.readFileSync(file, 'utf8')).map.stacks as { x: number; y: number; blocks: { z: number }[] }[];
   expect(saved.find((s) => s.x === 12 && s.y === 12)!.blocks.map((b) => b.z)).toEqual([2]);
+  await expect(page.getByTestId('dirty')).toHaveText('Saved');
   await page.evaluate(() => window.__store!.closeProject());
   await page.evaluate((d) => window.__store!.openRecent(d), dir);
   await page.getByTestId('editor-shell').waitFor();

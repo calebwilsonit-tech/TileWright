@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decodePng, encodePng } from '../packages/runtime/src/sprites/png';
-import { clickCell, createProjectViaUi, launchEditor, pickTool, shot } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool, shot } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 /** The colour on the screen at a point of the page (from a screenshot of a small area). */
 async function colourAt(page: Page, x: number, y: number): Promise<[number, number, number]> {

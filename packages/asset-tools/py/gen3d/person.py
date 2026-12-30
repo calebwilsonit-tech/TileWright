@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import asked
 import base_body
 
 STUDIO = "Even, soft, shadowless studio light, plain mid-grey backdrop, sharp focus"
@@ -34,6 +35,8 @@ BLANK = "a smooth blank body like a shop mannequin's: one plain unbroken surface
 # said wherever the figure is drawn, with its age. FLUX.2 klein is distilled and takes no negative prompt, and naming what must not be there in the
 # prompt itself can bring it about: so it is told only what is there
 GROWN = "a fully grown adult with a mature adult face and adult proportions"
+FORMED = ("leathery", "rough", "scaly", "warty", "scars")  # skin a sculptor has to carve
+BEHIND = {"muscular": ", with clear muscles in shoulders, back, arms and legs", "very muscular": ", with big, sharply defined muscles in shoulders, back, arms and legs", "soft": ", soft and smooth all over"}
 FIGURE = "plain neutral reference for the default body of a video game"
 
 
@@ -87,19 +90,27 @@ def subject(prompt, drawing=False, base=False):
         worn = [] if it["bare"] else [BASE[noun]]
         text = f"{plain}, {grown}, {'wearing only ' + worn[0] if worn else 'with ' + BLANK}, bare feet; {FIGURE}"
         who = f"{who}, {grown}"
+    wish = asked.read(looks, kind)
+    seen = who  # a portrait shows no chest: a scar told to it that is there would end up on the face
+    for part in wish["drop"]:
+        seen = re.sub(rf"(?i)(?:,? (?:and|with)|,)? ?{re.escape(part.removeprefix('with ').removeprefix('and '))}( and (?=[a-z]))?", lambda m: " with " if m[1] else "", seen, count=1)
+    skin = asked.marks(wish, face=True)
     return {
-        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "grown": grown, "bald": bald, "drawn": drawn, "who": who, "text": text or who, "worn": worn[0] if worn else "",
+        "asked": wish, "seen": asked.pictured(re.sub(" +", " ", seen)),
+        "kind": kind, "noun": person, "base": base and (GREY if worn else True), "grown": grown, "bald": bald, "drawn": drawn, "who": who, "text": asked.pictured(text or who) if wish["marks"] else text or who, "worn": worn[0] if worn else "",
         "hair": hair or "hair", "photograph": "3D character render" if drawn else "photograph",
-        "skin": "Clean skin in the character's own style" if drawn else "Real human skin with pores, fine lines, subtle redness" if kind == "realistic" else f"Real {kind} skin with pores and fine lines in its own colour",
+        "skin": ("Clean skin in the character's own style" if drawn else "Real human skin with pores, fine lines, subtle redness" if kind == "realistic" else f"Real {kind} skin with pores and fine lines in its own colour") + (f", with {', '.join(skin)} exactly as in the render," if skin else ""),
         "scalp": "closely shaved head with a trace of short stubble" if bald and noun == "man" and kind == "realistic" else "smooth bald head of bare skin without any stubble",
     }
 
 
 def clothes(s):
+    extra = [*filter(None, [asked.build(s["asked"])]), *asked.marks(s["asked"])]
+    extra = f"with {', '.join(extra)}, " if extra else ""
     if s["base"]:
-        return f"an adult {s['noun']}, {s['grown']}, " + (f"wearing only {s['worn']}" if s["worn"] else f"with {BLANK}") + ", bare hands and feet"
+        return f"an adult {s['noun']}, {s['grown']}, {extra}" + (f"wearing only {s['worn']}" if s["worn"] else f"with {BLANK}") + ", bare hands and feet"
     article = "an" if s["noun"][0] in "aeiou" else "a"
-    return (f"{article} {s['noun']} wearing {s['worn']}" if s["worn"] else s["text"]) + ("" if re.search("glove|gauntlet|mitten", s["text"].lower()) else ", bare hands")
+    return (f"{article} {s['noun']} {extra}wearing {s['worn']}" if s["worn"] else s["text"]) + ("" if re.search("glove|gauntlet|mitten", s["text"].lower()) else ", bare hands")
 
 
 def pictures(at, job, s):
@@ -116,14 +127,26 @@ def pictures(at, job, s):
     if s["base"]:
         carved = "every muscle, collarbone, elbow, knee, finger and toe" + (" and the edges of the plain underwear, the cloth itself perfectly smooth and flat without folds or contours," if s["worn"] else "")
         figure = figure.replace("clothed figure", "figure").replace("every seam, pocket, button, cloth fold, belt, lace, finger and strand group", carved)
+    level = asked.level(s["asked"])
+    if s["base"] and level == "soft":
+        figure = figure.replace("every muscle, collarbone,", "the soft rounded forms of the body, collarbone,")
+    elif s["base"] and level in ("muscular", "very muscular"):
+        figure = figure.replace("every muscle,", "every single muscle with deep clear lines between them,")
+    if s["asked"]["marks"].get("wrinkles", {}).get("much", 0) >= 0.2:
+        bust = bust.replace("no wrinkles beyond the gentle natural ones", "every wrinkle and fold of the face as deep as in the photograph")
+    if any(q[0] in ("face", "body") for k in FORMED for q in s["asked"]["marks"].get(k, {"at": []})["at"]):
+        bust = bust.replace("Clean, smooth, freshly sculpted", "Freshly sculpted").replace("no moles, no spots, no pits, no cracks, ", "the skin's own relief carved as in the photograph, ")
+    shown = f" Clearly to be seen on it: {asked.pictured(', '.join(lines))}." if (lines := asked.marks(s["asked"], face=False)) else ""
+    if s["base"] and level in BEHIND:
+        shown = f" The body has {asked.build(s['asked'])}.{shown}"
     p = at / "pictures"
     head, body = [1024, 1280], [1024, 1536]
     jobs = [
-        {"out": "portrait", "like": like, "size": head, "seed": seed, "prompt": f"{kind} of {s['who']}, head, bare neck and bare collarbones in frame, no hat and nothing over the face, face exactly frontal and level, both ears visible, relaxed neutral expression, mouth gently closed, eyes open looking into the camera.{same} {lens}"},
+        {"out": "portrait", "like": like, "size": head, "seed": seed, "prompt": f"{kind} of {s['seen']}, head, bare neck and bare collarbones in frame, no hat and nothing over the face, face exactly frontal and level, both ears visible, relaxed neutral expression, mouth gently closed, eyes open looking into the camera.{same} {lens}"},
         {"out": "bald", "like": [p / "portrait.png"], "size": head, "seed": seed, "prompt": f"Edit the {s['photograph']}: the same {s['noun']}{', ' + s['grown'] + ',' if s['base'] else ''} with a completely shaved, smooth bald head: no hair on the scalp or sideburns, bare skin over the whole skull, same face, same eyebrows, same neutral expression, bare neck and shoulders. Same straight-on frontal view, same framing and size. {STUDIO}, natural skin."},
         {"out": "bald-clay", "like": [p / "bald.png"], "size": head, "seed": seed + 1, "prompt": bust},
-        {"out": "front", "like": like, "size": body, "seed": seed, "prompt": f"{full}, head to feet all in frame, of {s['text']}. The {s['noun']} stands upright and symmetrical facing the camera in an A-pose: straight arms held out and down at 40 degrees from the body, palms facing back, fingers straight and slightly apart, empty hands, legs straight, feet shoulder-width apart. {'The proportions of the character in the picture.' if drawing else 'Realistic adult proportions.' if not s['drawn'] else ''}{same} {lens}"},
-        {"out": "back", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": f"{'3D character render' if s['drawn'] else 'Photograph'} of this same {s['noun']}{', ' + s['grown'] + ',' if s['base'] else ''} seen exactly from behind, exactly the same {'body, skin colour and build' + (', wearing the same ' + s['worn'].removeprefix('a ') + ' with clean sharp edges' if s['worn'] else '') if s['base'] else 'clothes, colours, build and footwear'}, same A-pose with straight arms held out and down, whole figure head to feet in frame, same distance and size, plain mid-grey backdrop, even shadowless studio light"},
+        {"out": "front", "like": like, "size": body, "seed": seed, "prompt": f"{full}, head to feet all in frame, of {s['text']}. The {s['noun']} stands upright and symmetrical facing the camera in an A-pose: straight arms held out and down at 40 degrees from the body, palms facing back, fingers straight and slightly apart, empty hands, legs straight, feet shoulder-width apart. {'The proportions of the character in the picture.' if drawing else 'Realistic adult proportions.' if not s['drawn'] else ''}{shown}{same} {lens}"},
+        {"out": "back", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": f"{'3D character render' if s['drawn'] else 'Photograph'} of this same {s['noun']}{', ' + s['grown'] + ',' if s['base'] else ''} seen exactly from behind, exactly the same {'body, skin colour and build' + (', wearing the same ' + s['worn'].removeprefix('a ') + ' with clean sharp edges' if s['worn'] else '') if s['base'] else 'clothes, colours, build and footwear'}, same A-pose with straight arms held out and down, whole figure head to feet in frame, same distance and size, plain mid-grey backdrop, even shadowless studio light" + (f". It is the back of a {level} {s['noun']}{BEHIND[level]}" if s["base"] and level in BEHIND else "")},
         {"out": "front-clay", "like": [p / "front.png"], "size": body, "seed": seed, "prompt": figure},
         {"out": "back-clay", "like": [p / "back.png"], "size": body, "seed": seed, "prompt": figure},
     ]
@@ -249,7 +272,8 @@ def forms(at, job):
     step("Body: closing the surface", "solid", form / "body-colour.glb", form / "body-solid.glb", "1024")
     step("Body: under the head, joints found, hands sculpted", "body", body, "place", form / "body-solid.glb", head, cuts / "front.png")
     # what the painter is told of body and hair
-    ask = {"ask": f"Turn this 3D render into a sharp high-resolution {medium} of {clothes(s)}, VIEW. Keep the exact outline, pose, size and position of everything. Repair smears and patches into clean natural skin{' and plain smooth cloth' if s['worn'] else ''}, in the same colours. Flat even studio light, no shadows, plain white background."} if s["base"] else {}
+    keep = f" Keep {', '.join(marked)} exactly as they are." if (marked := asked.marks(s["asked"], face=False)) else ""
+    ask = {"ask": f"Turn this 3D render into a sharp high-resolution {medium} of {clothes(s)}, VIEW. Keep the exact outline, pose, size and position of everything. Repair smears and patches into clean natural skin{' and plain smooth cloth' if s['worn'] else ''}, in the same colours.{keep} Flat even studio light, no shadows, plain white background."} if s["base"] else {}
     (body / "look.json").write_text(json.dumps({**ask, "materials": [*([[GREY, 0.9]] if s["base"] else CLOTH), [look["tone"], 0.5], [hexa([int(look["tone"][i : i + 2], 16) * 0.85 for i in (1, 3, 5)]), 0.52]], "what": clothes(s)}))
     # words like "brown" leave the shade open, and the painter then takes a lighter one than the portrait has
     light = np.mean([int(look["hairColor"][i : i + 2], 16) for i in (1, 3, 5)]) / 255

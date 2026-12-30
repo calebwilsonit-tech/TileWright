@@ -76,6 +76,7 @@ async function stdio(): Promise<void> {
     }
   });
   await server.connect(new StdioServerTransport());
+  process.stdin.resume();
 }
 
 void stdio().catch((e: Error) => {

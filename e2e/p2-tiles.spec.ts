@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { clickCell, createProjectViaUi, launchEditor, pickTool } from './helpers';
+import { clickCell, createProjectViaUi, launchEditor, openPanel, pickTool } from './helpers';
 
-const tab = (page: Page, name: string) => page.locator('.dv-tab').getByText(name, { exact: true });
+const tab = (page: Page, name: string) => ({ click: () => openPanel(page, name) });
 
 async function fillCanvas(page: Page): Promise<void> {
   await page.getByTestId('stool-fill').click();

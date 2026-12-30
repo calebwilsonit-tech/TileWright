@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { C, Simulation, TableSchema, loadScene, physicsSystem, pointerSnapshot, cameraSnapshot, type TransformIso } from '@tilewright/runtime';
+import { C, C3D, Simulation, TableSchema, loadScene, physicsSystem, pointerSnapshot, cameraSnapshot, type Transform3D, type TransformIso } from '@tilewright/runtime';
 import { listTemplates, templateById } from './templates';
 import { addStandardSystems, packsOfProject, setActivePacks } from '@tilewright/behaviors';
 
@@ -44,6 +44,19 @@ describe('the genre starters', () => {
     expect(table.rows.map((r) => r.id)).toEqual(['house', 'wall']);
     expect(Object.keys(built.files!)).toContain('assets/prefabs/House.prefab.json');
     expect(built.scene.variables).toEqual([{ name: 'gold', value: 100 }]);
+  });
+
+  it('world-3d-mocap: holding forward walks over the pressure pad, lifts the gate, and reaches the crystal', () => {
+    const { sim } = start('world-3d-mocap');
+    const hero = sim.world.withTag('player')[0]!;
+    const gate = sim.world.withTag('gate')[0]!;
+    let maxGateY = 0;
+    for (let i = 0; i < 100; i++) {
+      sim.step({ move_up: 1 });
+      maxGateY = Math.max(maxGateY, gate.require<Transform3D>(C3D.Transform3D).y);
+    }
+    expect(maxGateY).toBeGreaterThan(2.5);
+    expect(hero.require<Transform3D>(C3D.Transform3D).z).toBeLessThan(7);
   });
 
   it('every starter runs a second of game time without a problem', () => {

@@ -1,9 +1,11 @@
+import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../project/api';
 import { useApp, store } from './store';
 import { COMMANDS, commandForKey, describeKeys, keysFor, viewportRef, type Command } from './commands';
 import { eventKeySpec, findConflicts, formatKeySpec, isModifierOnly } from './keys';
 import { isTyping } from '../viewport/controller';
+import { useProblems } from '../panels/BottomPanels';
 
 /** Shortcut overrides saved in settings, shared by the dispatcher, palette and shortcut editor. */
 export function useShortcuts(): [Record<string, string>, (id: string, keys: string | null) => void] {
@@ -29,7 +31,7 @@ export function useShortcuts(): [Record<string, string>, (id: string, keys: stri
 export function useKeyDispatcher(overrides: Record<string, string>): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (store.state.screen !== 'editor' || store.state.navigating) return;
+      if (store.state.screen !== 'editor' || store.state.navigating || document.querySelector('[aria-modal=true]')) return;
       if (isTyping(e)) {
         // Saving works from inside a field too: leave the field first so its pending edit is committed.
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
@@ -80,22 +82,55 @@ export function Toasts() {
 
 export function StatusBar({ extra }: { extra?: ReactNode } = {}) {
   const tool = useApp((s) => s.tool);
+  const renderMode = useApp((s) => s.renderMode);
+  const gizmoMode = useApp((s) => s.gizmoMode);
   useApp((s) => s.docVersion);
   const mode = useApp((s) => s.mode);
   const doc = store.doc;
   const vp = viewportRef.current;
   const cell = vp?.hoverCell;
   const workspace = useApp((s) => s.workspace);
+  const problems = useProblems();
+  const errors = problems.filter((p) => p.severity === 'error').length;
   const info =
-    doc && cell && doc.map.inBounds(cell.x, cell.y)
+    renderMode === '2d' && workspace === 'world' && doc && cell && doc.map.inBounds(cell.x, cell.y)
       ? `Cell (${cell.x}, ${cell.y})  level ${doc.map.getHeight(cell.x, cell.y)}${doc.map.getSlope(cell.x, cell.y) ? ' (stairs/ramp)' : ''}`
       : '';
+  const leftStatus =
+    mode === 'play'
+      ? 'Playing'
+      : workspace === 'sprites'
+        ? 'Sprite studio'
+        : workspace === 'mocap'
+          ? 'Characters'
+          : workspace === 'anim3d'
+            ? 'Animate'
+            : workspace === 'ui'
+              ? 'UI designer'
+              : workspace === 'code'
+                ? 'Code'
+                : renderMode === '3d'
+                  ? `3D · ${gizmoMode}`
+                  : `Tool: ${tool}`;
+  const docMeta = !doc
+    ? ''
+    : renderMode === '3d'
+      ? `${doc.entities.length} object${doc.entities.length === 1 ? '' : 's'}`
+      : `${doc.map.width} x ${doc.map.height} cells`;
   return (
     <footer className="statusbar" data-testid="statusbar">
-      <span>{workspace === 'sprites' ? 'Sprite studio' : mode === 'play' ? 'Playing' : `Tool: ${tool}`}</span>
-      <span>{info}</span>
+      <span>{leftStatus}</span>
+      {info && <span>{info}</span>}
       <span className="grow" />
-      <span>{doc ? `${doc.map.width} x ${doc.map.height} cells` : ''}</span>
+      <button
+        className={`statusbar-btn problem-count${errors > 0 ? ' bad' : ''}`}
+        data-testid="problem-count"
+        title="Show Problems panel"
+        onClick={() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'problems' }))}
+      >
+        {problems.length === 0 ? 'No problems' : `${problems.length} problem${problems.length > 1 ? 's' : ''}`}
+      </button>
+      {docMeta && <span>{docMeta}</span>}
       <span data-testid="dirty">{doc?.dirty ? 'Unsaved changes' : 'Saved'}</span>
       {extra}
     </footer>
@@ -118,7 +153,16 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
     return () => document.removeEventListener('tw:palette', show);
   }, []);
   useEffect(() => {
-    if (open) input.current?.focus();
+    if (!open) return;
+    input.current?.focus();
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open]);
 
   const list = useMemo(() => {
@@ -134,7 +178,7 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
     c?.run();
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="palette" role="dialog" aria-label="Command palette" data-testid="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
@@ -165,7 +209,7 @@ export function CommandPalette({ overrides }: { overrides: Record<string, string
           {list.length === 0 && <li className="none">No command matches.</li>}
         </ul>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -202,7 +246,7 @@ export function ShortcutsDialog({ overrides, setKeys }: { overrides: Record<stri
   const conflicts = new Set(findConflicts(bindings).flat());
   const rows = COMMANDS.filter((c) => !filter || `${c.category} ${c.label}`.toLowerCase().includes(filter.toLowerCase()));
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts" data-testid="shortcuts" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Keyboard shortcuts</h2>
         <input className="search" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter shortcuts" />
@@ -236,7 +280,7 @@ export function ShortcutsDialog({ overrides, setKeys }: { overrides: Record<stri
           <button onClick={() => setOpen(false)}>Close</button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -257,7 +301,7 @@ export function NewSceneDialog() {
     void store.newSceneInProject(name);
   };
   return (
-    <div className="modal-backdrop" onMouseDown={() => setOpen(false)}>
+    <ModalBackdrop dismiss={() => setOpen(false)}>
       <div className="dialog" role="dialog" aria-label="New scene" onMouseDown={(e) => e.stopPropagation()}>
         <h2>New scene</h2>
         <label className="field">
@@ -271,7 +315,7 @@ export function NewSceneDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -279,7 +323,7 @@ export function RecoveryDialog() {
   const recovery = useApp((s) => s.recovery);
   if (!recovery) return null;
   return (
-    <div className="modal-backdrop">
+    <ModalBackdrop>
       <div className="dialog" role="alertdialog" aria-label="Recover unsaved work" data-testid="recovery">
         <h2>Recover unsaved changes?</h2>
         <p>Tilewright found changes to this scene that were never saved, probably because it closed unexpectedly. Do you want to get them back?</p>
@@ -292,6 +336,6 @@ export function RecoveryDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }
