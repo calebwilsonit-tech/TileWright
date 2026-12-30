@@ -1,5 +1,5 @@
 import { ModalBackdrop } from '../components/ModalBackdrop';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useApp, store } from '../app/store';
 import { listTemplates } from '../project/templates';
 import { Toasts } from '../app/Chrome';
@@ -71,6 +71,11 @@ export function ProjectScreen() {
     api().samples.list().then(setSamples, () => setSamples([]));
     api().info().then((info) => setVersion(info.version), () => undefined);
   }, []);
+
+  const selectedCard = useRef<HTMLLabelElement>(null);
+  useLayoutEffect(() => {
+    if (showNew) selectedCard.current?.scrollIntoView({ block: 'nearest' });
+  }, [showNew, template]);
 
   const allTemplates = listTemplates();
   const featuredCards = Object.keys(featured).flatMap((id) => allTemplates.filter((t) => t.id === id));
@@ -432,18 +437,18 @@ export function ProjectScreen() {
                 <section key={group} aria-label={group}>
                   <h3>{group}</h3>
                   {allTemplates.filter((item) => dimension(item.id) === group).map((t) => (
-                <label key={t.id} className={`template${template === t.id ? ' on' : ''}`}>
-                  <input
-                    type="radio"
-                    name="template"
-                    data-testid={`template-${t.id}`}
-                    checked={template === t.id}
-                    onChange={() => setTemplate(t.id)}
-                  />
-                  {previews[t.id] ? <img src={previews[t.id]} alt="" /> : <Icon name={t.id === 'empty' ? 'plus' : 'grid'} size={24} />}
-                  <strong>{t.name}</strong>
-                  <span>{t.description}</span>
-                </label>
+                    <label key={t.id} ref={template === t.id ? selectedCard : null} className={`template${template === t.id ? ' on' : ''}`}>
+                      <input
+                        type="radio"
+                        name="template"
+                        data-testid={`template-${t.id}`}
+                        checked={template === t.id}
+                        onChange={() => setTemplate(t.id)}
+                      />
+                      {previews[t.id] ? <img src={previews[t.id]} alt="" /> : <Icon name={t.id === 'empty' ? 'plus' : 'grid'} size={24} />}
+                      <strong>{t.name}</strong>
+                      <span>{t.description}</span>
+                    </label>
                   ))}
                 </section>
               ))}

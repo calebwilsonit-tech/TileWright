@@ -216,7 +216,7 @@ export class Viewport3DController {
 
     on(window, 'keydown', (e: KeyboardEvent) => {
       if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
-      if (isTyping(e)) return;
+      if (isTyping(e) || document.querySelector('[aria-modal=true]')) return;
       if (store.state.mode === 'play') return;
 
       const k = e.key.toLowerCase();

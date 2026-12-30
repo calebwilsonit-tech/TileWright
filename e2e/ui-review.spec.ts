@@ -48,7 +48,11 @@ test('Signed transform and camera axes fit desktop and laptop docks', async () =
     await page.waitForTimeout(350);
     for (const field of await fields.all()) await expect(field).toHaveValue('-123.45');
     await fits(page);
-    await enter(inspector.getByLabel('Spring-arm radius (m)'), '0.68');
+    const radius = inspector.getByLabel('Spring-arm radius (m)');
+    await radius.fill('0.01');
+    await radius.press('Enter');
+    await expect(radius).toHaveValue('0.05');
+    await enter(radius, '0.68');
     expect(await page.evaluate(() => window.__store!.doc!.getEntity('e2')!.components.camera3d)).toMatchObject({ springArmRadius: 0.68, offsetX: -123.45, offsetY: -123.45, offsetZ: -123.45 });
     expect(errors).toEqual([]);
   } finally { await app.close(); }
@@ -164,6 +168,9 @@ test('Keyboard navigation, modal focus restoration and Light Home contrast', asy
     await expect(id('new-scene-name')).toBeFocused();
     await key('Shift+Tab');
     await expect(id('new-scene-ok')).toBeFocused();
+    const gizmo = await page.evaluate(() => window.__store!.state.gizmoMode);
+    await key(gizmo === 'rotate' ? 'r' : 'e');
+    expect(await page.evaluate(() => window.__store!.state.gizmoMode)).toBe(gizmo);
     await key('Escape');
     await expect(id('menu-file')).toBeFocused();
     await key('ArrowUp');
@@ -178,6 +185,7 @@ test('Home cards match New game and Learn guides a keyboard-only courtyard run',
   const { page, app, errors } = await launchEditor();
   try {
     const id = (s: string) => page.getByTestId(s);
+    await page.setViewportSize({ width: 1280, height: 720 });
     const images = new Set([await id('sample-last-storytender').locator('img').getAttribute('src')]);
     for (const template of ['world-3d-mocap', 'desert-rally', 'side-scroller-25d', 'starter-room', 'empty']) {
       const card = id('hub-template-' + template);
@@ -185,6 +193,8 @@ test('Home cards match New game and Learn guides a keyboard-only courtyard run',
       const choice = id('template-' + template);
       await expect(choice).toBeChecked();
       const label = choice.locator('..');
+      await expect(label).toBeInViewport({ ratio: 0.98 });
+      await expect(id('project-name-input')).toBeFocused();
       await expect(label.locator('strong')).toHaveText(await card.locator('.hub-card-title').innerText());
       if (template !== 'empty') {
         const src = await card.locator('img').getAttribute('src');
@@ -273,10 +283,12 @@ test('Maximize and restore a tool, recall and delete a named layout, switch styl
     await clickMenu(page, 'view', 'menu-layouts');
     await page.getByText('Recall', { exact: true }).click();
     await expect(graph).toBeVisible();
-    await clickMenu(page, 'view', 'menu-layouts');
+    await id('btn-panels').click();
+    await id('panels-menu').getByRole('menuitem', { name: 'Named layouts…' }).click();
     await page.getByRole('button', { name: 'Delete Scripting' }).click();
     await expect(page.getByText('Recall', { exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await expect(id('btn-panels')).toBeFocused();
     await clickMenu(page, 'view', 'menu-style');
     await expect(page.locator('html')).toHaveAttribute('data-ui', 'studio');
     await clickMenu(page, 'view', 'menu-style');
@@ -389,4 +401,63 @@ test('Narrow docks, Mocap left column, Terrain brush, Face3D sliders, Panels sep
 
     expect(errors).toEqual([]);
   } finally { await app.close(); }
+});
+
+test('Each mode remembers its own dragged Inspector width and named layouts survive restarting', async () => {
+  const first = await launchEditor();
+  const { page } = first;
+  const width = (p: Page) => p.getByTestId('inspector').evaluate((el) => el.clientWidth);
+  const drag = async (dx: number) => {
+    const divider = page.locator('.dv-horizontal > .dv-sash-container > .dv-sash').last();
+    const rect = (await divider.boundingBox())!;
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 8 });
+    await page.mouse.up();
+  };
+  let three: number;
+  let iso: number;
+  try {
+    await createProjectViaUi(page, 'Custom widths', 'world-3d-mocap');
+    const initial = await width(page);
+    await drag(-80);
+    three = await width(page);
+    expect(three).toBeGreaterThan(initial + 65);
+    await clickMenu(page, 'view', 'menu-layouts');
+    await page.getByLabel('Layout name').fill('Wide Inspector');
+    await page.getByText('Save layout', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('btn-mode-2d').click();
+    await expect(page.getByTestId('tools-panel')).toBeVisible();
+    await drag(100);
+    iso = await width(page);
+    expect(iso).toBeLessThan(three - 85);
+    await page.getByTestId('btn-mode-3d').click();
+    await expect.poll(() => width(page)).toBe(three);
+    await clickMenu(page, 'view', 'menu-reset-layout');
+    await expect.poll(() => width(page)).toBe(initial);
+    // Wait for the editor's debounced settings write, including the inactive 2D mode.
+    await expect.poll(() => page.evaluate(async () => {
+      const settings = await window.tilewright.settings.get();
+      return Object.keys((settings.layout as { modes?: object })?.modes ?? {}).sort();
+    })).toEqual(['2d', '3d']);
+    expect(first.errors).toEqual([]);
+  } finally { await first.app.close(); }
+
+  const second = await launchEditor(first.base);
+  try {
+    const p = second.page;
+    await p.getByTestId('recent-item').first().click();
+    await expect(p.getByTestId('scene-tree-panel')).toBeVisible();
+    await clickMenu(p, 'view', 'menu-layouts');
+    await expect(p.getByText('Wide Inspector', { exact: true })).toBeVisible();
+    await p.getByText('Recall', { exact: true }).click();
+    await expect.poll(() => width(p)).toBe(three);
+    await p.getByTestId('btn-mode-2d').click();
+    await expect(p.getByTestId('tools-panel')).toBeVisible();
+    await expect.poll(() => width(p)).toBe(iso);
+    expect(second.errors).toEqual([]);
+  } finally { await second.app.close(); }
 });

@@ -696,7 +696,7 @@ export function Inspector3DSection({
             )}
             <CheckField label="Spring-Arm Wall Collision" value={cam.springArmCollision !== false} onChange={(v) => edit('Toggle spring arm', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmCollision = v))} />
             {cam.springArmCollision !== false && (
-              <NumberField label="Spring-arm radius (m)" min={0.01} step={0.05} value={cam.springArmRadius ?? 0.3} onCommit={(v) => edit('Set spring-arm radius', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmRadius = v))} />
+              <NumberField label="Spring-arm radius (m)" min={0.05} step={0.01} value={cam.springArmRadius ?? 0.3} onCommit={(v) => edit('Set spring-arm radius', (x) => ((x.components[C3D.Camera3D] as Camera3D).springArmRadius = v))} />
             )}
             {cam.mouseLook && (
               <NumberField label="Mouse sensitivity" step={0.02} min={0.02} max={1.5} value={cam.mouseSensitivity ?? 0.18} onCommit={(v) => edit('Cam sensitivity', (x) => ((x.components[C3D.Camera3D] as Camera3D).mouseSensitivity = v))} />

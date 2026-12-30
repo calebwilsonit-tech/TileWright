@@ -211,7 +211,7 @@ let dockApi: DockviewApi | null = null;
 function PanelsMenu() {
   const renderMode = useApp((s) => s.renderMode);
   const [open, setOpen] = useState(false);
-  const [, bump] = useState(0);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent): void => {
@@ -220,6 +220,7 @@ function PanelsMenu() {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        trigger.current?.focus();
         setOpen(false);
       }
     };
@@ -247,7 +248,7 @@ function PanelsMenu() {
   };
   return (
     <span className="panels-menu" data-panels-menu style={{ position: 'relative' }}>
-      <button className="statusbar-btn" data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => (setOpen(!open), bump((n) => n + 1))} title="Show or restore docked workspace panels and saved layouts">
+      <button ref={trigger} className="statusbar-btn" data-testid="btn-panels" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="Show or restore docked workspace panels and saved layouts">
         Panels
       </button>
       {open && (
@@ -259,7 +260,11 @@ function PanelsMenu() {
           {utilityIds.map(renderPanelItem)}
           <div className="menubar-sep" role="separator" />
           <div className="menubar-label">Layouts</div>
-          <button role="menuitem" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:layouts')), setOpen(false))}>Named layouts…</button>
+          <button role="menuitem" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => {
+            trigger.current?.focus();
+            setOpen(false);
+            document.dispatchEvent(new CustomEvent('tw:layouts'));
+          }}>Named layouts…</button>
           <button role="menuitem" data-testid="panels-reset" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => (document.dispatchEvent(new CustomEvent('tw:reset-layout')), setOpen(false))}>
             Reset layout
           </button>
@@ -408,7 +413,7 @@ export function EditorShell() {
       api.getPanel(id)?.api.setActive();
     };
     document.addEventListener('tw:layouts', manageLayouts);
-      document.addEventListener('tw:reset-layout', reset);
+    document.addEventListener('tw:reset-layout', reset);
     document.addEventListener('tw:show-panel', show);
     void assistant.init();
     return () => {
