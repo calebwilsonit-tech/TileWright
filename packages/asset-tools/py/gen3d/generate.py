@@ -15,8 +15,6 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from PIL import Image
-
 from comfy import Comfy, ComfyJobError, Graph
 
 SIDES = ("front", "left", "back", "right")
@@ -24,6 +22,8 @@ SIDES = ("front", "left", "back", "right")
 
 def squared(path, folder, side=1024, room=1.1, clear=False):
     """The cut-outs of one set of views are put in equal squares with the same scale, which the coarse model needs."""
+    from PIL import Image
+
     ims = {k: Image.open(p).convert("RGBA") for k, p in path.items()}
     boxes = {k: im.getchannel("A").point(lambda a: 255 * (a > 8)).getbbox() for k, im in ims.items()}
     if missing := [k for k, box in boxes.items() if not box]:

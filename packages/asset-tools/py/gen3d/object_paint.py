@@ -14,16 +14,25 @@ from turn import TURN
 
 
 def align(image, silhouette):
-    """Match the framing before nudging local features along the silhouette."""
+    """Match the framing with uniform scaling before nudging local features along the silhouette."""
     source = Image.fromarray(image)
     box = source.getchannel("A").point(lambda alpha: 255 * (alpha > 128)).getbbox()
     if box is None or not silhouette.any():
         return None, 0.
     x, y, w, h = cv2.boundingRect(silhouette.astype(np.uint8))
+    cropped = source.crop(box)
+    sw, sh = cropped.size
+    scale = min(w / sw, h / sh)
+    nw = min(w, max(1, round(sw * scale)))
+    nh = min(h, max(1, round(sh * scale)))
+    ox = x + (w - nw) // 2
+    oy = y + (h - nh) // 2
     framed = np.zeros((*silhouette.shape, 4), np.uint8)
-    framed[y:y + h, x:x + w] = np.asarray(source.crop(box).resize((w, h), Image.LANCZOS))
+    framed[oy:oy + nh, ox:ox + nw] = np.asarray(cropped.resize((nw, nh), Image.LANCZOS))
     alpha = framed[..., 3] > 128
     overlap = np.count_nonzero(alpha & silhouette) / np.count_nonzero(alpha | silhouette)
+    if overlap < 0.45:
+        return framed, overlap
     aligned = warp_by_outline(framed, alpha, silhouette)
     return aligned, overlap
 
@@ -35,16 +44,21 @@ def observe(mesh, verts, camera, reference, scale, rgb, weight):
     if image is None or overlap < 0.45:
         return overlap
     forward = camera["view"][2, :3]
-    depth = np.where(visible["mask"], (camera["eye"] - visible["pos"]) @ forward, np.inf)
+    depth = np.where(visible["mask"], (camera["eye"] - visible["pos"]) @ forward, 1e9).astype(np.float32)
+    # Reject vertices right beside a closer occluder silhouette so foreground colour cannot bleed behind it.
+    near = cv2.erode(depth, np.ones((3, 3), np.uint8))
     margin = cv2.distanceTransform((visible["mask"] & (image[..., 3] > 128)).astype(np.uint8), cv2.DIST_L2, 5)
+    tol = scale * 0.004
     for start in range(0, len(verts), 100_000):
         part = slice(start, start + 100_000)
         points = verts[part]
         xy, z = gl.project(points, camera, size)
-        x, y = np.clip(xy.astype(int), 0, np.array(size) - 1).T
+        in_bounds = (xy[:, 0] >= 0) & (xy[:, 0] < size[0]) & (xy[:, 1] >= 0) & (xy[:, 1] < size[1]) & (z > 0)
+        x, y = np.clip(np.floor(xy).astype(int), 0, np.array(size) - 1).T
         direction = camera["eye"] - points
-        facing = np.clip((mesh.norm[part] * direction).sum(1) / np.linalg.norm(direction, axis=1), 0, 1)
-        seen = visible["mask"][y, x] & (z - depth[y, x] < scale * 0.004)
+        facing = np.clip((mesh.norm[part] * direction).sum(1) / np.maximum(np.linalg.norm(direction, axis=1), 1e-9), 0, 1)
+        # Match both sides of depth: neither occluded vertices nor foreground vertices landing on a background pixel may sample it.
+        seen = in_bounds & visible["mask"][y, x] & (np.abs(z - depth[y, x]) < tol) & ((z - near[y, x]) < tol * 4)
         trust = facing ** 6 * np.clip(margin[y, x] / 3, 0, 1) * seen * overlap ** 2
         colour = lin(image[y, x, :3].astype(np.float32) / 255)
         rgb[part] += colour * trust[:, None]

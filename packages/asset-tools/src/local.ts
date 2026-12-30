@@ -75,15 +75,20 @@ async function finders(scripts: string): Promise<string> {
   throw new Error('The face finder (mediapipe/models) is missing from this build.');
 }
 
+// Strip ANSI escape sequences and leading tqdm progress bars without hiding errors that follow on the same line.
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+const TQDM_PREFIX = /^(?:\s*(?:(?!(?:ERROR|CRITICAL|FATAL|Traceback|[\w.]*(?:Error|Exception))\b)[^|\r\n]{0,80}:\s*)?(?:\d{1,3}%\|[\s\u2588\u2589\u258a\u258b\u258c\u258d\u258e\u258f#=-]*\|\s*[\d.]+[a-zA-Z]*\/[\d.?]+[a-zA-Z]*|[\d.]+[a-zA-Z]*it)\s*\[\d+:\d+(?:<[\d:?]+)?(?:,\s*[^\]]*)?\])+/;
+
 export function workerDiagnostics() {
   const limit = 6000;
   const utf8 = new StringDecoder('utf8');
   let pending = '';
   let log = '';
   const keep = (record: string) => {
-    const line = record.trimEnd();
-    const progress = /^\s*(?:[^:]+:\s*)?\d{1,3}%\|[^|]*\|\s*\d+\/\d+\s*\[[^\]]*\]$/.test(line);
-    if (line && !progress && !/^(?:INFO|WARNING)[: ]/.test(line)) {
+    const clean = record.replace(ANSI_ESCAPE, '').trimEnd();
+    const line = clean.replace(TQDM_PREFIX, '').trimStart();
+    if (line && !/^(?:INFO|WARNING)[: ]/.test(line)) {
       log = (log + line + '\n').slice(-limit);
     }
   };

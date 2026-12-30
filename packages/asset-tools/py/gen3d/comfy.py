@@ -131,8 +131,18 @@ class Comfy:
                 raise SystemExit("ComfyUI refused the job:\n" + e.read().decode()[:3000])
             while True:
                 if self.process.poll() is not None:
-                    raise SystemExit(f"ComfyUI stopped:\n{self.log.read_text()[-3000:]}")
-                got = self.ask(f"history/{job}").get(job)
+                    log_text = self.log.read_text()
+                    window = log_text[-24000:]
+                    if any(k in window for k in ("OutOfMemoryError", "AcceleratorError", "out of memory", "CUDA error")):
+                        raise ComfyJobError([{"node_type": "ComfyUI", "exception_type": "AcceleratorError", "exception_message": "GPU out of memory (worker aborted)", "traceback": [log_text[-1200:]]}])
+                    raise SystemExit(f"ComfyUI stopped:\n{log_text[-3000:]}")
+                try:
+                    got = self.ask(f"history/{job}").get(job)
+                except (TimeoutError, urllib.error.URLError, ConnectionError):
+                    if self.process.poll() is not None:
+                        continue
+                    time.sleep(1.0)
+                    continue
                 if got and got.get("status", {}).get("completed") is not None and (got["status"]["completed"] or got["status"]["status_str"] == "error"):
                     break
                 time.sleep(0.5)

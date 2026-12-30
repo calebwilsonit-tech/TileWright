@@ -3,7 +3,6 @@ fit can look at its work as often as it likes. Y up, the camera looks along -Z o
 
 import math
 
-import moderngl
 import numpy as np
 
 _ctx = None
@@ -12,6 +11,8 @@ _ctx = None
 def ctx():
     global _ctx
     if _ctx is None:
+        import moderngl
+
         _ctx = moderngl.create_context(standalone=True, backend="egl")
         _ctx.enable(moderngl.DEPTH_TEST)
     return _ctx
@@ -68,6 +69,8 @@ class Mesh:
 
     def draw(self, cam=None, size=(1024, 1024), cull=False, behind=False):
         """`behind`: the furthest surface instead of the nearest. {pos, nrm, uv, front, col, mask}, row 0 at the top (in texture space, `cam=None`, row 0 is v = 0)."""
+        import moderngl
+
         w, h = size
         c = ctx()
         tex = [c.texture((w, h), 4, dtype="f4") for _ in range(4)]
