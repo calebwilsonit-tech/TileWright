@@ -40,7 +40,7 @@ import { assistantFiles } from '../project/assistant-files';
 import { scriptPath } from '../project/scripts';
 import { prepare3DAction, read3DNodes } from './scene3d-tools';
 import { prepareVideoToAnimation } from './video-anim-tools';
-import { prepareProjectWrite } from './project-write-tools';
+import { prepareProjectWrite, prepareStyleGuideUpdate } from './project-write-tools';
 import { gameState, preparePlayAction, takeScreenshot } from './play-tools';
 import { typecheckScripts } from './script-typecheck';
 import { storyNameProblem } from '../project/story';
@@ -125,7 +125,11 @@ export async function readStyleGuide(): Promise<{ exists: boolean; guide: StyleG
     }
     throw e;
   }
-  if (!raw.trim()) return { exists: false, guide: defaultStyleGuide() };
+  return decodeStyleGuide(raw);
+}
+
+function decodeStyleGuide(raw: string | undefined): { exists: boolean; guide: StyleGuide; error?: string } {
+  if (!raw?.trim()) return { exists: false, guide: defaultStyleGuide() };
   try {
     const parsed = parseStyleGuide(JSON.parse(raw));
     if (!parsed.ok) return { exists: true, guide: defaultStyleGuide(), error: parsed.error };
@@ -851,20 +855,15 @@ export async function prepareAction(name: string, input: Record<string, unknown>
         audio: input.audio as StyleGuidePatch['audio'],
         rules: input.rules as StyleGuidePatch['rules'],
       };
-      let base = defaultStyleGuide();
-      if (merge) {
-        const existing = await readStyleGuide();
+      const proposal = await prepareStyleGuideUpdate((before) => {
+        const existing = decodeStyleGuide(merge ? before : undefined);
         if (existing.error) {
           return fail(`Cannot merge into style-guide.json because it has a format problem (${existing.error}). Call write_style_guide with merge: false to replace it.`);
         }
-        base = existing.guide;
-      }
-      const merged = mergeStyleGuide(base, patch);
-      const checked = parseStyleGuide(merged);
-      if (!checked.ok) return fail(`Invalid style guide: ${checked.error}`);
-      const pretty = `${JSON.stringify(checked.value, null, 2)}\n`;
-      const proposal = await prepareProjectWrite('write_project_file', { path: STYLE_GUIDE_FILE, text: pretty });
-      if (!proposal) return fail('Could not prepare style guide.');
+        const checked = parseStyleGuide(mergeStyleGuide(existing.guide, patch));
+        if (!checked.ok) return fail(`Invalid style guide: ${checked.error}`);
+        return `${JSON.stringify(checked.value, null, 2)}\n`;
+      });
       proposal.tool = name;
       proposal.title = merge ? 'Update the project style guide' : 'Replace the project style guide';
       return proposal;
