@@ -115,6 +115,7 @@ export function checkPack(pack: Pack, project?: { tileW: number; tileH: number }
   const paths = new Set<string>();
   for (const f of pack.files) {
     if (f.path.startsWith('/') || f.path.includes('..') || !f.path.startsWith('assets/')) out.push(`The file "${f.path}" is outside the assets folder, so it cannot be installed.`);
+    if (pack.kind !== 'model' && /^assets\/models\//i.test(f.path)) out.push(`The file "${f.path}" is a 3D model and can only be installed from a 3D model pack.`);
     if (/\.(ts|js|mjs|cjs)$/.test(f.path) && !pack.code) out.push(`The file "${f.path}" is code but the asset pack does not say it contains code.`);
     if (paths.has(f.path)) out.push(`The file "${f.path}" is in the asset pack twice.`);
     paths.add(f.path);

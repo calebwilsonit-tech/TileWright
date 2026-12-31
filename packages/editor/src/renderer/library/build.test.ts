@@ -100,5 +100,8 @@ describe('local GLB model packs', () => {
     const { pack } = await buildModelPack(modelSource(glb({})), info, 'assets/models/Car.glb');
     expect(checkPack({ ...pack, files: [encodeFile('assets/models/Car.glb', external)] })[0]).toMatch(/outside its GLB/);
     expect(checkPack({ ...pack, files: [...pack.files, encodeFile('assets/scripts/other.ts', '')] })[0]).toMatch(/one GLB/);
+    expect(checkPack({ ...pack, kind: 'prop' })[0]).toMatch(/3D model pack/);
+    expect(checkPack({ ...pack, files: [encodeFile('assets/models/Car.glb', new Uint8Array([0, 1, 2, 3]))] })[0]).toMatch(/valid GLB/);
+    await expect(buildModelPack(modelSource(glb({})), info, 'assets/models/../escape.glb')).rejects.toThrow();
   });
 });
