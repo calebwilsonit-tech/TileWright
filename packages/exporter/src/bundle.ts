@@ -3,7 +3,7 @@ import type { ExportSettings, Platform } from './settings';
 
 /** Folders (relative to the project) that are never part of a game: saves, recordings, tooling. */
 const EXCLUDED_TOP = new Set(['saves', 'node_modules', 'playthroughs', 'exports', 'release']);
-const EXCLUDED_FILES = new Set(['export-settings.json', 'project-notes.md']);
+const EXCLUDED_FILES = new Set(['export-settings.json', 'project-notes.md', 'style-guide.json']);
 
 /** Whether a project file ships with the game. `rel` uses forward slashes. Script sources are replaced by compiled ones. */
 export function shouldInclude(rel: string): boolean {

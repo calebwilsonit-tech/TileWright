@@ -76,6 +76,7 @@ export const TOOL_LABELS: Record<string, string> = {
   run_playbot: 'Ran the playbot',
   screenshot: 'Took a screenshot',
   read_project_notes: 'Read the project notes',
+  read_style_guide: 'Read the project style guide',
   project_index: 'Looked at the project\'s files',
   list_project_files: 'Looked inside a folder',
   read_project_file: 'Read a file',

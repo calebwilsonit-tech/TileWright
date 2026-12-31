@@ -20,7 +20,7 @@ import apiSource from '@tilewright/behaviors/src/scripting/api.ts?raw';
 import physicsTypes from '@tilewright/runtime/src/render3d/physics-api3d.ts?raw';
 import { dataKinds, host } from '@tilewright/behaviors';
 import { Bot, extractPushPuzzle, solvePush, type PlayReport } from '@tilewright/playbot';
-import { DEFAULT_TILESET, FLAG, SLOPE, resolveInstance, type EntityData, type EventRow, type WireData } from '@tilewright/runtime';
+import { DEFAULT_TILESET, FLAG, SLOPE, STYLE_GUIDE_FILE, defaultStyleGuide, formatStyleGuide, mergeStyleGuide, parseStyleGuide, resolveInstance, type EntityData, type EventRow, type StyleGuide, type StyleGuidePatch, type WireData } from '@tilewright/runtime';
 import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import { ToolProblem, fail, json, requireDoc, requireEditing, undoTop, type Proposal } from './tool-core';
 import { prepareStoryAction, runStoryRead } from './story-tools';
@@ -108,6 +108,30 @@ export async function readNotes(): Promise<string> {
     return await assistantFiles(p).read(NOTES_FILE);
   } catch {
     return '';
+  }
+}
+
+export async function readStyleGuide(): Promise<{ exists: boolean; guide: StyleGuide; error?: string }> {
+  const p = store.state.project;
+  if (!p) return { exists: false, guide: defaultStyleGuide() };
+  let raw: string;
+  try {
+    raw = await assistantFiles(p).read(STYLE_GUIDE_FILE);
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    const msg = e instanceof Error ? e.message : String(e);
+    if (err?.code === 'ENOENT' || /ENOENT|no such file/i.test(msg)) {
+      return { exists: false, guide: defaultStyleGuide() };
+    }
+    throw e;
+  }
+  if (!raw.trim()) return { exists: false, guide: defaultStyleGuide() };
+  try {
+    const parsed = parseStyleGuide(JSON.parse(raw));
+    if (!parsed.ok) return { exists: true, guide: defaultStyleGuide(), error: parsed.error };
+    return { exists: true, guide: parsed.value };
+  } catch (e) {
+    return { exists: true, guide: defaultStyleGuide(), error: e instanceof Error ? e.message : 'Invalid JSON in style-guide.json.' };
   }
 }
 
@@ -320,6 +344,12 @@ export async function runReadTool(name: string, input: Record<string, unknown>):
       case 'read_project_notes': {
         const notes = await readNotes();
         return text(notes.trim() ? notes : '(The project notes file is empty or does not exist yet.)');
+      }
+      case 'read_style_guide': {
+        const sg = await readStyleGuide();
+        if (sg.error) return text(`style-guide.json has a format problem (${sg.error}). Use write_style_guide with merge: false to repair it.`);
+        if (!sg.exists) return text('(No project style guide exists yet. Use write_style_guide to set art, palette, model, UI, and audio guidelines.)');
+        return text(`${formatStyleGuide(sg.guide)}\n\n\`\`\`json\n${JSON.stringify(sg.guide, null, 2)}\n\`\`\``);
       }
       default: {
         const story = (await runStoryRead(name, input)) ?? (await runSystemsRead(name, input)) ?? (await runFileRead(name, input)) ?? (await runDiagnosticsRead(name, input)) ?? (await runAssetRead(name, input));
@@ -809,6 +839,34 @@ export async function prepareAction(name: string, input: Record<string, unknown>
       if (!proposal) return fail('Could not prepare project notes.');
       proposal.tool = name;
       proposal.title = 'Change the project notes';
+      return proposal;
+    }
+    case 'write_style_guide': {
+      const merge = input.merge !== false;
+      const patch: StyleGuidePatch = {
+        overview: input.overview as StyleGuidePatch['overview'],
+        palette: input.palette as StyleGuidePatch['palette'],
+        models: input.models as StyleGuidePatch['models'],
+        ui: input.ui as StyleGuidePatch['ui'],
+        audio: input.audio as StyleGuidePatch['audio'],
+        rules: input.rules as StyleGuidePatch['rules'],
+      };
+      let base = defaultStyleGuide();
+      if (merge) {
+        const existing = await readStyleGuide();
+        if (existing.error) {
+          return fail(`Cannot merge into style-guide.json because it has a format problem (${existing.error}). Call write_style_guide with merge: false to replace it.`);
+        }
+        base = existing.guide;
+      }
+      const merged = mergeStyleGuide(base, patch);
+      const checked = parseStyleGuide(merged);
+      if (!checked.ok) return fail(`Invalid style guide: ${checked.error}`);
+      const pretty = `${JSON.stringify(checked.value, null, 2)}\n`;
+      const proposal = await prepareProjectWrite('write_project_file', { path: STYLE_GUIDE_FILE, text: pretty });
+      if (!proposal) return fail('Could not prepare style guide.');
+      proposal.tool = name;
+      proposal.title = merge ? 'Update the project style guide' : 'Replace the project style guide';
       return proposal;
     }
     case 'run_playbot':

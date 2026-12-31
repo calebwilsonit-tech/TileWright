@@ -47,7 +47,7 @@ describe('names', () => {
 describe('what ships', () => {
   it('leaves out editor files, saves, recordings, notes and script sources', () => {
     for (const keep of ['project.json', 'scenes/main.scene.json', 'assets/sprites/hero.sprite.json', 'assets/prefabs/Crate.prefab.json', 'assets/story/items.json', 'assets/icon.png']) expect(shouldInclude(keep), keep).toBe(true);
-    for (const drop of ['.tilewright/autosave/main.json', 'saves/slot1.json', 'playthroughs/a.playthrough.json', 'project-notes.md', 'export-settings.json', 'assets/scripts/Spinner.script.ts', 'scenes/main.scene.json.bak', 'scenes/x.tmp', '.git/config', 'node_modules/a/b.js']) expect(shouldInclude(drop), drop).toBe(false);
+    for (const drop of ['.tilewright/autosave/main.json', 'saves/slot1.json', 'playthroughs/a.playthrough.json', 'project-notes.md', 'style-guide.json', 'export-settings.json', 'assets/scripts/Spinner.script.ts', 'scenes/main.scene.json.bak', 'scenes/x.tmp', '.git/config', 'node_modules/a/b.js']) expect(shouldInclude(drop), drop).toBe(false);
   });
 
   it('lists a folder tree with the same rules', async () => {

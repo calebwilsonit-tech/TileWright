@@ -2,11 +2,12 @@ import { realpath } from 'node:fs/promises';
 import { fileKind, looksLikeText } from '../../../assistant/src/readers';
 import { migrateProject } from '../../../runtime/src/project/migrate';
 import { ProjectSchema, SceneSchema } from '../../../runtime/src/project/schema';
+import { STYLE_GUIDE_FILE, formatStyleGuide, parseStyleGuide } from '../../../runtime/src/project/style-guide';
 import { lookView, nodesView } from '../shared/scene3d-data';
 import { listProjectFolder, projectPath, readProjectBytes } from './project-files';
 
 export const HEADLESS_TOOLS = new Set([
-  'project_overview', 'list_project_files', 'read_project_file', 'read_project_notes', 'read_script', 'list_3d_nodes', 'get_3d_look',
+  'project_overview', 'list_project_files', 'read_project_file', 'read_project_notes', 'read_style_guide', 'read_script', 'list_3d_nodes', 'get_3d_look',
 ]);
 
 export async function openHeadless(directory: string) {
@@ -35,6 +36,27 @@ export async function openHeadless(directory: string) {
           if (e.code === 'ENOENT') return '(The project notes file is empty or does not exist yet.)';
           throw e;
         }) };
+      case 'read_style_guide': {
+        let raw: string;
+        try {
+          raw = await read(STYLE_GUIDE_FILE);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+            return { content: '(No project style guide exists yet. Use write_style_guide in live mode to create style-guide.json.)' };
+          }
+          throw e;
+        }
+        if (!raw.trim()) return { content: '(No project style guide exists yet.)' };
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(raw);
+        } catch (e) {
+          return { content: `style-guide.json is not valid JSON (${e instanceof Error ? e.message : String(e)}).` };
+        }
+        const checked = parseStyleGuide(parsedJson);
+        if (!checked.ok) return { content: `style-guide.json has a format problem (${checked.error}).` };
+        return { content: `${formatStyleGuide(checked.value)}\n\n\`\`\`json\n${JSON.stringify(checked.value, null, 2)}\n\`\`\`` };
+      }
       case 'read_script': {
         const script = String(input.name);
         if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/.test(script)) throw new Error('Enter a game behavior name as it appears in the Code workspace.');

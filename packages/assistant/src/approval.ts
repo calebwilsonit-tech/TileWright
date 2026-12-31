@@ -46,6 +46,8 @@ function removes(name: string, input: Record<string, unknown>): boolean {
       return input.reset === true;
     case 'write_controls':
       return input.resetOverrides === true;
+    case 'write_style_guide':
+      return input.merge === false;
     default:
       return false;
   }

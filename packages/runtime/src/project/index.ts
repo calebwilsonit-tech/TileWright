@@ -4,3 +4,4 @@ export * from './scene';
 export * from './migrate';
 export * from './prefab';
 export * from './version';
+export * from './style-guide';
