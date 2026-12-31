@@ -37,7 +37,7 @@ describe('MCP headless read_style_guide', () => {
       path.join(dir, 'style-guide.json'),
       JSON.stringify({
         version: 1,
-        overview: { title: 'Lantern Vale', mood: 'Cozy twilight' },
+        overview: { title: 'Copper Vale', mood: 'Cozy twilight' },
         palette: { primary: '#d9a05b', accent: '#38bdf8' },
         models: { style: 'stylized', polyBudget: '< 10k tris' },
         ui: { theme: 'dark', fontFamily: 'Inter' },
@@ -46,7 +46,7 @@ describe('MCP headless read_style_guide', () => {
     );
     const valid = await call('read_style_guide', {});
     expect(valid.content).toContain('## Overview');
-    expect(valid.content).toContain('Lantern Vale');
+    expect(valid.content).toContain('Copper Vale');
     expect(valid.content).toContain('#d9a05b');
     expect(valid.content).toContain('Warm harp');
 
