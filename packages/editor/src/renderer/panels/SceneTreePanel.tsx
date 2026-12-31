@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { C3D, makeTransform3D, type EntityData, type Mesh3D, type Transform3D } from '@tilewright/runtime';
 import { store, useApp } from '../app/store';
 import { Icon, type IconName } from '../components/Icons';
@@ -47,6 +47,9 @@ export function SceneTreePanel() {
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [prefabOpen, setPrefabOpen] = useState(false);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
   const doc = store.doc;
   if (!doc) return <div className="panel-body"><p className="hint">Open a scene to see its 3D Scene Tree.</p></div>;
@@ -57,6 +60,16 @@ export function SceneTreePanel() {
     : doc.entities;
   const roots = buildTree(filtered);
   const selectedId = selection[0];
+  const flatIds: string[] = [];
+  const collectIds = (nodes: TreeNode[]): void => {
+    for (const n of nodes) {
+      flatIds.push(n.entity.id);
+      collectIds(n.children);
+    }
+  };
+  collectIds(roots);
+  const activeReadoutId = focusedId ?? hoveredId ?? selectedId ?? null;
+  const activeReadoutEntity = activeReadoutId ? doc.entities.find((e) => e.id === activeReadoutId) ?? null : null;
 
   const addNode = (kind: Parameters<typeof store.add3DNode>[0]): void => {
     store.setRenderMode('3d');
@@ -109,14 +122,32 @@ export function SceneTreePanel() {
     });
   };
 
+  const focusRowByIndex = (idx: number): void => {
+    const targetId = flatIds[idx];
+    if (!targetId) return;
+    setFocusedId(targetId);
+    rowRefs.current.get(targetId)?.focus();
+  };
+
   const renderNode = (node: TreeNode, depth: number) => {
     const e = node.entity;
+    const fullName = e.name || e.id;
     const isSel = selection.includes(e.id);
+    const isTabStop = (focusedId ? focusedId === e.id : selectedId ? selectedId === e.id : flatIds[0] === e.id);
     const mesh = e.components[C3D.Mesh3D] as Mesh3D | undefined;
     const vis = mesh ? mesh.visible !== false : true;
     return (
-      <div key={e.id}>
+      <div key={e.id} role="none">
         <div
+          ref={(el) => {
+            if (el) rowRefs.current.set(e.id, el);
+            else rowRefs.current.delete(e.id);
+          }}
+          role="treeitem"
+          aria-selected={isSel}
+          aria-label={fullName}
+          tabIndex={isTabStop ? 0 : -1}
+          data-testid={`scene-tree-row-${e.id}`}
           className={`scene-tree-row${isSel ? ' selected' : ''}`}
           style={{
             paddingLeft: 8 + depth * 14,
@@ -124,7 +155,39 @@ export function SceneTreePanel() {
             color: isSel ? 'var(--accent-fg)' : undefined,
             opacity: vis ? 1 : 0.45,
           }}
+          onFocus={() => setFocusedId(e.id)}
+          onBlur={(ev) => {
+            if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) {
+              setFocusedId((prev) => (prev === e.id ? null : prev));
+            }
+          }}
+          onMouseEnter={() => setHoveredId(e.id)}
+          onMouseLeave={() => setHoveredId((prev) => (prev === e.id ? null : prev))}
+          onKeyDown={(ev) => {
+            const idx = flatIds.indexOf(e.id);
+            if (ev.key === 'ArrowDown' && idx >= 0 && idx + 1 < flatIds.length) {
+              ev.preventDefault();
+              focusRowByIndex(idx + 1);
+            } else if (ev.key === 'ArrowUp' && idx > 0) {
+              ev.preventDefault();
+              focusRowByIndex(idx - 1);
+            } else if (ev.key === 'Home' && flatIds.length > 0) {
+              ev.preventDefault();
+              focusRowByIndex(0);
+            } else if (ev.key === 'End' && flatIds.length > 0) {
+              ev.preventDefault();
+              focusRowByIndex(flatIds.length - 1);
+            } else if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              if (ev.shiftKey) {
+                store.select(isSel ? selection.filter((id) => id !== e.id) : [...selection, e.id]);
+              } else {
+                store.select([e.id]);
+              }
+            }
+          }}
           onClick={(ev) => {
+            setFocusedId(e.id);
             if (ev.shiftKey) {
               store.select(isSel ? selection.filter((id) => id !== e.id) : [...selection, e.id]);
             } else {
@@ -133,8 +196,8 @@ export function SceneTreePanel() {
           }}
         >
           <Icon name={iconNameFor(e)} size={14} style={{ flexShrink: 0 }} />
-          <span className="scene-tree-name" title={e.name || e.id}>
-            {e.name || e.id}
+          <span className="scene-tree-name" title={fullName}>
+            {fullName}
           </span>
           {e.components.mocapAvatar ? (
             <span className="scene-tree-badge">
@@ -144,8 +207,9 @@ export function SceneTreePanel() {
           {mesh && (
             <button
               className="scene-tree-vis"
+              tabIndex={-1}
               title={vis ? 'Hide 3D mesh' : 'Show 3D mesh'}
-              aria-label={vis ? `Hide ${e.name || e.id}` : `Show ${e.name || e.id}`}
+              aria-label={vis ? `Hide ${fullName}` : `Show ${fullName}`}
               onClick={(ev) => {
                 ev.stopPropagation();
                 doc.updateEntities([e.id], 'Toggle 3D visibility', (ent) => {
@@ -276,13 +340,20 @@ export function SceneTreePanel() {
         onChange={(e) => setQuery(e.target.value)}
       />
 
-      <div className="scene-tree-list">
+      <div className="scene-tree-list" role="tree" aria-label="3D Scene Tree">
         {roots.length === 0 ? (
           <p className="hint">No nodes yet. Click "+ 3D Node" to build your 3D world.</p>
         ) : (
           roots.map((n) => renderNode(n, 0))
         )}
       </div>
+
+      {activeReadoutEntity && (
+        <div className="scene-tree-readout" data-testid="scene-tree-readout" aria-live="polite">
+          <span className="scene-tree-readout-label">Node:</span>
+          <strong>{activeReadoutEntity.name || activeReadoutEntity.id}</strong>
+        </div>
+      )}
 
       {selectedId && (
         <div className="scene-tree-parent">

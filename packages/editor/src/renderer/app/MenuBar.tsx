@@ -294,8 +294,41 @@ export function MenuBar() {
               {m.label}
             </button>
             {isOpen && (
-              <div className="menubar-dropdown" role="menu" data-testid={`menu-dropdown-${m.id}`}>
-                {m.items.map((item, idx) => {
+              <div
+                className={`menubar-dropdown${m.id === 'tools' ? ' menubar-tools-grid' : ''}`}
+                role="menu"
+                data-testid={`menu-dropdown-${m.id}`}
+              >
+                {m.id === 'tools' ? (() => {
+                  const groups: { title: string; entries: MenuEntry[] }[] = [];
+                  for (const item of m.items) {
+                    if (item.kind === 'sep') continue;
+                    if (item.kind === 'label') {
+                      groups.push({ title: item.label ?? '', entries: [] });
+                    } else {
+                      if (groups.length === 0) groups.push({ title: '', entries: [] });
+                      groups[groups.length - 1]!.entries.push(item);
+                    }
+                  }
+                  return groups.map((g, gi) => (
+                    <div key={`tg-${gi}`} className="menubar-tools-group">
+                      {g.title && <div className="menubar-label">{g.title}</div>}
+                      {g.entries.map((item, idx) => (
+                        <button
+                          key={`${item.label}-${idx}`}
+                          role="menuitem"
+                          data-testid={item.testId}
+                          disabled={item.disabled}
+                          onClick={closeAnd(() => item.onSelect?.())}
+                        >
+                          {item.icon ? <Icon name={item.icon} size={13} /> : <span style={{ width: 13, display: 'inline-block' }} />}
+                          <span>{item.label}</span>
+                          {item.shortcut && <span className="menu-key">{item.shortcut}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  ));
+                })() : m.items.map((item, idx) => {
                   if (item.kind === 'sep') return <div key={`sep-${idx}`} className="menubar-sep" role="separator" />;
                   if (item.kind === 'label') return <div key={`lbl-${idx}`} className="menubar-label">{item.label}</div>;
                   return (

@@ -1,5 +1,5 @@
 import { ShaderEditor } from './ShaderEditor';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AVATAR_PRESETS,
   C3D,
@@ -74,6 +74,143 @@ import { store, useApp } from '../app/store';
 import { studio, useStudio } from '../studio/store';
 import { CheckField, NumberField, SelectField, TextField, hexToNumber, numberToHex } from './fields';
 import { Dirt3DSection } from './Dirt3DSection';
+import { api } from '../project/api';
+import { PBR_TEXTURE_SLOTS, normalizeRelativeAssetPath, type MaterialTextureSlotKey } from '../project/textures';
+
+function TexturePreviewThumb({ relPath, size = 26 }: { relPath: string; size?: number }) {
+  const projectDir = useApp((s) => s.project?.dir);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let objectUrl: string | null = null;
+    if (!projectDir || !relPath.trim()) {
+      setUrl(null);
+      return;
+    }
+    void api()
+      .project?.readViewportAsset(projectDir, relPath.trim())
+      .then((bytes) => {
+        if (!alive || !bytes) {
+          if (alive) setUrl(null);
+          return;
+        }
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const lower = relPath.toLowerCase();
+        const mime =
+          lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+            ? 'image/jpeg'
+            : lower.endsWith('.webp')
+              ? 'image/webp'
+              : lower.endsWith('.bmp')
+                ? 'image/bmp'
+                : 'image/png';
+        const blob = new Blob([copy], { type: mime });
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (alive) setUrl(null);
+      });
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [projectDir, relPath]);
+
+  if (!url) return <span className="tex-thumb-empty" style={{ width: size, height: size }} aria-hidden="true" />;
+  return <img className="tex-thumb-img" src={url} alt="" width={size} height={size} style={{ width: size, height: size }} />;
+}
+
+function TextureSlotField({
+  slotKey,
+  label,
+  value,
+  onChange,
+}: {
+  slotKey: MaterialTextureSlotKey;
+  label: string;
+  value: string;
+  onChange: (next: string | undefined) => void;
+}) {
+  const textureAssets = useApp((s) => s.textureAssets);
+  const missingAssets = useApp((s) => s.missingAssets);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const trimmed = value.trim();
+  const norm = normalizeRelativeAssetPath(trimmed);
+  const isMissing = Boolean(trimmed) && (!norm || missingAssets.includes(trimmed) || missingAssets.includes(norm));
+
+  const importAndAssign = (): void => {
+    void store.importTextureAsset().then((rel) => {
+      if (rel) {
+        onChange(rel);
+        setPickerOpen(false);
+      }
+    });
+  };
+
+  return (
+    <div className={`tex-slot${isMissing ? ' missing' : ''}`} data-testid={`tex-slot-${slotKey}`}>
+      <div className="tex-slot-main">
+        {trimmed && !isMissing && <TexturePreviewThumb relPath={trimmed} size={24} />}
+        <div className="tex-slot-field">
+          <TextField label={label} value={value} onCommit={(v) => onChange(v.trim() || undefined)} />
+        </div>
+      </div>
+      <div className="tex-slot-actions">
+        <button
+          type="button"
+          className="small"
+          data-testid={`tex-pick-${slotKey}`}
+          aria-expanded={pickerOpen}
+          onClick={() => {
+            if (!pickerOpen) void store.loadMocapAssets();
+            setPickerOpen((v) => !v);
+          }}
+        >
+          Pick…
+        </button>
+        <button type="button" className="small" data-testid={`tex-import-${slotKey}`} onClick={importAndAssign}>
+          {isMissing ? 'Relink…' : 'Import…'}
+        </button>
+        {trimmed && (
+          <button type="button" className="small" data-testid={`tex-clear-${slotKey}`} onClick={() => onChange(undefined)}>
+            Clear
+          </button>
+        )}
+      </div>
+      {isMissing && (
+        <div className="tex-slot-error" data-testid={`tex-error-${slotKey}`} role="alert">
+          <span>Missing file: {trimmed}</span>
+        </div>
+      )}
+      {pickerOpen && (
+        <div className="tex-picker-list" data-testid={`tex-picker-${slotKey}`}>
+          {textureAssets.length === 0 ? (
+            <p className="hint" style={{ margin: 0 }}>
+              No image textures in project yet. Use Import… to add one.
+            </p>
+          ) : (
+            textureAssets.map((rel) => (
+              <button
+                key={rel}
+                type="button"
+                className={`tex-picker-item${rel === trimmed ? ' on' : ''}`}
+                onClick={() => {
+                  onChange(rel);
+                  setPickerOpen(false);
+                }}
+              >
+                <TexturePreviewThumb relPath={rel} size={24} />
+                <span title={rel}>{rel.split('/').pop() ?? rel}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const MESH_SHAPES: { value: Mesh3DShape; label: string }[] = [
   { value: 'humanoid', label: 'Articulated Humanoid (Mocap Ready)' },
@@ -439,6 +576,9 @@ export function Inspector3DSection({
                 <NumberField label="Roughness (0 mirror - 1 matte)" step={0.05} min={0} max={1} value={mesh.material.roughness} onCommit={(v) => edit('Set roughness', (x) => (ensureMesh(x).material.roughness = v))} />
                 <NumberField label="Metalness" step={0.05} min={0} max={1} value={mesh.material.metalness} onCommit={(v) => edit('Set metalness', (x) => (ensureMesh(x).material.metalness = v))} />
                 <NumberField label="Opacity" step={0.05} min={0.05} max={1} value={mesh.material.opacity} onCommit={(v) => edit('Set opacity', (x) => { const m = ensureMesh(x); m.material.opacity = v; m.material.transparent = v < 1; })} />
+                <NumberField label="Environment intensity" step={0.1} min={0} max={5} value={mesh.material.envMapIntensity ?? 1} onCommit={(v) => edit('Set environment intensity', (x) => (ensureMesh(x).material.envMapIntensity = v))} />
+                <NumberField label="Normal strength" step={0.1} min={0} max={4} value={mesh.material.normalScale ?? 1} onCommit={(v) => edit('Set normal strength', (x) => (ensureMesh(x).material.normalScale = v))} />
+                <CheckField label="Flat shading" value={Boolean(mesh.material.flatShading)} onChange={(v) => edit('Toggle flat shading', (x) => (ensureMesh(x).material.flatShading = v))} />
                 <CheckField label="Wireframe" value={mesh.material.wireframe} onChange={(v) => edit('Toggle wireframe', (x) => (ensureMesh(x).material.wireframe = v))} />
                 <CheckField label="Cast shadow" value={mesh.material.castShadow} onChange={(v) => edit('Toggle cast shadow', (x) => (ensureMesh(x).material.castShadow = v))} />
                 <SelectField<Shader3DPreset>
@@ -459,13 +599,16 @@ export function Inspector3DSection({
                 )}
                 <details style={{ marginTop: 4 }}>
                   <summary>Advanced · PBR Texture Maps &amp; UV Tiling</summary>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-                    <TextField label="Albedo texture" value={mesh.material.textureAsset ?? ''} onCommit={(v) => edit('Set albedo map', (x) => (ensureMesh(x).material.textureAsset = v.trim() || undefined))} />
-                    <TextField label="Emissive map" value={mesh.material.emissiveMapAsset ?? ''} onCommit={(v) => edit('Set emissive map', (x) => (ensureMesh(x).material.emissiveMapAsset = v.trim() || undefined))} />
-                    <TextField label="Normal map" value={mesh.material.normalMapAsset ?? ''} onCommit={(v) => edit('Set normal map', (x) => (ensureMesh(x).material.normalMapAsset = v.trim() || undefined))} />
-                    <TextField label="Roughness map" value={mesh.material.roughnessMapAsset ?? ''} onCommit={(v) => edit('Set roughness map', (x) => (ensureMesh(x).material.roughnessMapAsset = v.trim() || undefined))} />
-                    <TextField label="Metalness map" value={mesh.material.metalnessMapAsset ?? ''} onCommit={(v) => edit('Set metalness map', (x) => (ensureMesh(x).material.metalnessMapAsset = v.trim() || undefined))} />
-                    <TextField label="AO map" value={mesh.material.aoMapAsset ?? ''} onCommit={(v) => edit('Set AO map', (x) => (ensureMesh(x).material.aoMapAsset = v.trim() || undefined))} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                    {PBR_TEXTURE_SLOTS.map((slot) => (
+                      <TextureSlotField
+                        key={slot.key}
+                        slotKey={slot.key}
+                        label={slot.label}
+                        value={mesh.material[slot.key] ?? ''}
+                        onChange={(next) => edit(slot.action, (x) => (ensureMesh(x).material[slot.key] = next))}
+                      />
+                    ))}
                     <div className="insp-grid pair">
                       <NumberField label="UV Repeat X" step={0.5} min={0.1} max={32} value={mesh.material.uvRepeatX ?? 1} onCommit={(v) => edit('Set UV X', (x) => (ensureMesh(x).material.uvRepeatX = v))} />
                       <NumberField label="UV Repeat Y" step={0.5} min={0.1} max={32} value={mesh.material.uvRepeatY ?? 1} onCommit={(v) => edit('Set UV Y', (x) => (ensureMesh(x).material.uvRepeatY = v))} />

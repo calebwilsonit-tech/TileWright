@@ -7,6 +7,7 @@ export function TutorialCard() {
   const index = useTutorial((s) => s.index);
   const finishedAt = useTutorial((s) => s.finishedAt);
   const startedAt = useTutorial((s) => s.startedAt);
+  const sawCrystalReached = useTutorial((s) => s.sawCrystalReached);
   useTutorial((s) => s.lesson);
   const steps = tutorial.steps;
   const step = steps[index];
@@ -48,6 +49,11 @@ export function TutorialCard() {
       </p>
       <h3 data-testid="tutorial-title">{step.title}</h3>
       <p data-testid="tutorial-text">{step.text}</p>
+      {step.id === 'crystal' && sawCrystalReached && (
+        <p className="hint ok" data-testid="tutorial-crystal-complete" role="status">
+          Crystal reached! Press Esc to return to editing.
+        </p>
+      )}
       {last && minutes !== null && <p className="hint ok">You got here in about {minutes} minute{minutes === 1 ? '' : 's'}.</p>}
       <div className="row">
         {index > 0 && !last && (

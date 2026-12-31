@@ -91,9 +91,20 @@ export function NumberField({
 }
 
 export function CheckField({ label, value, onChange, testId }: { label: string; value: boolean; onChange(v: boolean): void; testId?: string }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
   return (
     <label className="field check">
-      <input data-testid={testId} type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+      <input
+        data-testid={testId}
+        type="checkbox"
+        checked={draft}
+        onChange={(e) => {
+          const next = e.target.checked;
+          setDraft(next);
+          onChange(next);
+        }}
+      />
       <span>{label}</span>
     </label>
   );

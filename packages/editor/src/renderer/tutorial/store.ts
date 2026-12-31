@@ -10,9 +10,10 @@ export interface TutorialState {
   startedAt: number;
   finishedAt: number | null;
   sawGateOpen: boolean;
+  sawCrystalReached: boolean;
 }
 
-const INITIAL: TutorialState = { lesson: '2d', active: false, index: 0, startedAt: 0, finishedAt: null, sawGateOpen: false };
+const INITIAL: TutorialState = { lesson: '2d', active: false, index: 0, startedAt: 0, finishedAt: null, sawGateOpen: false, sawCrystalReached: false };
 
 class TutorialStore {
   private state: TutorialState = INITIAL;
@@ -39,7 +40,7 @@ class TutorialStore {
   start(lesson: '2d' | '3d' = '2d'): void {
     this.stopWatching();
     this.projectDir = app.state.project?.dir ?? null;
-    this.set({ lesson, active: true, index: 0, startedAt: Date.now(), finishedAt: null, sawGateOpen: false });
+    this.set({ lesson, active: true, index: 0, startedAt: Date.now(), finishedAt: null, sawGateOpen: false, sawCrystalReached: false });
     this.unsub = app.subscribe(() => this.check());
     this.timer = window.setInterval(() => this.check(), 150);
   }
@@ -80,15 +81,35 @@ class TutorialStore {
       return;
     }
     let saw = this.state.sawGateOpen;
-    if (!saw && app.state.mode === 'play' && getPlay()) {
-      saw = this.state.lesson === '3d'
-        ? getPlay()!.sim.world.withTag('gate').some((e) => (e.get<{ y: number }>('transform3d')?.y ?? 0) > 1.5)
-        : getPlay()!.sim.world.all().some((e) => e.has('gate') && (e.get<{ outputs: Record<string, boolean> }>('signals')?.outputs.isOpen ?? false));
-      if (saw) this.set({ sawGateOpen: true });
+    let sawCrystal = this.state.sawCrystalReached;
+    const play = app.state.mode === 'play' ? getPlay() : null;
+    if (play) {
+      if (this.state.lesson === '3d') {
+        const stage = play.sim.runtime.vars.courtyard_stage;
+        const gateUp =
+          stage === 'gate_open' ||
+          stage === 'complete' ||
+          play.sim.world.withTag('gate').some((e) => (e.get<{ y: number }>('transform3d')?.y ?? 0) > 1.5);
+        const crystalHit =
+          stage === 'complete' ||
+          play.sim.runtime.vars.courtyard_complete === true ||
+          play.sim.world.withTag('crystal').some((e) => (e.get<{ outputs: Record<string, boolean> }>('signals')?.outputs.occupied ?? false));
+        if (gateUp && !saw) {
+          saw = true;
+          this.set({ sawGateOpen: true });
+        }
+        if (crystalHit && !sawCrystal) {
+          sawCrystal = true;
+          this.set({ sawCrystalReached: true });
+        }
+      } else if (!saw) {
+        saw = play.sim.world.all().some((e) => e.has('gate') && (e.get<{ outputs: Record<string, boolean> }>('signals')?.outputs.isOpen ?? false));
+        if (saw) this.set({ sawGateOpen: true });
+      }
     }
     const step = this.steps[this.state.index];
     if (!step?.done) return;
-    const ctx: TutorialContext = { doc: app.doc, mode: app.state.mode, sawGateOpen: saw };
+    const ctx: TutorialContext = { doc: app.doc, mode: app.state.mode, sawGateOpen: saw, sawCrystalReached: sawCrystal };
     if (step.done(ctx)) this.next();
   }
 }

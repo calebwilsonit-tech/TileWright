@@ -28,6 +28,7 @@ import {
 import { ActionListEditor, ConditionListEditor } from './LogicEditors';
 import { useFacts } from './EventsPanel';
 import { CheckField, NumberField, SelectField, TextField } from './fields';
+import { Icon } from '../components/Icons';
 
 const WIDTH = 230;
 const HEAD = 28;
@@ -378,9 +379,26 @@ export function GraphPanel() {
         </p>
       )}
       {!graph ? (
-        <p className="hint">
-          A graph is boxes joined by lines: an event box starts a flow, which runs through actions, ifs, repeats and waits. It uses the same conditions and actions as the event sheet. Make a graph, or move your event sheet into one.
-        </p>
+        <div className="workspace-empty-wrap">
+          <div className="workspace-empty-card" data-testid="graph-empty-state">
+            <Icon name="workflow" size={26} style={{ color: 'var(--accent-text)' }} />
+            <h3>Start a logic graph</h3>
+            <p className="hint">
+              Connect event, action, branch, repeat, and wait boxes with lines. Graphs use the same triggers and actions as Event Sheets and glow live during Play.
+            </p>
+            <div className="row wrap" style={{ justifyContent: 'center' }}>
+              <button type="button" className="primary tw-btn-icon" data-testid="graph-empty-new" onClick={create}>
+                <Icon name="plus" size={13} />
+                <span>Create first graph</span>
+              </button>
+              {doc.events.length > 0 && (
+                <button type="button" data-testid="graph-empty-from-sheet" onClick={fromSheet}>
+                  Convert event sheet ({doc.events.length} row{doc.events.length === 1 ? '' : 's'})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="graph-body">
           <div

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { UiScreens, fillAssetData } from '@tilewright/behaviors';
 import { Simulation, compatOf, findWidget, parentOf, walkWidgets, type UiDoc, type UiNode, type VariableValue } from '@tilewright/runtime';
 import { store } from '../app/store';
-import { anchorForDrop, designScreen, linkFocus, moveWidget, rootOf, updateWidget, addWidget, type Dir } from './ui-edit';
+import { anchorForDrop, designScreen, linkFocus, moveWidget, rootOf, updateWidget, addWidget, addScreen, type Dir } from './ui-edit';
+import { Icon } from '../components/Icons';
 import { RESOLUTIONS, designer, useDesigner } from './state';
 import { namesUsed } from './bindings';
 
@@ -371,9 +372,39 @@ export function DesignCanvas({ doc }: { doc: UiDoc }) {
   return (
     <div className="ui-canvas-area" ref={area} data-testid="ui-canvas-area">
       {!screen && (
-        <p className="hint" data-testid="ui-no-screen">
-          Make a screen (+ New screen on the left), then drag widgets from the palette onto the picture.
-        </p>
+        <div className="workspace-empty-card" data-testid="ui-empty-state">
+          <Icon name="window" size={26} style={{ color: 'var(--accent-text)' }} />
+          <h3>Design your first UI screen</h3>
+          <p className="hint" data-testid="ui-no-screen">
+            Make a screen (+ New screen on the left), then drag widgets from the palette onto the picture.
+          </p>
+          <div className="row wrap" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="primary tw-btn-icon"
+              data-testid="ui-empty-create-hud"
+              onClick={() => {
+                const made = addScreen(doc, 'HUD');
+                designer.edit(made.doc);
+                designer.set({ screenId: made.id, selected: null });
+              }}
+            >
+              <Icon name="plus" size={13} />
+              <span>Create HUD screen</span>
+            </button>
+            <button
+              type="button"
+              data-testid="ui-empty-create-title"
+              onClick={() => {
+                const made = addScreen(doc, 'Title');
+                designer.edit(made.doc);
+                designer.set({ screenId: made.id, selected: null });
+              }}
+            >
+              Create Title screen
+            </button>
+          </div>
+        </div>
       )}
       {
         <div

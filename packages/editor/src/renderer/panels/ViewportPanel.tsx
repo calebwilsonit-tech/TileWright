@@ -4,7 +4,7 @@ import { host, playerEntity } from '@tilewright/behaviors';
 import { bindingLabel, defaultEnvironment3D, defaultTerrain3D, type RenderStats3D } from '@tilewright/runtime';
 import { useApp, store } from '../app/store';
 import { viewportRef } from '../app/commands';
-import { ViewportController } from '../viewport/controller';
+import { ViewportController, getPlay } from '../viewport/controller';
 import { Viewport3DController, viewport3DRef, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
 import { Icon } from '../components/Icons';
 
@@ -46,10 +46,25 @@ export function ViewportPanel() {
   const [perfStats, setPerfStats] = useState<RenderStats3D | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [emptyDismissed, setEmptyDismissed] = useState(false);
+  const [objectiveStage, setObjectiveStage] = useState<string | null>(null);
 
   useEffect(() => {
     setEmptyDismissed(false);
   }, [projectDir, scenePath]);
+
+  useEffect(() => {
+    if (mode !== 'play') {
+      setObjectiveStage(null);
+      return;
+    }
+    const read = (): void => {
+      const stage = getPlay()?.sim.runtime.vars.courtyard_stage;
+      setObjectiveStage(typeof stage === 'string' && stage ? stage : null);
+    };
+    read();
+    const id = window.setInterval(read, 120);
+    return () => window.clearInterval(id);
+  }, [mode]);
 
   useEffect(() => {
     if (renderMode !== '3d' || !showPerfHud) return;
@@ -641,6 +656,20 @@ export function ViewportPanel() {
       {mode === 'play' && !logicHit && (
         <div className="play-badge" data-testid="play-badge">
           {paused ? 'Paused' : 'Playing'}: {store.doc?.entities.some((e) => (e.components.vehicle3d as { bindings?: unknown } | undefined)?.bindings) ? 'W/S drive and brake, A/D steer, Space handbrake, E resets the car' : 'WASD move, Shift runs, Space jumps, E interacts'}{pluginKeys()}, P pauses. Esc stops.
+        </div>
+      )}
+      {mode === 'play' && objectiveStage && (
+        <div
+          className={`play-objective-hud${objectiveStage === 'complete' ? ' complete' : ''}`}
+          data-testid="play-objective-hud"
+          data-stage={objectiveStage}
+          role="status"
+        >
+          {objectiveStage === 'pad'
+            ? 'Objective: Step on the green pad'
+            : objectiveStage === 'gate_open'
+              ? 'Gate unlocked — climb the steps to the blue crystal'
+              : 'Crystal reached! Press Esc to return to editing.'}
         </div>
       )}
     </div>

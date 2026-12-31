@@ -108,8 +108,16 @@ export class Viewport3DController {
       loadAssetBytes: async (relPath: string) => {
         try {
           const root = store.state.project?.dir;
-          return root ? await api().project?.readViewportAsset(root, relPath) ?? null : null;
+          if (!root) return null;
+          const bytes = await api().project?.readViewportAsset(root, relPath);
+          if (!bytes) {
+            store.markAssetMissing(relPath);
+            return null;
+          }
+          store.markAssetFound(relPath);
+          return bytes;
         } catch {
+          store.markAssetMissing(relPath);
           return null;
         }
       },
@@ -122,6 +130,54 @@ export class Viewport3DController {
     this.frame(0);
     const capture = this.renderer3d.canvas.toDataURL('image/png');
     return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
+  }
+
+  /**
+   * Capture a clean, representative 3D WebGL thumbnail of the current scene even when
+   * the user is temporarily in 2D Iso mode or another workspace/tab.
+   * Hides editor transform gizmos and selection outlines for the captured frame.
+   */
+  captureThumbnail(): string | null {
+    if (this.disposed || !this.doc) return null;
+    const canvas = this.renderer3d.canvas;
+    const prevW = this.host?.clientWidth ?? 0;
+    const prevH = this.host?.clientHeight ?? 0;
+    const resizedTemp = canvas.width < 64 || canvas.height < 64;
+    const prevGizmoVisible = this.gizmoHelper.visible;
+    const prevCam = this.renderer3d.activeCamera;
+    try {
+      if (resizedTemp) this.renderer3d.resize(480, 270);
+      this.gizmoHelper.visible = false;
+      this.renderer3d.setSelections([]);
+      this.renderer3d.activeCamera = this.renderer3d.camera;
+      this.orbit.update();
+
+      const play = store.state.mode === 'play' ? getPlay() : null;
+      if (play) {
+        if (play.sim.map) this.renderer3d.syncMap(play.sim.map, this.tilesetFor(), false);
+        this.renderer3d.syncWorld(play.sim.world, 0, true);
+      } else {
+        if (this.mapDirty) {
+          this.renderer3d.syncMap(this.doc.map, this.tilesetFor(), true);
+          if (this.wireframe) this.renderer3d.setWireframe(true);
+          this.mapDirty = false;
+        }
+        if (this.editDirty) this.rebuildEditWorld();
+        this.renderer3d.syncWorld(this.editWorld, 0, false);
+      }
+
+      this.renderer3d.render();
+      const capture = canvas.toDataURL('image/png');
+      return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
+    } catch {
+      return null;
+    } finally {
+      this.renderer3d.activeCamera = prevCam;
+      this.gizmoHelper.visible = prevGizmoVisible;
+      this.syncGizmoState();
+      if (resizedTemp && prevW > 0 && prevH > 0) this.renderer3d.resize(prevW, prevH);
+      this.renderDirty = true;
+    }
   }
 
   mount(host: HTMLElement): void {

@@ -209,7 +209,7 @@ export function ProjectScreen() {
       <main className="hub-main">
         {tab === 'home' && (
           <>
-            <section className="hub-hero" data-testid="hub-continue-banner">
+            <section className={`hub-hero${latest ? '' : ' hub-hero--welcome'}`} data-testid="hub-continue-banner">
               {latest ? (
                 <>
                   {latest.thumbnail ? <img className="hub-hero-img" src={latest.thumbnail} alt="" /> : <div className="hub-hero-fallback" />}
@@ -224,14 +224,27 @@ export function ProjectScreen() {
                 </>
               ) : (
                 <>
-                  <img className="hub-hero-img" style={{ objectPosition: '50% 62%' }} src={desertRallyThumb} alt="" />
+                  {(featuredSample?.thumbnail ?? (featuredSample ? SAMPLE_THUMBS[featuredSample.id] : undefined) ?? tutorialRoomThumb) ? (
+                    <img
+                      className="hub-hero-img"
+                      src={featuredSample?.thumbnail ?? (featuredSample ? SAMPLE_THUMBS[featuredSample.id] : undefined) ?? tutorialRoomThumb}
+                      alt=""
+                    />
+                  ) : (
+                    <div className="hub-hero-fallback" />
+                  )}
                   <div className="hub-hero-shade">
-                    <span className="hub-hero-kicker">Ready to build</span>
-                    <h1 className="hub-hero-title">Desert Rally</h1>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <button className="primary tw-btn-icon" data-testid="btn-continue-project" disabled={busy} onClick={() => openNewModal('desert-rally')}>
-                        <Icon name="play" size={14} />
-                        <span>Start with Desert Rally</span>
+                    <span className="hub-hero-kicker">Guided start &amp; playable sample</span>
+                    <h1 className="hub-hero-title">{featuredSample ? featuredSample.name : 'Build your first world'}</h1>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        className="primary tw-btn-icon"
+                        data-testid="btn-continue-project"
+                        disabled={busy}
+                        onClick={() => void store.newProjectUnique('Courtyard lesson', 'world-3d-mocap').then((ok) => ok && tutorial.start('3d'))}
+                      >
+                        <Icon name="book" size={14} />
+                        <span>Try 3-min 3D lesson</span>
                       </button>
                       {featuredSample && (
                         <button className="tw-btn-icon" disabled={busy} onClick={() => void store.openSample(featuredSample.id)}>

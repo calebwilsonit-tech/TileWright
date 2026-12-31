@@ -62,7 +62,7 @@ const world3dMocap: Template = {
         tags: ['player'],
         components: {
           transform: { x: 12, y: 14, h: 0, facing: 2 },
-          [C3D.Transform3D]: makeTransform3D({ x: 12, y: 0, z: 14, ry: 0 }),
+          [C3D.Transform3D]: makeTransform3D({ x: 12, y: 0, z: 14, ry: 180 }),
           [C3D.Mesh3D]: makeMesh3D({
             shape: 'humanoid',
             humanoid: {
@@ -106,7 +106,7 @@ const world3dMocap: Template = {
         components: {
           transform: { x: 12, y: 20, h: 6, facing: 6 },
           [C3D.Transform3D]: makeTransform3D({ x: 12, y: 4.5, z: 20 }),
-          [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', offsetX: 0, offsetY: 4.8, offsetZ: 7.5, lookAtHeight: 1.25 }),
+          [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', offsetX: 0, offsetY: 4.8, offsetZ: 7.5, lookAtHeight: 1.25, followHeading: false }),
         },
       },
       {
@@ -123,8 +123,8 @@ const world3dMocap: Template = {
             d: 0.45,
             material: { color: 0x6366f1, emissive: 0x312e81, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.4, opacity: 0.92, transparent: true, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true },
           }),
-          label: { text: 'Hold W to reach the green pad', color: 0xffffff, size: 17, bold: true, italic: false, underline: false, lift: 1.1 },
-          bob3d: { amplitudeY: 0.04, speed: 1.8, liftOnSignal: 2.8 },
+          label: { text: 'Step on the green pad', color: 0xffffff, size: 15, bold: true, italic: false, underline: false, lift: 0.85, playOnly: true },
+          bob3d: { amplitudeY: 0.04, speed: 1.8, liftOnSignal: 2.8, latch: true },
         },
       },
       {
@@ -136,8 +136,8 @@ const world3dMocap: Template = {
           [C3D.Transform3D]: makeTransform3D({ x: 12, y: 0, z: 11.6 }),
           [C3D.Mesh3D]: makeMesh3D({ shape: 'cylinder', radius: 0.95, h: 0.12, material: { color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.2, opacity: 1, transparent: false, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true } }),
           [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 1.8, h: 2.5, d: 2, offsetY: 1.25, isTrigger: true }),
-          triggerVolume3d: { filterTag: 'player', once: false, message: 'Gate unlocked! Follow the steps to the blue crystal.' },
-          mocapGestureTrigger: { gesture: 'smile', threshold: 0.42, holdSeconds: 0.1, message: 'You smiled! The Magic Gate opens!' },
+          triggerVolume3d: { filterTag: 'player', once: false, message: '' },
+          mocapGestureTrigger: { gesture: 'smile', threshold: 0.42, holdSeconds: 0.1, message: '' },
         },
       },
       {
@@ -156,8 +156,8 @@ const world3dMocap: Template = {
           }),
           [C3D.Light3D]: makeLight3D({ kind: 'point', color: 0x38bdf8, intensity: 4.5, distance: 14 }),
           [C3D.Particles3D]: makeParticles3D({ color: 0x38bdf8, endColor: 0xc084fc, rate: 22, speed: 1.4, gravity: 0.6 }),
-          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 2, h: 3, d: 2, isTrigger: true }),
-          triggerVolume3d: { filterTag: 'player', once: true, message: 'Crystal reached! Press Esc to return to the editor.' },
+          [C3D.Collider3D]: makeCollider3D({ shape: 'box', w: 2.6, h: 3, d: 2.6, isTrigger: true }),
+          triggerVolume3d: { filterTag: 'player', once: false, message: '' },
           rotator3d: { speedX: 15, speedY: 95, speedZ: 0, requireSignal: false },
           bob3d: { amplitudeY: 0.28, speed: 2.6, liftOnSignal: 1.6 },
         },
@@ -178,6 +178,10 @@ const world3dMocap: Template = {
 
     const scene = {
       ...sceneFrom(map, entities),
+      variables: [
+        { name: 'courtyard_stage', value: 'pad' },
+        { name: 'courtyard_complete', value: false },
+      ],
       wires: [
         { id: 'w1', from: { entity: 'e4', output: 'triggered' }, to: { entity: 'e3', input: 'lift' } },
         { id: 'w2', from: { entity: 'e4', output: 'occupied' }, to: { entity: 'e3', input: 'lift' } },
@@ -196,12 +200,51 @@ const world3dMocap: Template = {
       }),
     };
 
-    scene.events.push({
-      id: 'courtyard-goal', enabled: true, comment: 'First objective', mode: 'all', once: false, forEach: '', breakpoint: false, repeat: 1,
-      conditions: [{ type: 'sceneStart', params: {}, negate: false }],
-      actions: [{ type: 'message', params: { text: 'Hold W to step on the green pad, then climb the steps to the blue crystal.' } }],
-      children: [],
-    });
+    scene.events.push(
+      {
+        id: 'courtyard-unlock',
+        enabled: true,
+        comment: 'Unlock gate and advance courtyard objective',
+        mode: 'all',
+        once: false,
+        forEach: '',
+        breakpoint: false,
+        repeat: 1,
+        conditions: [
+          { type: 'variable', params: { name: 'courtyard_stage', op: '=', value: 'pad' }, negate: false },
+          { type: 'signal', params: { who: 'id:e3', side: 'input', name: 'lift', state: 'on' }, negate: false },
+        ],
+        actions: [
+          { type: 'setVariable', params: { name: 'courtyard_stage', op: 'set', value: 'gate_open' } },
+          { type: 'setProperty', params: { who: 'id:e3', component: 'label', key: 'text', value: 'Climb the steps to the blue crystal' } },
+          { type: 'emit', params: { name: 'courtyard-gate-open' } },
+          { type: 'message', params: { text: 'Gate unlocked! Climb the steps to the blue crystal.' } },
+        ],
+        children: [],
+      },
+      {
+        id: 'courtyard-complete',
+        enabled: true,
+        comment: 'Complete courtyard objective when reaching the crystal',
+        mode: 'all',
+        once: false,
+        forEach: '',
+        breakpoint: false,
+        repeat: 1,
+        conditions: [
+          { type: 'variable', params: { name: 'courtyard_stage', op: '!=', value: 'complete' }, negate: false },
+          { type: 'inTrigger3d', params: { trigger: 'id:e5', who: 'player' }, negate: false },
+        ],
+        actions: [
+          { type: 'setVariable', params: { name: 'courtyard_stage', op: 'set', value: 'complete' } },
+          { type: 'setVariable', params: { name: 'courtyard_complete', op: 'set', value: 'true' } },
+          { type: 'setProperty', params: { who: 'id:e3', component: 'label', key: 'text', value: 'Crystal reached! Press Esc to edit' } },
+          { type: 'emit', params: { name: 'courtyard-complete' } },
+          { type: 'message', params: { text: 'Crystal reached! Press Esc to return to editing.' } },
+        ],
+        children: [],
+      },
+    );
     return {
       project: { ...baseProject(name, []), renderMode: '3d' as const },
       scene,

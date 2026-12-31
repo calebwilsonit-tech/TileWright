@@ -1,7 +1,22 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { clickMenu, createProjectViaUi, launchEditor } from './helpers';
 
 test.setTimeout(120_000);
+
+const v4ShotsDir = process.env.TILEWRIGHT_V4_SHOTS_DIR;
+async function saveV4Shot(page: Page, name: string): Promise<void> {
+  if (!v4ShotsDir) return;
+  fs.mkdirSync(v4ShotsDir, { recursive: true });
+  await page.screenshot({ path: path.join(v4ShotsDir, name) });
+}
+
+// 1x1 bright cyan PNG for testing PBR texture picker thumbnails and relinking
+const TINY_PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 async function inspect(page: Page, name: string) {
   await page.getByTestId('scene-tree-panel').getByText(name, { exact: true }).and(page.locator('span')).click();
@@ -220,7 +235,9 @@ test('Home cards match New game and Learn guides a keyboard-only courtyard run',
     await page.keyboard.down('w');
     try {
       await expect(id('tutorial')).toHaveAttribute('data-step', 'crystal', { timeout: 8000 });
-      await page.waitForFunction(() => window.__play!.sim.world.withTag('player')[0]!.require<{ z: number }>('transform3d').z < 7, undefined, { timeout: 6000 });
+      await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'gate_open');
+      await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'complete', { timeout: 8000 });
+      await expect(id('tutorial-crystal-complete')).toBeVisible();
     } finally { await page.keyboard.up('w'); }
     await page.keyboard.press('Escape');
     await expect(id('tutorial')).toHaveAttribute('data-step', 'wires3d');
@@ -249,7 +266,7 @@ test('Material texture authoring and custom shaders compile before applying', as
     await expect(mesh.getByRole('textbox', { name: 'Vertex shader', exact: true })).toHaveValue(vs);
     await mesh.getByRole('textbox', { name: 'Fragment shader', exact: true }).fill('void main(){ invalid; }');
     await mesh.getByText('Preview GLSL').click();
-    await expect(mesh.getByRole('alert')).toContainText('Fragment');
+    await expect(mesh.getByTestId('shader-editor').getByRole('alert')).toContainText('Fragment');
     await expect(mesh.getByText('Apply shader')).toBeDisabled();
     expect(await material()).not.toHaveProperty('customFragmentShader');
     await mesh.getByRole('textbox', { name: 'Fragment shader', exact: true }).fill(fs);
@@ -460,4 +477,326 @@ test('Each mode remembers its own dragged Inspector width and named layouts surv
     await expect.poll(() => width(p)).toBe(iso);
     expect(second.errors).toEqual([]);
   } finally { await second.app.close(); }
+});
+
+test('B→S Items 1–6: courtyard sync, compact docks, materials/shader, unified workspaces, contrast/a11y, real 3D thumbnails & Discard safety', async () => {
+  test.setTimeout(180_000);
+  const { page, app, errors, workDir } = await launchEditor();
+  const id = (s: string) => page.getByTestId(s);
+  const contrastOf = (loc: Locator) =>
+    loc.evaluate((el) => {
+      const parse = (rgb: string) => {
+        const m = rgb.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+        return m.slice(0, 3) as [number, number, number];
+      };
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const [lr, lg, lb] = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lr! + 0.7152 * lg! + 0.0722 * lb!;
+      };
+      const findBg = (node: Element | null): [number, number, number] => {
+        let cur: Element | null = node;
+        while (cur) {
+          const bg = getComputedStyle(cur).backgroundColor;
+          const nums = bg.match(/[\d.]+/g)?.map(Number) ?? [];
+          if (bg !== 'transparent' && (nums.length < 4 || (nums[3] ?? 1) > 0.05)) {
+            return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];
+          }
+          cur = cur.parentElement;
+        }
+        return [255, 255, 255];
+      };
+      const fgLum = lum(parse(getComputedStyle(el).color));
+      const bgLum = lum(findBg(el));
+      return { ratio: (Math.max(fgLum, bgLum) + 0.05) / (Math.min(fgLum, bgLum) + 0.05), bgLum, fgLum };
+    });
+
+  try {
+    // --- Item 5 & 6 (Home Light contrast >= 4.5:1 & de-duplicated Home hero) ---
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(id('hub-continue-banner')).not.toContainText('Desert Rally');
+    await saveV4Shot(page, 'home-empty-dark-1280.png');
+    await id('btn-theme').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const navContrast = await contrastOf(id('hub-nav-home'));
+    expect(navContrast.ratio, JSON.stringify(navContrast)).toBeGreaterThanOrEqual(4.5);
+    await saveV4Shot(page, 'home-empty-light-1280.png');
+    await id('btn-theme').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    // --- Item 1 (Courtyard lesson: play-only label hidden in Edit, pad sync, step-off latch, premature Esc, crystal completion & restart) ---
+    await id('hub-nav-learn').click();
+    await id('btn-tutorial-3d').click();
+    await expect(id('tutorial')).toHaveAttribute('data-step', 'courtyard');
+    await page.waitForFunction(() => !!window.__viewport?.doc);
+    await page.waitForTimeout(400);
+
+    // Edit mode hides playOnly gate sign
+    const editLabelCount = await page.evaluate(() => {
+      const vp = (window as unknown as { __viewport3d?: { renderer3d: { nodes: Map<number, { label?: unknown }> } } }).__viewport3d;
+      if (!vp) return -1;
+      return [...vp.renderer3d.nodes.values()].filter((n) => Boolean(n.label)).length;
+    });
+    expect(editLabelCount).toBe(0);
+    await saveV4Shot(page, 'courtyard-edit-dark-1280.png');
+
+    // Start Play, step onto pad, step back off pad, verify gate stays latched & premature Esc does NOT advance past crystal
+    await page.keyboard.press('F5');
+    await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'pad');
+    await page.keyboard.down('w');
+    try {
+      await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'gate_open', { timeout: 8000 });
+    } finally {
+      await page.keyboard.up('w');
+    }
+    await expect(id('tutorial')).toHaveAttribute('data-step', 'crystal');
+    // Step back off pad and wait briefly
+    await page.keyboard.down('s');
+    await page.waitForTimeout(350);
+    await page.keyboard.up('s');
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.__play!.sim.world.withTag('gate')[0]!.require<{ y: number }>('transform3d').y)).toBeGreaterThan(2.0);
+    await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'gate_open');
+
+    // Premature Escape before reaching crystal must NOT advance tutorial to wires3d
+    await page.keyboard.press('Escape');
+    await expect(id('tutorial')).toHaveAttribute('data-step', 'crystal');
+
+    // Restart Play -> resets cleanly to 'pad', then complete through crystal
+    await page.keyboard.press('F5');
+    await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'pad');
+    await page.keyboard.down('w');
+    try {
+      await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'complete', { timeout: 10_000 });
+      await expect(id('tutorial-crystal-complete')).toBeVisible();
+      await saveV4Shot(page, 'courtyard-play-complete.png');
+    } finally {
+      await page.keyboard.up('w');
+    }
+    await page.keyboard.press('Escape');
+    await expect(id('tutorial')).toHaveAttribute('data-step', 'wires3d');
+    await id('tutorial-next').click();
+
+    // --- Item 3 (Material controls + Undo, missing texture diagnostic in field & Problems, asset picker + relink, expanded Shader Editor) ---
+    await inspect(page, 'Smile Gate');
+    const mesh = id('insp-mesh3d');
+    await enter(mesh.getByLabel('Environment intensity'), '2.2');
+    await enter(mesh.getByLabel('Normal strength'), '1.8');
+    await mesh.getByLabel('Flat shading').check();
+    expect(await page.evaluate(() => (window.__store!.doc!.getEntity('e3')!.components.mesh3d as { material: object }).material)).toMatchObject({
+      envMapIntensity: 2.2,
+      normalScale: 1.8,
+      flatShading: true,
+    });
+    // Undo flat shading via Edit -> Undo
+    await clickMenu(page, 'edit', 'menu-undo');
+    expect(await page.evaluate(() => (window.__store!.doc!.getEntity('e3')!.components.mesh3d as { material: { flatShading: boolean } }).material.flatShading)).toBe(false);
+
+    // Add a real texture file to project & test missing texture diagnostic -> picker relink
+    const projDir = await page.evaluate(() => window.__store!.state.project!.dir);
+    fs.mkdirSync(path.join(projDir, 'assets', 'textures'), { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'assets', 'textures', 'checker.png'), TINY_PNG_BYTES);
+
+    await mesh.getByText(/Advanced · PBR/).click();
+    await enter(mesh.getByLabel('Emissive map'), 'assets/glow.png');
+    await expect(id('tex-error-emissiveMapAsset')).toContainText('Missing file: assets/glow.png');
+    await expect(id('problem-count')).not.toHaveText('No problems');
+    await expect(id('problem-count')).toContainText('problem');
+    await saveV4Shot(page, 'material-missing-tex.png');
+
+    // Open project texture picker, verify real thumbnail, click to relink -> problem clears!
+    await id('tex-pick-emissiveMapAsset').click();
+    const picker = id('tex-picker-emissiveMapAsset');
+    await expect(picker).toContainText('checker.png');
+    const pickerImg = picker.locator('img').first();
+    await expect(pickerImg).toBeVisible();
+    await expect.poll(() => pickerImg.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    await picker.getByText('checker.png').click();
+    await expect(id('tex-error-emissiveMapAsset')).toHaveCount(0);
+    await expect(id('problem-count')).toHaveText('No problems');
+
+    // Expanded resizable Custom GLSL Shader Editor with preview + diagnostics together
+    await mesh.getByLabel('Shader Preset').selectOption('custom');
+    await id('shader-expand').click();
+    const modal = id('shader-editor-modal');
+    await expect(modal).toBeVisible();
+    await modal.getByRole('textbox', { name: 'Fragment shader', exact: true }).fill('void main(){ broken; }');
+    await id('shader-modal-preview').click();
+    await expect(id('shader-diagnostics')).toContainText('Fragment');
+    await modal.getByRole('textbox', { name: 'Fragment shader', exact: true }).fill('void main(){ gl_FragColor = vec4(0.85,0.2,0.9,1.0); }');
+    await id('shader-modal-preview').click();
+    await expect(id('shader-diagnostics')).toContainText('Compiled cleanly');
+    await saveV4Shot(page, 'shader-editor-modal.png');
+    await id('shader-modal-apply').click();
+    await expect(modal).toHaveCount(0);
+
+    // --- Item 2 & 5 (Compact 960x600 working space, unclipped Tools menu, keyboard Scene Tree readout, task-specific dock collapse, toolbar Layouts) ---
+    await page.setViewportSize({ width: 960, height: 600 });
+    await page.waitForTimeout(350);
+    // 0px horizontal overflow on toolbar
+    expect(await id('toolbar').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    // Unclipped Tools menu at 960x600
+    await id('menu-tools').click();
+    const toolsDrop = id('menu-dropdown-tools');
+    await expect(toolsDrop).toBeVisible();
+    const toolsMetrics = await toolsDrop.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { bottom: r.bottom, right: r.right, scrollOverflowY: el.scrollHeight - el.clientHeight };
+    });
+    expect(toolsMetrics.bottom).toBeLessThanOrEqual(600);
+    expect(toolsMetrics.right).toBeLessThanOrEqual(960);
+    expect(toolsMetrics.scrollOverflowY).toBeLessThanOrEqual(2);
+    await saveV4Shot(page, 'tools-menu-960.png');
+    await page.keyboard.press('Escape');
+
+    // Keyboard full-name readout for truncated node names in Scene Tree at 960x600
+    await page.evaluate(() => {
+      window.__store!.doc!.updateEntities(['e4'], 'Long name', (e) => {
+        e.name = 'Courtyard Gate Pressure Pad Trigger Volume';
+      });
+    });
+    await id('scene-tree-row-e1').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await expect(id('scene-tree-readout')).toContainText('Courtyard Gate Pressure Pad Trigger Volume');
+
+    // Comfortable 2D Tiles height at 960x600 (never crushed to ~109px)
+    await id('btn-mode-2d').click();
+    await expect(id('tiles-panel')).toBeVisible();
+    await page.waitForTimeout(300);
+    const tilesH960 = await id('tiles-panel').evaluate((el) => el.getBoundingClientRect().height);
+    expect(tilesH960).toBeGreaterThanOrEqual(145);
+    await saveV4Shot(page, 'compact-2d-960.png');
+    await id('btn-mode-3d').click();
+    await page.waitForTimeout(250);
+    await saveV4Shot(page, 'compact-3d-960.png');
+
+    // Check 1280x720 @ 125% and 1920x1080 @ 125%
+    await clickMenu(page, 'view', 'menu-access');
+    await id('acc-zoom').selectOption('1.25');
+    await id('acc-close').click();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(300);
+    await saveV4Shot(page, 'compact-3d-1280-125.png');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(300);
+    await saveV4Shot(page, 'compact-3d-1920-125.png');
+    await clickMenu(page, 'view', 'menu-access');
+    await id('acc-zoom').selectOption('1');
+    await id('acc-close').click();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(250);
+
+    // Task-specific dock collapse for Story / Mixer / Graph + easy toggle back + toolbar Layouts menu
+    await clickMenu(page, 'tools', 'menu-tool-story');
+    await expect(id('story-panel')).toBeVisible();
+    await expect(id('story-empty-state')).toBeVisible();
+    await expect(id('btn-toggle-side-docks')).toHaveAttribute('aria-pressed', 'true');
+    await expect(id('inspector')).toBeHidden();
+    await id('btn-toggle-side-docks').click();
+    await expect(id('inspector')).toBeVisible();
+    await id('btn-toolbar-layouts').click();
+    await expect(id('toolbar-layouts-menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // --- Item 4 (Empty-state cards on Graph, Story, Code, UI; Light Keyframe Animator; Model Importer separation) ---
+    await clickMenu(page, 'tools', 'menu-tool-graphs');
+    await expect(id('graph-empty-state')).toBeVisible();
+    await expect(id('graph-empty-new')).toBeVisible();
+    await saveV4Shot(page, 'graph-empty-dark-1280.png');
+
+    await id('btn-ws-ui').click();
+    await expect(id('ui-empty-state')).toBeVisible();
+    await expect(id('ui-empty-create-hud')).toBeVisible();
+
+    await id('btn-ws-code').click();
+    await expect(id('code-empty-state')).toBeVisible();
+    await expect(id('code-empty-create')).toBeVisible();
+
+    // Light mode Keyframe Animator must have light timeline strip with high contrast & zero emojis
+    await clickMenu(page, 'view', 'menu-theme');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await id('btn-ws-anim3d').click();
+    await expect(id('animator-3d-view')).toBeVisible();
+    const animTimeline = await contrastOf(id('anim3d-timeline'));
+    expect(animTimeline.bgLum, JSON.stringify(animTimeline)).toBeGreaterThan(0.7);
+    expect(animTimeline.ratio, JSON.stringify(animTimeline)).toBeGreaterThanOrEqual(4.5);
+    expect(await id('animator-3d-view').innerText()).not.toMatch(/\p{Extended_Pictographic}/u);
+    await saveV4Shot(page, 'anim3d-light-1280.png');
+
+    // Model Importer separation & accurate format list across routes
+    await id('btn-ws-world').click();
+    await page.locator('.dv-tab').getByText('Viewport', { exact: true }).click();
+    await id('btn-open-model-hub').click();
+    const hub = id('model-importer-modal');
+    await expect(hub).toContainText('Import 3D File / URL');
+    await expect(hub).toContainText('Create / Avatar');
+    await expect(id('model-drop-zone')).toContainText('.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply');
+    await expect(hub).toContainText('Download from direct https:// URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply');
+    await saveV4Shot(page, 'model-importer-light.png');
+    await page.keyboard.press('Escape');
+
+    // --- Item 6 (Real 3D thumbnail capture even when temporarily in 2D Iso + Discard NEVER writes thumbnail) ---
+    // Switch to 2D Iso, Save, then return Home: thumbnail must STILL be a real 3D WebGL scene render!
+    await id('btn-mode-2d').click();
+    await page.keyboard.press('Control+s');
+    await expect(id('dirty')).toHaveText('Saved', { timeout: 6000 });
+    await id('btn-home').click();
+    await id('project-screen').waitFor();
+    const thumbFile = path.join(projDir, '.tilewright', 'thumbnail.jpg');
+    expect(fs.existsSync(thumbFile)).toBe(true);
+    expect(fs.statSync(thumbFile).size).toBeGreaterThan(4000);
+    // Verify the Home hero shows the loaded 3D thumbnail with sky/scene color richness (not flat dark/empty)
+    const thumbStats = await id('hub-continue-banner').locator('img.hub-hero-img').evaluate((img: HTMLImageElement) => {
+      const c = document.createElement('canvas');
+      c.width = 120;
+      c.height = 68;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, 120, 68);
+      const data = ctx.getImageData(0, 0, 120, 68).data;
+      let blueTop = 0;
+      let nonBlack = 0;
+      for (let y = 0; y < 68; y++) {
+        for (let x = 0; x < 120; x++) {
+          const i = (y * 120 + x) * 4;
+          const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!;
+          if (r + g + b > 40) nonBlack++;
+          if (y < 14 && b > r + 15) blueTop++;
+        }
+      }
+      return { naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, nonBlack, blueTop };
+    });
+    expect(thumbStats.naturalWidth).toBeGreaterThan(200);
+    expect(thumbStats.nonBlack).toBeGreaterThan(4000);
+    // 3D Courtyard sky has blue sky pixels at the top of the frame (2D Iso background is solid dark #0d0f13!)
+    expect(thumbStats.blueTop, JSON.stringify(thumbStats)).toBeGreaterThan(100);
+    await saveV4Shot(page, 'home-3d-thumb-light-1280.png');
+    await id('btn-theme').click();
+    await saveV4Shot(page, 'home-3d-thumb-dark-1280.png');
+
+    // Discard safety: open a fresh project, remove any auto-captured thumbnail, make unsaved edit, close with Discard -> MUST NOT write thumbnail!
+    await createProjectViaUi(page, 'Discard Safety 3D', 'world-3d-mocap');
+    const discardDir = path.join(workDir, 'Discard Safety 3D');
+    const discardThumb = path.join(discardDir, '.tilewright', 'thumbnail.jpg');
+    await page.waitForTimeout(1000);
+    fs.rmSync(discardThumb, { force: true });
+    expect(fs.existsSync(discardThumb)).toBe(false);
+    await page.evaluate(() => {
+      window.__store!.doc!.updateEntities(['e1'], 'Unsaved move', (e) => {
+        e.name = 'Unsaved Hero';
+      });
+    });
+    await expect(id('dirty')).toHaveText('Unsaved changes');
+    // Default test mode answers 'discard' to project:unsaved
+    await id('btn-home').click();
+    await id('project-screen').waitFor();
+    expect(fs.existsSync(discardThumb)).toBe(false);
+
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
 });

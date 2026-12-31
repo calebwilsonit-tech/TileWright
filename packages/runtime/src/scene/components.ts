@@ -75,6 +75,8 @@ export interface Label {
   underline: boolean;
   /** How high above the object's top it floats, in levels. */
   lift: number;
+  /** When true, only shown while Play is running (hidden in Edit mode so geometry stays unobstructed). */
+  playOnly?: boolean;
 }
 
 export function makeLabel(partial: Partial<Label> = {}): Label {

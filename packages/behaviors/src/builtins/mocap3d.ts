@@ -502,6 +502,7 @@ export interface Bob3DSettings {
   amplitudeY: number;
   speed: number;
   liftOnSignal: number;
+  latch?: boolean;
 }
 
 export const bob3d = defineBehavior<Bob3DSettings>({
@@ -511,20 +512,23 @@ export const bob3d = defineBehavior<Bob3DSettings>({
   category: '3D & Mocap',
   description: 'Makes a 3D object gently hover, and smoothly lifts it upward when its Lift wire turns on (great for magic gates or floating crystals!).',
   phase: 'actuator',
-  defaults: { amplitudeY: 0.2, speed: 2.2, liftOnSignal: 2.4 },
+  defaults: { amplitudeY: 0.2, speed: 2.2, liftOnSignal: 2.4, latch: false },
   fields: [
     { key: 'amplitudeY', label: 'Hover height', type: 'number', min: 0, max: 5, step: 0.05 },
     { key: 'speed', label: 'Hover speed', type: 'number', min: 0, max: 15, step: 0.2 },
     { key: 'liftOnSignal', label: 'Extra lift when wired', type: 'number', min: -10, max: 20, step: 0.2 },
+    { key: 'latch', label: 'Stay lifted once triggered', type: 'boolean' },
   ],
   inputs: [{ name: 'lift', label: 'Lift' }],
   outputs: [],
   requires: { [C3D.Transform3D]: makeTransform3D() },
   update(ctx, e, s) {
     const t3 = ensureTransform3D(e);
-    const st = stateOf(e, 'bob3d', () => ({ baseY: t3.y, liftCur: 0, t: 0 }));
+    const st = stateOf(e, 'bob3d', () => ({ baseY: t3.y, liftCur: 0, t: 0, latched: false }));
     st.t += ctx.dt;
-    const targetLift = input(e, 'lift') ? s.liftOnSignal : 0;
+    const on = input(e, 'lift');
+    if (on && s.latch) st.latched = true;
+    const targetLift = on || (s.latch && st.latched) ? s.liftOnSignal : 0;
     st.liftCur += (targetLift - st.liftCur) * Math.min(1, ctx.dt * 5);
     t3.y = st.baseY + st.liftCur + Math.sin(st.t * s.speed) * s.amplitudeY;
   },

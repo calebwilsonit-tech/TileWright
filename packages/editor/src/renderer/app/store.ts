@@ -45,6 +45,13 @@ import {
   saveModel3DBytes,
 } from '../project/mocap';
 import { listGarments, type ProjectGarment } from '../project/garments';
+import {
+  checkMissingTexturePaths,
+  collectMaterialTexturePaths,
+  importTextureFile,
+  listProjectTextures,
+  normalizeRelativeAssetPath,
+} from '../project/textures';
 import { EditorDoc } from '../model/doc';
 import { isWallTile } from '../model/layers';
 import { cubeSlot, type HotbarSlot } from '../tools/block-edit';
@@ -302,6 +309,10 @@ export interface AppState {
   garments: ProjectGarment[];
   /** Voice / monologue audio files in assets/audio/. */
   audioAssets: string[];
+  /** Image texture files discovered in project asset folders. */
+  textureAssets: string[];
+  /** Relative asset paths referenced by the scene that are missing or failed to load. */
+  missingAssets: string[];
 }
 
 const initial: AppState = {
@@ -381,6 +392,8 @@ const initial: AppState = {
   models3d: [],
   garments: [],
   audioAssets: [],
+  textureAssets: [],
+  missingAssets: [],
 };
 
 export const realFs: ProjectFs = {
@@ -714,10 +727,11 @@ class AppStore {
     await studio.loadAssets();
     for (const problem of studio.state.problems) this.notify('warn', problem);
     const thumbFile = joinPath(p.dir, '.tilewright', 'thumbnail.jpg');
-    window.setTimeout(() => {
-      if (this.state.project?.dir !== p.dir || this.state.screen !== 'editor') return;
+    window.clearTimeout(this.initialThumbTimer);
+    this.initialThumbTimer = window.setTimeout(() => {
+      if (this.state.project?.dir !== p.dir || this.state.screen !== 'editor' || this.doc?.dirty) return;
       void realFs.exists(thumbFile).then((has) => {
-        if (!has && this.state.project?.dir === p.dir) void this.captureProjectThumbnail();
+        if (!has && this.state.project?.dir === p.dir && !this.doc?.dirty) void this.captureProjectThumbnail();
       });
     }, 900);
     return true;
@@ -815,12 +829,71 @@ class AppStore {
     doc.scriptProblems = this.state.scriptProblems;
     this.refreshTileContext();
     this.unsubDoc = doc.subscribe(() => this.bumpDoc());
-    this.set({ scenePath, recovery: null, selection: [], selectedRegion: null, mode: 'edit', paused: false, docVersion: this.state.docVersion + 1 });
+    this.set({ scenePath, recovery: null, selection: [], selectedRegion: null, mode: 'edit', paused: false, missingAssets: [], docVersion: this.state.docVersion + 1 });
+    this.scheduleTextureAudit();
+  }
+
+  private textureAuditTimer: number | undefined;
+  private initialThumbTimer: number | undefined;
+
+  private scheduleTextureAudit(): void {
+    window.clearTimeout(this.textureAuditTimer);
+    this.textureAuditTimer = window.setTimeout(() => {
+      void this.auditMaterialTextures();
+    }, 60);
+  }
+
+  async auditMaterialTextures(): Promise<void> {
+    const p = this.state.project;
+    const doc = this.doc;
+    if (!p || !doc) return;
+    const paths = collectMaterialTexturePaths(doc.entities);
+    if (paths.length === 0) {
+      if (this.state.missingAssets.length > 0) this.set({ missingAssets: [] });
+      return;
+    }
+    const missing = await checkMissingTexturePaths(p.dir, paths);
+    if (this.state.project?.dir !== p.dir) return;
+    const sorted = [...missing].sort();
+    if (sorted.join('\n') !== this.state.missingAssets.join('\n')) {
+      this.set({ missingAssets: sorted });
+    }
+  }
+
+  markAssetMissing(relPath: string): void {
+    const trimmed = relPath.trim();
+    if (!trimmed) return;
+    const norm = normalizeRelativeAssetPath(trimmed);
+    const next = new Set(this.state.missingAssets);
+    const before = next.size;
+    next.add(trimmed);
+    if (norm) next.add(norm);
+    if (next.size !== before) this.set({ missingAssets: [...next].sort() });
+  }
+
+  markAssetFound(relPath: string): void {
+    const trimmed = relPath.trim();
+    const norm = normalizeRelativeAssetPath(trimmed);
+    if (!this.state.missingAssets.length) return;
+    const next = this.state.missingAssets.filter((x) => x !== trimmed && x !== norm);
+    if (next.length !== this.state.missingAssets.length) this.set({ missingAssets: next });
+  }
+
+  async importTextureAsset(): Promise<string | null> {
+    const p = this.state.project;
+    if (!p) return null;
+    const rel = await importTextureFile(p.dir);
+    if (!rel) return null;
+    await this.loadMocapAssets();
+    await this.auditMaterialTextures();
+    this.notify('info', `Imported texture: ${rel}`);
+    return rel;
   }
 
   /** Coalesce bursts of document events into one React update per frame. */
   private bumpDoc(): void {
     this.maybeHotReload();
+    this.scheduleTextureAudit();
     if (this.docTick !== null) return;
     this.docTick = window.requestAnimationFrame(() => {
       this.docTick = null;
@@ -849,10 +922,21 @@ class AppStore {
     });
     if (ok) {
       this.notify('info', 'Saved.');
-      void this.captureProjectThumbnail();
+      await this.captureProjectThumbnail().catch(() => false);
       window.setTimeout(() => void this.runAnalysis(false), 0); // quick puzzle check after every save
     }
     return ok === true;
+  }
+
+  private isProject3D(): boolean {
+    const p = this.state.project;
+    if (!p) return this.state.renderMode === '3d';
+    if (p.project.renderMode === '3d') return true;
+    if (p.project.renderMode === '2d') return false;
+    return (
+      Boolean(this.doc?.env3d?.enabled) ||
+      Boolean(this.doc?.entities.some((e) => Boolean(e.components[C3D.Mesh3D] || e.components[C3D.Transform3D])))
+    );
   }
 
   /** Capture a 480x270 JPEG thumbnail of the live viewport into `.tilewright/thumbnail.jpg` for the Home Hub. */
@@ -861,9 +945,9 @@ class AppStore {
     if (!p || this.state.screen !== 'editor') return false;
     try {
       let base64: string | null = null;
-      if (this.state.renderMode === '3d') {
+      if (this.isProject3D() || this.state.renderMode === '3d') {
         const { viewport3DRef } = await import('../viewport/viewport3d');
-        base64 = viewport3DRef.current?.screenshot() ?? null;
+        base64 = viewport3DRef.current?.captureThumbnail() ?? viewport3DRef.current?.screenshot() ?? null;
       } else {
         const { viewportRef } = await import('./commands');
         base64 = (await viewportRef.current?.screenshot()) ?? null;
@@ -962,6 +1046,7 @@ class AppStore {
   async requestCloseProject(): Promise<boolean> {
     return this.navigate('Closing the project', async () => {
       if (!this.state.project) return true;
+      window.clearTimeout(this.initialThumbTimer);
       let discarded = false;
       if (!(await this.confirmDeparture(true, () => { discarded = true; }))) return false;
       if (!discarded) await this.captureProjectThumbnail().catch(() => false);
@@ -1957,15 +2042,17 @@ class AppStore {
     if (!p) return;
     const expectedDir = p.dir;
     mocapHub.setAudioResolver((relPath) => resolveProjectAudioUrl(expectedDir, relPath));
-    const [clips, models, audio, garments] = await Promise.all([
+    const [clips, models, audio, garments, textures] = await Promise.all([
       loadMocapClipFiles(expectedDir),
       listModels3D(expectedDir),
       listAudioAssets(expectedDir),
       listGarments(expectedDir),
+      listProjectTextures(expectedDir),
     ]);
     if (this.state.project?.dir !== expectedDir) return;
     mocapHub.setClips(clips);
-    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio, garments });
+    this.set({ mocapClips: mocapHub.listClipNames(), models3d: models, audioAssets: audio, garments, textureAssets: textures });
+    void this.auditMaterialTextures();
   }
 
   async saveMocapAudio(clipName: string, blob: Blob): Promise<string | null> {

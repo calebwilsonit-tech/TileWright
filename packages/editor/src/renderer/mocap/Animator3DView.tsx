@@ -20,6 +20,7 @@ import {
   type Vec3Deg,
 } from '@tilewright/runtime';
 import { store } from '../app/store';
+import { Icon } from '../components/Icons';
 
 type BoneGroupId = 'rightArm' | 'leftArm' | 'torsoHead' | 'rightLeg' | 'leftLeg' | 'hipsFace';
 type HandPropKind = 'none' | 'pistol' | 'rifle' | 'sword';
@@ -355,39 +356,33 @@ export function Animator3DView() {
   };
 
   return (
-    <div
-      data-testid="animator-3d-view"
-      style={{
-        flex: 1,
-        display: 'grid',
-        gridTemplateColumns: '275px 1fr 315px',
-        gap: 10,
-        padding: 10,
-        overflow: 'hidden',
-        background: 'var(--bg, #0d1117)',
-        color: 'var(--fg, #e2e8f0)',
-      }}
-    >
+    <div className="anim3d-view" data-testid="animator-3d-view">
       {/* LEFT: Animation Templates & 1-Click Pose Presets */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', paddingRight: 4 }}>
-        <fieldset style={{ margin: 0 }}>
-          <legend>🎬 Starter 3D Animations</legend>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <div className="anim3d-col">
+        <fieldset className="anim3d-card">
+          <legend>Starter 3D Animations</legend>
+          <div className="anim3d-stack">
             {Object.entries(ANIMATION_TEMPLATES).map(([k, tpl]) => (
-              <button key={k} style={{ textAlign: 'left', fontSize: 12 }} onClick={() => loadTemplate(k)}>
-                {tpl.label}
+              <button
+                key={k}
+                type="button"
+                className={`anim3d-list-btn${animName === k ? ' on' : ''}`}
+                onClick={() => loadTemplate(k)}
+              >
+                {tpl.label.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '')}
               </button>
             ))}
           </div>
         </fieldset>
 
-        <fieldset style={{ margin: 0 }}>
-          <legend>⚡ Stamp Pose onto Keyframe</legend>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+        <fieldset className="anim3d-card">
+          <legend>Stamp Pose onto Keyframe</legend>
+          <div className="anim3d-pose-grid">
             {Object.entries(POSE_PRESETS).map(([k, p]) => (
               <button
                 key={k}
-                style={{ fontSize: 11.5, textAlign: 'left', padding: '5px 7px' }}
+                type="button"
+                className="anim3d-pose-btn"
                 onClick={() =>
                   mutateSelectedPose((target) => {
                     const c = cloneEulerPose(p.pose);
@@ -397,85 +392,90 @@ export function Animator3DView() {
                   })
                 }
               >
-                {p.icon} {p.label}
+                {p.label}
               </button>
             ))}
           </div>
         </fieldset>
 
-        <fieldset style={{ margin: 0 }}>
-          <legend>🎥 Webcam &amp; Pose Tools</legend>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <button data-testid="btn-stamp-webcam" className="primary" onClick={stampWebcamPose}>
-              📸 Stamp Live Webcam Pose
+        <fieldset className="anim3d-card">
+          <legend>Webcam &amp; Pose Tools</legend>
+          <div className="anim3d-stack">
+            <button type="button" data-testid="btn-stamp-webcam" className="tw-btn-icon" onClick={stampWebcamPose}>
+              <Icon name="camera" size={13} />
+              <span>Stamp Live Webcam Pose</span>
             </button>
-            <div style={{ display: 'flex', gap: 5 }}>
-              <button style={{ flex: 1 }} onClick={() => mutateSelectedPose((p) => Object.assign(p, mirrorEulerPose(p)))}>
-                ⇄ Mirror L ↔ R
+            <div className="row">
+              <button type="button" style={{ flex: 1 }} onClick={() => mutateSelectedPose((p) => Object.assign(p, mirrorEulerPose(p)))}>
+                Mirror left and right
               </button>
-              <button style={{ flex: 1 }} onClick={() => mutateSelectedPose((p) => Object.assign(p, emptyEulerPose()))}>
-                ↺ Reset T/Idle
+              <button type="button" style={{ flex: 1 }} onClick={() => mutateSelectedPose((p) => Object.assign(p, emptyEulerPose()))}>
+                Reset T/Idle
               </button>
             </div>
             <p className="hint" style={{ margin: 0 }}>
-              Tip: Strike a pose in front of your webcam, click <strong>Stamp Live Webcam Pose</strong>, then clean up any joint with the sliders for zero-jitter game animations!
+              Strike a pose in Characters (AI Mocap), click <strong>Stamp Live Webcam Pose</strong>, then refine any joint with the sliders.
             </p>
           </div>
         </fieldset>
       </div>
 
       {/* CENTER: Live 3D Stage + Keyframe Timeline */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 14.5 }}>🎬 3D Keyframe Animator</strong>
-          <select value={avatarPreset} onChange={(e) => setAvatarPreset(e.target.value)} style={{ fontSize: 12 }}>
+      <div className="anim3d-center">
+        <div className="anim3d-header">
+          <strong className="tw-btn-icon" style={{ fontSize: 14 }}>
+            <Icon name="film" size={15} />
+            <span>3D Keyframe Animator</span>
+          </strong>
+          <select aria-label="Preview avatar preset" value={avatarPreset} onChange={(e) => setAvatarPreset(e.target.value)}>
             {Object.entries(AVATAR_PRESETS).map(([k, p]) => (
               <option key={k} value={k}>{p.label}</option>
             ))}
           </select>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-            Hand Prop:
-            <select value={handProp} onChange={(e) => setHandProp(e.target.value as HandPropKind)} style={{ fontSize: 12 }}>
+          <label className="anim3d-inline-field">
+            <span>Prop</span>
+            <select value={handProp} onChange={(e) => setHandProp(e.target.value as HandPropKind)}>
               <option value="none">None</option>
-              <option value="pistol">🔫 Pistol</option>
-              <option value="rifle">🎯 Rifle</option>
-              <option value="sword">⚔️ Sword</option>
+              <option value="pistol">Pistol</option>
+              <option value="rifle">Rifle</option>
+              <option value="sword">Sword</option>
             </select>
           </label>
-          <span style={{ flex: 1 }} />
+          <span className="grow" />
           <input
             data-testid="input-anim-name"
+            aria-label="Animation clip name"
             type="text"
             value={animName}
             onChange={(e) => setAnimName(e.target.value)}
             placeholder="Animation name..."
-            style={{ width: 140 }}
+            style={{ width: 136 }}
           />
-          <button data-testid="btn-save-anim3d" onClick={() => void saveAnimation()}>
-            💾 Save Clip
+          <button type="button" data-testid="btn-save-anim3d" className="tw-btn-icon" onClick={() => void saveAnimation()}>
+            <Icon name="save" size={13} />
+            <span>Save Clip</span>
           </button>
-          <button className="primary" onClick={() => void putAnimationInGame()}>
-            🎮 Put in Game
+          <button type="button" className="primary tw-btn-icon" onClick={() => void putAnimationInGame()}>
+            <Icon name="play" size={13} />
+            <span>Put in Game</span>
           </button>
         </div>
 
-        <div
-          ref={hostRef}
-          style={{ flex: 1, minHeight: 280, borderRadius: 10, overflow: 'hidden', border: '1px solid #334155' }}
-        />
+        <div ref={hostRef} className="anim3d-stage" />
 
         {/* Keyframe Timeline */}
-        <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-2, #161b22)', border: '1px solid var(--line, #2a3240)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <button data-testid="btn-anim-play" className="primary" onClick={() => setPlaying((p) => !p)}>
-              {playing ? '❚❚ Pause' : '▶ Play'}
+        <div className="anim3d-timeline" data-testid="anim3d-timeline">
+          <div className="anim3d-timeline-bar">
+            <button type="button" data-testid="btn-anim-play" className="primary tw-btn-icon" onClick={() => setPlaying((p) => !p)}>
+              <Icon name={playing ? 'pause' : 'play'} size={13} />
+              <span>{playing ? 'Pause' : 'Play'}</span>
             </button>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+            <label className="anim3d-check">
               <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} />
-              Loop
+              <span>Loop</span>
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-              Speed
+            <label className="anim3d-inline-field">
+              <span>Speed</span>
               <input
                 type="number"
                 min={0.2}
@@ -483,25 +483,26 @@ export function Animator3DView() {
                 step={0.1}
                 value={speed}
                 onChange={(e) => setSpeed(Math.max(0.1, Number(e.target.value) || 1))}
-                style={{ width: 52 }}
+                style={{ width: 54 }}
               />
             </label>
-            <span style={{ flex: 1 }} />
-            <button data-testid="btn-add-keyframe" onClick={addKeyframe}>
+            <span className="grow" />
+            <button type="button" data-testid="btn-add-keyframe" onClick={addKeyframe}>
               + Add Keyframe
             </button>
-            <button disabled={keyframes.length <= 1} onClick={deleteSelectedKeyframe}>
+            <button type="button" disabled={keyframes.length <= 1} onClick={deleteSelectedKeyframe}>
               Delete Key
             </button>
           </div>
 
           {/* Scrubber */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 12, minWidth: 82, fontVariantNumeric: 'tabular-nums' }}>
+          <div className="anim3d-scrubber">
+            <span className="anim3d-time">
               {playTime.toFixed(2)}s / {compiledClip.duration.toFixed(2)}s
             </span>
             <input
               type="range"
+              aria-label="Animation timeline scrubber"
               min={0}
               max={Math.max(0.05, compiledClip.duration)}
               step={0.01}
@@ -512,7 +513,7 @@ export function Animator3DView() {
           </div>
 
           {/* Keyframe Pills */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="anim3d-kf-pills">
             {[...keyframes]
               .sort((a, b) => a.t - b.t)
               .map((kf) => {
@@ -520,36 +521,37 @@ export function Animator3DView() {
                 return (
                   <button
                     key={kf.id}
-                    className={active ? 'primary' : ''}
-                    style={{ fontSize: 11.5, padding: '3px 8px' }}
+                    type="button"
+                    className={`anim3d-kf-pill${active ? ' on' : ''}`}
+                    aria-pressed={active}
                     onClick={() => {
                       setPlaying(false);
                       setSelectedKfId(kf.id);
                       setPlayTime(kf.t);
                     }}
                   >
-                    ◆ {kf.label} ({kf.t.toFixed(2)}s)
+                    {kf.label} ({kf.t.toFixed(2)}s)
                   </button>
                 );
               })}
           </div>
 
           {/* Selected Keyframe Metadata */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              Label:
+          <div className="anim3d-kf-meta">
+            <label className="anim3d-inline-field">
+              <span>Label</span>
               <input
                 type="text"
                 value={selectedKf.label}
-                style={{ width: 130 }}
+                style={{ width: 136 }}
                 onChange={(e) => {
                   const val = e.target.value;
                   setKeyframes((prev) => prev.map((k) => (k.id === selectedKf.id ? { ...k, label: val } : k)));
                 }}
               />
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              Time (s):
+            <label className="anim3d-inline-field">
+              <span>Time (s)</span>
               <input
                 type="number"
                 min={0}
@@ -568,12 +570,15 @@ export function Animator3DView() {
       </div>
 
       {/* RIGHT: Easy Limb Pitch / Yaw / Roll Sliders & Face Expressions */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', paddingRight: 4 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+      <div className="anim3d-col">
+        <div className="anim3d-bone-tabs" role="tablist" aria-label="Body regions">
           {(Object.entries(BONE_GROUPS) as [BoneGroupId, { label: string }][]).map(([gid, g]) => (
             <button
               key={gid}
-              className={boneGroup === gid ? 'primary small' : 'small'}
+              type="button"
+              role="tab"
+              aria-selected={boneGroup === gid}
+              className={`small anim3d-bone-tab${boneGroup === gid ? ' on' : ''}`}
               onClick={() => setBoneGroup(gid)}
             >
               {g.label}
@@ -585,21 +590,22 @@ export function Animator3DView() {
           BONE_GROUPS[boneGroup].bones.map((b) => {
             const deg = selectedKf.pose.bones[b.id] ?? [0, 0, 0];
             return (
-              <fieldset key={b.id} style={{ margin: 0 }}>
-                <legend style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <fieldset key={b.id} className="anim3d-card">
+                <legend className="anim3d-legend-row">
                   <span>{b.label}</span>
                   <button
+                    type="button"
                     className="small"
-                    style={{ fontSize: 10, padding: '0 5px' }}
                     onClick={() => mutateSelectedPose((p) => (p.bones[b.id] = [0, 0, 0]))}
                   >
                     Reset
                   </button>
                 </legend>
                 {(['Forward / Back (X)', 'Turn / Twist (Y)', 'Side Raise (Z)'] as const).map((axisLabel, idx) => (
-                  <label key={axisLabel} className="field" style={{ marginBottom: 4 }}>
-                    <span style={{ fontSize: 11.5 }}>
-                      {axisLabel}: <strong>{deg[idx as 0 | 1 | 2]}°</strong>
+                  <label key={axisLabel} className="anim3d-slider-row">
+                    <span className="anim3d-slider-head">
+                      <span>{axisLabel}</span>
+                      <strong>{deg[idx as 0 | 1 | 2]}°</strong>
                     </span>
                     <input
                       type="range"
@@ -616,12 +622,13 @@ export function Animator3DView() {
           })
         ) : (
           <>
-            <fieldset style={{ margin: 0 }}>
+            <fieldset className="anim3d-card">
               <legend>Body Height &amp; Lean Offset</legend>
               {(['Side (X)', 'Height / Crouch (Y)', 'Forward / Back (Z)'] as const).map((lbl, idx) => (
-                <label key={lbl} className="field">
-                  <span>
-                    {lbl}: <strong>{selectedKf.pose.hipsOffset[idx as 0 | 1 | 2].toFixed(2)}m</strong>
+                <label key={lbl} className="anim3d-slider-row">
+                  <span className="anim3d-slider-head">
+                    <span>{lbl}</span>
+                    <strong>{selectedKf.pose.hipsOffset[idx as 0 | 1 | 2].toFixed(2)}m</strong>
                   </span>
                   <input
                     type="range"
@@ -639,7 +646,7 @@ export function Animator3DView() {
               ))}
             </fieldset>
 
-            <fieldset style={{ margin: 0 }}>
+            <fieldset className="anim3d-card">
               <legend>Facial Expression for Keyframe</legend>
               {[
                 { key: 'mouthSmileLeft', label: 'Smile', mirrorKey: 'mouthSmileRight' },
@@ -651,9 +658,10 @@ export function Animator3DView() {
               ].map((expr) => {
                 const v = selectedKf.pose.blendshapes[expr.key] ?? 0;
                 return (
-                  <label key={expr.key} className="field">
-                    <span>
-                      {expr.label}: <strong>{Math.round(v * 100)}%</strong>
+                  <label key={expr.key} className="anim3d-slider-row">
+                    <span className="anim3d-slider-head">
+                      <span>{expr.label}</span>
+                      <strong>{Math.round(v * 100)}%</strong>
                     </span>
                     <input
                       type="range"
