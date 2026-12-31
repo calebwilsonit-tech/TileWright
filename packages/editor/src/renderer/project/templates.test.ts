@@ -46,17 +46,58 @@ describe('the genre starters', () => {
     expect(built.scene.variables).toEqual([{ name: 'gold', value: 100 }]);
   });
 
-  it('world-3d-mocap: holding forward walks over the pressure pad, lifts the gate, and reaches the crystal', () => {
+  it('world-3d-mocap: synchronizes pad, latched gate, sign text, stepping off pad, and crystal completion', () => {
     const { sim } = start('world-3d-mocap');
     const hero = sim.world.withTag('player')[0]!;
     const gate = sim.world.withTag('gate')[0]!;
-    let maxGateY = 0;
-    for (let i = 0; i < 100; i++) {
+    const events: string[] = [];
+    const messages: string[] = [];
+    sim.events.on('courtyard-gate-open', () => events.push('gate'));
+    sim.events.on('courtyard-complete', () => events.push('complete'));
+    sim.events.on('message', (e) => messages.push(String(e.text ?? '')));
+
+    expect(sim.runtime.vars.courtyard_stage).toBe('pad');
+    expect(gate.get<{ text: string; playOnly?: boolean }>('label')).toMatchObject({
+      text: 'Step on the green pad',
+      playOnly: true,
+    });
+
+    // Step forward onto the green pad
+    for (let i = 0; i < 45 && sim.runtime.vars.courtyard_stage === 'pad'; i++) {
       sim.step({ move_up: 1 });
-      maxGateY = Math.max(maxGateY, gate.require<Transform3D>(C3D.Transform3D).y);
     }
-    expect(maxGateY).toBeGreaterThan(2.5);
+    expect(sim.runtime.vars.courtyard_stage).toBe('gate_open');
+    expect(gate.get<{ text: string }>('label')?.text).toBe('Climb the steps to the blue crystal');
+    expect(events).toEqual(['gate']);
+    expect(messages).toHaveLength(1);
+
+    // Step back off the pad and wait: gate stays latched open, sign never reverts, no duplicate unlock toast
+    for (let i = 0; i < 30; i++) sim.step({ move_down: 1 });
+    for (let i = 0; i < 30; i++) sim.step({});
+    expect(gate.require<Transform3D>(C3D.Transform3D).y).toBeGreaterThan(2.5);
+    expect(sim.runtime.vars.courtyard_stage).toBe('gate_open');
+    expect(gate.get<{ text: string }>('label')?.text).toBe('Climb the steps to the blue crystal');
+    expect(events).toEqual(['gate']);
+
+    // Walk forward up the stairs, through the crystal, and even overshoot past it
+    for (let i = 0; i < 140; i++) sim.step({ move_up: 1 });
+    expect(sim.runtime.vars.courtyard_stage).toBe('complete');
+    expect(sim.runtime.vars.courtyard_complete).toBe(true);
+    expect(gate.get<{ text: string }>('label')?.text).toBe('Crystal reached! Press Esc to edit');
+    expect(events).toEqual(['gate', 'complete']);
+    expect(messages).toHaveLength(2);
     expect(hero.require<Transform3D>(C3D.Transform3D).z).toBeLessThan(7);
+
+    // Restarting Play from the template scene resets stage, gate height, and sign text cleanly
+    const restarted = start('world-3d-mocap').sim;
+    const restartedGate = restarted.world.withTag('gate')[0]!;
+    expect(restarted.runtime.vars.courtyard_stage).toBe('pad');
+    expect(restarted.runtime.vars.courtyard_complete).toBe(false);
+    expect(restartedGate.require<Transform3D>(C3D.Transform3D).y).toBeLessThan(1.5);
+    expect(restartedGate.get<{ text: string; playOnly?: boolean }>('label')).toMatchObject({
+      text: 'Step on the green pad',
+      playOnly: true,
+    });
   });
 
   it('every starter runs a second of game time without a problem', () => {

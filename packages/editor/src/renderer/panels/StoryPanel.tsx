@@ -25,6 +25,7 @@ import { WorldMapEditor } from './WorldMapEditor';
 import { InterfaceEditor } from './InterfaceEditor';
 import { connect, linkTarget, nodeHeight, portsOf, spotForNew } from '../model/dialogue-graph';
 import { CheckField, NumberField, SelectField, TextField, hexToNumber, numberToHex } from './fields';
+import { Icon } from '../components/Icons';
 
 /** The fields a plugin's tab is drawn with, so it looks like the rest of this panel. */
 const EDITOR_UI = { TextField, NumberField, CheckField, SelectField, numberToHex, hexToNumber };
@@ -158,8 +159,34 @@ function DialoguesTab() {
           Create
         </button>
       </div>
-      {dialogues.length > 0 && (
+      {dialogues.length > 0 ? (
         <SelectField<string> label="Editing" testId="dialogue-select" value={d?.name ?? ''} options={dialogues.map((x) => ({ value: x.name, label: x.name }))} onChange={setName} />
+      ) : (
+        <div className="workspace-empty-card" data-testid="story-empty-state">
+          <Icon name="book" size={24} style={{ color: 'var(--accent-text)' }} />
+          <h3>Create your first dialogue</h3>
+          <p className="hint">
+            Build branching conversations with choices, flags, and item checks, then attach them to any NPC with the NPC Talk behaviour.
+          </p>
+          <div className="row wrap" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="primary tw-btn-icon"
+              data-testid="story-empty-create"
+              onClick={() => {
+                const target = fresh.trim() || 'Intro';
+                const problem = storyNameProblem(target, dialogues.map((x) => x.name), 'dialogue');
+                if (problem) return store.notify('warn', problem);
+                store.putDialogue(newDialogue(target));
+                setName(target);
+                setFresh('');
+              }}
+            >
+              <Icon name="plus" size={13} />
+              <span>Create &ldquo;{fresh.trim() || 'Intro'}&rdquo; dialogue</span>
+            </button>
+          </div>
+        </div>
       )}
       {d && <DialogueEditor key={d.name} d={d} onDeleted={() => setName('')} />}
     </div>
@@ -482,7 +509,35 @@ function CutscenesTab() {
           Create
         </button>
       </div>
-      {list.length > 0 && <SelectField<string> label="Editing" testId="cutscene-select" value={c?.name ?? ''} options={list.map((x) => ({ value: x.name, label: x.name }))} onChange={setName} />}
+      {list.length > 0 ? (
+        <SelectField<string> label="Editing" testId="cutscene-select" value={c?.name ?? ''} options={list.map((x) => ({ value: x.name, label: x.name }))} onChange={setName} />
+      ) : (
+        <div className="workspace-empty-card" data-testid="cutscene-empty-state">
+          <Icon name="film" size={24} style={{ color: 'var(--accent-text)' }} />
+          <h3>Create your first cutscene</h3>
+          <p className="hint">
+            Sequence camera moves, dialogue lines, fades, and character walks in a list or visual timeline.
+          </p>
+          <div className="row wrap" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="primary tw-btn-icon"
+              data-testid="cutscene-empty-create"
+              onClick={() => {
+                const target = fresh.trim() || 'Opening';
+                const problem = storyNameProblem(target, list.map((x) => x.name), 'cutscene');
+                if (problem) return store.notify('warn', problem);
+                store.putCutscene(newCutscene(target));
+                setName(target);
+                setFresh('');
+              }}
+            >
+              <Icon name="plus" size={13} />
+              <span>Create &ldquo;{fresh.trim() || 'Opening'}&rdquo; cutscene</span>
+            </button>
+          </div>
+        </div>
+      )}
       {c && <CutsceneEditor key={c.name} c={c} onDeleted={() => setName('')} />}
     </div>
   );

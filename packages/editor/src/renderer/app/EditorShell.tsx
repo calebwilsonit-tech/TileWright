@@ -114,12 +114,119 @@ const DEFAULT_PANELS_2D = ['viewport', 'tools', 'tiles', 'inspector', 'assets', 
 
 const LEFT_DOCK_MIN_WIDTH = 148;
 const INSPECTOR_MIN_WIDTH = 192;
+const LEFT_SIDE_DOCK_IDS = new Set(['sceneTree', 'tools', 'tiles']);
+const RIGHT_SIDE_DOCK_IDS = new Set(['inspector', 'layers', 'history', 'assistant']);
+const SIDE_DOCK_PANEL_IDS = new Set([...LEFT_SIDE_DOCK_IDS, ...RIGHT_SIDE_DOCK_IDS]);
+type SideDockCollapseMode = 'none' | 'inspector' | 'both';
+const AUTO_COLLAPSE_MODE: Record<string, SideDockCollapseMode> = {
+  mixer: 'both',
+  story: 'both',
+  graphs: 'inspector',
+};
 
 function applyDockConstraints(api: DockviewApi): void {
+  const h = api.height || window.innerHeight;
   for (const id of ['sceneTree', 'tools', 'tiles']) {
     api.getPanel(id)?.group.api.setConstraints({ minimumWidth: LEFT_DOCK_MIN_WIDTH });
   }
+  api.getPanel('tiles')?.group.api.setConstraints({
+    minimumWidth: LEFT_DOCK_MIN_WIDTH,
+    minimumHeight: Math.min(200, Math.max(150, Math.round(h * 0.38))),
+  });
   api.getPanel('inspector')?.group.api.setConstraints({ minimumWidth: INSPECTOR_MIN_WIDTH });
+}
+
+/**
+ * Protect usable working space at compact sizes (960x600, 1280x720 @ 125%, 1920x1080 @ 125%)
+ * without disturbing intentional user-dragged widths when the viewport still has room.
+ */
+function enforceCompactDockProportions(api: DockviewApi): void {
+  if (api.hasMaximizedGroup()) return;
+  const w = api.width || window.innerWidth;
+  const h = api.height || window.innerHeight;
+  if (w < 300 || h < 200) return;
+  applyDockConstraints(api);
+
+  const vp = api.getPanel('viewport');
+  const vpGroup = vp?.group;
+  const assets = api.getPanel('assets');
+  const tiles = api.getPanel('tiles');
+
+  // Keep 2D Tiles tall enough to show search + tile swatches (never crushed to ~109px)
+  if (tiles && tiles.group.api.isVisible) {
+    const minTilesH = Math.min(210, Math.max(165, Math.round(h * 0.42)));
+    if (tiles.group.api.height < minTilesH) {
+      tiles.group.api.setSize({ height: minTilesH });
+    }
+  }
+
+  // Keep drawable viewport height >= 60% of dock height above bottom Assets/Console dock
+  if (vpGroup && assets && assets.group !== vpGroup && assets.group.api.isVisible) {
+    const maxAssetsH = Math.max(122, Math.min(200, Math.round(h * 0.27)));
+    if (vpGroup.api.height < Math.round(h * 0.6) && assets.group.api.height > maxAssetsH) {
+      assets.group.api.setSize({ height: maxAssetsH });
+    }
+  }
+
+  // If a restored layout squeezes the central viewport below 50% width at compact viewports, rebalance gently
+  if (vpGroup && vpGroup.api.width < Math.round(w * 0.5)) {
+    const left = api.getPanel('sceneTree') ?? api.getPanel('tools');
+    const insp = api.getPanel('inspector');
+    if (left && left.group !== vpGroup && left.group.api.isVisible) {
+      left.group.api.setSize({ width: Math.max(LEFT_DOCK_MIN_WIDTH, Math.min(210, Math.round(w * 0.16))) });
+    }
+    if (insp && insp.group !== vpGroup && insp.group.api.isVisible) {
+      insp.group.api.setSize({ width: Math.max(INSPECTOR_MIN_WIDTH, Math.min(260, Math.round(w * 0.21))) });
+    }
+  }
+}
+
+function applySideDockVisibility(
+  api: DockviewApi,
+  mode: SideDockCollapseMode,
+  stashed: Map<string, { id: string; width: number; height: number }>,
+): void {
+  const vpGroup = api.getPanel('viewport')?.group;
+  const hideLeft = mode === 'both';
+  const hideRight = mode === 'both' || mode === 'inspector';
+  const shouldHide = (id: string): boolean =>
+    (hideLeft && LEFT_SIDE_DOCK_IDS.has(id)) || (hideRight && RIGHT_SIDE_DOCK_IDS.has(id));
+
+  // Remember which center panel is currently active so restoring side docks never steals focus from Story/Graph/Viewport.
+  const activeCenter = vpGroup?.activePanel;
+
+  // 1. Restore any stashed panels that should now be visible
+  const toRestore = [...stashed.values()].filter((entry) => !shouldHide(entry.id));
+  for (const entry of toRestore) {
+    stashed.delete(entry.id);
+    if (!api.getPanel(entry.id)) {
+      placePanel(api, entry.id);
+    }
+  }
+  for (const entry of toRestore) {
+    const p = api.getPanel(entry.id);
+    if (p && p.group !== vpGroup) {
+      if (entry.width >= LEFT_DOCK_MIN_WIDTH) p.group.api.setSize({ width: entry.width });
+      if (entry.id === 'tiles' && entry.height >= 120) p.group.api.setSize({ height: entry.height });
+    }
+  }
+
+  // 2. Stash and remove any currently open side panels that should be hidden
+  const toHide = api.panels.filter((p) => p.group !== vpGroup && shouldHide(p.id));
+  for (const p of toHide) {
+    if (!stashed.has(p.id)) {
+      stashed.set(p.id, { id: p.id, width: p.group.api.width, height: p.group.api.height });
+    }
+  }
+  for (const p of toHide) {
+    const live = api.getPanel(p.id);
+    if (live) api.removePanel(live);
+  }
+
+  if (mode === 'none') {
+    enforceCompactDockProportions(api);
+  }
+  activeCenter?.api.setActive();
 }
 
 /** Put a panel in its usual place (next to the first of its neighbours that is open; beside the viewport if none is). */
@@ -172,7 +279,11 @@ function buildDefault(api: DockviewApi, renderMode: RenderMode = store.state.ren
     applyDockConstraints(api);
     api.getPanel(leftId)?.group.api.setSize({ width: Math.max(LEFT_DOCK_MIN_WIDTH, Math.min(220, Math.round(w * 0.16))) });
     api.getPanel('inspector')?.group.api.setSize({ width: Math.min(280, Math.round(w * 0.2)) });
-    api.getPanel('assets')?.group.api.setSize({ height: Math.min(180, Math.round(h * 0.22)) });
+    api.getPanel('assets')?.group.api.setSize({ height: Math.max(122, Math.min(180, Math.round(h * 0.22))) });
+    if (renderMode === '2d') {
+      api.getPanel('tiles')?.group.api.setSize({ height: Math.min(220, Math.max(175, Math.round(h * 0.44))) });
+    }
+    enforceCompactDockProportions(api);
   };
   applySizes();
   cancelDefaultSizeRaf(api);
@@ -201,7 +312,12 @@ function swapModePanels(api: DockviewApi, mode: RenderMode): void {
   }
   placePanel(api, next);
   if (mode === '2d') placePanel(api, 'tiles');
-  applyDockConstraints(api);
+  enforceCompactDockProportions(api);
+  cancelDefaultSizeRaf(api);
+  defaultSizeRaf.set(api, window.requestAnimationFrame(() => {
+    defaultSizeRaf.delete(api);
+    if (dockApi === api) enforceCompactDockProportions(api);
+  }));
   api.getPanel(next)?.api.setActive();
 }
 
@@ -210,7 +326,12 @@ function restoreDock(dock: DockviewApi, layout?: Layout): void {
     try {
       dock.fromJSON(layout, { reuseExistingPanels: true });
       if (dock.getPanel('viewport')) {
-        applyDockConstraints(dock);
+        enforceCompactDockProportions(dock);
+        cancelDefaultSizeRaf(dock);
+        defaultSizeRaf.set(dock, window.requestAnimationFrame(() => {
+          defaultSizeRaf.delete(dock);
+          if (dockApi === dock) enforceCompactDockProportions(dock);
+        }));
         return;
       }
     } catch { /* Discard an incompatible saved layout. */ }
@@ -289,13 +410,46 @@ function PanelsMenu() {
   );
 }
 
-function Toolbar() {
+function Toolbar({
+  saved,
+  onRecallLayout,
+  sideDocksCollapsed,
+  onToggleSideDocks,
+}: {
+  saved: NamedLayout[];
+  onRecallLayout: (layout: Layout) => void;
+  sideDocksCollapsed: boolean;
+  onToggleSideDocks: () => void;
+}) {
   const mode = useApp((s) => s.mode);
   const paused = useApp((s) => s.paused);
   const hotReload = useApp((s) => s.hotReload);
   const ws = useApp((s) => s.workspace);
   const renderMode = useApp((s) => s.renderMode);
   const run = (id: string) => () => COMMANDS.find((c) => c.id === id)?.run();
+  const [layoutsOpen, setLayoutsOpen] = useState(false);
+  const layoutsTrigger = useRef<HTMLButtonElement>(null);
+  const modeSaved = saved.filter((item) => item.mode === renderMode);
+
+  useEffect(() => {
+    if (!layoutsOpen) return;
+    const onDown = (e: MouseEvent): void => {
+      if (!(e.target as HTMLElement).closest('[data-toolbar-layouts]')) setLayoutsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setLayoutsOpen(false);
+        layoutsTrigger.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [layoutsOpen]);
 
   return (
     <header className="toolbar slim" data-testid="toolbar">
@@ -381,6 +535,80 @@ function Toolbar() {
       <span className="grow" />
 
       <div className="toolbar-right">
+        {ws === 'world' && mode === 'edit' && (
+          <>
+            <button
+              data-testid="btn-toggle-side-docks"
+              className={sideDocksCollapsed ? 'primary tw-btn-icon' : 'tw-btn-icon'}
+              aria-pressed={sideDocksCollapsed}
+              onClick={onToggleSideDocks}
+              title={sideDocksCollapsed ? 'Show Scene Tree and Inspector side docks' : 'Collapse unrelated Scene Tree and Inspector side docks for more workspace'}
+            >
+              <Icon name="window" size={13} />
+              <span className="toolbar-hide-sm">{sideDocksCollapsed ? 'Show docks' : 'Focus'}</span>
+            </button>
+            <span className="toolbar-layouts-anchor" data-toolbar-layouts style={{ position: 'relative' }}>
+              <button
+                ref={layoutsTrigger}
+                data-testid="btn-toolbar-layouts"
+                className={layoutsOpen ? 'primary tw-btn-icon' : 'tw-btn-icon'}
+                aria-haspopup="menu"
+                aria-expanded={layoutsOpen}
+                onClick={() => setLayoutsOpen((v) => !v)}
+                title="Save or recall named panel layouts"
+              >
+                <Icon name="layers" size={13} />
+                <span className="toolbar-hide-sm">Layouts ▾</span>
+              </button>
+              {layoutsOpen && (
+                <div role="menu" className="menubar-dropdown toolbar-layouts-menu" data-testid="toolbar-layouts-menu">
+                  <div className="menubar-label">{renderMode.toUpperCase()} Layouts</div>
+                  {modeSaved.length === 0 ? (
+                    <div className="hint" style={{ padding: '4px 9px', fontSize: 12 }}>No saved layouts yet.</div>
+                  ) : (
+                    modeSaved.map((item) => (
+                      <button
+                        key={item.name}
+                        role="menuitem"
+                        data-testid={`toolbar-recall-${item.name}`}
+                        onClick={() => {
+                          setLayoutsOpen(false);
+                          onRecallLayout(item.data);
+                        }}
+                      >
+                        <Icon name="layers" size={13} />
+                        <span>{item.name}</span>
+                      </button>
+                    ))
+                  )}
+                  <div className="menubar-sep" role="separator" />
+                  <button
+                    role="menuitem"
+                    data-testid="toolbar-save-layout"
+                    onClick={() => {
+                      setLayoutsOpen(false);
+                      document.dispatchEvent(new CustomEvent('tw:layouts'));
+                    }}
+                  >
+                    <Icon name="save" size={13} />
+                    <span>Save / manage layouts…</span>
+                  </button>
+                  <button
+                    role="menuitem"
+                    data-testid="toolbar-reset-layout"
+                    onClick={() => {
+                      setLayoutsOpen(false);
+                      document.dispatchEvent(new CustomEvent('tw:reset-layout'));
+                    }}
+                  >
+                    <Icon name="grid" size={13} />
+                    <span>Reset layout</span>
+                  </button>
+                </div>
+              )}
+            </span>
+          </>
+        )}
         <button data-testid="btn-palette" className="tw-btn-icon" onClick={() => document.dispatchEvent(new CustomEvent('tw:palette'))} title="Search commands (Ctrl+K)" aria-label="Search commands">
           <Icon name="search" size={13} />
           <span className="toolbar-hide-sm">Search commands</span>
@@ -408,13 +636,38 @@ export function EditorShell() {
   const layouts = useRef<Partial<Record<RenderMode, Layout>>>({});
   const [saved, setSaved] = useState<NamedLayout[]>([]);
   const [manage, setManage] = useState(false);
+  const [sideDockMode, setSideDockMode] = useState<SideDockCollapseMode>('none');
+  const sideDockModeRef = useRef<SideDockCollapseMode>('none');
+  const stashedSidePanelsRef = useRef(new Map<string, { id: string; width: number; height: number }>());
+  const autoCollapsedRef = useRef(false);
+  const suppressAutoCollapseRef = useRef(false);
   const saveTimer = useRef<number | undefined>(undefined);
+  const activeSub = useRef<{ dispose(): void } | null>(null);
+  const sideDocksCollapsed = sideDockMode !== 'none';
+
+  const setSideCollapseMode = (mode: SideDockCollapseMode, auto = false): void => {
+    sideDockModeRef.current = mode;
+    autoCollapsedRef.current = mode !== 'none' ? auto : false;
+    setSideDockMode(mode);
+    if (apiRef.current) {
+      suppressAutoCollapseRef.current = true;
+      try {
+        applySideDockVisibility(apiRef.current, mode, stashedSidePanelsRef.current);
+      } finally {
+        suppressAutoCollapseRef.current = false;
+      }
+    }
+  };
 
   useEffect(() => {
     const manageLayouts = (): void => setManage(true);
     const reset = (): void => {
       const api = apiRef.current;
       if (!api) return;
+      stashedSidePanelsRef.current.clear();
+      sideDockModeRef.current = 'none';
+      autoCollapsedRef.current = false;
+      setSideDockMode('none');
       api.clear();
       buildDefault(api, store.state.renderMode);
       delete layouts.current[currentMode.current];
@@ -424,17 +677,31 @@ export function EditorShell() {
       const id = (e as CustomEvent<string>).detail;
       const api = apiRef.current;
       if (!api) return;
+      if (SIDE_DOCK_PANEL_IDS.has(id) && sideDockModeRef.current !== 'none') {
+        setSideCollapseMode('none', false);
+      }
       placePanel(api, id);
       api.getPanel(id)?.api.setActive();
+    };
+    const onResize = (): void => {
+      const api = apiRef.current;
+      if (!api) return;
+      cancelDefaultSizeRaf(api);
+      defaultSizeRaf.set(api, window.requestAnimationFrame(() => {
+        defaultSizeRaf.delete(api);
+        if (dockApi === api && sideDockModeRef.current === 'none') enforceCompactDockProportions(api);
+      }));
     };
     document.addEventListener('tw:layouts', manageLayouts);
     document.addEventListener('tw:reset-layout', reset);
     document.addEventListener('tw:show-panel', show);
+    window.addEventListener('resize', onResize);
     void assistant.init();
     return () => {
       document.removeEventListener('tw:layouts', manageLayouts);
       document.removeEventListener('tw:reset-layout', reset);
       document.removeEventListener('tw:show-panel', show);
+      window.removeEventListener('resize', onResize);
     };
   }, []);
 
@@ -449,6 +716,7 @@ export function EditorShell() {
   useEffect(() => {
     const api = apiRef.current;
     if (!api || !api.panels.length || currentMode.current === renderMode) return;
+    if (sideDockModeRef.current !== 'none') setSideCollapseMode('none', false);
     layouts.current[currentMode.current] = api.toJSON();
     currentMode.current = renderMode;
     const layout = layouts.current[renderMode];
@@ -469,6 +737,8 @@ export function EditorShell() {
         window.clearTimeout(saveTimer.current);
         layoutSub.current?.dispose();
         layoutSub.current = null;
+        activeSub.current?.dispose();
+        activeSub.current = null;
         stopPanels.current?.();
         stopPanels.current = null;
         cancelDefaultSizeRaf(apiRef.current);
@@ -482,6 +752,8 @@ export function EditorShell() {
   const onReady = (e: DockviewReadyEvent): void => {
     layoutSub.current?.dispose();
     layoutSub.current = null;
+    activeSub.current?.dispose();
+    activeSub.current = null;
     apiRef.current = e.api;
     dockApi = e.api;
     void api().settings.get().then((s) => {
@@ -496,21 +768,51 @@ export function EditorShell() {
       restoreDock(e.api, layouts.current[currentMode.current]);
       stopPanels.current?.();
       stopPanels.current = syncPluginPanels(e.api);
+      activeSub.current?.dispose();
+      activeSub.current = e.api.onDidActivePanelChange(({ panel }) => {
+        if (!panel || suppressAutoCollapseRef.current) return;
+        const vpGroup = e.api.getPanel('viewport')?.group;
+        if (!vpGroup || panel.group !== vpGroup) return;
+        const autoMode = AUTO_COLLAPSE_MODE[panel.id];
+        if (autoMode) {
+          if (sideDockModeRef.current === 'none' || autoCollapsedRef.current) {
+            setSideCollapseMode(autoMode, true);
+          }
+        } else if (autoCollapsedRef.current) {
+          setSideCollapseMode('none', false);
+        }
+      });
       layoutSub.current?.dispose();
       layoutSub.current = e.api.onDidLayoutChange(() => {
+        if (sideDockModeRef.current !== 'none') return;
         window.clearTimeout(saveTimer.current);
         saveTimer.current = window.setTimeout(() => {
-          if (!mounted.current || apiRef.current !== e.api) return;
+          if (!mounted.current || apiRef.current !== e.api || sideDockModeRef.current !== 'none') return;
           void store.saveSetting('layout', { version: LAYOUT_VERSION, modes: { ...layouts.current, [currentMode.current]: e.api.toJSON() } });
         }, 600);
       });
     });
   };
 
+  const recallLayout = (layout: Layout): void => {
+    const dock = apiRef.current;
+    if (!dock) return;
+    stashedSidePanelsRef.current.clear();
+    setSideCollapseMode('none', false);
+    restoreDock(dock, layout);
+    stopPanels.current?.();
+    stopPanels.current = syncPluginPanels(dock);
+  };
+
   return (
     <div className="shell" data-testid="editor-shell" inert={navigating}>
       <MenuBar />
-      <Toolbar />
+      <Toolbar
+        saved={saved}
+        onRecallLayout={recallLayout}
+        sideDocksCollapsed={sideDocksCollapsed}
+        onToggleSideDocks={() => setSideCollapseMode(sideDockModeRef.current === 'none' ? 'both' : 'none', false)}
+      />
       <main className="dock" style={ws === 'world' ? undefined : { display: 'none' }}>
         <DockviewReact rightHeaderActionsComponent={MaximizeTab} className={`dockview-theme-${theme}`} components={components} onReady={onReady} />
       </main>
@@ -533,12 +835,7 @@ export function EditorShell() {
       <CommandPalette overrides={overrides} />
       <ShortcutsDialog overrides={overrides} setKeys={setKeys} />
       {manage && apiRef.current && <LayoutDialog dock={apiRef.current} mode={renderMode} saved={saved} update={setSaved}
-        recall={(layout) => {
-          const dock = apiRef.current!;
-          restoreDock(dock, layout);
-          stopPanels.current?.();
-          stopPanels.current = syncPluginPanels(dock);
-        }} close={() => setManage(false)} />}
+        recall={recallLayout} close={() => setManage(false)} />}
       <NewSceneDialog />
       <RecoveryDialog />
       <ConnectDialog />

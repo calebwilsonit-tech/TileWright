@@ -6,6 +6,8 @@ export interface TutorialContext {
   mode: 'edit' | 'play';
   /** The gate was seen open while playing. */
   sawGateOpen: boolean;
+  /** The courtyard crystal objective was reached while playing. */
+  sawCrystalReached: boolean;
 }
 
 export interface TutorialStep {
@@ -107,7 +109,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
 
 export const COURTYARD_STEPS: TutorialStep[] = [
   { id: 'courtyard', title: 'Open the courtyard gate', text: 'Press Play. The camera follows your hero. Find the green pad at the foot of the stairs.', highlight: ['btn-play'], done: (c) => c.mode === 'play' },
-  { id: 'pad', title: 'Step on the green pad', text: 'Hold W to walk forward. Release W on the glowing pad and watch the gate rise.', done: (c) => c.sawGateOpen },
-  { id: 'crystal', title: 'Reach the blue crystal', text: 'Walk up the stairs with W. When you reach the crystal, press Esc to return to editing.', highlight: ['btn-stop'], done: (c) => c.mode === 'edit' },
+  { id: 'pad', title: 'Step on the green pad', text: 'Hold W to walk forward onto the glowing pad and watch the gate rise.', done: (c) => c.sawGateOpen },
+  { id: 'crystal', title: 'Reach the blue crystal', text: 'Walk up the stairs with W to touch the blue crystal, then press Esc to return to editing.', highlight: ['btn-stop'], done: (c) => c.sawCrystalReached && c.mode === 'edit' },
   { id: 'wires3d', title: 'See how it works', text: 'Select Green pressure pad in the Scene Tree. Its 3D Trigger Volume detects the player. Follow the Occupied wire to the Lift input on Smile Gate. Try changing the lift height and play again.', highlight: ['scene-tree-panel'] },
 ];

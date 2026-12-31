@@ -22,8 +22,23 @@ export function useProblems(): Problem[] {
   const prefabs = useApp((s) => s.prefabNames);
   const analysis = useApp((s) => s.analysis);
   const storyVersion = useApp((s) => s.storyVersion);
+  const missingAssets = useApp((s) => s.missingAssets);
   const deferred = useDeferredValue(version);
-  const scene = useMemo(() => (store.doc ? validateScene(store.doc, new Set(studio.assets.keys()), new Set(prefabs), knownVariables(store.doc), new Set(studio.sounds.map((s) => s.name))) : []), [deferred, assets, prefabs, storyVersion]);
+  const scene = useMemo(
+    () =>
+      store.doc
+        ? validateScene(
+            store.doc,
+            new Set(studio.assets.keys()),
+            new Set(prefabs),
+            knownVariables(store.doc),
+            new Set(studio.sounds.map((s) => s.name)),
+            undefined,
+            new Set(missingAssets),
+          )
+        : [],
+    [deferred, assets, prefabs, storyVersion, missingAssets],
+  );
   // puzzle checks (bypasses, soft-locks) come from the last time they were run
   const puzzles = useMemo<Problem[]>(
     () =>

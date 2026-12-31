@@ -21,6 +21,7 @@ export function AssetsPanel() {
   const [filter, setFilter] = useState<AssetFilter>('all');
   const [picked, setPicked] = useState<string | null>(null);
   const [tagText, setTagText] = useState('');
+  const [activeAssetLabel, setActiveAssetLabel] = useState<string | null>(null);
 
   const q = query.trim().toLowerCase();
   const matches = (label: string, extraTags: string[] = []): boolean =>
@@ -100,7 +101,24 @@ export function AssetsPanel() {
         </button>
       </div>
 
-      <div className="asset-tiles" data-testid="asset-tiles">
+      <div
+        className="asset-tiles"
+        data-testid="asset-tiles"
+        onFocusCapture={(e) => {
+          const tile = (e.target as HTMLElement).closest<HTMLElement>('.asset-tile');
+          const lbl = tile?.getAttribute('data-full-label') ?? tile?.querySelector('.asset-tile-label')?.textContent?.trim() ?? null;
+          if (lbl) setActiveAssetLabel(lbl);
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setActiveAssetLabel(null);
+        }}
+        onMouseOver={(e) => {
+          const tile = (e.target as HTMLElement).closest<HTMLElement>('.asset-tile');
+          const lbl = tile?.getAttribute('data-full-label') ?? tile?.querySelector('.asset-tile-label')?.textContent?.trim() ?? null;
+          if (lbl) setActiveAssetLabel(lbl);
+        }}
+        onMouseLeave={() => setActiveAssetLabel(null)}
+      >
         {/* Quick category / folder actions when viewing All in a fresh project */}
         {filter === 'all' && renderMode === '3d' && shownModels.length === 0 && !q && (
           <button
@@ -265,6 +283,12 @@ export function AssetsPanel() {
           </p>
         )}
       </div>
+
+      {activeAssetLabel && (
+        <div className="asset-readout" data-testid="asset-readout" aria-live="polite">
+          {activeAssetLabel}
+        </div>
+      )}
 
       {data && (
         <div className="asset-detail" style={{ borderTop: '1px solid var(--line)', paddingTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

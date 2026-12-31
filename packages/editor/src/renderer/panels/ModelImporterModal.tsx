@@ -208,32 +208,43 @@ export function ModelImporterModal() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <div>
-            <strong className="tw-btn-icon" style={{ fontSize: 15.5 }}><Icon name="globe" size={16} /> 3D Models &amp; Put Yourself in the Game</strong>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Paste an online .glb/.vrm link, drop an AI-generated model, or scan yourself with your webcam.</div>
+            <strong className="tw-btn-icon" style={{ fontSize: 15.5 }}><Icon name="cube" size={16} /> 3D Models &amp; Characters</strong>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Import 3D assets from disk or URL, or create and customize characters and avatars.</div>
           </div>
           <button className="tw-btn-icon" onClick={() => setOpen(false)}><Icon name="close" size={13} /> Close</button>
         </div>
 
-        <div className="specialist-tabs model-tabs">
-          <button className={tab === 'create' ? 'selected' : ''} onClick={() => setTab('create')}><Icon name="cube" size={13} /> Create or optimize 3D</button>
-          <button className={tab === 'import' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('import')}>
-            <Icon name="download" size={13} /> Import file or URL
+        <div className="specialist-tabs model-tabs" data-testid="model-importer-tabs">
+          <span className="model-tab-group-label">Import</span>
+          <button
+            data-testid="model-tab-import"
+            className={tab === 'import' ? 'selected tw-btn-icon' : 'tw-btn-icon'}
+            onClick={() => setTab('import')}
+          >
+            <Icon name="download" size={13} /> Import 3D File / URL
           </button>
-          <button className={tab === 'ai' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('ai')}>
-            <Icon name="sparkles" size={13} /> AI 3D Model makers
+          <span className="model-tab-sep" aria-hidden="true" />
+          <span className="model-tab-group-label">Create / Avatar</span>
+          <button
+            data-testid="model-tab-create"
+            className={tab === 'create' ? 'selected tw-btn-icon' : 'tw-btn-icon'}
+            onClick={() => setTab('create')}
+          >
+            <Icon name="cube" size={13} /> Create or optimize 3D
           </button>
-          <button className={tab === 'presets' ? 'selected tw-btn-icon' : 'tw-btn-icon'} onClick={() => setTab('presets')}>
+          <button
+            data-testid="model-tab-presets"
+            className={tab === 'presets' ? 'selected tw-btn-icon' : 'tw-btn-icon'}
+            onClick={() => setTab('presets')}
+          >
             <Icon name="person" size={13} /> Built-in Stylized Avatars
           </button>
           <button
-            className="tw-btn-icon"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => {
-              setOpen(false);
-              store.set({ workspace: 'mocap' });
-            }}
+            data-testid="model-tab-ai"
+            className={tab === 'ai' ? 'selected tw-btn-icon' : 'tw-btn-icon'}
+            onClick={() => setTab('ai')}
           >
-            <Icon name="camera" size={13} /> Put Myself In Game
+            <Icon name="sparkles" size={13} /> AI 3D Model makers
           </button>
         </div>
 
@@ -244,37 +255,33 @@ export function ModelImporterModal() {
             </div>
           )}
 
-          {tab === 'create' && <LocalModels />}
+          {tab === 'create' && (
+            <>
+              <LocalModels />
+              <div className="model-avatar-callout">
+                <div>
+                  <strong>Need live face &amp; body capture on a character?</strong>
+                  <div className="hint" style={{ margin: '2px 0 0' }}>Open the Webcam Mocap Studio to scan your face or record pose clips directly onto a character rig.</div>
+                </div>
+                <button
+                  type="button"
+                  className="tw-btn-icon"
+                  data-testid="btn-open-mocap-from-hub"
+                  onClick={() => {
+                    setOpen(false);
+                    store.set({ workspace: 'mocap' });
+                  }}
+                >
+                  <Icon name="camera" size={13} /> Open Mocap Studio
+                </button>
+              </div>
+            </>
+          )}
           {tab === 'import' && (
             <>
-              {/* Online URL Downloader */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
-                <strong style={{ fontSize: 13 }}>Paste any online 3D model URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)</strong>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    data-testid="input-model-url"
-                    type="url"
-                    placeholder="https://models.readyplayer.me/your-avatar.glb  (or Meshy / Poly Pizza / GitHub .glb link)"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    style={{ flex: 1 }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleDownloadUrl();
-                    }}
-                  />
-                  <button data-testid="btn-download-model-url" className="primary tw-btn-icon" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
-                    <Icon name="download" size={13} />
-                    <span>{busy ? 'Downloading…' : 'Import into Game'}</span>
-                  </button>
-                </div>
-                <label className="field check" style={{ margin: 0 }}>
-                  <input type="checkbox" checked={attachMocap} onChange={(e) => setAttachMocap(e.target.checked)} />
-                  <span>Auto-wire AI Face &amp; Body Mocap (auto-rigs Mixamo / ReadyPlayerMe / VRM / Meshy skeletons &amp; 52 ARKit blendshapes)</span>
-                </label>
-              </div>
-
-              {/* Drag and Drop Zone */}
+              {/* Local File Drag & Drop / Browse */}
               <div
+                data-testid="model-drop-zone"
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOver(true);
@@ -285,7 +292,7 @@ export function ModelImporterModal() {
                   border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--line)'}`,
                   background: dragOver ? 'var(--panel-2)' : 'var(--bg)',
                   borderRadius: 10,
-                  padding: '26px 16px',
+                  padding: '22px 16px',
                   textAlign: 'center',
                   display: 'flex',
                   flexDirection: 'column',
@@ -293,14 +300,43 @@ export function ModelImporterModal() {
                   gap: 8,
                 }}
               >
-                <Icon name="box" size={28} style={{ color: 'var(--accent-text)' }} />
-                <strong style={{ fontSize: 13.5 }}>Drag &amp; Drop any .GLB, .GLTF, or .VRM file here</strong>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Tilewright 3D automatically scales it to human height, grounds its feet at Y = 0, and maps its bones + face blendshapes.
+                <Icon name="box" size={26} style={{ color: 'var(--accent-text)' }} />
+                <strong style={{ fontSize: 13.5 }}>Drop a local 3D file (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)</strong>
+                <div style={{ fontSize: 12, color: 'var(--muted)', maxWidth: 620 }}>
+                  Recommended for characters &amp; materials: self-contained <strong>.glb</strong> or <strong>.vrm</strong> (embedded textures, skeleton &amp; 52 blendshapes). Single-file <strong>.gltf, .fbx, .obj, .stl, .ply</strong> geometry is also imported directly.
                 </div>
-                <button disabled={busy} onClick={() => void handleBrowse()}>
-                  Browse Computer for .GLB / .GLTF / .VRM…
+                <button className="primary tw-btn-icon" disabled={busy} onClick={() => void handleBrowse()}>
+                  <Icon name="folder" size={13} /> Browse Computer (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply)…
                 </button>
+              </div>
+
+              {/* Online URL Downloader */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 8, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
+                <strong style={{ fontSize: 13 }}>Download from direct https:// URL (.glb, .gltf, .vrm, .fbx, .obj, .stl, .ply · max 64 MB)</strong>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    data-testid="input-model-url"
+                    type="url"
+                    placeholder="https://models.readyplayer.me/your-avatar.glb  (or direct .glb/.vrm/.fbx/.obj link)"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    style={{ flex: 1 }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleDownloadUrl();
+                    }}
+                  />
+                  <button data-testid="btn-download-model-url" className="primary tw-btn-icon" disabled={busy || !url.trim()} onClick={() => void handleDownloadUrl()}>
+                    <Icon name="download" size={13} />
+                    <span>{busy ? 'Downloading…' : 'Import URL'}</span>
+                  </button>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  Direct file links only (no external textures). Ready Player Me <code>.glb</code> links automatically request ARKit morph targets.
+                </div>
+                <label className="field check" style={{ margin: 0 }}>
+                  <input type="checkbox" checked={attachMocap} onChange={(e) => setAttachMocap(e.target.checked)} />
+                  <span>Auto-wire humanoid Mocap rig &amp; face blendshapes on import</span>
+                </label>
               </div>
 
               {/* Project models already imported */}
@@ -363,42 +399,60 @@ export function ModelImporterModal() {
           )}
 
           {tab === 'presets' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
-              {Object.entries(AVATAR_PRESETS).map(([key, p]) => (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                {Object.entries(AVATAR_PRESETS).map(([key, p]) => (
+                  <button
+                    key={key}
+                    onClick={() => applyPreset(p.label, p.appearance)}
+                    style={{
+                      padding: 12,
+                      borderRadius: 8,
+                      textAlign: 'left',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      background: 'var(--panel-2)',
+                      color: 'var(--fg)',
+                      border: '1px solid var(--line)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                      {[p.appearance.shirtColor, p.appearance.accentColor, p.appearance.hairColor, p.appearance.skinColor].map((c, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            width: 14,
+                            height: 14,
+                            borderRadius: '50%',
+                            background: `#${c.toString(16).padStart(6, '0')}`,
+                            border: '1px solid var(--line)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <strong style={{ fontSize: 13 }}>{p.label}</strong>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
+                  </button>
+                ))}
+              </div>
+              <div className="model-avatar-callout">
+                <div>
+                  <strong>Put yourself in the game with Webcam Mocap</strong>
+                  <div className="hint" style={{ margin: '2px 0 0' }}>Capture your face texture and drive any character with live camera expressions and body tracking.</div>
+                </div>
                 <button
-                  key={key}
-                  onClick={() => applyPreset(p.label, p.appearance)}
-                  style={{
-                    padding: 12,
-                    borderRadius: 8,
-                    textAlign: 'left',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    background: 'var(--panel-2)',
-                    color: 'var(--fg)',
-                    border: '1px solid var(--line)',
+                  type="button"
+                  className="tw-btn-icon"
+                  onClick={() => {
+                    setOpen(false);
+                    store.set({ workspace: 'mocap' });
                   }}
                 >
-                  <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                    {[p.appearance.shirtColor, p.appearance.accentColor, p.appearance.hairColor, p.appearance.skinColor].map((c, i) => (
-                      <span
-                        key={i}
-                        style={{
-                          width: 14,
-                          height: 14,
-                          borderRadius: '50%',
-                          background: `#${c.toString(16).padStart(6, '0')}`,
-                          border: '1px solid var(--line)',
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Hair: {p.appearance.hairStyle} · Full 52-expression Mocap rig</span>
+                  <Icon name="camera" size={13} /> Open Mocap Studio
                 </button>
-              ))}
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

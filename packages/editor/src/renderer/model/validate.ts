@@ -3,6 +3,7 @@ import { EMPTY_TILE, FLAG, SLOPE_RISE, groundHeightAt, reachableCells } from '@t
 import { highSide, lowSide, meetsTop } from '../tools/algorithms';
 import type { EditorDoc } from './doc';
 import type { ProblemFix } from './logic-fix';
+import { findMissingMaterialProblems } from '../project/textures';
 import {
   actionDef,
   behaviorList,
@@ -50,9 +51,12 @@ function prefabTags(n: { tags: string[]; children: unknown[] }): string[] {
   return [...n.tags, ...n.children.flatMap((c) => prefabTags(c as { tags: string[]; children: unknown[] }))];
 }
 
-export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, prefabNames?: ReadonlySet<string>, storyVars?: ReadonlySet<string>, sounds?: ReadonlySet<string>, project?: ProjectKnown): Problem[] {
+export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, prefabNames?: ReadonlySet<string>, storyVars?: ReadonlySet<string>, sounds?: ReadonlySet<string>, project?: ProjectKnown, missingAssets?: ReadonlySet<string>): Problem[] {
   const out: Problem[] = [];
   const map = doc.map;
+  if (missingAssets && missingAssets.size > 0) {
+    out.push(...findMissingMaterialProblems(doc.entities, missingAssets));
+  }
 
   const players = doc.entities.filter((e) => e.tags.includes('player'));
   if (players.length === 0) {

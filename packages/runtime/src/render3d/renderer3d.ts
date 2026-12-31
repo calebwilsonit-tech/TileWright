@@ -390,40 +390,44 @@ class ParticlePool3D {
 
 function makeLabelSprite(label: Label): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 184;
+  canvas.width = 768;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
+  let boxW = 320;
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const weight = label.bold ? 'bold ' : '';
     const style = label.italic ? 'italic ' : '';
-    const fontPx = Math.max(54, Math.round(label.size * 3.5));
+    const fontPx = Math.max(28, Math.min(40, Math.round(label.size * 2.2)));
     ctx.font = `${style}${weight}${fontPx}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const text = label.text || '';
     const metrics = ctx.measureText(text);
-    const padX = 44;
-    const boxW = Math.min(996, Math.max(260, metrics.width + padX * 2));
-    const boxH = 140;
+    const padX = 36;
+    boxW = Math.min(736, Math.max(200, metrics.width + padX * 2));
+    const boxH = 92;
     const x = (canvas.width - boxW) / 2;
     const y = (canvas.height - boxH) / 2;
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.9)';
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
     ctx.beginPath();
-    ctx.roundRect(x, y, boxW, boxH, 26);
+    ctx.roundRect(x, y, boxW, boxH, 20);
     ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.stroke();
     ctx.fillStyle = `#${label.color.toString(16).padStart(6, '0')}`;
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2, boxW - padX * 1.4);
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1, boxW - padX * 1.4);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
   const spr = new THREE.Sprite(mat);
-  spr.scale.set(6.4, 1.15, 1);
+  const baseW = 3.2;
+  const baseH = (canvas.height / canvas.width) * baseW;
+  spr.scale.set(baseW, baseH, 1);
+  spr.userData.baseScale = { x: baseW, y: baseH, contentFraction: Math.min(1, boxW / canvas.width) };
   return spr;
 }
 
@@ -1488,7 +1492,7 @@ export class Renderer3D {
       this.syncEntityVisual(e, node);
       this.syncEntitySprite3D(e, node, dt);
       this.syncEntityLight(e, node);
-      this.syncEntityLabel(e, node);
+      this.syncEntityLabel(e, node, useSceneCamera);
       this.syncEntityParticles(e, node, dt);
       this.syncEntityScatter(e, node);
       if (this.showHelpers) this.syncEntityHelpers(e, node);
@@ -1623,6 +1627,23 @@ export class Renderer3D {
     camera3dState.forward = { x: camDir.x, y: camDir.y, z: camDir.z };
     camera3dState.right = { x: camRight.x, y: camRight.y, z: camRight.z };
     spatialAudio3d.setListener(camera3dState.pos, camera3dState.forward, { x: camUp.x, y: camUp.y, z: camUp.z });
+
+    // Bound 3D label sprite scales against active camera distance so signs never clip or overwhelm compact viewports.
+    const camPersp = this.activeCamera instanceof THREE.PerspectiveCamera ? this.activeCamera : null;
+    const fovFactor = camPersp ? 2 * Math.tan((camPersp.fov * DEG2RAD) / 2) * (camPersp.aspect || 1.6) : 10;
+    const labelPos = new THREE.Vector3();
+    for (const node of this.nodes.values()) {
+      const spr = node.label;
+      if (!spr) continue;
+      const base = spr.userData.baseScale as { x: number; y: number; contentFraction: number } | undefined;
+      if (!base) continue;
+      spr.getWorldPosition(labelPos);
+      const dist = Math.max(0.5, labelPos.distanceTo(camPos));
+      const maxPillW = dist * fovFactor * 0.44;
+      const pillW = base.x * base.contentFraction;
+      const shrink = pillW > maxPillW ? Math.max(0.25, maxPillW / pillW) : 1;
+      spr.scale.set(base.x * shrink, base.y * shrink, 1);
+    }
   }
 
   private setTierObjects(
@@ -2337,9 +2358,9 @@ export class Renderer3D {
     setBeams3D(this.beams, lit);
   }
 
-  private syncEntityLabel(e: Entity, node: EntityNode3D): void {
+  private syncEntityLabel(e: Entity, node: EntityNode3D, isPlaying: boolean): void {
     const lbl = e.get<Label>(LABEL);
-    if (!lbl || !lbl.text) {
+    if (!lbl || !lbl.text || (lbl.playOnly && !isPlaying)) {
       if (node.label) {
         node.group.remove(node.label);
         disposeObject3D(node.label);

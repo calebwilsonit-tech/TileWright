@@ -119,6 +119,7 @@ Makes a 3D object gently hover, and smoothly lifts it upward when its Lift wire 
 | Hover height | `amplitudeY` | number | 0.2 | 0 to 5 |
 | Hover speed | `speed` | number | 2.2 | 0 to 15 |
 | Extra lift when wired | `liftOnSignal` | number | 2.4 | -10 to 20 |
+| Stay lifted once triggered | `latch` | boolean | false |  |
 
 Receives: **Lift** (`lift`).
 

@@ -6,6 +6,7 @@ import { store, useApp } from '../app/store';
 import { SCRIPT_TEMPLATES } from '../project/scripts';
 import { evaluateWatch } from './script-manager';
 import { setupMonaco } from './monaco-setup';
+import { Icon } from '../components/Icons';
 
 /** What `me` and `game` mean for the watch window: the script stopped at a breakpoint, or the selected object (the player if none). */
 function watchContext(): { me?: ScriptEntity; game?: ScriptGame } {
@@ -238,7 +239,40 @@ export default function CodeView() {
             <button onClick={() => store.stop()}>Stop</button>
           </div>
         )}
-        <div className="code-editor" ref={host} data-testid="code-editor" />
+        <div className="code-editor-wrap">
+          <div className="code-editor" ref={host} data-testid="code-editor" />
+          {names.length === 0 && (
+            <div className="code-empty-overlay">
+              <div className="workspace-empty-card" data-testid="code-empty-state">
+                <Icon name="code" size={26} style={{ color: 'var(--accent-text)' }} />
+                <h3>Write your first TypeScript script</h3>
+                <p className="hint">
+                  Scripts become reusable behaviours you can attach to any object in the Inspector, complete with breakpoints and live Watch expressions.
+                </p>
+                <div className="row wrap" style={{ justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="primary tw-btn-icon"
+                    data-testid="code-empty-create"
+                    onClick={() => {
+                      const tpl = SCRIPT_TEMPLATES.find((t) => t.id === template) ?? SCRIPT_TEMPLATES[0]!;
+                      const target = fresh.trim() || 'player_logic';
+                      void store.newScript(target, tpl.source(target)).then((ok) => {
+                        if (ok) {
+                          store.set({ openScript: target });
+                          setFresh('');
+                        }
+                      });
+                    }}
+                  >
+                    <Icon name="plus" size={13} />
+                    <span>Create &ldquo;{fresh.trim() || 'player_logic'}&rdquo;</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
         <div className="code-bottom">
           <div className="code-col" data-testid="script-problems">
             <h4>Problems</h4>
