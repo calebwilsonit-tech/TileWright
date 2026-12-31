@@ -153,8 +153,12 @@ ${shader.vertexShader.replace(anchor, displacement(mode) + '\n' + anchor)}`;
         patches.set(material, { source, install: () => install(material) });
         install(material);
         if (mesh.castShadow && !Array.isArray(mesh.material) && !mesh.customDepthMaterial && !mesh.customDistanceMaterial) {
-          const depth = mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-          const distance = mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial();
+          const textured = source as { map?: THREE.Texture | null; alphaMap?: THREE.Texture | null };
+          const cutout = source.alphaTest > 0
+            ? { map: textured.map ?? null, alphaMap: textured.alphaMap ?? null, alphaTest: source.alphaTest }
+            : {};
+          const depth = mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, ...cutout });
+          const distance = mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial(cutout);
           install(depth);
           install(distance);
           material.addEventListener('dispose', function releaseShadows() {

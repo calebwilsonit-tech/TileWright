@@ -97,10 +97,18 @@ describe('automatic wind', () => {
       expect(code.indexOf('transformed += inverse')).toBeLessThan(code.indexOf('#include <project_vertex>'));
       expect(shader.uniforms.uWindTime).toBe(wind.uniforms.uWindTime);
     }
-    const masked = part('leaf', new THREE.MeshStandardMaterial({ alphaTest: 0.35 }));
+    const leafMap = new THREE.Texture();
+    const masked = part('leaf', new THREE.MeshStandardMaterial({ map: leafMap, alphaTest: 0.35 }));
+    masked.castShadow = true;
     wind.attach(masked, {});
     expect(masked.material.alphaTest).toBe(0.35);
     expect(compile(masked.material).fragmentShader).toContain('#include <alphatest_fragment>');
+    const depthMat = masked.customDepthMaterial as THREE.MeshDepthMaterial;
+    const distMat = masked.customDistanceMaterial as THREE.MeshDistanceMaterial;
+    expect(depthMat.alphaTest).toBe(0.35);
+    expect(depthMat.map).toBe(leafMap);
+    expect(distMat.alphaTest).toBe(0.35);
+    expect(distMat.map).toBe(leafMap);
   });
 
   it('keeps outlines, caustics, hair lighting and a dirt mask through shader changes', () => {
