@@ -106,6 +106,18 @@ describe('tool definitions', () => {
     expect(SYSTEM_PROMPT).toContain('Map widget');
   });
 
+  it('uses the engine wind limits for assistant and MCP patches, preserving explicit zeroes', () => {
+    const settings = { windStrength: 0, windDirection: 360, windTurbulence: 0 };
+    expect(checkToolInput('set_3d_environment', { settings })).toMatchObject({ ok: true });
+    for (const bad of [{ windStrength: 2.01 }, { windDirection: -1 }, { windTurbulence: 1.1 }]) {
+      expect(checkToolInput('set_3d_environment', { settings: bad }).ok).toBe(false);
+    }
+    expect(checkToolInput('create_3d_node', { name: 'Silk', mesh: { windMode: 'cloth', windScale: 3 } }).ok).toBe(true);
+    for (const mesh of [{ windMode: 'rigid' }, { windScale: 3.1 }, { windScale: -1 }]) {
+      expect(checkToolInput('update_3d_node', { target: 'Silk', mesh }).ok).toBe(false);
+    }
+  });
+
   it('checks the genre tools\' inputs with messages Claude can act on', () => {
     expect(checkToolInput('set_plugins', { enable: ['turns'] }).ok).toBe(true);
     expect(checkToolInput('generate_map', { kind: 'volcano', width: 40, height: 30 }).ok).toBe(false);

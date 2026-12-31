@@ -92,6 +92,7 @@ import {
   mirrorBoxY,
   setBeams3D,
 } from './realism3d';
+import { Wind3D, windForName, windPatch3D } from './wind3d';
 import { DirtPainter3D, type DirtGltf } from './dirt-material3d';
 
 /** Changes a running game made to the look of its 3D scene (thicker fog, a darker sky). Shared like the camera; the scene itself is not touched. */
@@ -183,6 +184,7 @@ interface EntityNode3D {
   id: number;
   group: THREE.Group;
   visual?: THREE.Object3D;
+  wind?: Pick<Mesh3D, 'windMode' | 'windScale'>;
   /** Three LOD visual tiers (medium & low auto-generated for distance triangle reduction). */
   lodHigh?: THREE.Object3D;
   lodMedium?: THREE.Object3D;
@@ -433,7 +435,7 @@ function makeLabelSprite(label: Label): THREE.Sprite {
  * Create a primitive geometry scaled cleanly by `quality` (0.08..1.0) so reducing quality or
  * switching to Medium/Low LOD dramatically lowers triangle count while preserving silhouette!
  */
-function createPrimitiveGeometry(mesh: Mesh3D, quality = 1.0): THREE.BufferGeometry {
+function createPrimitiveGeometry(mesh: Mesh3D, quality = 1.0, flexible = false): THREE.BufferGeometry {
   const q = Math.max(0.08, Math.min(1, quality));
   const baseSeg = Math.max(6, Math.min(64, Math.round(mesh.segments || 24)));
   const seg = Math.max(4, Math.round(baseSeg * Math.sqrt(q)));
@@ -458,7 +460,9 @@ function createPrimitiveGeometry(mesh: Mesh3D, quality = 1.0): THREE.BufferGeome
     case 'cone':
       return new THREE.ConeGeometry(mesh.radius || 0.5, mesh.h || 1, Math.max(4, seg));
     case 'plane': {
-      const g = new THREE.PlaneGeometry(mesh.w || 2, mesh.d || 2);
+      // Two triangles can only shear. A hanging banner needs rows along which to ripple.
+      const rows = flexible ? Math.min(24, seg) : 1;
+      const g = new THREE.PlaneGeometry(mesh.w || 2, mesh.d || 2, rows, rows);
       g.rotateX(-Math.PI / 2);
       return g;
     }
@@ -478,6 +482,7 @@ function buildLowPolyHumanoidProxy(appearance: Mesh3D['humanoid'], tier: 'medium
   const g = new THREE.Group();
   const skinMat = new THREE.MeshStandardMaterial({ color: a.skinColor, roughness: 0.65 });
   const shirtMat = new THREE.MeshStandardMaterial({ color: a.shirtColor, roughness: 0.7 });
+  shirtMat.name = 'Shirt';
   const pantsMat = new THREE.MeshStandardMaterial({ color: a.pantsColor, roughness: 0.75 });
 
   if (tier === 'low') {
@@ -515,6 +520,7 @@ function disposeObject3D(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (mesh.isMesh) {
+      if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       mesh.geometry?.dispose();
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) m?.dispose();
@@ -602,6 +608,8 @@ export class Renderer3D {
   private readonly sceneIdToEntityId = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly gltfLoader = new GLTFLoader();
+  private readonly wind = new Wind3D();
+  get windActive(): boolean { return this.wind.active; }
   private readonly dirt = new DirtPainter3D();
   /** Pictures already loaded from models, so models that carry the same one share a single copy on the graphics card. */
   private readonly glbImages = new Map<string, THREE.Texture['source']>();
@@ -935,6 +943,7 @@ export class Renderer3D {
     const prevShadowSize = this.opt.shadowMapSize;
 
     this.env = defaultEnvironment3D(env);
+    this.wind.sync(this.env, this.elapsed);
     this.opt = defaultOptimization3D(this.env.optimization);
 
     this.skyMat.uniforms.topColor!.value.setHex(this.env.skyColor);
@@ -1484,7 +1493,9 @@ export class Renderer3D {
   }
 
   syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
+    if (this.picture !== camera3dState.player.picture || this.look !== sceneLook3d.version) this.applyEnvironment(this.envAsMade);
     this.elapsed += dt;
+    this.wind.uniforms.uWindTime.value = this.elapsed;
     if (this.rain) (this.rain.material as THREE.ShaderMaterial).uniforms.uTime!.value = this.elapsed;
     this.lastFrameMs = dt * 1000;
     this.fpsAccum += dt;
@@ -1670,6 +1681,11 @@ export class Renderer3D {
     low: THREE.Object3D | undefined,
     fullTris: number,
   ): void {
+    if (node.wind) {
+      for (const tier of [high, medium, low]) {
+        if (tier) this.wind.attach(tier, node.wind, '', !(tier as THREE.Mesh).isMesh);
+      }
+    }
     node.lodHigh = high;
     node.lodMedium = medium;
     node.lodLow = low;
@@ -1708,8 +1724,11 @@ export class Renderer3D {
       const medQ = Math.max(0.08, Math.min(0.95, (mesh3d.lod?.mediumQuality ?? 0.45) * effectiveQ));
       const lowQ = Math.max(0.06, Math.min(0.75, (mesh3d.lod?.lowQuality ?? 0.18) * effectiveQ));
 
+      const windMode = e.has(C3D.Vehicle3D) && (!mesh3d.windMode || mesh3d.windMode === 'auto') ? 'off' : mesh3d.windMode;
       const sig = JSON.stringify({
         shape: mesh3d.shape,
+        name: e.name,
+        windMode, windScale: mesh3d.windScale,
         w: mesh3d.w,
         h: mesh3d.h,
         d: mesh3d.d,
@@ -1731,6 +1750,7 @@ export class Renderer3D {
       if (sig === node.meshSig) return;
       node.meshSig = sig;
       this.clearVisual(node);
+      node.wind = { windMode, windScale: mesh3d.windScale };
 
       if (!mesh3d.visible || mesh3d.shape === 'empty') {
         node.fullTris = 0;
@@ -1817,19 +1837,22 @@ export class Renderer3D {
         return;
       }
 
-      const fullGeo = createPrimitiveGeometry(mesh3d, 1.0);
+      const flexible = mesh3d.shape === 'plane' && windMode !== 'off' && (mesh3d.windScale ?? 1) > 0 &&
+        (windMode && windMode !== 'auto' ? true : Boolean(windForName(e.name)));
+      const fullGeo = createPrimitiveGeometry(mesh3d, 1.0, flexible);
       const fullTris = countGeometryTriangles(fullGeo);
       fullGeo.dispose();
 
       const makeTierMesh = (q: number): THREE.Mesh => {
-        let geo = createPrimitiveGeometry(mesh3d, q);
-        if (q < 0.9 && countGeometryTriangles(geo) > 24 && (mesh3d.shape === 'box' || mesh3d.shape === 'plane')) {
+        let geo = createPrimitiveGeometry(mesh3d, q, flexible);
+        if (!flexible && q < 0.9 && countGeometryTriangles(geo) > 24 && (mesh3d.shape === 'box' || mesh3d.shape === 'plane')) {
           const simp = simplifyGeometry(geo, q);
           geo.dispose();
           geo = simp;
         }
         const mat = createAdvancedMaterial3D(makeMaterial3D(mesh3d.material), this.loadAssetBytes);
         const m = new THREE.Mesh(geo, mat);
+        m.name = e.name;
         m.castShadow = mesh3d.material.castShadow;
         m.receiveShadow = mesh3d.material.receiveShadow;
         if (mesh3d.shape !== 'plane' && mesh3d.shape !== 'torus') {
@@ -1849,6 +1872,7 @@ export class Renderer3D {
       return;
     }
 
+    node.wind = undefined;
     if (sprite) {
       // If this 2D Sprite has real Sprite Studio artwork (and no Mesh3D/Sprite3D), Sprite3D renders it as an HD-2D billboard!
       if (!e.has(C3D.Sprite3D) && sprite.asset && this.spriteLookup?.(sprite.asset)) {
@@ -1892,6 +1916,17 @@ export class Renderer3D {
     for (const tier of [node.lodHigh, node.lodMedium, node.lodLow]) {
       if (!tier) continue;
       node.group.remove(tier);
+      // Procedural avatars own their original materials separately. Restore heatmap
+      // replacements before disposal so the cached originals are released as well.
+      tier.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const original = this.originalMats.get(m);
+        if (original) { m.material = original; this.originalMats.delete(m); }
+        if (tier === node.avatar?.root && !(node.avatar instanceof GltfHumanoidAdapter)) {
+          for (const mat of [m.material].flat()) if (windPatch3D(mat)) mat.dispose();
+        }
+      });
       if (tier === node.avatar?.root) {
         node.avatar.dispose();
         node.avatar = undefined;
@@ -2041,13 +2076,16 @@ export class Renderer3D {
         shareGlbImages(gltf, bytes, this.glbImages);
         return gltf;
       },
-      prepare: (o) => o.traverse((x) => {
-        x.userData.entityId = entityId;
-        const m = x as THREE.Mesh;
-        if (!m.isMesh || isInkLine3D(m)) return;
-        m.castShadow = m.receiveShadow = true;
-        if (meshMat) for (const mat of [m.material].flat()) applyMaterialRealism3D(mat, meshMat);
-      }),
+      prepare: (o, kind) => {
+        o.traverse((x) => {
+          x.userData.entityId = entityId;
+          const m = x as THREE.Mesh;
+          if (!m.isMesh || isInkLine3D(m)) return;
+          m.castShadow = m.receiveShadow = true;
+          if (meshMat) for (const mat of [m.material].flat()) applyMaterialRealism3D(mat, meshMat);
+        });
+        this.wind.attach(o, this.nodes.get(entityId)?.wind ?? {}, kind);
+      },
       changed: () => {
         const node = this.nodes.get(entityId);
         if (!node?.lodHigh) return;
@@ -2056,7 +2094,13 @@ export class Renderer3D {
         if (node.lodLow) node.tierTris.low = countObjectTriangles(node.lodLow);
         if (this.bakedModelLods) return;
         // without baked copies the lighter tiers of a model with bones are the same meshes again, and those would stand there undressed
-        for (const o of [node.lodMedium, node.lodLow]) if (o) node.group.remove(o);
+        for (const o of [node.lodMedium, node.lodLow]) if (o) {
+          node.group.remove(o);
+          o.traverse((part) => {
+            const m = part as THREE.Mesh;
+            if (m.isMesh) for (const mat of [m.material].flat()) if (windPatch3D(mat)) mat.dispose();
+          });
+        }
         node.lodMedium = node.lodLow = undefined;
         node.tierTris.medium = node.tierTris.low = node.tierTris.high;
       },
@@ -2114,8 +2158,6 @@ export class Renderer3D {
         }
       });
 
-      this.dirt.add(entityId, loaded, rootObj);
-
       const fullTris = countObjectTriangles(rootObj);
       rootObj.traverse((o) => {
         o.userData.entityId = entityId;
@@ -2143,6 +2185,7 @@ export class Renderer3D {
       }
 
       this.setTierObjects(node, adapter.root, medClone, lowClone, fullTris);
+      this.dirt.add(entityId, loaded, rootObj, medClone, lowClone);
       const clothes = this.dresses(entityId, assetPath, rootObj, meshMat);
       node.outfit = clothes;
       clothes?.wear(outfit(), true);
@@ -2171,6 +2214,7 @@ export class Renderer3D {
                 m.castShadow = m.receiveShadow = true;
                 if (meshMat) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) applyMaterialRealism3D(mat, meshMat);
               });
+              this.wind.attach(group, node.wind ?? {});
               await clothes?.addLevel(i + 1, group).catch(() => undefined); // dressed before anybody sees it
               if (!current()) { disposeObject3D(group); return; }
               const tier = i ? 'low' : 'medium';
@@ -2428,7 +2472,7 @@ export class Renderer3D {
       return;
     }
     const t3 = e.get<Transform3D>(C3D.Transform3D);
-    const sig = JSON.stringify({ sc, x: Math.round((t3?.x ?? 0) * 10), z: Math.round((t3?.z ?? 0) * 10), t: this.terrainSig.slice(0, 24) });
+    const sig = JSON.stringify({ sc, wind: node.wind, x: Math.round((t3?.x ?? 0) * 10), z: Math.round((t3?.z ?? 0) * 10), t: this.terrainSig.slice(0, 24) });
     if (sig === node.scatterSig) return;
     node.scatterSig = sig;
     if (node.scatter) {
@@ -2437,6 +2481,9 @@ export class Renderer3D {
     }
     const inst = buildScatterInstanced3D(sc, t3?.x ?? 0, t3?.y ?? 0, t3?.z ?? 0, this.lastMapRef, this.env.terrain);
     inst.userData = { entityId: e.id };
+    if (sc.kind === 'trees' || sc.kind === 'grass') inst.name = 'Foliage';
+    const windScale = (node.wind?.windScale ?? 1) * (sc.windSway ?? 1);
+    this.wind.attach(inst, { ...node.wind, windScale }, '', false);
     node.scatter = inst;
     node.group.add(inst);
   }
@@ -2851,7 +2898,6 @@ export class Renderer3D {
       this.clearVisual(node);
       node.particles?.dispose();
       node.sprite3d?.dispose();
-      if (node.scatter) disposeObject3D(node.scatter);
       if (node.helperGroup) disposeObject3D(node.helperGroup);
       disposeObject3D(node.group);
     }

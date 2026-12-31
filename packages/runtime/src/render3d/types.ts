@@ -200,6 +200,10 @@ export interface MeshLodConfig {
 
 export interface Mesh3D {
   shape: Mesh3DShape;
+  /** Automatic per-part classification unless explicitly overridden on this object. */
+  windMode?: 'auto' | 'off' | 'foliage' | 'hair' | 'cloth';
+  /** Wind response multiplier (0..3, default 1). */
+  windScale?: number;
   /** Dimensions in 3D units (for box/plane/etc.). */
   w: number;
   h: number;
@@ -639,6 +643,9 @@ export const Rain3DSchema = z.object({
 });
 export type Rain3D = z.infer<typeof Rain3DSchema>;
 
+// Resolve these at display time so opening an older project does not add fields to its scene files.
+export const DEFAULT_WIND_3D = { windStrength: 0.25, windDirection: 35, windTurbulence: 0.4 } as const;
+
 export const Environment3DSchema = z.object({
   enabled: z.boolean().default(true),
   skyColor: z.number().int().min(0).max(0xffffff).default(0x1b2a4a),
@@ -670,6 +677,10 @@ export const Environment3DSchema = z.object({
   toneMapping: z.enum(['aces', 'agx', 'neutral', 'none']).optional(),
   ambientOcclusion: AmbientOcclusion3DSchema.optional(),
   volumetricFog: VolumetricFog3DSchema.optional(),
+  windStrength: z.number().min(0).max(2).optional(),
+  /** Horizontal direction of travel in degrees from +X toward +Z. */
+  windDirection: z.number().min(0).max(360).optional(),
+  windTurbulence: z.number().min(0).max(1).optional(),
   rain: Rain3DSchema.optional(),
   terrain: Terrain3DSchema.optional(),
   water: Water3DSchema.optional(),

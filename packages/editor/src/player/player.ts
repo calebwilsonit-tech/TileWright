@@ -309,7 +309,7 @@ async function boot(): Promise<void> {
         renderer3d!.applyEnvironment(s.env3d);
       }
       if (s.sim.map) renderer3d!.syncMap(s.sim.map, tileset, false);
-      renderer3d!.syncWorld(s.sim.world, dt, true);
+      renderer3d!.syncWorld(s.sim.world, s.runner.paused || s.sim.modal === 'freeze' ? 0 : dt, true);
       renderer3d!.render();
     };
     requestAnimationFrame(renderLoop);

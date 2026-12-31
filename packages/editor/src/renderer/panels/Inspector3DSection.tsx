@@ -5,6 +5,7 @@ import {
   C3D,
   OPTIMIZATION_PRESETS,
   SPRITE_RIG_3D_TIPS,
+  DEFAULT_WIND_3D,
   defaultEnvironment3D,
   defaultOptimization3D,
   defaultPostProcess3D,
@@ -215,6 +216,18 @@ export function Inspector3DSection({
               }
             />
             <CheckField label="Visible" value={mesh.visible !== false} onChange={(v) => edit('Toggle 3D visible', (x) => (ensureMesh(x).visible = v))} />
+
+            <SelectField<NonNullable<Mesh3D['windMode']>>
+              label="Wind motion"
+              value={mesh.windMode ?? 'auto'}
+              options={[
+                { value: 'auto', label: 'Automatic' }, { value: 'off', label: 'Off' },
+                { value: 'foliage', label: 'Foliage' }, { value: 'hair', label: 'Hair' }, { value: 'cloth', label: 'Cloth' },
+              ]}
+              onChange={(v) => edit('Set wind motion', (x) => (ensureMesh(x).windMode = v))}
+            />
+            {mesh.windMode !== 'off' && <NumberField label="Wind scale" min={0} max={3} step={0.1} value={mesh.windScale ?? 1}
+              onCommit={(v) => edit('Set wind scale', (x) => (ensureMesh(x).windScale = v))} />}
 
             {mesh.shape === 'spriteRig' && (() => {
               const rig = makeSpriteRig3D(mesh.spriteRig);
@@ -1094,6 +1107,9 @@ export function SceneEnvironment3DSection() {
         </div>
         <CheckField label="Atmospheric Fog" value={env.fogEnabled} onChange={(v) => doc.setEnv3D({ fogEnabled: v })} />
         <CheckField label="Real-time Shadows" value={env.shadows} onChange={(v) => doc.setEnv3D({ shadows: v })} />
+        <NumberField label="Wind strength" testId="wind-strength" step={0.05} min={0} max={2} value={env.windStrength ?? DEFAULT_WIND_3D.windStrength} onCommit={(v) => doc.setEnv3D({ windStrength: v }, 'Set wind strength')} />
+        <NumberField label="Wind direction (°)" step={5} min={0} max={360} value={env.windDirection ?? DEFAULT_WIND_3D.windDirection} onCommit={(v) => doc.setEnv3D({ windDirection: v }, 'Set wind direction')} />
+        <NumberField label="Wind turbulence" step={0.05} min={0} max={1} value={env.windTurbulence ?? DEFAULT_WIND_3D.windTurbulence} onCommit={(v) => doc.setEnv3D({ windTurbulence: v }, 'Set wind turbulence')} />
         <NumberField label="Sun Intensity" step={0.1} min={0} max={5} value={env.sunIntensity} onCommit={(v) => doc.setEnv3D({ sunIntensity: v })} />
         <NumberField label="Ambient Light" step={0.05} min={0} max={3} value={env.ambientIntensity} onCommit={(v) => doc.setEnv3D({ ambientIntensity: v })} />
         <NumberField label="Exposure" step={0.05} min={0.2} max={3} value={env.exposure} onCommit={(v) => doc.setEnv3D({ exposure: v })} />

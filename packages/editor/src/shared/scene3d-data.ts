@@ -1,5 +1,5 @@
 import type { EntityData } from '../../../runtime/src/project/schema';
-import { C3D, defaultEnvironment3D, LEVEL_HEIGHT_3D, makeTransform3D, type Environment3D, type Transform3D } from '../../../runtime/src/render3d/types';
+import { C3D, DEFAULT_WIND_3D, defaultEnvironment3D, LEVEL_HEIGHT_3D, makeTransform3D, type Environment3D, type Transform3D } from '../../../runtime/src/render3d/types';
 
 const components3D = Object.values(C3D);
 
@@ -42,5 +42,5 @@ export function lookView(entities: EntityData[], environment?: Environment3D): u
     const light = e.components[C3D.Light3D];
     return mesh || light ? [{ id: e.id, name: e.name, ...(mesh ? { shape: mesh.shape, material: mesh.material } : {}), ...(light ? { light } : {}) }] : [];
   });
-  return { environment: defaultEnvironment3D(environment), objects: objects.slice(0, 200), ...(objects.length > 200 ? { omitted: objects.length - 200 } : {}) };
+  return { environment: { ...DEFAULT_WIND_3D, ...defaultEnvironment3D(environment) }, objects: objects.slice(0, 200), ...(objects.length > 200 ? { omitted: objects.length - 200 } : {}) };
 }

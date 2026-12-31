@@ -12,7 +12,7 @@ export interface OutfitHost {
   read(path: string): Promise<Uint8Array | null>;
   parse(bytes: Uint8Array): Promise<GLTF>;
   /** Called for every garment mesh before it is shown. */
-  prepare(root: THREE.Object3D): void;
+  prepare(root: THREE.Object3D, kind: string): void;
   /** The clothes have been changed. */
   changed?(): void;
 }
@@ -464,7 +464,7 @@ export class Outfit3D {
     if (!current()) return null;
     this.strip(level);
     for (const c of changes) reshape(c, all);
-    for (const { meshes } of worn) {
+    for (const { meshes, p } of worn) {
       for (const m of meshes) {
         m.removeFromParent();
         m.frustumCulled = first.frustumCulled;
@@ -472,7 +472,7 @@ export class Outfit3D {
         level.added.push(m);
         applyLooks3D(m);
         m.traverse((o) => { for (const mat of [(o as THREE.Mesh).material ?? []].flat()) applyLining3D(mat); });
-        this.host.prepare(m);
+        this.host.prepare(m, p.data.kind);
       }
     }
     level.root.position.y = level.rest + Math.max(0, ...worn.map((x) => x.p.fit.lift)) * level.root.scale.y;
