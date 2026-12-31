@@ -2,11 +2,13 @@ import { exposeForTests } from '../project/api';
 import { useEffect, useRef, useState } from 'react';
 import { host, playerEntity } from '@tilewright/behaviors';
 import { bindingLabel, defaultEnvironment3D, defaultTerrain3D, type RenderStats3D } from '@tilewright/runtime';
-import { useApp, store } from '../app/store';
+import { useApp, store, type ToolId } from '../app/store';
 import { viewportRef } from '../app/commands';
 import { ViewportController, getPlay } from '../viewport/controller';
 import { Viewport3DController, viewport3DRef, type CameraPreset3D, type Viewport3DEditTool } from '../viewport/viewport3d';
 import { Icon } from '../components/Icons';
+import { prefabById } from '../tools/prefabs';
+import { toolMeta } from '../tools/tools';
 
 /** The keys of the buttons the plugins that are on added (", J attacks, Q dodges"). */
 function pluginKeys(): string {
@@ -30,6 +32,8 @@ export function ViewportPanel() {
   const gizmoSpace = useApp((s) => s.gizmoSpace);
   const terrainBrush = useApp((s) => s.terrainBrush);
   const tool = useApp((s) => s.tool);
+  const view = useApp((s) => s.view);
+  const selection = useApp((s) => s.selection);
   const projectDir = useApp((s) => s.project?.dir);
   const scenePath = useApp((s) => s.scenePath);
   useApp((s) => s.docVersion);
@@ -133,6 +137,44 @@ export function ViewportPanel() {
 
   const quickAdd = (kind: Parameters<typeof store.add3DNode>[0]): void => {
     store.add3DNode(kind);
+    setOpenMenu('none');
+  };
+
+  const quickAdd2D = (prefabId: string): void => {
+    const d = store.doc;
+    if (!d) return;
+    const cx = Math.floor(d.map.width / 2) + 0.5;
+    const cy = Math.floor(d.map.height / 2) + 0.5;
+    const h = d.map.inBounds(Math.floor(cx), Math.floor(cy)) ? d.map.topHeight(Math.floor(cx), Math.floor(cy)) : 0;
+    const prefab = prefabById(prefabId, store.prefabs);
+    const added = d.addEntities([prefab.make(cx, cy, h)], `Add ${prefab.label}`);
+    if (added[0]) {
+      store.select([added[0].id]);
+      viewportRef.current?.focusCell(cx, cy);
+    }
+    setOpenMenu('none');
+  };
+
+  const quickAdd2DRegion = (): void => {
+    const d = store.doc;
+    if (!d) return;
+    const cx = Math.max(0, Math.floor(d.map.width / 2) - 3);
+    const cy = Math.max(0, Math.floor(d.map.height / 2) - 3);
+    const w = Math.min(6, Math.max(1, d.map.width - cx));
+    const h = Math.min(6, Math.max(1, d.map.height - cy));
+    const r = d.addRegion({ name: `Room ${d.regions.length + 1}`, x: cx, y: cy, w, h, cameraBounds: true, music: '', darkness: 0, bossActive: false });
+    store.set({ selectedRegion: r.id, selection: [] });
+    viewportRef.current?.focusCell(cx + w / 2, cy + h / 2);
+    setOpenMenu('none');
+  };
+
+  const focusSelected2D = (): void => {
+    const d = store.doc;
+    if (!d) return;
+    const ent = selection[0] ? d.getEntity(selection[0]) : undefined;
+    const t = ent?.components.transform as { x: number; y: number } | undefined;
+    if (t) viewportRef.current?.focusCell(t.x, t.y);
+    else viewportRef.current?.frameMap();
     setOpenMenu('none');
   };
 
@@ -510,6 +552,188 @@ export function ViewportPanel() {
             </div>
           </>
         )}
+
+        {renderMode === '2d' && mode === 'edit' && (
+          <>
+            {/* 2. Core 2D Iso Tools */}
+            <div className="tw-pill-group vp3d-menu-anchor vp-tools" data-testid="vp2d-tools">
+              <button className="vp-more" data-testid="viewport-more-2d" aria-expanded={openMenu === 'more'} onClick={() => setOpenMenu(openMenu === 'more' ? 'none' : 'more')}>More ▾</button>
+              <div className="vp-tools-list">
+                {(
+                  [
+                    { id: 'select', label: 'Select' },
+                    { id: 'paint', label: 'Paint' },
+                    { id: 'raise', label: 'Raise' },
+                    { id: 'lower', label: 'Lower' },
+                    { id: 'place', label: 'Place' },
+                    { id: 'region', label: 'Region' },
+                  ] as const
+                ).map((t2) => {
+                  const meta2 = toolMeta(t2.id);
+                  return (
+                  <button
+                    key={t2.id}
+                    data-testid={`vp2d-tool-${t2.id}`}
+                    className={tool === t2.id ? 'primary' : ''}
+                    onClick={() => {
+                      store.set({ tool: t2.id });
+                      setOpenMenu('none');
+                    }}
+                    title={`${meta2.hint}${meta2.hotkey ? ` (${meta2.hotkey})` : ''}`}
+                  >
+                    {t2.label}
+                  </button>
+                  );
+                })}
+                <span className="tw-pill-div" />
+                <select
+                  data-testid="select-2d-tool"
+                  aria-label="2D viewport tool"
+                  className="tw-pill-select"
+                  value={tool}
+                  onChange={(ev) => {
+                    store.set({ tool: ev.target.value as ToolId });
+                    setOpenMenu('none');
+                  }}
+                  title="Pick any 2D isometric editing tool"
+                >
+                  <option value="select">Select</option>
+                  <option value="paint">Paint tile</option>
+                  <option value="eraser">Erase tile</option>
+                  <option value="fill">Fill area</option>
+                  <option value="raise">Raise ground</option>
+                  <option value="lower">Lower ground</option>
+                  <option value="stairs">Stairs</option>
+                  <option value="ramp">Ramp</option>
+                  <option value="blocks">Blocks</option>
+                  <option value="block">Blocker</option>
+                  <option value="bridge">Bridge</option>
+                  <option value="pit">Pit</option>
+                  <option value="water">Water</option>
+                  <option value="place">Place object</option>
+                  <option value="region">Camera region</option>
+                  <option value="wire">Wire logic</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 3. Clean 2D View & Overlay Popover */}
+            <div className="tw-pill-group vp3d-menu-anchor" style={{ position: 'relative' }}>
+              <button
+                data-testid="btn-view-2d"
+                className={openMenu === 'view' || view.collision || view.heightLabels || view.triggers || view.xray ? 'primary' : ''}
+                onClick={() => setOpenMenu((m) => (m === 'view' ? 'none' : 'view'))}
+                title="2D camera controls, grid & debug overlays"
+              >
+                View ▾
+              </button>
+
+              {openMenu === 'view' && (
+                <div className="tw-popover" data-testid="popover-view-2d" style={{ right: 0, minWidth: 224 }}>
+                  <div className="tw-pop-label">Camera View</div>
+                  <div className="tw-pop-grid">
+                    <button
+                      data-testid="vp2d-frame-map"
+                      onClick={() => {
+                        viewportRef.current?.frameMap();
+                        setOpenMenu('none');
+                      }}
+                    >
+                      Frame Map
+                    </button>
+                    <button data-testid="vp2d-focus-sel" onClick={focusSelected2D}>
+                      Focus Selected
+                    </button>
+                    <button onClick={() => viewportRef.current?.zoomBy(1.25)}>Zoom In (+)</button>
+                    <button onClick={() => viewportRef.current?.zoomBy(0.8)}>Zoom Out (−)</button>
+                  </div>
+
+                  <div className="tw-pop-label" style={{ marginTop: 10 }}>2D Overlays</div>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-grid" type="checkbox" checked={view.grid} onChange={(e) => store.setView({ grid: e.target.checked })} />
+                    <span>Tile Grid</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-collision" type="checkbox" checked={view.collision} onChange={(e) => store.setView({ collision: e.target.checked })} />
+                    <span>Collision Colours</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-heights" type="checkbox" checked={view.heightLabels} onChange={(e) => store.setView({ heightLabels: e.target.checked })} />
+                    <span>Height Numbers</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-triggers" type="checkbox" checked={view.triggers} onChange={(e) => store.setView({ triggers: e.target.checked })} />
+                    <span>Triggers &amp; Solids</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-wires" type="checkbox" checked={view.wires} onChange={(e) => store.setView({ wires: e.target.checked })} />
+                    <span>Logic Wires</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input data-testid="vp2d-toggle-xray" type="checkbox" checked={view.xray} onChange={(e) => store.setView({ xray: e.target.checked })} />
+                    <span>See-Through X-Ray</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input type="checkbox" checked={view.lights} onChange={(e) => store.setView({ lights: e.target.checked })} />
+                    <span>Light Reach</span>
+                  </label>
+                  <label className="tw-pop-toggle">
+                    <input type="checkbox" checked={view.ai} onChange={(e) => store.setView({ ai: e.target.checked })} />
+                    <span>Guard Routes</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Right-aligned Quick Add 2D & Sprites */}
+            <div className="tw-pill-group vp3d-menu-anchor" style={{ marginLeft: 'auto', position: 'relative' }}>
+              <button
+                data-testid="btn-add-2d"
+                className={openMenu === 'add' ? 'primary tw-btn-icon' : 'tw-btn-icon'}
+                onClick={() => setOpenMenu((m) => (m === 'add' ? 'none' : 'add'))}
+                title="Quick-add a 2D player, prop, switch, gate, or camera region"
+              >
+                <Icon name="plus" size={13} />
+                <span>Add</span>
+              </button>
+              <button
+                data-testid="btn-open-sprites-2d"
+                onClick={() => store.set({ workspace: 'sprites' })}
+                title="Open Sprite & Tile Studio"
+              >
+                Sprites…
+              </button>
+
+              {openMenu === 'add' && (
+                <div className="tw-popover" data-testid="popover-add-2d" style={{ right: 0, minWidth: 224 }}>
+                  <div className="tw-pop-label">Basics</div>
+                  <div className="tw-pop-grid">
+                    <button data-testid="vp2d-add-player" onClick={() => quickAdd2D('player')}>Player Start</button>
+                    <button data-testid="vp2d-add-crate" onClick={() => quickAdd2D('crate')}>Crate</button>
+                    <button onClick={() => quickAdd2D('pillar')}>Pillar</button>
+                    <button onClick={() => quickAdd2D('goal')}>Goal</button>
+                  </div>
+
+                  <div className="tw-pop-label" style={{ marginTop: 8 }}>Logic &amp; World</div>
+                  <div className="tw-pop-grid">
+                    <button onClick={() => quickAdd2D('plate')}>Pressure Plate</button>
+                    <button onClick={() => quickAdd2D('gate')}>Gate</button>
+                    <button onClick={() => quickAdd2D('lever')}>Lever</button>
+                    <button onClick={() => quickAdd2D('zone')}>Trigger Zone</button>
+                  </div>
+
+                  <div className="tw-pop-label" style={{ marginTop: 8 }}>Decoration &amp; Rooms</div>
+                  <div className="tw-pop-grid">
+                    <button onClick={() => quickAdd2D('rock')}>Rock</button>
+                    <button onClick={() => quickAdd2D('bush')}>Bush</button>
+                    <button onClick={() => quickAdd2D('flowers')}>Flowers</button>
+                    <button data-testid="vp2d-add-region" onClick={quickAdd2DRegion}>Camera Region</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Terrain Sculpt Brush Controls (shown whenever a Terrain sculpt tool is active) */}
@@ -639,6 +863,12 @@ export function ViewportPanel() {
             : editTool3d.startsWith('sculpt-')
               ? `Terrain Sculpt (${editTool3d.replace('sculpt-', '')}): Drag on terrain · Switch back to Gizmo when done`
               : '3D Tile Brush: Click or drag on floor · Switch back to Gizmo when done'}
+        </div>
+      )}
+
+      {renderMode === '2d' && mode === 'edit' && (
+        <div className="tw-vp-hint" data-testid="vp2d-hint">
+          {toolMeta(tool).label}: {toolMeta(tool).hint} · Space+drag or Right-drag: Pan · Wheel: Zoom
         </div>
       )}
 

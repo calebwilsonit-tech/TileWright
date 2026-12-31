@@ -85,7 +85,7 @@ const LAYOUT_VERSION = 16;
  */
 export const PANELS: { id: string; title: string; ref?: string[]; dir?: 'left' | 'right' | 'below' | 'within'; size?: number }[] = [
   { id: 'viewport', title: 'Viewport' },
-  { id: 'sceneTree', title: '3D Scene Tree', ref: ['viewport'], dir: 'left', size: 224 },
+  { id: 'sceneTree', title: '3D Scene Tree', ref: ['tools', 'viewport'], dir: 'left', size: 224 },
   { id: 'tools', title: 'Tools', ref: ['sceneTree', 'viewport'], dir: 'left', size: 224 },
   { id: 'tiles', title: 'Tiles', ref: ['tools', 'sceneTree'], dir: 'below', size: 210 },
   { id: 'inspector', title: 'Inspector', ref: ['viewport'], dir: 'right', size: 280 },
@@ -243,8 +243,9 @@ function placePanel(api: DockviewApi, id: string): void {
   if (!spec || api.getPanel(id)) return;
   const ref = spec.ref?.find((r) => api.getPanel(r));
   const fallback = api.getPanel('viewport') ? 'viewport' : api.panels[0]?.id;
-  // If `tools` docks next to an already-open `sceneTree`, share its left group instead of splitting a second left column
-  const dir = id === 'tools' && ref === 'sceneTree' ? 'within' : (spec.dir ?? 'within');
+  // If `tools` and `sceneTree` are both opened, share one left group instead of splitting a second left column
+  const dir = (id === 'tools' && ref === 'sceneTree') || (id === 'sceneTree' && ref === 'tools') ? 'within' : (spec.dir ?? 'within');
+  const title = id === 'sceneTree' && store.state.renderMode === '2d' ? 'Scene Tree' : spec.title;
   const position = ref
     ? { referencePanel: ref, direction: dir }
     : fallback
@@ -253,7 +254,7 @@ function placePanel(api: DockviewApi, id: string): void {
   api.addPanel({
     id,
     component: id,
-    title: spec.title,
+    title,
     ...(id === 'viewport' ? { renderer: 'always' as const } : {}),
     ...(position ? { position } : {}),
     ...(spec.size && (dir === 'left' || dir === 'right') ? { initialWidth: spec.size } : {}),
@@ -550,7 +551,11 @@ function Toolbar({
               className={sideDocksCollapsed ? 'primary tw-btn-icon' : 'tw-btn-icon'}
               aria-pressed={sideDocksCollapsed}
               onClick={onToggleSideDocks}
-              title={sideDocksCollapsed ? 'Show Scene Tree and Inspector side docks' : 'Collapse unrelated Scene Tree and Inspector side docks for more workspace'}
+              title={
+                sideDocksCollapsed
+                  ? (renderMode === '2d' ? 'Show Tools, Tiles and Inspector side docks' : 'Show Scene Tree and Inspector side docks')
+                  : (renderMode === '2d' ? 'Collapse Tools, Tiles and Inspector side docks for more workspace' : 'Collapse unrelated Scene Tree and Inspector side docks for more workspace')
+              }
             >
               <Icon name="window" size={13} />
               <span className="toolbar-hide-sm">{sideDocksCollapsed ? 'Show docks' : 'Focus'}</span>

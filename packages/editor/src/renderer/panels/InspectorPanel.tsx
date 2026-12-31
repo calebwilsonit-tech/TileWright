@@ -46,8 +46,12 @@ function SpriteAssetFields({ e, edit }: { e: EntityData; edit: (label: string, f
   ];
   const states = anim?.controller?.states;
   return (
-    <fieldset data-testid="insp-sprite">
-      <legend>Drawn sprite</legend>
+    <details className="tw-card" open data-testid="insp-sprite">
+      <summary>
+        <span>Drawn sprite</span>
+        {asset && !data ? <span className="warn-text" style={{ marginLeft: 'auto', fontSize: 11 }}>Missing</span> : asset ? <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted)' }}>{asset}</span> : null}
+      </summary>
+      <div className="tw-card-body">
       <SelectField<string>
         testId="insp-sprite-asset"
         label="Sprite"
@@ -103,7 +107,8 @@ function SpriteAssetFields({ e, edit }: { e: EntityData; edit: (label: string, f
           {data ? 'Edit in Sprite studio' : 'Open Sprite studio'}
         </button>
       </div>
-    </fieldset>
+      </div>
+    </details>
   );
 }
 function EntityInspector({ ids }: { ids: string[] }) {
@@ -123,7 +128,7 @@ function EntityInspector({ ids }: { ids: string[] }) {
         </div>
         <ul className="plain">
           {ents.map((e) => (
-            <li key={e.id}>{e.name}</li>
+            <li key={e.id} title={e.name} tabIndex={0} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</li>
           ))}
         </ul>
       </div>
@@ -146,55 +151,63 @@ function EntityInspector({ ids }: { ids: string[] }) {
 
   return (
     <div data-testid="inspector-entity">
-      <h3 className="tw-btn-icon" style={{ textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--fg)' }}>
+      <h3 className="tw-btn-icon" title={e.name} tabIndex={0} style={{ textTransform: 'none', letterSpacing: 0, fontSize: 14, color: 'var(--fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         <Icon name={e.tags.includes('player') || e.components.mocapAvatar ? 'person' : 'cube'} size={15} />
-        <span>{e.name}</span>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.name}</span>
       </h3>
       <PrefabBanner entity={e} />
       <TextField testId="insp-name" label="Name" value={e.name} onCommit={(v) => edit('Rename object', (x) => (x.name = v.trim() || x.name))} />
       <TextField label="Tags (comma separated)" value={e.tags.join(', ')} onCommit={(v) => edit('Change tags', (x) => (x.tags = v.split(',').map((q) => q.trim()).filter(Boolean)))} />
       {show2DPosition && t && (
-        <fieldset data-testid="insp-position-2d">
-          <legend>Position</legend>
-          <NumberField testId="insp-x" label="X" step={0.5} value={t.x} onCommit={(v) => setC('transform', 'x', v, 'Move object')} />
-          <NumberField testId="insp-y" label="Y" step={0.5} value={t.y} onCommit={(v) => setC('transform', 'y', v, 'Move object')} />
-          <NumberField testId="insp-h" label="Height" step={0.5} value={t.h} onCommit={(v) => setC('transform', 'h', v, 'Change height')} />
-          <SelectField label="Facing" value={t.facing} options={FACING_OPTIONS} onChange={(v) => setC('transform', 'facing', v, 'Turn object')} />
-        </fieldset>
+        <details className="tw-card" open data-testid="insp-position-2d">
+          <summary><span>Position</span></summary>
+          <div className="tw-card-body">
+            <NumberField testId="insp-x" label="X" step={0.5} value={t.x} onCommit={(v) => setC('transform', 'x', v, 'Move object')} />
+            <NumberField testId="insp-y" label="Y" step={0.5} value={t.y} onCommit={(v) => setC('transform', 'y', v, 'Move object')} />
+            <NumberField testId="insp-h" label="Height" step={0.5} value={t.h} onCommit={(v) => setC('transform', 'h', v, 'Change height')} />
+            <SelectField label="Facing" value={t.facing} options={FACING_OPTIONS} onChange={(v) => setC('transform', 'facing', v, 'Turn object')} />
+          </div>
+        </details>
       )}
       {s && (
-        <fieldset>
-          <legend>Look</legend>
-          <SelectField label="Shape" value={s.shape} options={SHAPES} onChange={(v) => setC('sprite', 'shape', v, 'Change shape')} />
-          <label className="field">
-            <span>Colour</span>
-            <input type="color" data-testid="insp-color" value={numberToHex(s.color)} onChange={(ev) => setC('sprite', 'color', hexToNumber(ev.target.value), 'Change colour')} />
-          </label>
-          <NumberField label="Width" step={0.1} min={0.1} value={s.w} onCommit={(v) => setC('sprite', 'w', v, 'Resize object')} />
-          <NumberField label="Depth" step={0.1} min={0.1} value={s.d} onCommit={(v) => setC('sprite', 'd', v, 'Resize object')} />
-          <NumberField label="Height" step={0.1} min={0.05} value={s.height} onCommit={(v) => setC('sprite', 'height', v, 'Resize object')} />
-          <CheckField label="Visible" value={s.visible} onChange={(v) => setC('sprite', 'visible', v, 'Toggle visible')} />
-        </fieldset>
+        <details className="tw-card" open data-testid="insp-look-2d">
+          <summary><span>Look</span></summary>
+          <div className="tw-card-body">
+            <SelectField label="Shape" value={s.shape} options={SHAPES} onChange={(v) => setC('sprite', 'shape', v, 'Change shape')} />
+            <label className="field">
+              <span>Colour</span>
+              <input type="color" data-testid="insp-color" value={numberToHex(s.color)} onChange={(ev) => setC('sprite', 'color', hexToNumber(ev.target.value), 'Change colour')} />
+            </label>
+            <NumberField label="Width" step={0.1} min={0.1} value={s.w} onCommit={(v) => setC('sprite', 'w', v, 'Resize object')} />
+            <NumberField label="Depth" step={0.1} min={0.1} value={s.d} onCommit={(v) => setC('sprite', 'd', v, 'Resize object')} />
+            <NumberField label="Height" step={0.1} min={0.05} value={s.height} onCommit={(v) => setC('sprite', 'height', v, 'Resize object')} />
+            <CheckField label="Visible" value={s.visible} onChange={(v) => setC('sprite', 'visible', v, 'Toggle visible')} />
+          </div>
+        </details>
       )}
       {s && <SpriteAssetFields e={e} edit={edit} />}
       {c && (
-        <fieldset>
-          <legend>Collision</legend>
-          <CheckField label="Solid (blocks walking)" value={c.solid} onChange={(v) => setC('collider', 'solid', v, 'Toggle solid')} />
-          <CheckField label="Trigger area" value={c.trigger} onChange={(v) => setC('collider', 'trigger', v, 'Toggle trigger')} />
-          <NumberField label="Width" step={0.1} min={0.1} value={c.w} onCommit={(v) => setC('collider', 'w', v, 'Resize collider')} />
-          <NumberField label="Depth" step={0.1} min={0.1} value={c.d} onCommit={(v) => setC('collider', 'd', v, 'Resize collider')} />
-          <NumberField label="Height" step={0.1} min={0.1} value={c.height} onCommit={(v) => setC('collider', 'height', v, 'Resize collider')} />
-          <CollisionLayerFields layer={c.layer ?? 1} mask={c.mask ?? 65535} onLayer={(v) => setC('collider', 'layer', v, 'Change collision layer')} onMask={(v) => setC('collider', 'mask', v, 'Change what it meets')} />
-        </fieldset>
+        <details className="tw-card" open data-testid="insp-collision-2d">
+          <summary><span>Collision</span></summary>
+          <div className="tw-card-body">
+            <CheckField label="Solid (blocks walking)" value={c.solid} onChange={(v) => setC('collider', 'solid', v, 'Toggle solid')} />
+            <CheckField label="Trigger area" value={c.trigger} onChange={(v) => setC('collider', 'trigger', v, 'Toggle trigger')} />
+            <NumberField label="Width" step={0.1} min={0.1} value={c.w} onCommit={(v) => setC('collider', 'w', v, 'Resize collider')} />
+            <NumberField label="Depth" step={0.1} min={0.1} value={c.d} onCommit={(v) => setC('collider', 'd', v, 'Resize collider')} />
+            <NumberField label="Height" step={0.1} min={0.1} value={c.height} onCommit={(v) => setC('collider', 'height', v, 'Resize collider')} />
+            <CollisionLayerFields layer={c.layer ?? 1} mask={c.mask ?? 65535} onLayer={(v) => setC('collider', 'layer', v, 'Change collision layer')} onMask={(v) => setC('collider', 'mask', v, 'Change what it meets')} />
+          </div>
+        </details>
       )}
       {pc && (
-        <fieldset>
-          <legend>Player controller</legend>
-          <NumberField testId="insp-speed" label="Walk speed" step={0.5} min={0.5} max={20} value={pc.speed} onCommit={(v) => setC('playerController', 'speed', v, 'Change speed')} />
-          <NumberField label="Run multiplier" step={0.1} min={1} max={4} value={pc.runMultiplier} onCommit={(v) => setC('playerController', 'runMultiplier', v, 'Change run speed')} />
-          <NumberField label="Jump speed (0 = no jump)" step={0.5} min={0} max={30} value={pc.jumpSpeed} onCommit={(v) => setC('playerController', 'jumpSpeed', v, 'Change jump')} />
-        </fieldset>
+        <details className="tw-card" open data-testid="insp-player-2d">
+          <summary><span>Player controller</span></summary>
+          <div className="tw-card-body">
+            <NumberField testId="insp-speed" label="Walk speed" step={0.5} min={0.5} max={20} value={pc.speed} onCommit={(v) => setC('playerController', 'speed', v, 'Change speed')} />
+            <NumberField label="Run multiplier" step={0.1} min={1} max={4} value={pc.runMultiplier} onCommit={(v) => setC('playerController', 'runMultiplier', v, 'Change run speed')} />
+            <NumberField label="Jump speed (0 = no jump)" step={0.5} min={0} max={30} value={pc.jumpSpeed} onCommit={(v) => setC('playerController', 'jumpSpeed', v, 'Change jump')} />
+          </div>
+        </details>
       )}
       {is3D && <Inspector3DSection entity={e} edit={edit} />}
       <BehaviorsSection entity={e} edit={edit} />
@@ -219,15 +232,17 @@ function RegionInspector({ id }: { id: string }) {
   const edit = (label: string, fn: (x: RegionData) => void): void => doc.updateRegion(id, label, fn);
   return (
     <div data-testid="inspector-region">
-      <h3>Region: {r.name}</h3>
+      <h3 title={r.name} tabIndex={0}>Region: {r.name}</h3>
       <TextField label="Name" value={r.name} onCommit={(v) => edit('Rename region', (x) => (x.name = v.trim() || x.name))} />
-      <fieldset>
-        <legend>Area (cells)</legend>
-        <NumberField label="X" value={r.x} onCommit={(v) => edit('Move region', (x) => (x.x = Math.round(v)))} />
-        <NumberField label="Y" value={r.y} onCommit={(v) => edit('Move region', (x) => (x.y = Math.round(v)))} />
-        <NumberField label="Width" min={1} value={r.w} onCommit={(v) => edit('Resize region', (x) => (x.w = Math.max(1, Math.round(v))))} />
-        <NumberField label="Height" min={1} value={r.h} onCommit={(v) => edit('Resize region', (x) => (x.h = Math.max(1, Math.round(v))))} />
-      </fieldset>
+      <details className="tw-card" open>
+        <summary><span>Area (cells)</span></summary>
+        <div className="tw-card-body">
+          <NumberField label="X" value={r.x} onCommit={(v) => edit('Move region', (x) => (x.x = Math.round(v)))} />
+          <NumberField label="Y" value={r.y} onCommit={(v) => edit('Move region', (x) => (x.y = Math.round(v)))} />
+          <NumberField label="Width" min={1} value={r.w} onCommit={(v) => edit('Resize region', (x) => (x.w = Math.max(1, Math.round(v))))} />
+          <NumberField label="Height" min={1} value={r.h} onCommit={(v) => edit('Resize region', (x) => (x.h = Math.max(1, Math.round(v))))} />
+        </div>
+      </details>
       <CheckField testId="reg-camera" label="Keep the camera inside this room" value={r.cameraBounds} onChange={(v) => edit('Toggle camera bounds', (x) => (x.cameraBounds = v))} />
       <SoundField label="Music (a file in Assets -> Sounds, optional)" testId="region-music" value={r.music} onCommit={(v) => edit('Set music', (x) => (x.music = v.trim()))} />
       <label className="field">
@@ -251,12 +266,14 @@ function SceneInspector() {
   };
   const mapControls2D = (
     <>
-      <fieldset data-testid="scene-map-size-2d">
-        <legend>Map size (cells)</legend>
-        <NumberField testId="scene-w" label="Width" min={4} max={256} value={doc.map.width} onCommit={(v) => resize(Math.round(v), doc.map.height)} />
-        <NumberField testId="scene-h" label="Height" min={4} max={256} value={doc.map.height} onCommit={(v) => resize(doc.map.width, Math.round(v))} />
-        <p className="hint">Growing the map adds grass; shrinking keeps the top-left part. Undo brings it back.</p>
-      </fieldset>
+      <details className="tw-card" open data-testid="scene-map-size-2d">
+        <summary><span>Map size (cells)</span></summary>
+        <div className="tw-card-body">
+          <NumberField testId="scene-w" label="Width" min={4} max={256} value={doc.map.width} onCommit={(v) => resize(Math.round(v), doc.map.height)} />
+          <NumberField testId="scene-h" label="Height" min={4} max={256} value={doc.map.height} onCommit={(v) => resize(doc.map.width, Math.round(v))} />
+          <p className="hint">Growing the map adds grass; shrinking keeps the top-left part. Undo brings it back.</p>
+        </div>
+      </details>
       <SelectField<GravityDir>
         testId="scene-gravity"
         label="Gravity pulls"
@@ -276,12 +293,14 @@ function SceneInspector() {
         />
       )}
       <p className="hint">{project?.project.compat?.blockPhysics ? 'Any object can have its own gravity (its Body settings). A switch or a rule can turn it while the game runs.' : 'Gravity in any direction needs "Bodies collide with every block" in Project settings -> Compatibility; this project plays with the older physics, where it always points down.'}</p>
-      <fieldset data-testid="scene-blocks-rules">
-        <legend>Blocks while playing</legend>
-        <CheckField testId="scene-blocks-runtime" label="The game may place and break blocks (a builder, a digging game)" value={doc.blockRules.runtime} onChange={(v) => doc.setBlockRules({ ...doc.blockRules, runtime: v })} />
-        {doc.blockRules.runtime && <NumberField testId="scene-blocks-limit" label="Most edits one run may make" min={1} max={100000} value={doc.blockRules.limit} onCommit={(v) => doc.setBlockRules({ ...doc.blockRules, limit: Math.round(v) })} />}
-        <p className="hint">Off, nothing changes the blocks while the game runs. On, Quick Actions "Place a block" and "Break a block" and the scripts' setBlock and breakBlock work, up to the limit; what they did is saved with the game.</p>
-      </fieldset>
+      <details className="tw-card" open data-testid="scene-blocks-rules">
+        <summary><span>Blocks while playing</span></summary>
+        <div className="tw-card-body">
+          <CheckField testId="scene-blocks-runtime" label="The game may place and break blocks (a builder, a digging game)" value={doc.blockRules.runtime} onChange={(v) => doc.setBlockRules({ ...doc.blockRules, runtime: v })} />
+          {doc.blockRules.runtime && <NumberField testId="scene-blocks-limit" label="Most edits one run may make" min={1} max={100000} value={doc.blockRules.limit} onCommit={(v) => doc.setBlockRules({ ...doc.blockRules, limit: Math.round(v) })} />}
+          <p className="hint">Off, nothing changes the blocks while the game runs. On, Quick Actions "Place a block" and "Break a block" and the scripts' setBlock and breakBlock work, up to the limit; what they did is saved with the game.</p>
+        </div>
+      </details>
     </>
   );
   return (

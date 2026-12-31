@@ -89,9 +89,9 @@ export function SpriteList({ onOpen, guard }: { onOpen(name: string): void; guar
       <ul className="sprite-rows">
         {shown.map((n) => (
           <li key={n}>
-            <button data-testid={`sprite-${n}`} className={`sprite-row${open === n ? ' on' : ''}`} onClick={() => onOpen(n)}>
+            <button data-testid={`sprite-${n}`} className={`sprite-row${open === n ? ' on' : ''}`} title={n} onClick={() => onOpen(n)}>
               {studio.assets.get(n) && <SpriteThumb data={studio.assets.get(n)!} />}
-              <span>{n}</span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n}</span>
               {(studio.meta.tags[n] ?? []).map((t) => (
                 <small key={t} className="tag">
                   {t}
@@ -198,7 +198,32 @@ export function StudioView() {
           <span className="grow" />
           <span className="hint">Space + drag or right-drag pans, wheel zooms.</span>
         </div>
-        <StudioCanvas />
+        <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <StudioCanvas />
+          {!doc && (
+            <div className="empty-scene-overlay" data-testid="studio-empty-cta">
+              <div className="empty-scene-card">
+                <h2>No sprite open</h2>
+                <p>Draw pixel or vector art from scratch, or import a PNG / Aseprite file into this project.</p>
+                <div className="empty-scene-actions">
+                  <button
+                    className="primary"
+                    data-testid="studio-empty-new"
+                    onClick={() => void studio.newSprite(`sprite_${studio.state.names.length + 1}`, 32, 48)}
+                  >
+                    + New sprite
+                  </button>
+                  <button
+                    data-testid="studio-empty-import"
+                    onClick={() => guard(() => void studio.importFile().then((n) => n && studio.openSprite(n)))}
+                  >
+                    Import PNG / Aseprite…
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
         <Timeline />
       </main>
       <aside className="studio-right">

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { C3D, makeTransform3D, type EntityData, type Mesh3D, type Transform3D } from '@tilewright/runtime';
 import { store, useApp } from '../app/store';
 import { Icon, type IconName } from '../components/Icons';
+import { prefabById } from '../tools/prefabs';
 
 function iconNameFor(e: EntityData): IconName {
   if (e.components.mocapAvatar) return 'person';
@@ -43,6 +44,8 @@ export function SceneTreePanel() {
   useApp((s) => s.docVersion);
   const selection = useApp((s) => s.selection);
   const mode = useApp((s) => s.mode);
+  const renderMode = useApp((s) => s.renderMode);
+  const is2D = renderMode === '2d';
   const prefabNames = useApp((s) => s.prefabNames);
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
@@ -52,7 +55,7 @@ export function SceneTreePanel() {
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
   const doc = store.doc;
-  if (!doc) return <div className="panel-body"><p className="hint">Open a scene to see its 3D Scene Tree.</p></div>;
+  if (!doc) return <div className="panel-body"><p className="hint">Open a scene to see its Scene Tree.</p></div>;
 
   const q = query.trim().toLowerCase();
   const filtered = q
@@ -77,6 +80,16 @@ export function SceneTreePanel() {
     setAddOpen(false);
   };
 
+  const add2DObject = (prefabId: string): void => {
+    const cx = Math.floor(doc.map.width / 2) + 0.5;
+    const cy = Math.floor(doc.map.height / 2) + 0.5;
+    const h = doc.map.inBounds(Math.floor(cx), Math.floor(cy)) ? doc.map.topHeight(Math.floor(cx), Math.floor(cy)) : 0;
+    const prefab = prefabById(prefabId, store.prefabs);
+    const added = doc.addEntities([prefab.make(cx, cy, h)], `Add ${prefab.label}`);
+    if (added[0]) store.select([added[0].id]);
+    setAddOpen(false);
+  };
+
   const importGltf = async (): Promise<void> => {
     setAddOpen(false);
     const rel = await store.importModel3D();
@@ -93,8 +106,17 @@ export function SceneTreePanel() {
   };
 
   const placePrefab = (prefabName: string): void => {
-    store.setRenderMode('3d');
-    store.placePrefab3D(prefabName, { parent: selectedId });
+    if (is2D) {
+      const cx = Math.floor(doc.map.width / 2) + 0.5;
+      const cy = Math.floor(doc.map.height / 2) + 0.5;
+      const h = doc.map.inBounds(Math.floor(cx), Math.floor(cy)) ? doc.map.topHeight(Math.floor(cx), Math.floor(cy)) : 0;
+      const prefab = prefabById(`prefab:${prefabName}`, store.prefabs);
+      const added = doc.addEntities([prefab.make(cx, cy, h)], `Place ${prefabName}`);
+      if (added[0]) store.select([added[0].id]);
+    } else {
+      store.setRenderMode('3d');
+      store.placePrefab3D(prefabName, { parent: selectedId });
+    }
     setPrefabOpen(false);
   };
 
@@ -135,7 +157,8 @@ export function SceneTreePanel() {
     const isSel = selection.includes(e.id);
     const isTabStop = (focusedId ? focusedId === e.id : selectedId ? selectedId === e.id : flatIds[0] === e.id);
     const mesh = e.components[C3D.Mesh3D] as Mesh3D | undefined;
-    const vis = mesh ? mesh.visible !== false : true;
+    const sprite2d = e.components.sprite as { visible?: boolean } | undefined;
+    const vis = mesh ? mesh.visible !== false : sprite2d ? sprite2d.visible !== false : true;
     return (
       <div key={e.id} role="none">
         <div
@@ -204,17 +227,19 @@ export function SceneTreePanel() {
               MOCAP
             </span>
           ) : null}
-          {mesh && (
+          {(mesh || sprite2d) && (
             <button
               className="scene-tree-vis"
               tabIndex={-1}
-              title={vis ? 'Hide 3D mesh' : 'Show 3D mesh'}
+              title={vis ? (mesh ? 'Hide 3D mesh' : 'Hide 2D sprite') : (mesh ? 'Show 3D mesh' : 'Show 2D sprite')}
               aria-label={vis ? `Hide ${fullName}` : `Show ${fullName}`}
               onClick={(ev) => {
                 ev.stopPropagation();
-                doc.updateEntities([e.id], 'Toggle 3D visibility', (ent) => {
+                doc.updateEntities([e.id], mesh ? 'Toggle 3D visibility' : 'Toggle visibility', (ent) => {
                   const m = ent.components[C3D.Mesh3D] as Mesh3D | undefined;
                   if (m) m.visible = !vis;
+                  const sp = ent.components.sprite as { visible?: boolean } | undefined;
+                  if (sp && !m) sp.visible = !vis;
                 });
               }}
             >
@@ -238,9 +263,9 @@ export function SceneTreePanel() {
             setAddOpen((v) => !v);
             setPrefabOpen(false);
           }}
-          title="Add a new 3D node (child of selected node if one is selected)"
+          title={is2D ? 'Add a new 2D object to this scene' : 'Add a new 3D node (child of selected node if one is selected)'}
         >
-          + 3D Node
+          {is2D ? '+ 2D Object' : '+ 3D Node'}
         </button>
         <button
           data-testid="btn-add-3d-prefab"
@@ -270,7 +295,28 @@ export function SceneTreePanel() {
         </button>
       </div>
 
-      {addOpen && (
+      {addOpen && is2D && (
+        <div className="tw-inline-menu" data-testid="scene-tree-add-2d-menu">
+          <div className="tw-pop-label">2D Basics</div>
+          <div className="tw-pop-grid">
+            <button data-testid="tree-add-2d-player" onClick={() => add2DObject('player')}>Player Start</button>
+            <button data-testid="tree-add-2d-crate" onClick={() => add2DObject('crate')}>Crate</button>
+            <button onClick={() => add2DObject('pillar')}>Pillar</button>
+            <button onClick={() => add2DObject('goal')}>Goal</button>
+          </div>
+          <div className="tw-pop-label" style={{ marginTop: 6 }}>Logic &amp; Props</div>
+          <div className="tw-pop-grid">
+            <button onClick={() => add2DObject('plate')}>Pressure Plate</button>
+            <button onClick={() => add2DObject('gate')}>Gate</button>
+            <button onClick={() => add2DObject('lever')}>Lever</button>
+            <button onClick={() => add2DObject('zone')}>Trigger Zone</button>
+            <button onClick={() => add2DObject('rock')}>Rock</button>
+            <button onClick={() => add2DObject('bush')}>Bush</button>
+          </div>
+        </div>
+      )}
+
+      {addOpen && !is2D && (
         <div className="tw-inline-menu">
           <div className="tw-pop-label">Characters &amp; 2D-in-3D</div>
           <button className="tw-pop-item" onClick={() => addNode('humanoid')}><Icon name="person" size={14} /> 3D Mocap Humanoid</button>
@@ -334,15 +380,15 @@ export function SceneTreePanel() {
       <input
         className="scene-tree-filter"
         type="search"
-        aria-label="Filter 3D nodes and tags"
-        placeholder="Filter 3D nodes & tags..."
+        aria-label={is2D ? 'Filter 2D objects and tags' : 'Filter 3D nodes and tags'}
+        placeholder={is2D ? 'Filter 2D objects & tags...' : 'Filter 3D nodes & tags...'}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
 
-      <div className="scene-tree-list" role="tree" aria-label="3D Scene Tree">
+      <div className="scene-tree-list" role="tree" aria-label={is2D ? '2D Scene Tree' : '3D Scene Tree'}>
         {roots.length === 0 ? (
-          <p className="hint">No nodes yet. Click "+ 3D Node" to build your 3D world.</p>
+          <p className="hint">{is2D ? 'No objects yet. Click "+ 2D Object" to start building your scene.' : 'No nodes yet. Click "+ 3D Node" to build your 3D world.'}</p>
         ) : (
           roots.map((n) => renderNode(n, 0))
         )}
@@ -355,7 +401,7 @@ export function SceneTreePanel() {
         </div>
       )}
 
-      {selectedId && (
+      {selectedId && !is2D && (
         <div className="scene-tree-parent">
           <label>
             <span style={{ color: 'var(--muted)' }}>Parent:</span>

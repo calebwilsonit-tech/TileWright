@@ -46,7 +46,7 @@ export function FlowMap({ doc }: { doc: UiDoc }) {
       <svg ref={svg} width={extent.w} height={extent.h}>
         <defs>
           <marker id="flow-arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
-            <path d="M0,0 L10,4 L0,8 z" fill="#9fb4ff" />
+            <path d="M0,0 L10,4 L0,8 z" fill="var(--accent)" />
           </marker>
         </defs>
         {edges
@@ -64,8 +64,8 @@ export function FlowMap({ doc }: { doc: UiDoc }) {
             const d = self ? `M ${a.x + W / 2} ${a.y} c 40 -30 40 30 0 0` : `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`;
             return (
               <g key={i} data-testid="ui-flow-edge">
-                <path d={d} fill="none" stroke="#9fb4ff" strokeWidth={2} markerEnd="url(#flow-arrow)" />
-                <text x={mx} y={my + 14} fill="#cfd6ff" fontSize={11} textAnchor="middle">
+                <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2} markerEnd="url(#flow-arrow)" />
+                <text x={mx} y={my + 14} fill="var(--fg)" fontSize={11} textAnchor="middle">
                   {e.label}
                 </text>
               </g>
@@ -73,14 +73,14 @@ export function FlowMap({ doc }: { doc: UiDoc }) {
           })}
         {doc.screens.map((s) => (
           <g key={s.id} data-testid={`ui-flow-screen-${s.name}`} onPointerDown={(e) => drag(e, s.id)} onDoubleClick={() => designer.set({ screenId: s.id, mode: 'layout' })} style={{ cursor: 'move' }}>
-            <rect x={s.mapX} y={s.mapY} width={W} height={H} rx={8} fill={s.id === screenId ? '#32406e' : '#252a38'} stroke={s.id === screenId ? '#ffd34a' : '#5a6385'} strokeWidth={2} />
-            <text x={s.mapX + W / 2} y={s.mapY + 24} textAnchor="middle" fill="#fff" fontSize={14} fontWeight={700}>
+            <rect x={s.mapX} y={s.mapY} width={W} height={H} rx={8} fill={s.id === screenId ? 'var(--accent)' : 'var(--panel-2)'} stroke={s.id === screenId ? 'var(--focus)' : 'var(--line)'} strokeWidth={2} />
+            <text x={s.mapX + W / 2} y={s.mapY + 24} textAnchor="middle" fill={s.id === screenId ? 'var(--accent-fg)' : 'var(--fg)'} fontSize={14} fontWeight={700}>
               {s.name}
             </text>
-            <text x={s.mapX + W / 2} y={s.mapY + 42} textAnchor="middle" fill="#aab" fontSize={11}>
+            <text x={s.mapX + W / 2} y={s.mapY + 42} textAnchor="middle" fill={s.id === screenId ? 'var(--accent-fg)' : 'var(--muted)'} fontSize={11}>
               {[s.opensOnStart ? 'opens first' : '', screenPauses(s) ? 'pauses the game' : '', screenBlocksInput(s) && !screenPauses(s) ? 'takes the buttons' : ''].filter(Boolean).join(' · ')}
             </text>
-            {s.opensOnStart && <circle cx={s.mapX - 8} cy={s.mapY + H / 2} r={6} fill="#6fe08a" />}
+            {s.opensOnStart && <circle cx={s.mapX - 8} cy={s.mapY + H / 2} r={6} fill="var(--good, #3fb950)" />}
           </g>
         ))}
       </svg>

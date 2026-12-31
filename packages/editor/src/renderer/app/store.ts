@@ -945,7 +945,7 @@ class AppStore {
   /** Capture a 480x270 JPEG thumbnail of the live viewport into `.tilewright/thumbnail.jpg` for the Home Hub. */
   async captureProjectThumbnail(): Promise<boolean> {
     const p = this.state.project;
-    if (!p || this.state.screen !== 'editor') return false;
+    if (!p || this.state.screen !== 'editor' || this.state.workspace !== 'world') return false;
     try {
       let base64: string | null = null;
       if (this.isProject3D() || this.state.renderMode === '3d') {
@@ -972,6 +972,8 @@ class AppStore {
             const sh = th / scale;
             const sx = (img.width - sw) / 2;
             const sy = (img.height - sh) / 2;
+            ctx.fillStyle = '#14161b';
+            ctx.fillRect(0, 0, tw, th);
             ctx.drawImage(img, sx, sy, sw, sh, 0, 0, tw, th);
             const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
             const comma = dataUrl.indexOf(',');
