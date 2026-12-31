@@ -1,5 +1,233 @@
 # Changelog
 
+## 0.11.0 (2026-12-31)
+
+- Update README for v0.11.0 release
+- Document api.net, api.ai, and api.features in plugin extension-points docs
+- Improve studio UI workflows and courtyard tutorial
+- Check and link project scripts, fix runtime visuals and validate 3D exports
+- Use standard URL(import.meta.url) for rally-car.glb so Playwright Node loader parses all E2E specs
+- Preserve alpha-cutout textures on wind custom shadow materials
+- Add automatic GPU wind for foliage, hair and clothing with scene and mesh controls
+- Base target assignment on saved.hasBody so face-only full captures preserve modelClip
+- Close remaining video_to_animation post-save, undo, containment, mocap ownership, and detection edge cases
+- Harden video_to_animation safety, TOCTOU containment, mocap ownership, lazy loading, and seek/trim handling
+- Add video_to_animation AI/MCP tool, trim + SLERP seamless looping, and 55-bone Mocap Studio support
+- README: update Desert Rally in-editor car screenshot
+- Remove 10m floor in skyDomeScaleForCamera so very small far planes never clip sky
+- Skip impossible component queries and stop physics sweeps at immediate contact
+- Enforce template path/symlink containment, keep sky dome inside camera far plane, and guard IBL generation
+- Desert Rally: wire code-built rally car GLB, fix vehicle rest stability and 3D lighting/LOD defects
+- Pace exported 3D frames against GPU completion and verify distinct draws after releasing editor scene
+- Avoid rendering the hidden game canvas and competing editor during outfit export checks
+- Overlap garment reads and LOD updates while preserving layer order and cleanup
+- README: show botanical oak tree and berry shrub foliage with LODs
+- Harden local 3D drawing prep, Comfy OOM/retry handling, foliage fallbacks, and leaf-card reduction
+- Click the scaled SVG group so its own text remains a valid pointer target
+- Target scaled state cards, exercise both dialog exits, use hosted game GL and trim per-villager allocations
+- Wire universal triangle reduction across asset kinds and add botanical leaf-card foliage
+- Fix local object turnaround, projection alignment, depth bleed, and stderr filter
+- Wait for first full draw/RAF cycle before bounded E2E tick-rate checks
+- Allow Windows TokenOwner alongside TokenUser in ACL ownership assertion
+- Fix Windows MCP ACL lockdown, textured cliff skirts, and E2E coverage
+- README: show redesigned Home hub and studio UI; invalidate shader read token on edit
+- Enforce thumbnail containment, skip discard capture, and clean up dock/shader lifecycles
+- Compute creature pre-deformation protection mask at full atlas resolution
+- Click template card in packaged-export E2E and poll exported game ticks
+- Fix base-body validation, underwear/creature masking, and mark parsing
+- Keep launch selections visible, respect modal focus and verify persisted dock widths
+- Batch flat ground on mixed maps, eliminate Play DOM thrash, and stabilize cylinder colliders
+- Simplify flat terrain geometry and throttle idle 3D editor renders
+- Polish narrow docks, Mocap controls, terrain brush, Face3D sliders, Panels menu, Tutorial thumb, and 3D hint
+- Cache 2D terrain/shape textures and fix remaining Windows E2E races
+- Fix remaining Linux and Windows CI failures
+- Implement UI review v2 fixes across inspector, docks, modals, Home, shaders, and tools
+- Exclude 3D trigger sensors in character, spring-arm, and wheel queries
+- Honor Electron's native MCP switches and diagnose session startup
+- Use Electron's Windows PID and clean up stray test apps
+- Synchronize E2E actions and capture Windows startup diagnostics
+- Update e2e selectors, snapshots, and cellToClient margin for redesigned viewport
+- Ease muscular shaping near wrists, calm muscular normal depth, soften scars
+- Update e2e selectors for redesigned layout and add ui-redesign e2e tests
+- Polish modal z-index, Light-theme badge contrast, dock sizing, and compat sample thumb
+- Add thumbnail Asset Browser, empty-scene CTA, 2D/3D separation, and SVG icons
+- Add Editor menu bar, slim toolbar, 6-panel layout, and full-size Tools tabs
+- Redesign Home page as Hub with continue banner, templates, and thumbnails
+- Capture and serve real project and sample thumbnails for Home Hub
+- Add monochrome SVG icon set and orange-accent dark/light theme styles
+- Pictures are told left and right as they see it, and scars as healed ones
+- Add e2e regression tests for four UI bugs
+- Show plain idle prompt in Code Watch pane when not playing
+- Close 2D tutorial across projects and show 3D Scene Tree for 3D projects
+- Use theme tokens in ModelImporterModal and SceneTreePanel
+- Fix accessibility palette event collision and Escape in command palette
+- Bodies follow the words for build and skin
+- Creatures' base bodies get the same even skin
+- Calmer base bodies: no warts, overhang, slit navel, wrinkles or neck ridge
+- README: outfits
+- Remove duplicate Pixi rendering and preserve Windows path aliases
+- Fix profile-scoped MCP discovery and wait for E2E state changes
+- Synchronize E2E input and preserve the Linux snapshot canvas size
+- Stabilize Electron startup and software rendering on CI
+- Clothes in games: docs, changelog and the look marker tested in Blender
+- Run the full Electron suite in parallel CI shards
+- Clothes in finished games: known slots, saved outfits, dressed lighter copies, no leaked buffers
+- Garment files keep project paths only, and older hair and skin look as they did
+- Keep the MCP download fixture pending until canceled
+- Fix hosted Electron rendering and Windows CI failures
+- Lighter copies: a clean neck line, painted skin where the full body was covered; garments: no holes at thick arms, no cut edge seen inside a jacket
+- README: the asset tools are in the main branch now
+- Garments: a slimmer boot toe that keeps its shape, laces that stay on a narrow ankle
+- Garments: jeans that fit and taper, laced boots with a welt and a heel, shirts that give way to the arms, no mirror scraps in armpits
+- Lighter copies: an open edge stays where it was, and what a neck covers is not baked black
+- Hair cards are lit as hair: soft ends without holes in the canvas, light that goes round and through, shine along the strands; painted scalps no longer glow red; garments have a lining
+- Garments: cloth crushed into itself is eased flat
+- Outfits: end-to-end test through MCP, the Inspector and a running game; docs; the limb test names its colour
+- Garments: stout bodies. The arms make room for the cloth, sharp skin no longer dents it, a sleeve's end leaves the flank whole, lighter meshes hang on the right bones
+- Garments: sleeves end where a ball of a hand begins, a wide skirt stays out of the sleeves, flat faces keep one colour at openings
+- Drawn characters: mitten hands are no longer inside out
+- Outfits: no cracks between flat faces, no slivers of big ones, and more kept where one can look in under a jacket
+- Outfits: an inner layer goes under the folds of the cloth over it, not only at its own corners
+- Docs: clothes
+- Outfits: tests of the garment tools and their cards
+- Outfits: actions for event rows, and tests of dressing, clinging and hems on boots
+- Garments: shade cloth as it lies opened, not as it is crushed; hems end above the instep
+- Outfits: worn in the editor, by scripts and by the assistant; inner layers go along with the cloth over them
+- Asset tools: make, fit and list garments, from the command line too
+- Runtime: a model can wear garments, tucked under each other and taken off again
+- Garments: cut to a body, dropped onto it with a cloth solver, painted (first working piece)
+- README: a locally made character
+- Base bodies: accept a plain 'a man of thirty-five' as an adult age
+- Base bodies: only words and numbers that are understood, checked by the worker too
+- Male base bodies: flat nipples of a real size, and a face in the body's tone
+- Base bodies to put clothes on, and bare necks without a seam
+- Generated people get built hands with separate fingers, and arms that hang
+- Lighter levels keep full hair and separate fingers
+- Improve local object generation with multi-view references
+- The paired-window test waits for the save it checks
+- A test for hair in lighter levels; the memory a character needs
+- Local characters: no hair where the portrait shows skin, a level collar at the back, whole strands in lighter levels, painting within 15 GB
+- Local characters: closing a surface goes a size coarser when the graphics card is full; memory needs measured
+- Local characters: the colour step reads the form's picture features, 3 GB less memory and a third faster
+- Local characters: light hair keeps its own colour, crowns close, loose scraps go
+- Local characters: strand cards replace the hair shell; painting takes less memory; each step within 14 GB of RAM and 4 GB of swap
+- WIP: hairlines taper, no hair on ears, collar lining smooth
+- WIP: the body sized by its picture, collars lined, hair kept off ears and forehead
+- WIP: heads as deep as they should be, necks of their own shape, hair as strand cards led by the pictures
+- Local models: RAM and swap share one 21 GB allowance; measured time and memory in the docs
+- Local characters: the real-Blender test goes through the recipe and edit_model
+- Local models may use 6 GB of swap beside their RAM cap, and say so when memory runs out
+- Docs: edit_model says it turns the face of a local character
+- Local characters: a stored head without a body finishes without clips
+- Generated hair: the painter is told the shade the portrait has
+- Generated bodies: the neck is known by the face's skin, a hand misread as bent back is looked at again, no cropped hair under the generated one
+- Generated hair: the red shadow behind the ears is skin
+- Generated heads: lids open as far as in the picture, not as misread off blank eyes
+- Local characters: a real-Blender test of finish and face sliders; the old body-under-procedural-head path is gone
+- Generated faces: end-to-end tests with fakes, and docs
+- Local characters run the new stages from CLI, editor, MCP and assistant; face sliders on the finished file
+- Local characters: the generated head, hair and body on the engine's moving head
+- Warn in every generation frontend when a baked level exceeds its triangle target
+- Import generated bodies before building face materials so Blender can set up all glTF inputs
+- Leave chin clearance for lower teeth on drawn sheets without a specified mouth position
+- Test the interactive CLI lifecycle, drawing inputs and full offline pipeline sequencing without downloads
+- Stage local meshes on the checked disk, fit the collar and exercise rig and viewport LODs in Blender
+- Harden install readiness and resumable fetches, expose CLI shortcuts and support full drawn sheets
+- Exercise the independent consent window and model lifecycle from MCP and fix offline levelling
+- Record the verified new-project compatibility flag in generated template hashes
+- Bake measured per-level textures and load compatible GLB distance tiers without merging UVs
+- Route text and drawing generation through procedural recipes or the offline FLUX, Pixal3D and Direct3D worker
+- Manage an optional pinned Linux generation environment with independent licence approval, controls and hardware checks
+- Feet that would dig into the floor roll less; two whole casts are tested in the editor
+- Every generated character, face and creature keeps one recipe beside it, with sliders and colours the editor and edit_model can change
+- Collars fit the neck, wrists stay covered, and the walk check no longer counts legs in an open hem
+- Measured heads wear a real body: anatomy, clothes grown from it, bare feet, five peoples; the crude lofted bodies and old heads are gone
+- Every example character has a body; clips are checked for the floor, sliding feet and limbs through clothes; teeth in a wide jaw are no false alarm
+- Drawn characters have the whole skeleton, hands with fingers, shoes and boots, hems that hang with the legs, and idle, walk and run; render_model shows moments of a clip
+- One set of looks in the engine, not two that both drew the ink line
+- Documents say what is checked in a mouth, and goblin lock saved with the mended mouth
+- The tongue is fitted five times faster and comes out fuller: the real check decides, and a tight mouth gets a slimmer tongue first
+- Tongue lies behind teeth that stand back; grim style's teeth a little shorter
+- The tongue also keeps clear of the front teeth; cheek lift is a setting
+- Every shipped head is tested for a tongue or tooth through the lips; smiles no longer fold the skin at the corners
+- Tongue and teeth stay behind the lips: laid on the real lips of every head, checked in 710 poses, and a face that pokes through is refused
+- Keep the graph canvas visible in a low dock; fix a race in the build test
+- Fix the second review's findings on the asset tools and dynamic dirt
+- Straighter knees and cleaner lofted feet
+- Tests: choose the projects folder before reopening a copy from it
+- Humanoid styles keep the stylised and cartoon heads themselves, now the face recipe has other kinds
+- Characters no longer stop on the invisible floor when a new game's ground defines where they stand
+- Characters rest with a still face in every game, an end-to-end test from sheet to 3D view, and docs
+- Toon shade tint and unlit materials are drawn in the engine
+- The engine draws toon light, ink lines, plain colour and skin light where a model asks for them; example characters, tested in Blender
+- Docs and prompt for the character tools, face3d, clips and material looks
+- Eyes stay out of toon bands; ink line set back so it does not show through creases
+- Asset tools: read a drawing, make a character from a sheet, compare the two, save a style; elf, orc and alien heads
+- Three more styles, a band piece, and outlines given clockwise no longer run round twice
+- Keep approved MCP plans across built-in chat resets
+- Harden MCP discovery, approvals, and assistant file boundaries
+- Asset tools: rewriting an identical script needs no "replace"; dirt test waits for the model
+- Editor: change and rebuild a generated model from the Inspector with undo; assistant cards; end-to-end test of clips, face and rebuild
+- Character sheets: styles as files, a guide to writing them, two styles
+- Drawings: read one into outlines, build a character on them, and compare the two from the same place
+- Asset tools: fix the review's findings on approval, kept files, overwriting and the CLI
+- Engine: imported clips play and cross-fade, pose retargeting works on any rest pose, face shapes from scripts and capture, toon and ink looks
+- Restore the API name lists, re-recorded by mistake
+- Merge follow-up: the new face layout, its settings list, sub-package copying, and toon/ink as material extras
+- Drawn characters: a sheet of outlines, features and a style becomes a head with 52 face shapes
+- Character recipe fields from the head recipe's own settings list; recipe tests
+- Character styles: shoulders, toes, stoop, ink outline and flat facet colours
+- Dynamic dirt: a seeded dirt mask, one how-dirty value per object, gathered by driving and washed by water and rain
+- Test: the splash default for new and older games
+- Older projects keep the "Made with Tilewright" card off
+- Drive installed 3D startup through the visible editor
+- Index the MCP guide and harden packaged smoke cleanup
+- Preserve pending MCP proposals across editor saves
+- Document MCP setup and exercise live and packaged editors
+- Face recipe: one contract for every kind of head; the measured one behind it, and the goblin locked
+- Expand shared 3D, project, and play tools
+- Restore legacy 3D physics behavior and keep queries current
+- Character recipe: wear the face recipe's head; styles as data, with a lofted body kit
+- Assistant realism: undo only its own change, keep edits made while waiting, refuse what a model ignores
+- Model recipes: a character tool and settings kept beside generated models
+- Bridge stdio MCP calls into Tilewright’s assistant
+- Face recipe: styles as one fold-free map of the measured head, with checks on every result
+- Character recipe: art style and body proportions as inputs
+- README: newer rally car render
+- Character recipe: hair in locks, a cleaner hairline and half the triangles
+- make_face: the face recipe as an asset tool, from settings to a GLB
+- Character recipe: body, hands, clothes, skeleton, skin weights and clips
+- Face recipe: thicker nostril walls, nose-to-cheek valley, softer brows, a cropped head of hair
+- Asset tools: keep a script's extra GLBs (LODs), and test the tools end to end
+- Face recipe: 52 face shapes, teeth, tongue, painted skin, brows and lashes
+- Face recipe: a measured head surface with lid, lip, nostril and ear loops
+- Character recipe: a head sculpted, textured and face-animated in code
+- Assistant: read the 3D look and make a scene realistic
+- README: show the first asset made with the engine's asset tools
+- Stand bodies on the ground, and sample terrain on the drawn triangles
+- Ask in the main process before the window runs a model script
+- Asset tools: managed Blender, a typed tool layer, CLI and assistant tools
+- Document 3D physics and vehicles
+- Vehicle inspector, and a Desert Rally that drives as a real car
+- Replace the 3D physics with Rapier and add raycast vehicles
+- Fix the remaining end-to-end failures on Linux
+- Automated runs answer the unsaved-work and script-trust prompts (development builds only)
+- Fix bugs found by the test run and the review
+- Update compatibility and headless test coverage
+- Teleports and respawns move 3D objects too
+- Keep restricted script sources out of editor compilation paths
+- Remember script trust for the canonical project folder
+- Keep playback controls visible at desktop widths
+- Fix toolbar, 2D workspace and tutorial tool visibility
+- Guard project transitions and require project script trust
+- Separate assistant and plugin provider credentials
+- Export: the game's Steam app ID, motion-capture files only when the webcam is used, zips without a zip program
+- Travel between 3D scenes: arrive at the asked place and take the new scene's terrain, sky, fog and lights
+- Keep a 3D player's position and facing in save games; test that the starters export
+- Fix test project isolation and editor navigation
+- Make lint pass: skip vendored MediaPipe files and fix the remaining errors
+- Realism kit, visible light beams, Desert Rally starter, pad legends, project fonts, kept values and rain
+
 ## Unreleased
 
 - **Characters in any style, from a drawing or from words**: `make_character` builds a 3D character from a sheet of outlines, features and a style, never from a human base. `read_drawing` numbers the shapes of a drawing so that they become the model's shapes, `compare_drawing` lays the model over it and says what to correct, and `save_style` keeps how something is drawn for other characters. Every one has the 52 ARKit face shapes, bones and about 30 sliders. Five styles and seven example characters come with it. See docs/asset-tools.md.
