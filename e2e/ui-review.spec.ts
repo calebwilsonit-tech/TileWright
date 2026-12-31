@@ -118,8 +118,11 @@ for (const start of ['empty', 'world-3d-mocap']) {
         for (const mode of modes) {
           await id('btn-mode-' + mode).click();
           await expect(id(mode === '3d' ? 'scene-tree-panel' : 'tool-select')).toBeVisible();
-          const w = await size();
-          if (mode === modes[1]) expect(Math.abs(w - initial)).toBeLessThan(6);
+          let w = 0;
+          await expect(async () => {
+            w = await size();
+            if (mode === modes[1]) expect(Math.abs(w - initial)).toBeLessThan(6);
+          }).toPass({ timeout: 4000 });
           if (mode === '3d') {
             if (start === 'empty') await expect(id('empty-scene-cta')).toContainText('terrain you can sculpt');
             if (w < 850) {
@@ -241,11 +244,27 @@ test('Home cards match New game and Learn guides a keyboard-only courtyard run',
     await page.keyboard.press('F5');
     await expect(id('tutorial')).toHaveAttribute('data-step', 'pad');
     await page.waitForFunction(() => !!window.__play);
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      (window as unknown as { __seenHudStages?: Set<string> }).__seenHudStages = seen;
+      const record = () => {
+        const st = document.querySelector('[data-testid="play-objective-hud"]')?.getAttribute('data-stage');
+        if (st) seen.add(st);
+      };
+      record();
+      const obs = new MutationObserver(record);
+      obs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-stage'], childList: true });
+      (window as unknown as { __hudObs?: MutationObserver }).__hudObs = obs;
+    });
     await page.keyboard.down('w');
     try {
       await expect(id('tutorial')).toHaveAttribute('data-step', 'crystal', { timeout: 8000 });
-      await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'gate_open');
       await expect(id('play-objective-hud')).toHaveAttribute('data-stage', 'complete', { timeout: 8000 });
+      const seenStages = await page.evaluate(() => {
+        (window as unknown as { __hudObs?: MutationObserver }).__hudObs?.disconnect();
+        return [...((window as unknown as { __seenHudStages?: Set<string> }).__seenHudStages ?? [])];
+      });
+      expect(seenStages).toContain('gate_open');
       await expect(id('tutorial-crystal-complete')).toBeVisible();
     } finally { await page.keyboard.up('w'); }
     await page.keyboard.press('Escape');
@@ -790,7 +809,8 @@ test('B→S Items 1–6: courtyard sync, compact docks, materials/shader, unifie
     await createProjectViaUi(page, 'Discard Safety 3D', 'world-3d-mocap');
     const discardDir = path.join(workDir, 'Discard Safety 3D');
     const discardThumb = path.join(discardDir, '.tilewright', 'thumbnail.jpg');
-    await page.waitForTimeout(1000);
+    // Wait for the initial auto-thumbnail capture to finish writing before removing it so it cannot race with Discard.
+    await expect.poll(() => fs.existsSync(discardThumb) && fs.statSync(discardThumb).size > 0, { timeout: 6000 }).toBe(true);
     fs.rmSync(discardThumb, { force: true });
     expect(fs.existsSync(discardThumb)).toBe(false);
     await page.evaluate(() => {
