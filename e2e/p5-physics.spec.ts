@@ -144,7 +144,7 @@ test('a running script raycasts geometry and height edits in the current tick', 
       if (!platform) return;
       const trace = (x: number, z: number) => game.physics3d.raycast({ x, y: 10, z }, { x: 0, y: -1, z: 0 });
       game.vars.oldPlatform = trace(5.5, 18.5)?.entity?.name ?? '';
-      if (game.vars.movePlatform) platform.set('transform3d', { ...platform.get('transform3d'), x: 8.5 });
+      if (game.vars.movePlatform) platform.set('transform3d', { ...platform.get<{ x: number; y: number; z: number }>('transform3d'), x: 8.5 });
       game.vars.previousSpot = trace(5.5, 18.5)?.entity?.name ?? '';
       game.vars.newSpot = trace(8.5, 18.5)?.entity?.name ?? '';
       game.vars.tile = trace(16.5, 18.5)?.point.y ?? -1;
