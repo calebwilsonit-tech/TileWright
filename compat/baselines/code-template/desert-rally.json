@@ -8,7 +8,7 @@
   },
   "scenes": {
     "scenes/main.scene.json": {
-      "entities": 32,
+      "entities": 62,
       "map": "df6d0c0e86a47ec5",
       "loadProblems": [],
       "roundTrip": true,
@@ -21,8 +21,8 @@
               "y": 52,
               "h": 0
             },
-            "entities": 32,
-            "world": "37a3a29090bfdcfe",
+            "entities": 62,
+            "world": "97e71e5b65ca8dcc",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -33,8 +33,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -45,8 +45,8 @@
               "y": 52.017,
               "h": 1.001
             },
-            "entities": 32,
-            "world": "93b2e54688ec391b",
+            "entities": 62,
+            "world": "bb1559fb310a47eb",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -57,8 +57,8 @@
               "y": 53.913,
               "h": 0.998
             },
-            "entities": 32,
-            "world": "154cce6e9430ca90",
+            "entities": 62,
+            "world": "548d6e8857199bf5",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -69,8 +69,8 @@
               "y": 54.177,
               "h": 1.009
             },
-            "entities": 32,
-            "world": "3dfabc418fc57dca",
+            "entities": 62,
+            "world": "52476fb7dc4dc019",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -81,8 +81,8 @@
               "y": 53.379,
               "h": 1
             },
-            "entities": 32,
-            "world": "3fe6afaf7afdc435",
+            "entities": 62,
+            "world": "874c5578e9613120",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -93,8 +93,8 @@
               "y": 53.266,
               "h": 2.4
             },
-            "entities": 32,
-            "world": "b1f3bc6fb0511084",
+            "entities": 62,
+            "world": "f7f6c05a0ce61e78",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -105,8 +105,8 @@
               "y": 53.266,
               "h": 1.022
             },
-            "entities": 32,
-            "world": "3641c4e376a8fbf8",
+            "entities": 62,
+            "world": "a71fff81b62552e6",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -117,8 +117,8 @@
               "y": 53.266,
               "h": 1.014
             },
-            "entities": 32,
-            "world": "0bc1e8c975566bb1",
+            "entities": 62,
+            "world": "c742b7ce73b8c3ba",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -129,8 +129,8 @@
               "y": 53.266,
               "h": 1.014
             },
-            "entities": 32,
-            "world": "0bc1e8c975566bb1",
+            "entities": 62,
+            "world": "c742b7ce73b8c3ba",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -141,8 +141,8 @@
               "y": 51.451,
               "h": 0.995
             },
-            "entities": 32,
-            "world": "41bef2e1a6fe34e7",
+            "entities": 62,
+            "world": "c00bde9dea275a85",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -153,8 +153,8 @@
               "y": 50.08,
               "h": 0.999
             },
-            "entities": 32,
-            "world": "7c743a2422624817",
+            "entities": 62,
+            "world": "29de2be2b094e903",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -165,8 +165,8 @@
               "y": 50.08,
               "h": 0.999
             },
-            "entities": 32,
-            "world": "7c743a2422624817",
+            "entities": 62,
+            "world": "29de2be2b094e903",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           }
@@ -182,8 +182,8 @@
               "y": 52,
               "h": 0
             },
-            "entities": 32,
-            "world": "37a3a29090bfdcfe",
+            "entities": 62,
+            "world": "97e71e5b65ca8dcc",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -194,8 +194,8 @@
               "y": 52,
               "h": 0.971
             },
-            "entities": 32,
-            "world": "ddaeace06e18e448",
+            "entities": 62,
+            "world": "d8346eed9262c1ad",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -206,8 +206,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -218,8 +218,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -230,8 +230,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -242,8 +242,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -254,8 +254,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           },
@@ -266,8 +266,8 @@
               "y": 52,
               "h": 0.985
             },
-            "entities": 32,
-            "world": "e648cd5280105af2",
+            "entities": 62,
+            "world": "245d0e93c7807130",
             "vars": "0e6bf79c0b086ece",
             "screen": ""
           }
@@ -289,7 +289,7 @@
     "files": {
       "assets/models/rally-car.glb": "2210c23ecdb58c63",
       "project.json": "cfd7bf7a82045a1d",
-      "scenes/main.scene.json": "7b6c795179fa0a0b"
+      "scenes/main.scene.json": "4a15ea3948fc5da9"
     },
     "manifest": "489c56294d66f87a",
     "settingsProblems": []
