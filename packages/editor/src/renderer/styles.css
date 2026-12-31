@@ -3680,6 +3680,9 @@ button.primary {
 /* ---- Compact dock full-name readout for Assets ---- */
 .asset-readout {
   flex: none;
+  height: 2.5em;
+  box-sizing: border-box;
+  overflow: auto;
   font-size: 11.5px;
   color: var(--fg);
   background: var(--panel-2);
@@ -3689,6 +3692,7 @@ button.primary {
   white-space: normal;
   word-break: break-word;
 }
+.asset-readout:empty { visibility: hidden; }
 
 /* ---- 3D Keyframe Animator (theme-unified across Dark & Light) ---- */
 .anim3d-view {

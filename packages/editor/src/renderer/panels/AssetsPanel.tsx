@@ -284,11 +284,9 @@ export function AssetsPanel() {
         )}
       </div>
 
-      {activeAssetLabel && (
-        <div className="asset-readout" data-testid="asset-readout" aria-live="polite">
-          {activeAssetLabel}
-        </div>
-      )}
+      <div className="asset-readout" data-testid="asset-readout" aria-live="polite">
+        {activeAssetLabel}
+      </div>
 
       {data && (
         <div className="asset-detail" style={{ borderTop: '1px solid var(--line)', paddingTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
