@@ -166,6 +166,10 @@ export class Viewport3DController {
         this.renderer3d.syncWorld(this.editWorld, 0, false);
       }
 
+      if (this.gizmo?.object && !this.isInSceneGraph(this.gizmo.object)) {
+        this.gizmo.detach();
+        this.gizmoHelper.visible = false;
+      }
       this.renderer3d.render();
       const capture = canvas.toDataURL('image/png');
       return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
@@ -413,7 +417,7 @@ export class Viewport3DController {
     const primaryId = entityIds[0];
     if (primaryId !== undefined) {
       const obj = this.renderer3d.getEntityObject(primaryId);
-      if (obj) {
+      if (obj && this.isInSceneGraph(obj)) {
         this.gizmo.attach(obj);
         this.gizmoHelper.visible = true;
         return;
@@ -421,6 +425,15 @@ export class Viewport3DController {
     }
     this.gizmo.detach();
     this.gizmoHelper.visible = false;
+  }
+
+  private isInSceneGraph(obj: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur === this.renderer3d.scene) return true;
+      cur = cur.parent;
+    }
+    return false;
   }
 
   private commitGizmoTransform(): void {
@@ -799,6 +812,9 @@ export class Viewport3DController {
       }
     }
 
+    if (this.gizmo?.object && !this.isInSceneGraph(this.gizmo.object)) {
+      this.syncGizmoState();
+    }
     this.renderer3d.render();
   }
 

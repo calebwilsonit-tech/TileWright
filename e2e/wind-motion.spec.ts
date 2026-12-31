@@ -115,7 +115,8 @@ test('scene wind moves leaf cards, skinned hair and cloth, with pinned roots and
       doc.removeEntities(doc.entities.slice(2).map((e) => e.id));
       doc.updateEntities(['e1', 'e2'], 'Wind study', (e) => {
         const camera = e.id === 'e2';
-        Object.assign(e.components.transform3d as object, { x: 60, y: camera ? 9.8 : 8, z: camera ? 58 : 50 });
+        // The pixel regions below are defined in the fixture's unrotated coordinates.
+        Object.assign(e.components.transform3d as object, { x: 60, y: camera ? 9.8 : 8, z: camera ? 58 : 50, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1 });
         if (camera) Object.assign(e.components.camera3d as object, { projection: 'orthographic', orthoSize: 2.2, zoom: 1, followMode: 'fixed' });
         else {
           delete e.components.mocapAvatar;

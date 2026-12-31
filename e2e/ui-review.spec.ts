@@ -81,7 +81,14 @@ for (const start of ['empty', 'world-3d-mocap']) {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await createProjectViaUi(page, 'Dock round trip', start);
       const size = async () => {
-        await page.waitForTimeout(250);
+        // Wait until Dockview's ResizeObserver finishes reflowing after a viewport or zoom change.
+        let prev = -1;
+        for (let attempt = 0; attempt < 10; attempt++) {
+          await page.waitForTimeout(120);
+          const cur = await id('viewport-3d-bar').evaluate((bar) => Math.round(bar.parentElement!.getBoundingClientRect().width));
+          if (cur > 0 && Math.abs(cur - prev) <= 1) break;
+          prev = cur;
+        }
         const data = await id('viewport-3d-bar').evaluate((bar) => {
           const viewport = bar.parentElement!.getBoundingClientRect();
           const inspector = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
@@ -104,6 +111,8 @@ for (const start of ['empty', 'world-3d-mocap']) {
         }
         await page.setViewportSize({ width, height });
         await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(factor);
+        await expect.poll(() => page.evaluate(() => Math.abs(innerWidth - Math.round(innerWidth)))).toBe(0);
+        await expect.poll(() => page.evaluate((expected) => Math.abs(innerWidth - expected) <= 4, Math.round(width / factor))).toBe(true);
         const initial = await size();
         const modes = start === 'empty' ? ['3d', '2d'] : ['2d', '3d'];
         for (const mode of modes) {
