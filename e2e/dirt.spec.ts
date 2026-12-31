@@ -92,7 +92,10 @@ const SCRIPT = `export default defineScript({
       game.vars.stormWas = game.vars.storm;
       game.look3d(game.vars.storm ? { rain: { enabled: true } } : null);
     }
+    // Read the API and its backing component in the same tick. The vehicle can
+    // still pick up a little dirt between ticks even with the handbrake on.
     game.vars.readDirt = me.dirt;
+    game.vars.componentDirt = me.get<{ amount: number }>('dirt3d')?.amount ?? -1;
   },
 });
 `;
@@ -190,10 +193,12 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.getByTestId('code-editor').locator('.monaco-editor').click();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate((t) => (window as any).__monaco.editor.getEditors()[0].getModel().setValue(t), SCRIPT);
+  const scriptPath = path.join(workDir, 'Dirt', 'assets', 'scripts', 'Mudder.script.ts');
+  await expect.poll(() => fs.readFileSync(scriptPath, 'utf8').trim()).toBe(SCRIPT.trim());
+  await page.evaluate(() => window.__store!.recompileScripts());
   // the script API's types know `dirt`
   await expect(page.getByTestId('script-problems')).toContainText('No problems in your scripts', { timeout: 30_000 });
   await expect(page.getByTestId('code-editor').locator('.squiggly-error')).toHaveCount(0);
-  await expect.poll(() => fs.existsSync(path.join(workDir, 'Dirt', 'assets', 'scripts', 'Mudder.script.ts'))).toBe(true);
   await page.getByTestId('btn-ws-world').click();
   await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
   await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
@@ -262,7 +267,13 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await page.screenshot({ path: shot('dirt-driven.png'), animations: 'disabled', timeout: 60_000 });
 
   // ---- the script reads it and sets it ----
-  await expect.poll(async () => Math.abs((await page.evaluate(() => window.__play!.sim.runtime.vars.readDirt as number)) - (await value(page)))).toBeLessThan(0.001);
+  await expect.poll(() => page.evaluate(() => window.__play!.sim.runtime.vars.readDirt)).toBeGreaterThan(0.5);
+  await expect.poll(() => page.evaluate(() => {
+    const { readDirt, componentDirt } = window.__play!.sim.runtime.vars;
+    return typeof readDirt === 'number' && typeof componentDirt === 'number'
+      ? Math.abs(readDirt - componentDirt)
+      : Infinity;
+  })).toBeLessThan(0.001);
   await setVar(page, 'setDirt', 0);
   await expect.poll(() => value(page)).toBe(0);
   const washed = await grab(page);
