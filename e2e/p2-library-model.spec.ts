@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createProjectViaUi, launchEditor, openPanel } from './helpers';
+
+test('a project GLB can be saved to the personal library and placed in a second project', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'tilewright-model-lib-'));
+  const { app, page, errors } = await launchEditor(undefined, { TILEWRIGHT_LIBRARY: path.join(temp, 'library') });
+  try {
+    const file = 'assets/models/rally-car.glb';
+    await createProjectViaUi(page, 'Model Library Source', 'desert-rally');
+    const source = await page.evaluate(() => window.__store!.state.project!.dir);
+    const bytes = await fs.readFile(path.join(source, file));
+    await openPanel(page, 'Library');
+    await page.getByTestId('library-save-kind').selectOption('model');
+    await page.getByTestId('library-pick-rally-car.glb').check();
+    await page.getByTestId('library-save-name').fill('Library Rally Car');
+    await page.getByTestId('library-save-go').click();
+    await expect(page.getByTestId('library-item-library-rally-car')).toBeVisible();
+
+    await page.evaluate(() => window.__store!.closeProject());
+    await createProjectViaUi(page, 'Model Library Destination', 'world-3d-mocap');
+    const destination = await page.evaluate(() => window.__store!.state.project!.dir);
+    await openPanel(page, 'Library');
+    await page.getByTestId('library-add-library-rally-car').click();
+    await expect(page.getByTestId('library-add-contents')).toContainText('3D model rally-car');
+    await page.getByTestId('library-add-confirm').click();
+    await expect(page.getByTestId('library-add-result')).toContainText('Added "Library Rally Car"');
+    expect(Buffer.compare(await fs.readFile(path.join(destination, file)), bytes)).toBe(0);
+
+    await openPanel(page, 'Assets');
+    await page.getByTestId('asset-model-rally-car.glb').click();
+    await expect.poll(() => page.evaluate((asset) => window.__store!.doc!.entities.some(
+      (entity) => (entity.components.mesh3d as { modelAsset?: string } | undefined)?.modelAsset === asset,
+    ), file)).toBe(true);
+    await expect.poll(() => page.evaluate(() => {
+      const viewport = (window as unknown as { __viewport3d?: { renderer3d: { scene: { getObjectByName(name: string): unknown } } } }).__viewport3d;
+      return !!viewport?.renderer3d.scene.getObjectByName('wheel_fl');
+    })).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});

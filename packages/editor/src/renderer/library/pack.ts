@@ -8,10 +8,10 @@ import { AutotileRuleSchema, TileDefSchema, UiPrefabSchema, UiScreenSchema, type
  */
 
 export const PACK_FORMAT = 'tilewright-pack';
-/** 2: a pack can hold whole interface screens (`uiScreens`). A pack without them is still written as 1, so older versions read it. */
-export const PACK_VERSION = 2;
+/** Packs use the oldest compatible format: 2 adds screens and 3 adds local 3D models. */
+export const PACK_VERSION = 3;
 
-export const PACK_KINDS = ['tile', 'tileset', 'prop', 'attachment', 'character', 'animation', 'ui', 'structure', 'behaviour', 'sound', 'template', 'plugin'] as const;
+export const PACK_KINDS = ['tile', 'tileset', 'prop', 'attachment', 'character', 'animation', 'ui', 'structure', 'behaviour', 'sound', 'template', 'plugin', 'model'] as const;
 export type PackKind = (typeof PACK_KINDS)[number];
 
 export const PACK_KIND_LABELS: Record<PackKind, string> = {
@@ -27,6 +27,7 @@ export const PACK_KIND_LABELS: Record<PackKind, string> = {
   sound: 'Sound',
   template: 'Template',
   plugin: 'Plugin',
+  model: '3D model',
 };
 
 export const PackFileSchema = z.object({
@@ -74,7 +75,7 @@ export function parsePack(json: unknown): { ok: true; pack: Pack } | { ok: false
 // ---------- what is inside ----------
 
 export interface PackEntry {
-  kind: 'sprite' | 'tile' | 'structure' | 'table' | 'component' | 'behaviour' | 'sound' | 'ui prefab' | 'ui screen' | 'rule' | 'file';
+  kind: 'sprite' | 'tile' | 'structure' | 'table' | 'component' | 'behaviour' | 'sound' | 'ui prefab' | 'ui screen' | 'rule' | '3D model' | 'file';
   name: string;
 }
 
@@ -84,7 +85,7 @@ const nameOf = (path: string): string => path.split('/').pop()!.replace(/\.(spri
 export function describePack(pack: Pack): PackEntry[] {
   const out: PackEntry[] = [];
   for (const f of pack.files) {
-    const kind: PackEntry['kind'] = f.path.endsWith('.sprite.json') ? 'sprite' : f.path.endsWith('.structure.json') ? 'structure' : f.path.endsWith('.table.json') ? 'table' : f.path.endsWith('.component.json') ? 'component' : f.path.endsWith('.behavior.json') ? 'behaviour' : f.path.startsWith('assets/audio/') ? 'sound' : 'file';
+    const kind: PackEntry['kind'] = f.path.endsWith('.sprite.json') ? 'sprite' : f.path.endsWith('.structure.json') ? 'structure' : f.path.endsWith('.table.json') ? 'table' : f.path.endsWith('.component.json') ? 'component' : f.path.endsWith('.behavior.json') ? 'behaviour' : f.path.startsWith('assets/audio/') ? 'sound' : isLibraryModelPath(f.path) ? '3D model' : 'file';
     out.push({ kind, name: nameOf(f.path) });
   }
   for (const t of pack.tiles) out.push({ kind: 'tile', name: t.name });
@@ -97,6 +98,20 @@ export function describePack(pack: Pack): PackEntry[] {
 /** Problems that would stop a pack from working (broken references, escaping paths), in plain English. */
 export function checkPack(pack: Pack, project?: { tileW: number; tileH: number }): string[] {
   const out: string[] = [];
+  if (pack.kind === 'model') {
+    const file = pack.files[0];
+    if (pack.formatVersion < 3 || pack.files.length !== 1 || !file || !isLibraryModelPath(file.path) || file.encoding !== 'base64' ||
+        pack.code || pack.tiles.length || pack.autotile.length || pack.uiPrefabs.length || pack.uiScreens.length) {
+      return ['A 3D model pack must contain one GLB model and no other assets or code.'];
+    }
+    if (file.data.length > Math.ceil(MAX_LIBRARY_MODEL_BYTES / 3) * 4) return ['3D model packs support GLB files up to 16 MB.'];
+    try {
+      const problem = libraryModelProblem(decodeFile(file) as Uint8Array);
+      if (problem) return [problem];
+    } catch {
+      return ['The model data in this pack is damaged.'];
+    }
+  }
   const paths = new Set<string>();
   for (const f of pack.files) {
     if (f.path.startsWith('/') || f.path.includes('..') || !f.path.startsWith('assets/')) out.push(`The file "${f.path}" is outside the assets folder, so it cannot be installed.`);
@@ -137,7 +152,7 @@ export interface Clash {
 
 export function findClashes(pack: Pack, have: ProjectContents): Clash[] {
   const out: Clash[] = [];
-  for (const f of pack.files) if (have.files.has(f.path)) out.push({ kind: 'file', name: f.path });
+  for (const f of pack.files) if (matchingFile(have.files, f.path)) out.push({ kind: 'file', name: f.path });
   for (const t of pack.tiles) if (have.tiles.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) out.push({ kind: 'tile', name: t.name });
   for (const p of pack.uiPrefabs) if (have.uiPrefabs.some((x) => x.name === p.name)) out.push({ kind: 'ui prefab', name: p.name });
   for (const s of pack.uiScreens) if (have.uiScreens?.some((x) => x.name === s.name)) out.push({ kind: 'ui screen', name: s.name });
@@ -168,6 +183,13 @@ function freeName(base: string, taken: (n: string) => boolean): string {
   return `${base} ${n}`;
 }
 
+function matchingFile(files: ReadonlySet<string>, path: string): string | undefined {
+  if (files.has(path)) return path;
+  if (!isLibraryModelPath(path)) return;
+  const lower = path.toLowerCase();
+  return [...files].find((file) => file.toLowerCase() === lower);
+}
+
 function freeFileName(path: string, taken: (p: string) => boolean): string {
   const dot = path.indexOf('.', path.lastIndexOf('/') + 1);
   const stem = dot < 0 ? path : path.slice(0, dot);
@@ -190,16 +212,17 @@ export function applyImport(pack: Pack, have: ProjectContents, how: Resolution):
   const files: PackFile[] = [];
   for (const f of pack.files) {
     let path = f.path;
-    if (have.files.has(path)) {
+    const existing = matchingFile(have.files, path);
+    if (existing) {
       if (how === 'skip') {
         skipped.push(path);
         continue;
       }
       if (how === 'rename') {
-        path = freeFileName(path, (p) => taken.has(p));
+        path = freeFileName(path, (p) => matchingFile(taken, p) !== undefined);
         renamed.push(`${nameOf(f.path)} -> ${nameOf(path)}`);
         rename.set(f.path, path);
-      }
+      } else path = existing;
     }
     taken.add(path);
     files.push({ ...f, path });
@@ -306,6 +329,34 @@ export function applyImport(pack: Pack, have: ProjectContents, how: Resolution):
   }
   const rulesNow = rules.filter((r) => outTiles.some((t) => t.id === r.base) && outTiles.some((t) => t.id === r.result));
   return { files: outFiles, tiles: outTiles, autotile: rulesNow, uiPrefabs: prefabs, uiScreens: screens, tileMap, skipped, renamed };
+}
+
+// A local pack can hold a complete GLB, but does not copy references to other files or URLs.
+export const MAX_LIBRARY_MODEL_BYTES = 16 * 1024 * 1024;
+
+export function isLibraryModelPath(path: string): boolean {
+  return /^assets\/models\/[a-z0-9_-][a-z0-9_.-]*\.glb$/i.test(path) && !path.includes('..');
+}
+
+export function libraryModelProblem(bytes: Uint8Array): string | undefined {
+  if (bytes.length > MAX_LIBRARY_MODEL_BYTES) return '3D model packs support GLB files up to 16 MB.';
+  const invalid = 'Choose a valid GLB 2.0 model.';
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 ||
+      view.getUint32(8, true) !== bytes.length || view.getUint32(16, true) !== 0x4e4f534a) return invalid;
+  const end = 20 + view.getUint32(12, true);
+  if (end > bytes.length) return invalid;
+  try {
+    const json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(20, end))) as {
+      asset?: { version?: string }; buffers?: { uri?: string }[]; images?: { uri?: string }[];
+    };
+    if (json.asset?.version !== '2.0') return invalid;
+    if ([...(json.buffers ?? []), ...(json.images ?? [])].some((entry) => entry.uri !== undefined && !/^data:/i.test(entry.uri))) {
+      return 'The model uses resources outside its GLB. Export it with embedded buffers and textures first.';
+    }
+  } catch {
+    return invalid;
+  }
 }
 
 // ---------- bytes <-> text ----------

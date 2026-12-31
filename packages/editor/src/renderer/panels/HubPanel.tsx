@@ -118,7 +118,7 @@ export function HubPanel() {
       setStatus(`Added "${saved.name}" to your library. Open the Library panel and press Add to project to use it.`);
     });
 
-  const mineLib = useMemo(() => lib?.index.items ?? [], [lib, status]);
+  const mineLib = useMemo(() => lib?.index.items.filter((item) => item.kind !== 'model') ?? [], [lib, status]);
 
   return (
     <div className="panel hub-panel" data-testid="hub-panel">
@@ -279,6 +279,7 @@ export function HubPanel() {
                     const l = lib ?? (await openLibrary());
                     const item = l.item(pick);
                     if (!item) return setStatus('That item is no longer in your library.');
+                    if (item.kind === 'model') return setStatus('Share a 3D model by exporting its pack from the personal library.');
                     const pack = await l.readPack(pick);
                     const done = await make().publish({ ...pack, ...(item.thumb ? ({ thumb: item.thumb } as object) : {}) } as typeof pack, notes);
                     setStatus(done.status === 'pending' ? `"${done.name}" was uploaded. It contains code, so it waits for a moderator before anyone can see it.` : `"${done.name}" is now on the hub (version ${done.version}).`);

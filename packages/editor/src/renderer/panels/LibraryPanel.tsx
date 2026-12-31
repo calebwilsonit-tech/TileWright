@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { store, useApp } from '../app/store';
-import { buildBehaviourPack, buildSoundPack, buildSpritePack, buildStructurePack, buildTilePack, buildUiPack, guessBehaviourNeeds, type Built } from '../library/build';
+import { buildBehaviourPack, buildModelPack, buildSoundPack, buildSpritePack, buildStructurePack, buildTilePack, buildUiPack, guessBehaviourNeeds, type Built } from '../library/build';
 import { updatesAvailable } from '../library/links';
-import { PACK_KIND_LABELS, describePack, type Pack, type PackKind, type Resolution } from '../library/pack';
+import { PACK_KIND_LABELS, describePack, isLibraryModelPath, type Pack, type PackKind, type Resolution } from '../library/pack';
 import { addFromLibrary, currentSource, exportItem, importPackFile, openLibrary, previewClashes, readLinks, saveToLibrary, updateLinked } from '../library/session';
 import { useLibraryTick } from '../library/changes';
 import { allTags, searchItems, type Library, type LibraryItem } from '../library/store';
 import { ownTiles } from '../project/tiles';
 import { studio, useStudio } from '../studio/store';
 
-const SAVE_KINDS: PackKind[] = ['tile', 'tileset', 'prop', 'attachment', 'character', 'animation', 'ui', 'structure', 'behaviour', 'sound'];
+const SAVE_KINDS: PackKind[] = ['tile', 'tileset', 'prop', 'attachment', 'character', 'animation', 'ui', 'structure', 'behaviour', 'sound', 'model'];
 
 /** Your own collection of art and building blocks, kept outside any project so every project can use it. */
 export function LibraryPanel() {
@@ -163,28 +163,29 @@ function AddDialog({ lib, item, onClose }: { lib: Library; item: LibraryItem; on
   const [result, setResult] = useState('');
   useEffect(() => {
     void (async () => {
-      const p = await lib.readPack(item.id);
+      const p = await lib.readPack(item.id, item.current);
       setPack(p);
       const r = await previewClashes(p);
       setClashes(r.clashes.map((c) => `${c.kind} "${c.name}"`));
       setProblems(r.problems);
     })().catch((e) => store.notify('error', (e as Error).message));
-  }, [lib, item.id]);
+  }, [lib, item.id, item.current]);
   if (!pack) return null;
   const entries = describePack(pack);
+  const isModel = pack.kind === 'model';
   return (
     <div className="library-add" data-testid="library-add-dialog">
       <h3>Add "{item.name}" to this project</h3>
       <p className="hint" data-testid="library-add-contents">
         Brings in: {entries.map((e) => `${e.kind} ${e.name}`).join(', ') || 'nothing'}.
       </p>
-      <label className="field">
+      {isModel ? <p className="hint">Adds an independent copy to the project’s Models in Assets.</p> : <label className="field">
         <span>How</span>
         <select data-testid="library-mode" value={mode} onChange={(e) => setMode(e.target.value as 'link' | 'copy')}>
           <option value="link">Link: follow the library (you can update it later)</option>
           <option value="copy">Copy: the project owns it from now on</option>
         </select>
-      </label>
+      </label>}
       {clashes.length > 0 && (
         <>
           <p className="warn" data-testid="library-clashes">
@@ -215,7 +216,7 @@ function AddDialog({ lib, item, onClose }: { lib: Library; item: LibraryItem; on
           data-testid="library-add-confirm"
           disabled={pack.code && !approved}
           onClick={() => {
-            void addFromLibrary(item.id, { mode, how, approveCode: approved })
+            void addFromLibrary(item.id, { mode: isModel ? 'copy' : mode, how, approveCode: approved, version: item.current })
               .then((r) => {
                 const msg = `Added "${item.name}": ${r.written} files, ${r.tiles} tiles${r.renamed.length ? `; renamed ${r.renamed.join(', ')}` : ''}.`;
                 setResult(msg);
@@ -295,6 +296,7 @@ function Details({ lib, item, folders, onChange, guard, onGone }: { lib: Library
 function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
   const project = useApp((s) => s.project);
   const structureNames = useApp((s) => s.structureNames);
+  const models = useApp((s) => s.models3d);
   useApp((s) => s.storyVersion);
   const spriteNames = useStudio((s) => s.names);
   useStudio((s) => s.assetsVersion);
@@ -322,8 +324,11 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
             ? store.customBehaviors.map((b) => ({ value: b.name, label: b.name }))
             : kind === 'sound'
               ? sounds.map((n) => ({ value: n, label: n }))
-              : sprites.map((n) => ({ value: n, label: n }));
-  const toggle = (v: string): void => setPicked((p) => (kind === 'tile' || kind === 'structure' ? [v] : p.includes(v) ? p.filter((x) => x !== v) : [...p, v]));
+              : kind === 'model'
+                ? models.filter(isLibraryModelPath).map((file) => ({ value: file, label: file.split('/').pop()! }))
+                : sprites.map((n) => ({ value: n, label: n }));
+  const single = kind === 'tile' || kind === 'structure' || kind === 'model';
+  const toggle = (v: string): void => setPicked((p) => (single ? [v] : p.includes(v) ? p.filter((x) => x !== v) : [...p, v]));
   const sameKind = lib.index.items.filter((i) => i.kind === kind);
 
   const save = async (): Promise<void> => {
@@ -332,6 +337,7 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
     const info = { name, description, author, licence, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) };
     let built: Built;
     if (kind === 'tile' || kind === 'tileset') built = await buildTilePack(src, kind, info, picked.map(Number));
+    else if (kind === 'model') built = await buildModelPack(src, info, picked[0]!);
     else if (kind === 'structure') built = await buildStructurePack(src, info, picked[0]!);
     else if (kind === 'ui') built = buildUiPack(src, info, picked);
     else if (kind === 'sound') built = await buildSoundPack(src, info, picked);
@@ -352,7 +358,7 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
       <h3>Save to the library</h3>
       <label className="field">
         <span>What</span>
-        <select data-testid="library-save-kind" value={kind} onChange={(e) => { setKind(e.target.value as PackKind); setPicked([]); setReplace(''); }}>
+        <select data-testid="library-save-kind" value={kind} onChange={(e) => { const next = e.target.value as PackKind; setKind(next); setPicked([]); setReplace(''); if (next === 'model') setLicence(''); }}>
           {SAVE_KINDS.map((k) => (
             <option key={k} value={k}>
               {PACK_KIND_LABELS[k]}
@@ -360,11 +366,12 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
           ))}
         </select>
       </label>
+      {kind === 'model' && <p className="hint">Choose a GLB with embedded resources (up to 16 MB). You can share its pack file directly.</p>}
       <div className="library-picks" data-testid="library-picks">
         {options.length === 0 && <span className="hint">The project has none of these yet.</span>}
         {options.map((o) => (
           <label key={o.value} className="pick">
-            <input type={kind === 'tile' || kind === 'structure' ? 'radio' : 'checkbox'} data-testid={`library-pick-${o.label}`} checked={picked.includes(o.value)} onChange={() => toggle(o.value)} /> {o.label}
+            <input type={single ? 'radio' : 'checkbox'} name={single ? "library-save-pick" : undefined} data-testid={`library-pick-${o.label}`} checked={picked.includes(o.value)} onChange={() => toggle(o.value)} /> {o.label}
           </label>
         ))}
       </div>
@@ -379,6 +386,7 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
       <label className="field">
         <span>Licence</span>
         <select data-testid="library-save-licence" value={licence} onChange={(e) => setLicence(e.target.value)}>
+          <option value="">Not specified</option>
           <option value="CC0-1.0">CC0 (public domain)</option>
           <option value="CC-BY-4.0">CC-BY (credit the author)</option>
           <option value="CC-BY-NC-4.0">CC-BY-NC (credit, not for sale)</option>

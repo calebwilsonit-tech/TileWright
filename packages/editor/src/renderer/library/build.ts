@@ -1,7 +1,7 @@
 import type { AutotileRuleData, TileDefData, UiPrefab, UiScreen } from '@tilewright/runtime';
 import { joinPath } from '../project/api';
 import type { AssetFs } from '../studio/assets';
-import { PACK_FORMAT, encodeFile, spritesOfTiles, tileClosure, tilesUsedByStructure, type Pack, type PackFile, type PackKind } from './pack';
+import { PACK_FORMAT, MAX_LIBRARY_MODEL_BYTES, encodeFile, isLibraryModelPath, libraryModelProblem, spritesOfTiles, tileClosure, tilesUsedByStructure, type Pack, type PackFile, type PackKind } from './pack';
 
 /** Reading a project's files into a pack. Everything the item needs comes along, so it works in a project that has none of it. */
 
@@ -95,6 +95,18 @@ export async function buildSpritePack(src: PackSource, kind: 'character' | 'anim
   const missing: string[] = [];
   await addSprites(src, sprites, files, missing);
   return { pack: { ...base(kind, info, src), files: [...files.values()] }, missing };
+}
+
+export async function buildModelPack(src: PackSource, info: PackInfo, model: string): Promise<Built> {
+  if (!isLibraryModelPath(model)) throw new Error('Choose a GLB from this project’s Models folder.');
+  const fileName = model.slice('assets/models/'.length);
+  const item = (await src.fs.list(joinPath(src.dir, 'assets', 'models'))).find((f) => !f.dir && f.name === fileName);
+  if (!item) throw new Error('That model is no longer in the project.');
+  if (item.size !== undefined && item.size > MAX_LIBRARY_MODEL_BYTES) throw new Error('3D model packs support GLB files up to 16 MB.');
+  const bytes = await src.fs.readBinary(joinPath(src.dir, 'assets', 'models', fileName));
+  const problem = libraryModelProblem(bytes);
+  if (problem) throw new Error(problem);
+  return { pack: { ...base('model', info, src), formatVersion: 3, tileSize: undefined, files: [encodeFile(model, bytes)] }, missing: [] };
 }
 
 function withTiles(src: PackSource, p: Pack, ids: Iterable<number>): Pack {

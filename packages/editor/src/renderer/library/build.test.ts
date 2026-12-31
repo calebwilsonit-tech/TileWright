@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TileDefData } from '@tilewright/runtime';
 import type { AssetFs } from '../studio/assets';
-import { buildBehaviourPack, buildSpritePack, buildStructurePack, buildTilePack, guessBehaviourNeeds, thumbnailSprite, type PackSource } from './build';
-import { checkPack } from './pack';
+import { buildBehaviourPack, buildModelPack, buildSpritePack, buildStructurePack, buildTilePack, guessBehaviourNeeds, thumbnailSprite, type PackSource } from './build';
+import { applyImport, checkPack, decodeFile, encodeFile, findClashes } from './pack';
 
 function source(files: Record<string, string>, tiles: TileDefData[] = []): PackSource {
   const fs = {
@@ -64,5 +64,41 @@ describe('building packs from a project', () => {
     const { pack, missing } = await buildBehaviourPack(src, info, ['Mortal'], { components: ['Health'], tables: ['Loot'] });
     expect(pack.files.map((f) => f.path)).toEqual(['assets/behaviors/Mortal.behavior.json', 'assets/components/Health.component.json']);
     expect(missing).toEqual(['table Loot']);
+  });
+});
+
+describe('local GLB model packs', () => {
+  function glb(json: object): Uint8Array {
+    const text = JSON.stringify({ asset: { version: '2.0' }, ...json });
+    const body = new TextEncoder().encode(text.padEnd(Math.ceil(text.length / 4) * 4));
+    const bytes = new Uint8Array(20 + body.length);
+    const view = new DataView(bytes.buffer);
+    [0x46546c67, 2, bytes.length, body.length, 0x4e4f534a].forEach((value, index) => view.setUint32(index * 4, value, true));
+    bytes.set(body, 20);
+    return bytes;
+  }
+
+  function modelSource(bytes: Uint8Array): PackSource {
+    const src = source({});
+    return { ...src, fs: { ...src.fs, list: async () => [{ name: 'Car.glb', dir: false, size: bytes.length }], readBinary: async () => bytes } };
+  }
+
+  it('packs model bytes without tile size and protects an existing differently cased name', async () => {
+    const bytes = glb({});
+    const { pack } = await buildModelPack(modelSource(bytes), info, 'assets/models/Car.glb');
+    expect(pack).toMatchObject({ kind: 'model', formatVersion: 3, tileSize: undefined });
+    expect(checkPack(pack)).toEqual([]);
+    expect(decodeFile(pack.files[0]!)).toEqual(bytes);
+    const have = { files: new Set(['assets/models/car.glb', 'assets/models/car_2.glb']), tiles: [], uiPrefabs: [] };
+    expect(findClashes(pack, have)).toHaveLength(1);
+    expect(applyImport(pack, have, 'rename').files[0]!.path).toBe('assets/models/Car_3.glb');
+  });
+
+  it('refuses GLB resources outside the pack both at save and install', async () => {
+    const external = glb({ images: [{ uri: 'texture.png' }] });
+    await expect(buildModelPack(modelSource(external), info, 'assets/models/Car.glb')).rejects.toThrow(/outside its GLB/);
+    const { pack } = await buildModelPack(modelSource(glb({})), info, 'assets/models/Car.glb');
+    expect(checkPack({ ...pack, files: [encodeFile('assets/models/Car.glb', external)] })[0]).toMatch(/outside its GLB/);
+    expect(checkPack({ ...pack, files: [...pack.files, encodeFile('assets/scripts/other.ts', '')] })[0]).toMatch(/one GLB/);
   });
 });

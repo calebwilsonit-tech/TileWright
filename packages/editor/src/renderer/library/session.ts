@@ -34,7 +34,7 @@ export function currentSource(): PackSource | null {
   return { fs: assetFs, dir: p.dir, tiles: ownTiles(p.project), autotile: p.project.autotile, uiPrefabs: store.uiDoc.prefabs, uiScreens: store.uiDoc.screens, tileSize: { w: p.project.iso.tileW, h: p.project.iso.tileH } };
 }
 
-const ASSET_DIRS = ['assets/sprites', 'assets/structures', 'assets/tables', 'assets/components', 'assets/behaviors', 'assets/audio'];
+const ASSET_DIRS = ['assets/sprites', 'assets/structures', 'assets/tables', 'assets/components', 'assets/behaviors', 'assets/audio', 'assets/models'];
 
 /** Every file the project has in the folders packs write to (for finding name clashes). */
 export async function projectFiles(dir: string): Promise<Set<string>> {
@@ -129,6 +129,7 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
   const blocking = problems.filter((x) => !x.includes('will not line up'));
   if (blocking.length > 0) throw new Error(blocking[0]);
   const have = { files: await projectFiles(p.dir), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
+  if (store.state.project !== p) throw new Error('The open project changed. Try adding the pack again.');
   const r = applyImport(pack, have, opts.how);
   for (const f of r.files) {
     const data = decodeFile(f);
@@ -147,9 +148,10 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
   await store.loadStructureFiles();
   const { studio } = await import('../studio/store');
   await studio.loadAssets();
+  if (pack.kind === 'model' && store.state.project?.dir === p.dir) await store.loadMocapAssets();
   if (opts.item) {
     const links = await readLinks(p.dir);
-    const link: Link = { itemId: opts.item.id, name: opts.item.name, mode: opts.mode, version: opts.item.version, files: r.files.map((f) => f.path), tiles: pack.tiles.map((t) => r.tiles.find((x) => x.id === r.tileMap.get(t.id))?.name ?? t.name), prefabs: pack.uiPrefabs.map((x) => x.name), installedAt: new Date().toISOString(), author: pack.author, licence: pack.licence, source: opts.item.source ?? '' };
+    const link: Link = { itemId: opts.item.id, name: opts.item.name, mode: pack.kind === 'model' ? 'copy' : opts.mode, version: opts.item.version, files: r.files.map((f) => f.path), tiles: pack.tiles.map((t) => r.tiles.find((x) => x.id === r.tileMap.get(t.id))?.name ?? t.name), prefabs: pack.uiPrefabs.map((x) => x.name), installedAt: new Date().toISOString(), author: pack.author, licence: pack.licence, source: opts.item.source ?? '' };
     await assetFs.write(joinPath(p.dir, LINKS_FILE), JSON.stringify(recordInstall(links, link), null, 2) + '\n');
   }
   return { written: r.files.length, tiles: pack.tiles.length, uiPrefabs: pack.uiPrefabs.length, uiScreens: pack.uiScreens.length, renamed: r.renamed, skipped: r.skipped, warnings: problems.filter((x) => x.includes('will not line up')) };
@@ -157,11 +159,13 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
 
 /** Add a library item to the open project (the current version, or a given one). */
 export async function addFromLibrary(id: string, opts: { mode: 'link' | 'copy'; how: Resolution; approveCode?: boolean; version?: number }): Promise<InstallReport> {
+  const project = store.state.project;
   const lib = await openLibrary();
   const item = lib.item(id);
   if (!item) throw new Error('That library item no longer exists.');
   const version = opts.version ?? item.current;
   const pack = await lib.readPack(id, version);
+  if (store.state.project !== project) throw new Error('The open project changed. Try adding the pack again.');
   return installPack(pack, { mode: opts.mode, how: opts.how, approveCode: opts.approveCode, item: { id, name: item.name, version, ...(item.origin ? { source: `${item.origin.hub} (${item.origin.id})` } : {}) } });
 }
 
