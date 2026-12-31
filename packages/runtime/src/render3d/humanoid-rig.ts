@@ -153,6 +153,7 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     const skinWarm = this.mat(new THREE.Color(a.skinColor).lerp(new THREE.Color(0xd9736b), 0.28).getHex(), 0.58, 0.01);
     const shirt = this.mat(a.shirtColor, 0.58, 0.08);
     const shirtDark = this.mat(new THREE.Color(a.shirtColor).multiplyScalar(0.68).getHex(), 0.65, 0.1);
+    shirt.name = shirtDark.name = 'Shirt';
     const pants = this.mat(a.pantsColor, 0.68, 0.06);
     const hair = this.mat(a.hairColor, 0.42, 0.12);
     const accent = this.mat(a.accentColor, 0.3, 0.35, a.accentColor, 0.18);
@@ -276,7 +277,11 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
     this.rightMouthCorner = this.addMesh(this.jawGroup, new THREE.SphereGeometry(0.009, 8, 6), lipMat, -0.034, 0, 0.022);
 
     // Styled Hair / Headgear!
-    this.buildHairStyle(head, a.hairStyle ?? 'swept', hair, shirt, accent);
+    // The brow bars use the same colour, but stay attached to the face.
+    const locks = this.mat(a.hairColor, 0.42, 0.12);
+    locks.name = 'Hair';
+    const headgear = a.hairStyle === 'visor' ? this.mat(a.shirtColor, 0.58, 0.08) : shirt;
+    this.buildHairStyle(head, a.hairStyle ?? 'swept', locks, headgear, accent);
 
     // ---- Sculpted Arms (Left = +X, Right = -X when facing +Z) ----
     const buildArm = (side: 'left' | 'right'): void => {

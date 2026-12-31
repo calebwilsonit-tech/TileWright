@@ -124,6 +124,8 @@ export interface ScriptGame {
   readonly today: string;
   /**
    * Change how the 3D scene looks from now on: `{ exposure: 1, volumetricFog: { density: 0.03 } }`, with the names of the scene's 3D World Environment.
+   * Wind moves hair, cloth and foliage. Use windStrength (0 calm to 2), windDirection (0..360 degrees from +X toward +Z),
+   * and windTurbulence (0..1) to change it.
    * Each call replaces the last one; null puts the scene back as it was made. For a night, a storm, a new area: not every tick.
    */
   look3d(changes: Record<string, unknown> | null): void;

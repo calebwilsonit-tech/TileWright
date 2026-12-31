@@ -300,7 +300,8 @@ export class Viewport3DController {
           this.renderer3d.applyEnvironment(doc.env3d);
           this.mapDirty = true;
         }
-        this.editDirty = true;
+        // Environment and history events keep the loaded objects and their shaders.
+        if (ev.type === 'entities') this.editDirty = true;
       });
       this.renderer3d.applyEnvironment(doc.env3d);
       this.mapDirty = true;
@@ -323,7 +324,8 @@ export class Viewport3DController {
     }
     this.setBrushParams(store.state.terrainBrush.radius, store.state.terrainBrush.strength);
     this.syncGizmoState();
-    this.editDirty = true;
+    // Document events invalidate the edit world. Selection and other UI changes only need a redraw.
+    this.renderDirty = true;
   }
 
   private syncGizmoState(): void {
@@ -676,7 +678,7 @@ export class Viewport3DController {
       if (play.sim.map) {
         this.renderer3d.syncMap(play.sim.map, this.tilesetFor(), false);
       }
-      this.renderer3d.syncWorld(play.sim.world, dt, true);
+      this.renderer3d.syncWorld(play.sim.world, play.runner.paused || play.sim.modal === 'freeze' ? 0 : dt, true);
       this.renderer3d.render();
       return;
     }
@@ -697,7 +699,7 @@ export class Viewport3DController {
       (mocapHub.isTracking && Boolean(mocapHub.latestFrame)) ||
       this.liveEditMocapIds.size > 0;
     const needsSync = this.mapDirty || this.editDirty || activeInteraction;
-    const needsRender = needsSync || this.renderDirty || now - this.lastEditRender >= 500;
+    const needsRender = this.renderer3d.windActive || needsSync || this.renderDirty || now - this.lastEditRender >= 500;
     if (!needsRender) return;
     this.renderDirty = false;
     this.lastEditRender = now;
