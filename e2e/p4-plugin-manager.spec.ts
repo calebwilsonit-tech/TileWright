@@ -30,6 +30,7 @@ test('Round 2: turning a plugin off says what stops working; the Inspector shows
   // "Keep it" leaves everything as it was
   await page.getByTestId('plugin-stops-keep').click();
   await expect(page.getByTestId('plugin-stops')).toHaveCount(0);
+  await expect(page.getByTestId('plugin-toggle-inventory')).toBeChecked();
   expect(await page.evaluate(() => window.__store!.state.project!.project.plugins)).toEqual(['inventory']);
 
   // "Turn it off anyway" does it, and keeps what the objects carry

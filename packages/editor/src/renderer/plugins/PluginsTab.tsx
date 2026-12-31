@@ -11,6 +11,11 @@ import type { HubItem } from '../library/hub';
 
 const isExample = (id: string): boolean => id.startsWith('example-');
 
+/** A plugin stays enabled until its disable confirmation is accepted. */
+function PluginToggle({ label, value, onChange, testId }: { label: string; value: boolean; onChange(v: boolean): void; testId: string }) {
+  return <label className="field check"><input data-testid={testId} type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /><span>{label}</span></label>;
+}
+
 /** Plugins other people wrote: what they want to be allowed to do, and the person's yes or no. */
 function Approval({ plugin, done }: { plugin: InstalledPlugin; done(): void }) {
   const m = plugin.pkg!.manifest;
@@ -88,7 +93,7 @@ function InstalledRow({ id, versions, ask }: { id: string; versions: InstalledPl
       <legend>
         {pkg?.manifest.name ?? id} <small>v{chosen.version}{chosen.dev ? ' (development)' : ''}</small>
       </legend>
-      {chosen.state === 'ready' && <CheckField label={pkg?.manifest.description || 'Switch it on in this project'} testId={`plugin-toggle-${id}`} value={on} onChange={toggle} />}
+      {chosen.state === 'ready' && <PluginToggle label={pkg?.manifest.description || 'Switch it on in this project'} testId={`plugin-toggle-${id}`} value={on} onChange={toggle} />}
       {chosen.state === 'needs-approval' && (
         <>
           <p className="hint">You have not allowed this plugin to run yet.</p>
@@ -259,7 +264,7 @@ export function PluginsTab() {
         <legend>
           {p.name} <small>v{p.version}</small>
         </legend>
-        <CheckField label={p.description} testId={`plugin-toggle-${p.id}`} value={on.has(p.id)} onChange={(v) => set(p.id, v)} />
+        <PluginToggle label={p.description} testId={`plugin-toggle-${p.id}`} value={on.has(p.id)} onChange={(v) => set(p.id, v)} />
         {p.requires.length > 0 && <p className="hint">Needs: {p.requires.join(', ')}.</p>}
         {contents && contents.behaviors.length > 0 && <p className="hint">Behaviours: {contents.behaviors.join(', ')}.</p>}
       </fieldset>
