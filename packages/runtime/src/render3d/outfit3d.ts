@@ -347,7 +347,7 @@ export class Outfit3D {
     for (const m of missing) console.warn(`${m.garment}: ${m.why}`);
     this.host.changed?.();
     // one that arrives from now on sees to itself
-    for (const level of this.levels.slice(1)) if (level && current()) await this.follow(level);
+    if (current()) await Promise.all(this.levels.slice(1).map((level) => level && this.follow(level)));
   }
 
   /** Dress a lighter copy like the body, and again if that changes meanwhile. */
@@ -375,7 +375,8 @@ export class Outfit3D {
     const loaded: Loaded[] = [];
     let worn: string[] | null = null;
     try {
-      for (const p of pieces) {
+      // Overlap independent asset reads. Promise.all preserves layer order even if boots load last.
+      const models = await Promise.all(pieces.map(async (p) => {
         let model: THREE.Object3D | undefined;
         // without its lighter copy it is worn as it is: better than not at all
         for (const file of [...(i && p.fit.levels >= i ? [p.fit.model.replace(/\.glb$/i, `-lod${i}.glb`)] : []), p.fit.model]) {
@@ -383,10 +384,14 @@ export class Outfit3D {
           const bytes = await this.host.read(file).catch(() => null);
           if (bytes && current()) model = (await this.host.parse(bytes).catch(() => null))?.scene;
         }
+        return model;
+      }));
+      for (const [index, p] of pieces.entries()) {
+        const model = models[index];
         if (model) loaded.push({ ...p, model });
-        if (!current()) return null;
-        if (!model) missing?.push({ garment: p.path, why: `Its model ${p.fit.model} cannot be read.` });
+        else if (current()) missing?.push({ garment: p.path, why: `Its model ${p.fit.model} cannot be read.` });
       }
+      if (!current()) return null; // finally discards every model that completed before cancellation
       return (worn = await this.put(level, loaded, current, missing));
     } finally {
       if (!worn) for (const l of loaded) discard(l.model);
@@ -426,8 +431,11 @@ export class Outfit3D {
       const layer: Layer = { position: numbers(position!), normal: numbers(normal!), index: mesh.geometry.index!.array, edge: _edge && numbers(_edge) };
       return { mesh, slot: p.data.slot, layer, surface: new ClothSurface(layer.position, layer.index, layer.edge), hung: hungOn(mesh, skinIndex!, skinWeight!, all) };
     }));
-    await pause();
-    clock = performance.now();
+    if (performance.now() - clock > SLICE) {
+      await pause();
+      if (!current()) return null;
+      clock = performance.now();
+    }
     // a trouser leg rests on the boot under it, before anything goes along with the trousers
     const feet = layers.flat().filter((l) => l.slot === 'feet');
     const changes: Change[] = [];

@@ -391,6 +391,16 @@ interface AgentState {
   think: number;
 }
 
+// Keep parsed rates out of saved state and refresh them when a script edits the needs.
+const rates = new WeakMap<UtilityAgent, { source: string; entries: [string, number][] }>();
+function decayRates(agent: UtilityAgent): [string, number][] {
+  const cached = rates.get(agent);
+  if (cached && cached.source === agent.needs) return cached.entries;
+  const entries = Object.entries(Object.fromEntries(parseCosts(agent.needs)));
+  rates.set(agent, { source: agent.needs, entries });
+  return entries;
+}
+
 const NIGHT = 'time.night';
 
 export const utilityAgent = behaviorDef<UtilityAgent>({
@@ -410,9 +420,9 @@ export const utilityAgent = behaviorDef<UtilityAgent>({
   outputs: [],
   requires: { body: { vx: 0, vy: 0, vz: 0, radius: 0.25, height: 1, state: 'ground', stepUp: 0.6, stepDown: 1, ledge: 'fall', pits: 'fall', wade: false, gravity: 1, peakZ: 0, layer: 2, mask: 65535, noclip: false, blockedBy: [], blockedTerrain: false } },
   update(ctx, e, s) {
-    const decay = Object.fromEntries(parseCosts(s.needs));
-    const st = stateOf<AgentState>(e, 'agent', () => ({ needs: Object.fromEntries(Object.keys(decay).map((n) => [n, 100])), activity: '', phase: 'choosing', left: 0, target: -1, nav: newNav(), think: 0 }));
-    for (const [n, d] of Object.entries(decay)) st.needs[n] = Math.max(0, (st.needs[n] ?? 100) - d * ctx.dt);
+    const decay = decayRates(s);
+    const st = stateOf<AgentState>(e, 'agent', () => ({ needs: Object.fromEntries(decay.map(([n]) => [n, 100])), activity: '', phase: 'choosing', left: 0, target: -1, nav: newNav(), think: 0 }));
+    for (const [n, d] of decay) st.needs[n] = Math.max(0, (st.needs[n] ?? 100) - d * ctx.dt);
     const rows = ctx.assets.tables.get(s.table)?.rows ?? [];
     const b = e.get<Body>(C.Body);
     const t = e.require<TransformIso>(C.Transform);

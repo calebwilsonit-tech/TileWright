@@ -233,6 +233,7 @@ async function boot(): Promise<void> {
   const is3D = project.renderMode === '3d' || Boolean(scene.env3d?.enabled) || scene.entities.some((e) => Boolean(e.components.mesh3d || e.components.transform3d || e.components.sprite3d));
   let renderer3d: Renderer3D | null = null;
   if (is3D) {
+    renderer.present = false;
     renderer.canvas.style.opacity = '0';
     renderer.canvas.style.pointerEvents = 'none';
     const host3d = document.createElement('div');
@@ -299,8 +300,23 @@ async function boot(): Promise<void> {
 
     let prev = performance.now();
     let shown = s.sceneVersion;
+    // Keep at most one frame in flight on slow GPUs. Never block input, simulation
+    // or asset callbacks waiting for a full WebGL command queue to drain.
+    const gl = renderer3d.renderer.getContext() as Partial<WebGL2RenderingContext>;
+    const canFence =
+      typeof gl.fenceSync === 'function' &&
+      typeof gl.clientWaitSync === 'function' &&
+      typeof gl.deleteSync === 'function' &&
+      gl.SYNC_GPU_COMMANDS_COMPLETE !== undefined &&
+      gl.TIMEOUT_EXPIRED !== undefined;
+    let pending: WebGLSync | null = null;
     const renderLoop = (now: number): void => {
       requestAnimationFrame(renderLoop);
+      if (canFence && pending) {
+        if (gl.clientWaitSync!(pending, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+        gl.deleteSync!(pending);
+        pending = null;
+      }
       const dt = Math.min(0.1, Math.max(0.001, (now - prev) / 1000));
       prev = now;
       if (shown !== s.sceneVersion) {
@@ -311,6 +327,7 @@ async function boot(): Promise<void> {
       if (s.sim.map) renderer3d!.syncMap(s.sim.map, tileset, false);
       renderer3d!.syncWorld(s.sim.world, dt, true);
       renderer3d!.render();
+      if (canFence) pending = gl.fenceSync!(gl.SYNC_GPU_COMMANDS_COMPLETE!, 0);
     };
     requestAnimationFrame(renderLoop);
   }

@@ -133,6 +133,8 @@ const SIDE_CORNERS: Record<string, [Corner, Corner]> = { '0,1': ['w', 's'], '1,0
 
 export class IsoRenderer {
   readonly app = new Application();
+  /** A 3D host still uses the isometric camera and effects but presents its own canvas. */
+  present = true;
   readonly camera = new Camera();
   readonly iso: IsoConfig;
   readonly world = new Container();
@@ -1256,7 +1258,7 @@ export class IsoRenderer {
       this.world.alpha = Math.max(0, Math.min(1, bent.alpha ?? 1));
     } else this.world.alpha = 1;
     const r0 = performance.now();
-    this.app.renderer.render(this.app.stage);
+    if (this.present) this.app.renderer.render(this.app.stage);
     this.lastRenderMs = performance.now() - r0;
   }
 

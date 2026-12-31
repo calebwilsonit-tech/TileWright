@@ -21,6 +21,23 @@ describe('World', () => {
     expect(w.withTag('x')).toEqual([a]);
   });
 
+  it('finds previously absent components added directly or during a tick', () => {
+    const w = new World();
+    const a = w.spawn();
+    expect(w.query('brain')).toEqual([]);
+    a.components.set('brain', {});
+    w.beginTick();
+    const b = w.spawn().set('brain', {});
+    expect(w.query('brain')).toEqual([a]);
+    a.remove('brain');
+    expect(w.query('brain')).toEqual([]);
+    w.endTick();
+    expect(w.query('brain')).toEqual([b]);
+    w.clear();
+    expect(w.query('brain')).toEqual([]);
+    expect(w.query()).toEqual([]);
+  });
+
   it('never reuses ids', () => {
     const w = new World();
     const a = w.spawn();
