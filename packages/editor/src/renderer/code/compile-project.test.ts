@@ -28,6 +28,13 @@ export default defineScript({ start(me, game) {
   expect(problems[1]?.message).toContain('nope');
 });
 
+it('reports a missing default for a standalone behaviour with only named exports', () => {
+  const { problems } = compileProject(new Map([['Walk', 'export const speed = 4;']]), new Map());
+  expect(problems).toEqual([
+    { script: 'Walk', line: 1, message: 'A script must end with `export default defineScript({ ... })`.' },
+  ]);
+});
+
 it('rejects cycles, dynamic imports, side-effect traversal and network imports', async () => {
   const { bundle, problems } = compileProject(new Map([['A', "import './B'; export default defineScript({});"], ['B', "import './A'; export default defineScript({});"]]), new Map());
   expect(problems).toEqual([]);

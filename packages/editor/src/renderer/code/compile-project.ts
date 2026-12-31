@@ -43,6 +43,16 @@ export function compileProject(scripts: ReadonlyMap<string, string>, helpers: Re
     allowImportingTsExtensions: true, moduleDetection: ts.ModuleDetectionKind.Force,
   }, host);
   const checker = program.getTypeChecker();
+  const imported = new Set<string>();
+  for (const file of sources.keys()) {
+    for (const statement of program.getSourceFile(file)!.statements) {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      const specifier = statement.moduleSpecifier;
+      if (!specifier || !ts.isStringLiteral(specifier)) continue;
+      const target = resolve(specifier.text);
+      if (target && target !== file) imported.add(target);
+    }
+  }
   const problems: ScriptProblemEntry[] = [];
   const unplaced: Record<string, number[]> = {};
   const bundle: ScriptsBundle = { format: 1, scripts: Object.create(null), helpers: Object.create(null) };
@@ -79,8 +89,13 @@ export function compileProject(scripts: ReadonlyMap<string, string>, helpers: Re
     const module = { js, map, imports };
     const symbol = checker.getSymbolAtLocation(sf);
     const exports = symbol && checker.getExportsOfModule(symbol);
-    if (helpers.has(file) || (exports?.length && !exports.some((e) => e.name === 'default'))) bundle.helpers![file] = module;
-    else bundle.scripts[script] = module;
+    const hasDefault = exports?.some((e) => e.name === 'default');
+    if (helpers.has(file) || (imported.has(file) && exports?.length && !hasDefault)) {
+      bundle.helpers![file] = module;
+    } else {
+      if (!hasDefault) report(0, 'A script must end with `export default defineScript({ ... })`.');
+      bundle.scripts[script] = module;
+    }
   }
   return { bundle, problems, unplaced };
 }

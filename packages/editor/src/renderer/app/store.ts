@@ -1591,24 +1591,29 @@ class AppStore {
   /** Where the game is stopped at a breakpoint: the script object and the game, for the watch window. */
   hitContext: BreakHit | null = null;
   private recompileTimer: number | undefined;
+  private scriptLoadGeneration = 0;
 
   async loadScripts(): Promise<void> {
     const p = this.state.project;
+    const trust = this.scriptTrust;
+    const generation = ++this.scriptLoadGeneration;
+    const isCurrent = () => this.scriptLoadGeneration === generation && this.state.project === p && this.scriptTrust === trust;
     if (!p) {
       this.scriptSources = new Map();
       this.helpers = new Map();
       return;
     }
     const { scripts, helpers, problems } = await loadScriptFiles(assetFs, p.dir);
-    if (this.state.project?.dir !== p.dir) return;
+    if (!isCurrent()) return;
+    // The first localStorage read after a crash can stall, so breakpoints live in settings.
+    const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
+    if (!isCurrent()) return;
     for (const [name, source] of this.scriptSources) {
       if (this.pendingWrites.has(`script:${name}`)) scripts.set(name, source);
     }
     this.scriptSources = scripts;
     this.helpers = helpers;
     for (const problem of problems) this.notify('warn', problem);
-    // (kept in the settings file, not localStorage: the first localStorage read after a crash can stall for seconds)
-    const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
     this.set({ breakpoints: saved[p.dir] ?? {} });
     await this.recompileScripts();
   }
