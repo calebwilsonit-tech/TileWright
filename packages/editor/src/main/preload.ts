@@ -26,6 +26,7 @@ const door = {
     read: (file: string) => invoke<string>('fs:read', file),
     readBinary: (file: string) => invoke<Uint8Array>('fs:readBinary', file),
     writeBinary: (file: string, bytes: Uint8Array) => invoke<void>('fs:writeBinary', file, bytes),
+    writeBinaryNew: (file: string, bytes: Uint8Array) => invoke<boolean>('fs:writeBinaryNew', file, bytes),
     write: (file: string, text: string) => invoke<void>('fs:write', file, text),
     exists: (file: string) => invoke<boolean>('fs:exists', file),
     remove: (file: string) => invoke<void>('fs:remove', file),

@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('./api', () => ({ api: () => bridge, joinPath: (...parts: string[]) => parts.join('/') }));
+const bridge = vi.hoisted(() => ({ importFile: vi.fn(), fs: { writeBinaryNew: vi.fn() } }));
 import { C3D, makeMesh3D, makeTransform3D, type EntityData } from '@tilewright/runtime';
 import { collectMaterialTexturePaths, findMissingMaterialProblems, normalizeRelativeAssetPath } from './textures';
 
@@ -78,5 +81,23 @@ describe('material texture diagnostics', () => {
       },
     ];
     expect(findMissingMaterialProblems(traversal, new Set(['../outside.png']))).toHaveLength(1);
+  });
+});
+
+describe('texture imports', () => {
+  it('does not replace an existing texture when names collide', async () => {
+    const { importTextureFile } = await import('./textures');
+    const fs = new Map<string, Uint8Array>([['/project/assets/textures/wood.png', new Uint8Array([1])]]);
+    const picker = vi.spyOn(bridge, 'importFile').mockResolvedValue({ name: 'wood.png', bytes: new Uint8Array([2]) });
+    const writer = vi.spyOn(bridge.fs, 'writeBinaryNew').mockImplementation(async (file, bytes) => {
+      if (fs.has(file)) return false;
+      fs.set(file, bytes);
+      return true;
+    });
+    try {
+      expect(await importTextureFile('/project')).toBe('assets/textures/wood-1.png');
+      expect(fs.get('/project/assets/textures/wood.png')).toEqual(new Uint8Array([1]));
+      expect(fs.get('/project/assets/textures/wood-1.png')).toEqual(new Uint8Array([2]));
+    } finally { picker.mockRestore(); writer.mockRestore(); }
   });
 });

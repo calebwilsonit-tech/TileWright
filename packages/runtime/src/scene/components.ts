@@ -77,6 +77,8 @@ export interface Label {
   lift: number;
   /** When true, only shown while Play is running (hidden in Edit mode so geometry stays unobstructed). */
   playOnly?: boolean;
+  /** Opt into a compact, depth-tested 3D label. */
+  bounded3D?: boolean;
 }
 
 export function makeLabel(partial: Partial<Label> = {}): Label {

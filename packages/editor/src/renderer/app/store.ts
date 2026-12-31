@@ -834,9 +834,11 @@ class AppStore {
   }
 
   private textureAuditTimer: number | undefined;
+  private textureAuditGeneration = 0;
   private initialThumbTimer: number | undefined;
 
   private scheduleTextureAudit(): void {
+    this.textureAuditGeneration++;
     window.clearTimeout(this.textureAuditTimer);
     this.textureAuditTimer = window.setTimeout(() => {
       void this.auditMaterialTextures();
@@ -844,6 +846,7 @@ class AppStore {
   }
 
   async auditMaterialTextures(): Promise<void> {
+    const generation = ++this.textureAuditGeneration;
     const p = this.state.project;
     const doc = this.doc;
     if (!p || !doc) return;
@@ -853,7 +856,7 @@ class AppStore {
       return;
     }
     const missing = await checkMissingTexturePaths(p.dir, paths);
-    if (this.state.project?.dir !== p.dir) return;
+    if (this.state.project?.dir !== p.dir || this.doc !== doc || this.textureAuditGeneration !== generation) return;
     const sorted = [...missing].sort();
     if (sorted.join('\n') !== this.state.missingAssets.join('\n')) {
       this.set({ missingAssets: sorted });

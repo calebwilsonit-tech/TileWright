@@ -45,6 +45,7 @@ export interface TilewrightApi {
     read(file: string): Promise<string>;
     readBinary(file: string): Promise<Uint8Array>;
     writeBinary(file: string, bytes: Uint8Array): Promise<void>;
+    writeBinaryNew?(file: string, bytes: Uint8Array): Promise<boolean>;
     write(file: string, text: string): Promise<void>;
     exists(file: string): Promise<boolean>;
     remove(file: string): Promise<void>;

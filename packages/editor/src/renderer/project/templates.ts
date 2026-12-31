@@ -123,7 +123,7 @@ const world3dMocap: Template = {
             d: 0.45,
             material: { color: 0x6366f1, emissive: 0x312e81, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.4, opacity: 0.92, transparent: true, wireframe: false, doubleSided: false, flatShading: false, castShadow: true, receiveShadow: true },
           }),
-          label: { text: 'Step on the green pad', color: 0xffffff, size: 15, bold: true, italic: false, underline: false, lift: 0.85, playOnly: true },
+          label: { text: 'Step on the green pad', color: 0xffffff, size: 15, bold: true, italic: false, underline: false, lift: 0.85, playOnly: true, bounded3D: true },
           bob3d: { amplitudeY: 0.04, speed: 1.8, liftOnSignal: 2.8, latch: true },
         },
       },

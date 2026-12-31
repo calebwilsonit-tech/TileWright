@@ -134,7 +134,14 @@ export async function importTextureFile(projectDir: string): Promise<string | nu
   const picked = await api().importFile('Import PBR Texture Image', ['png', 'jpg', 'jpeg', 'webp']);
   if (!picked) return null;
   const safeName = picked.name.replace(/[^A-Za-z0-9._-]+/g, '_') || 'texture.png';
-  const dest = joinPath(projectDir, 'assets', 'textures', safeName);
-  await api().fs.writeBinary(dest, picked.bytes);
-  return `assets/textures/${safeName}`;
+  const writer = api().fs.writeBinaryNew;
+  if (!writer) throw new Error('Safe texture import is unavailable.');
+  const dot = safeName.lastIndexOf('.');
+  const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
+  const ext = dot > 0 ? safeName.slice(dot) : '';
+  for (let i = 0; i < 10000; i++) {
+    const name = i === 0 ? safeName : `${stem}-${i}${ext}`;
+    if (await writer(joinPath(projectDir, 'assets', 'textures', name), picked.bytes)) return `assets/textures/${name}`;
+  }
+  throw new Error('Could not find an available texture name.');
 }

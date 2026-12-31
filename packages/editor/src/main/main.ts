@@ -176,6 +176,12 @@ function registerIpc(): void {
   ipcMain.handle('fs:write', async (_e, file: string, body: string) => atomicWrite(resolveInside(file), body));
   ipcMain.handle('fs:readBinary', async (_e, file: string) => new Uint8Array(await fs.readFile(resolveInside(file))));
   ipcMain.handle('fs:writeBinary', async (_e, file: string, bytes: Uint8Array) => atomicWrite(resolveInside(file), bytes));
+  ipcMain.handle('fs:writeBinaryNew', async (_e, file: string, bytes: Uint8Array) => {
+    const dest = resolveInside(file);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    try { await fs.writeFile(dest, bytes, { flag: 'wx' }); return true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
+  });
 
   /**
    * "Import a file": the user picks any file in a native dialog and only its bytes and name come back.
