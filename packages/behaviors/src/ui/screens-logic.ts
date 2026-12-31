@@ -376,7 +376,7 @@ export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Re
       key,
       node,
       scope,
-      text: fillValues(strings.t(node.text), src),
+      text: (sim.runtime.scratch.get('ui.text.' + node.id) as string | undefined) ?? fillValues(strings.t(node.text), src),
       visible,
       enabled,
       value: 0,

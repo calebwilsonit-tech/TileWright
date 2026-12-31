@@ -17,20 +17,20 @@ test('test runs side by side: each cleans up its own temporary files and leaves 
   };
   try {
     // another run that is still going (a process that is alive), one that was killed, and folders of the old kind
-    const running = make(`tw-run-${process.ppid}-abc`);
-    const killed = make(`tw-run-${spawnSync(process.execPath, ['-e', '']).pid}-abc`);
-    const inUse = make('tilewright-e2e-new');
+    const running = make(`tw-run-${process.ppid}-abc123`);
+    const killed = make(`tw-run-${spawnSync(process.execPath, ['-e', '']).pid}-abc123`);
+    const inUse = make('tilewright-e2e-new', 24);
     const stale = make('tilewright-game-old', 24);
     process.env.TMPDIR = process.env.TEMP = process.env.TMP = base;
     const done = setup();
     const own = os.tmpdir();
     expect(path.dirname(own)).toBe(base);
-    expect([running, inUse, killed, stale].map((d) => fs.existsSync(d))).toEqual([true, true, false, false]);
+    expect([running, inUse, killed, stale].map((d) => fs.existsSync(d))).toEqual([true, true, false, true]);
     // what the tests make lands in the run's own folder, and goes with it
     fs.mkdtempSync(path.join(os.tmpdir(), 'tilewright-e2e-'));
     done();
     expect(os.tmpdir()).toBe(base);
-    expect(fs.readdirSync(base).sort()).toEqual(['tilewright-e2e-new', path.basename(running)].sort());
+    expect(fs.readdirSync(base).sort()).toEqual(['tilewright-e2e-new', 'tilewright-game-old', path.basename(running)].sort());
   } finally {
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name];

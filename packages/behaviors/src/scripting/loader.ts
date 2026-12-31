@@ -112,7 +112,7 @@ export function defaultImporter(): Importer {
   return (text) => import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(text, 'utf8').toString('base64')}`);
 }
 
-function prelude(file: string): string {
+export function scriptPrelude(file: string): string {
   return `const defineScript = (d) => d; const console = globalThis.__twConsole ?? globalThis.console; const ${BP_NAME} = (l) => globalThis.__twBreak?.(${JSON.stringify(file)}, l);\n`;
 }
 
@@ -130,32 +130,36 @@ export interface LoadResult {
   unplaced: number[];
 }
 
+/** Instrument valid breakpoints before linking modules, preserving the original source line numbers. */
+export function prepareScript(file: string, source: string, transpiler: Transpiler, breakpoints: readonly number[]) {
+  const base = transpiler.transpile(source, file);
+  if (base.problems.length || !breakpoints.length) return { use: base, unplaced: [] as number[] };
+  const ok = breakpoints.filter((line) => !transpiler.transpile(instrument(source, [line]), file).problems.length);
+  const use = ok.length ? transpiler.transpile(instrument(source, ok), file) : base;
+  if (use.problems.length) return { use: base, unplaced: [...breakpoints] };
+  return { use, unplaced: breakpoints.filter((line) => !ok.includes(line)) };
+}
+
 /** Compile and load one script. Never throws: problems are returned in plain English. */
 export async function loadScript(file: string, source: string, transpiler: Transpiler, importer: Importer, breakpoints: readonly number[] = []): Promise<LoadResult> {
-  const base = transpiler.transpile(source, file);
-  if (base.problems.length > 0) return { problems: base.problems, unplaced: [] };
-  let use = base;
-  const unplaced: number[] = [];
-  if (breakpoints.length > 0) {
-    const ok = breakpoints.filter((l) => transpiler.transpile(instrument(source, [l]), file).problems.length === 0);
-    unplaced.push(...breakpoints.filter((l) => !ok.includes(l)));
-    if (ok.length > 0) {
-      const t = transpiler.transpile(instrument(source, ok), file);
-      if (t.problems.length === 0) use = t;
-      else unplaced.push(...ok);
-    }
-  }
+  const { use, unplaced } = prepareScript(file, source, transpiler, breakpoints);
+  if (use.problems.length) return { problems: use.problems, unplaced };
+  return loadCompiledScript(file, use.map, () => importer(scriptPrelude(file) + use.js), unplaced);
+}
+
+/** Validate the default behaviour and translate start-up errors for either a standalone or a linked module. */
+export async function loadCompiledScript(file: string, map: string | undefined, evaluate: () => Promise<{ default?: unknown }>, unplaced: number[] = []): Promise<LoadResult> {
   try {
-    const mod = await importer(prelude(file) + use.js);
+    const mod = await evaluate();
     const def = mod.default as ScriptDef | undefined;
     if (!def || typeof def !== 'object') {
       return { problems: [{ line: 0, message: 'A script must end with `export default defineScript({ ... })`.' }], unplaced };
     }
-    return { loaded: { file, def, lines: lineMapOf(use.map) }, problems: [], unplaced };
+    return { loaded: { file, def, lines: lineMapOf(map) }, problems: [], unplaced };
   } catch (e) {
     const err = e instanceof Error ? e : new Error(String(e));
     const m = /:(\d+):\d+/.exec(err.stack ?? '');
-    const lines = lineMapOf(use.map);
+    const lines = lineMapOf(map);
     const raw = m ? Number(m[1]) - 1 : 0; // the prelude is one line
     return { problems: [{ line: raw > 0 ? (lines[raw - 1] ?? 0) : 0, message: `The script could not start: ${err.message}` }], unplaced };
   }

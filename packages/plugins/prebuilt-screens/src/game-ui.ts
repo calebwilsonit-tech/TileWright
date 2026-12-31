@@ -62,7 +62,7 @@ export const UI_STRINGS: readonly string[] = [
 export const uiStrings = (): string[] => [...new Set([...UI_STRINGS, ...screenWords(), ...Object.values(activeActionLabels())])];
 
 const CSS = `
-.tw-ui { position: absolute; inset: 0; pointer-events: none; font-family: var(--tw-font, Georgia, 'Times New Roman', serif); color: var(--tw-text, #f4efe6); user-select: none; }
+.tw-ui { position: absolute; inset: 0; pointer-events: none; font-family: var(--tw-font, system-ui, sans-serif); color: var(--tw-text, #f4efe6); user-select: none; }
 .tw-ui * { box-sizing: border-box; }
 .tw-toasts { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 .tw-toast { background: color-mix(in srgb, var(--tw-panel, #14161b) 87%, transparent); border-left: 4px solid var(--tw-highlight, #6aa8ff); padding: 7px 12px; border-radius: min(var(--tw-radius, 10px), 8px); font-size: 14px; }
@@ -239,6 +239,7 @@ export class GameUi implements GameUiLike {
 
   /** Use this theme and arrangement of the heads-up display: the theme is the page's look, the arrangement becomes the HUD screen. */
   setLayout(layout: UiLayout): void {
+    for (const name of Object.keys(this.layout.theme.colors ?? {})) this.root.style.removeProperty('--tw-color-' + name);
     this.layout = completeLayout(layout, hudPieceKinds());
     for (const [k, v] of Object.entries(themeVars(this.layout.theme))) this.root.style.setProperty(k, v);
     const sim = this.host.sim;

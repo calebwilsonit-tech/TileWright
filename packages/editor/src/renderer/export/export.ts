@@ -1,10 +1,8 @@
-import { defaultImporter, loadScript } from '@tilewright/behaviors';
 import { SETTINGS_FILE, buildCredits, shouldInclude, buildManifest, creditProblems, creditsOf, exeFileName, exportFolderName, listGameFiles, parseSettings, settingsProblems, usesMotionCapture, type ExportJob, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
 import { host } from '@tilewright/behaviors';
 import { compatOf } from '@tilewright/runtime';
 import { store } from '../app/store';
 import { pluginManager } from '../plugins/manager';
-import { getTranspiler } from '../code/script-manager';
 import { api, joinPath } from '../project/api';
 import { assetFs } from '../project/assetFs';
 
@@ -109,23 +107,12 @@ export function pluginsForGame(): { bundle: { format: 1; plugins: { manifest: Re
 
 /** Compile every script the way an export does (and report each one that does not compile, or whose name is taken twice). */
 export async function compileScripts(): Promise<{ problems: ExportProblem[]; scripts: ScriptsBundle }> {
-  const problems: ExportProblem[] = [];
-  const scripts: ScriptsBundle = { format: 1, scripts: {} };
-  const transpiler = store.scripts.size > 0 ? await getTranspiler() : null;
-  const importer = defaultImporter();
-  const names = new Set<string>();
-  for (const [name, source] of store.scripts) {
-    const file = `assets/scripts/${name}.script.ts`;
-    const out = transpiler!.transpile(source, file);
-    const loaded = await loadScript(file, source, transpiler!, importer, []);
-    const found = [...out.problems, ...loaded.problems];
-    for (const f of found) problems.push({ severity: 'error', text: `Script "${name}"${f.line > 0 ? `, line ${f.line}` : ''}: ${f.message}` });
-    const display = loaded.loaded?.def.name?.trim() || name;
-    if (loaded.loaded && names.has(display)) problems.push({ severity: 'error', text: `Two scripts are both called "${display}". Give one a different name.` });
-    names.add(display);
-    if (found.length === 0) scripts.scripts[name] = { js: out.js, ...(out.map ? { map: out.map } : {}) };
-  }
-  return { problems, scripts };
+  const checked = await store.scriptsForExport();
+  if (!checked || store.state.scriptsRestricted) return { scripts: { format: 1, scripts: {} }, problems: [{ severity: 'error', text: 'Trust the project scripts before exporting.' }] };
+  return {
+    scripts: checked.bundle,
+    problems: checked.problems.map(({ script, line, message }) => ({ severity: 'error', text: `Script "${script}"${line ? `, line ${line}` : ''}: ${message}` })),
+  };
 }
 
 /**
@@ -179,7 +166,7 @@ export async function exportGame(settings: ExportSettings, scripts: ScriptsBundl
   if (shipped.problems.length > 0) throw new Error(shipped.problems.map((x) => x.text).join(' '));
   const manifest = buildManifest(settings, p.project.startScene, scriptNames, info.version, shipped.bundle.plugins.map((x) => String(x.manifest.id)));
   const data = await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => assetFs.read(joinPath(p.dir, ...f.split('/')))));
-  const mocap = usesMotionCapture([...data, ...store.scripts.values(), ...shipped.bundle.plugins.map((x) => x.code)]);
+  const mocap = usesMotionCapture([...data, ...store.scripts.values(), ...store.scriptHelpers.values(), ...shipped.bundle.plugins.map((x) => x.code)]);
   const job: ExportJob = {
     mocap,
     projectDir: p.dir,

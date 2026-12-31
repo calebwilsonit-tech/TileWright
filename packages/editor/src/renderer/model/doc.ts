@@ -136,6 +136,8 @@ export class Stroke {
  * All edits go through methods here so they are undoable and the views stay in sync.
  */
 export class EditorDoc {
+  /** Live project diagnostics for the World Problems list. Never serialized into a scene. */
+  scriptProblems: readonly { script: string; line: number; message: string }[] = [];
   readonly history = new History();
   dirty = false;
   /** Prefabs instances in this scene follow (set by the app; used when loading and saving). */

@@ -25,7 +25,7 @@ export const ANCHOR_NAMES: Record<Anchor, string> = {
 
 export const FONTS = {
   serif: "Georgia, 'Times New Roman', serif",
-  sans: "'Segoe UI', Roboto, Arial, sans-serif",
+  sans: "system-ui, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif",
   mono: "Consolas, 'Courier New', monospace",
   rounded: "'Trebuchet MS', 'Segoe UI', sans-serif",
 } as const;
@@ -34,7 +34,9 @@ export type FontName = keyof typeof FONTS;
 const Colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Colours look like #ffd98a');
 
 export const UiThemeSchema = z.object({
-  font: z.enum(['serif', 'sans', 'mono', 'rounded']).default('serif'),
+  font: z.enum(['serif', 'sans', 'mono', 'rounded']).default('sans'),
+  /** Named colours available as var(--tw-color-name) in widget styles. */
+  colors: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/), Colour).optional(),
   text: Colour.default('#f4efe6'),
   accent: Colour.default('#ffd98a'),
   panel: Colour.default('#14161b'),
@@ -122,6 +124,7 @@ export function newCustomWidget(kind: 'counter' | 'bar' | 'text', taken: readonl
 /** CSS custom properties for a theme (set on the game's root element). */
 export function themeVars(t: UiTheme): Record<string, string> {
   return {
+    ...Object.fromEntries(Object.entries(t.colors ?? {}).map(([name, color]) => ['--tw-color-' + name, color])),
     '--tw-font': FONTS[t.font],
     '--tw-text': t.text,
     '--tw-accent': t.accent,

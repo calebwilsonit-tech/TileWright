@@ -65,6 +65,24 @@ Fill, border, text colour, size, rounding, shadow, see-through, for the normal s
 
 **Fonts:** put a font file in `assets/fonts` and write its name in a widget's *Font*: `Caveat.woff2` is `Caveat`. The font also applies to everything inside the widget. Several names, separated by commas, fill in for each other. End a file's name in `-Bold` for the bold of a font, or `-Variable` for a font with every weight in one file.
 
+New screens use the system sans-serif font by default. An explicit theme or project font takes priority.
+
+For a reusable palette, add named hex colours under `theme.colors` in `assets/ui.json`. A colour called `danger` becomes `var(--tw-color-danger)`. Widget styles in `assets/screens.json` can use that colour in a fill or gradient. For example, a panel can keep its frame corners sharp while growing to fit its contents.
+
+```json
+{
+  "nineSlice": { "sprite": "frame", "slice": 8, "width": 12 },
+  "gradient": { "from": "var(--tw-color-danger)", "to": "#231923", "angle": 180 },
+  "insets": [12, 20, 12, 20],
+  "letterSpacing": 0.5,
+  "lineHeight": 1.3,
+  "blur": 6
+}
+```
+
+`slice` measures the source border in pixels. `width` sets its displayed thickness. Insets use top, right, bottom, left order. Leave the frame centre transparent to show the gradient through it.
+
+
 ### Buttons and keys in prompts
 
 `{key.interact}` is what is printed on the key or button for an action, on whatever the player used last: **E** on the keyboard, **A** on an Xbox pad, **✕** on a PlayStation one. It changes the moment the player touches the other device. Any action works, also your own. To draw a different shape for each, show widgets by `{host.pad}`, `{host.xbox}`, `{host.ps}` and `{host.switch}` (1 or 0). The project's font must have the symbols ✕ ○ □ △; otherwise the computer's own are used.

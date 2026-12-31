@@ -51,7 +51,9 @@ function prefabTags(n: { tags: string[]; children: unknown[] }): string[] {
 }
 
 export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, prefabNames?: ReadonlySet<string>, storyVars?: ReadonlySet<string>, sounds?: ReadonlySet<string>, project?: ProjectKnown): Problem[] {
-  const out: Problem[] = [];
+  const out: Problem[] = doc.scriptProblems.map((p, i) => ({
+    id: `script-load-${i}`, severity: 'error', message: `Script "${p.script}"${p.line ? `, line ${p.line}` : ''}: ${p.message}`,
+  }));
   const map = doc.map;
 
   const players = doc.entities.filter((e) => e.tags.includes('player'));

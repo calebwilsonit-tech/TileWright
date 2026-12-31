@@ -151,3 +151,21 @@ describe('checkProject', () => {
     expect(found.some((p) => p.id.endsWith('gate-useless-g'))).toBe(true);
   });
 });
+
+it('keeps unreachable goals on the grid actionable without blocking raised 3D goals', async () => {
+  const { fs, project } = setup((scene) => {
+    scene.entities.push({ id: 'summit', name: 'Summit', tags: ['goal'], components: { transform: { x: 80, y: 80, h: 6 }, transform3d: { x: 80, y: 6, z: 80 } } });
+  }, false);
+  const check = async (renderMode: '2d' | '3d') => checkProject(fs, '/p', { ...project, renderMode }, new Map(), story());
+  expect((await check('2d')).some((p) => p.id.includes('goal-unreachable'))).toBe(true);
+  expect((await check('3d')).filter((p) => p.severity === 'error')).toEqual([]);
+});
+
+it.each(['glb', 'gltf', 'vrm'])('reports missing .%s models by scene, file and entity', async (ext) => {
+  const modelAsset = 'assets/models/hero.' + ext;
+  const { fs, project } = setup((scene) => { scene.entities[0]!.components.mesh3d = { shape: 'gltf', modelAsset }; }, false);
+  const check = async () => (await checkProject(fs, '/p', project, new Map(), story())).filter((p) => p.id.includes('model-missing'));
+  expect(await check()).toMatchObject([{ entity: expect.any(String), scene: project.startScene, message: expect.stringContaining(modelAsset) }]);
+  fs.files.set('/p/' + modelAsset, '');
+  expect(await check()).toEqual([]);
+});

@@ -13,11 +13,37 @@ export default defineScript({
   settings: { everySeconds: { value: 0.5, label: 'Turn every (seconds)', min: 0.1 }, clockwise: true },
   start(me, game) { /* once, when the object appears */ },
   update(me, game) { /* every update, 60 times a second */ },
-  onEvent(me, game, name) { /* a signal arrived */ },
+  onEvent(type, data, me, game) { /* an event arrived */ },
 });
 ```
 
 Once it compiles, it shows up in the Inspector's **Behaviours -> Add** list (as `script_Spinner`, under "Scripts"). From then on it is an ordinary behaviour: its settings become Inspector fields, its signal inputs and outputs can be wired, and prefabs can include it.
+
+## Sharing code
+
+Save a helper such as `math.ts` beside the scripts in `assets/scripts`. It can export ordinary TypeScript functions. A behaviour can also export named helpers alongside its default definition.
+
+```ts
+// math.ts
+export const double = (n: number) => n * 2;
+
+// Score.script.ts
+import { double } from './math';
+export default defineScript({
+  start(me, game) {
+    game.ui.open('Status');
+    game.ui.setText('score', String(double(10)));
+    game.camera.focus(me);
+    game.camera.zoom(1.25);
+    game.audio.play('bell', 0.6);
+    game.particles.burst('hit', me.x, me.y);
+  },
+});
+```
+
+Use static relative imports such as `./math`, `./math.ts` or `./Score.script`. Keep files in that one directory and avoid circular dependencies. The editor checks types before loading a revision and keeps the last working behaviours if a reload fails. Fix the errors in Problems before exporting. Each module runs once per loaded revision, and `start` runs once per object on its first tick.
+
+Use the widget ID with `game.ui.setText`. Pass `null` to restore its normal text binding. `game.ui.worldToScreen(me, 1.5)` gives the screen position above an object when a camera is available. Use `me.setSprite('ship', 'fly')` to change the sprite and clip, or `me.mesh3d({ material: { color: 0xffcc00 } })` and `me.animate('walk')` for an imported model.
 
 ## Everything the no-code layer can do
 
