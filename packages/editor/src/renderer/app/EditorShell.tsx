@@ -213,6 +213,11 @@ function applySideDockVisibility(
 
   // 2. Stash and remove any currently open side panels that should be hidden
   const toHide = api.panels.filter((p) => p.group !== vpGroup && shouldHide(p.id));
+  // Removing the right column can redistribute the entire width evenly. Keep the left column
+  // at its current size so the freed space goes to the center workspace.
+  const leftWidths = new Map(api.panels
+    .filter((p) => mode === 'inspector' && p.group !== vpGroup && LEFT_SIDE_DOCK_IDS.has(p.id))
+    .map((p) => [p.group, p.group.api.width]));
   for (const p of toHide) {
     if (!stashed.has(p.id)) {
       stashed.set(p.id, { id: p.id, width: p.group.api.width, height: p.group.api.height });
@@ -221,6 +226,9 @@ function applySideDockVisibility(
   for (const p of toHide) {
     const live = api.getPanel(p.id);
     if (live) api.removePanel(live);
+  }
+  for (const [group, width] of leftWidths) {
+    if (width >= LEFT_DOCK_MIN_WIDTH && group.api.width !== width) group.api.setSize({ width });
   }
 
   if (mode === 'none') {

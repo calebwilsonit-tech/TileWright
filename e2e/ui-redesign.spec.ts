@@ -160,7 +160,11 @@ test('UI redesign 3: Tools menu opens hidden panels full-size over viewport, com
     const graphBox = await page.getByTestId('graph-panel').boundingBox();
     expect(graphBox).not.toBeNull();
     expect(graphBox!.height).toBeGreaterThan(vpBox!.height * 0.8);
-    expect(graphBox!.width).toBeGreaterThan(vpBox!.width * 0.8);
+    const dockWidths = await page.locator('.dv-groupview').evaluateAll((groups) => groups.map((group) => ({
+      tabs: group.querySelector('.dv-tabs-and-actions-container')?.textContent,
+      width: group.getBoundingClientRect().width,
+    })));
+    expect(graphBox!.width, JSON.stringify(dockWidths)).toBeGreaterThan(vpBox!.width * 0.8);
 
     // Open Event sheets, Story, Data, Mixer, Playbot from Tools menu
     for (const [menuId, panelTestId] of [
