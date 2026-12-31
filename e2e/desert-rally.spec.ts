@@ -99,10 +99,22 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
     const state = car.get('state:vehicle3d') as { speed: number; steering: number; wheels: { spin: number; steer: number }[] };
     const dirt = car.get('dirt3d') as { amount: number };
     let wheelFlQuat: [number, number, number, number] | null = null;
+    let wheelRlQuat: [number, number, number, number] | null = null;
     r.scene.traverse((o) => {
       if (o.name === 'wheel_fl' && o.quaternion) wheelFlQuat = [o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w];
+      if (o.name === 'wheel_rl' && o.quaternion) wheelRlQuat = [o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w];
     });
-    return { x: t.x, z: t.z, speed: state.speed, steering: state.steering, frontSteer: state.wheels[1]?.steer ?? 0, spin: state.wheels[0]?.spin ?? 0, dirt: dirt.amount, wheelFlQuat };
+    return {
+      x: t.x,
+      z: t.z,
+      speed: state.speed,
+      steering: state.steering,
+      frontSteer: state.wheels[1]?.steer ?? 0,
+      spin: state.wheels[0]?.spin ?? 0,
+      dirt: dirt.amount,
+      wheelFlQuat: wheelFlQuat as [number, number, number, number] | null,
+      wheelRlQuat: wheelRlQuat as [number, number, number, number] | null,
+    };
   });
 
   expect(driven.z).toBeLessThan(beforePos.z - 3);
@@ -111,8 +123,26 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
   expect(Math.abs(driven.spin)).toBeGreaterThan(0.1);
   expect(driven.dirt).toBeGreaterThan(0);
   expect(driven.wheelFlQuat).not.toBeNull();
-  // Non-identity wheel quaternion proves steer + spin reached the GLB wheel node.
-  expect(Math.hypot(driven.wheelFlQuat![0], driven.wheelFlQuat![1])).toBeGreaterThan(0.1);
+  expect(driven.wheelRlQuat).not.toBeNull();
+  // Spin-invariant decomposition of q = R_y(yaw) * R_x(spin):
+  // yaw from rotated axle R_y(yaw)*(1,0,0), then un-yaw to recover full-circle spin in [-pi, pi].
+  const decomposeWheel = ([x, y, z, w]: [number, number, number, number]) => {
+    const yaw = Math.atan2(2 * (w * y - x * z), 1 - 2 * (y * y + z * z));
+    const hy = -yaw / 2;
+    const cy = Math.cos(hy);
+    const sy = Math.sin(hy);
+    // qSpin = R_y(-yaw) * q
+    const sx = cy * x + sy * z;
+    const sw = cy * w - sy * y;
+    const spin = 2 * Math.atan2(sx, sw);
+    return { yaw, spin };
+  };
+  const front = decomposeWheel(driven.wheelFlQuat!);
+  const rear = decomposeWheel(driven.wheelRlQuat!);
+  expect(Math.abs(front.yaw)).toBeGreaterThan(0.1);
+  expect(Math.abs(front.spin)).toBeGreaterThan(0.05);
+  // Rear-left wheel rolls without steering (yaw ~ 0 across all wheel revolutions).
+  expect(Math.abs(rear.yaw)).toBeLessThan(0.05);
   await page.screenshot({ path: shot('desert-rally-play.png') });
 
   expect(errors).toEqual([]);

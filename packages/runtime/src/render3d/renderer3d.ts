@@ -244,7 +244,7 @@ interface EntityNode3D {
   modelLoading?: string;
   follow?: Partial<Record<LodTier, () => void>>;
   outfit?: Outfit3D;
-  wheelNodes?: Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3 }>;
+  wheelNodes?: Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3; restQuats: THREE.Quaternion[] }>;
   vehicleShadow?: VehicleContactShadow3D;
 }
 
@@ -701,6 +701,7 @@ export class Renderer3D {
   private waterMeshes: THREE.Mesh[] = [];
   private terrainMesh: THREE.Mesh | null = null;
   private terrainSig = '';
+  private terrainVersion = 0;
   private waterPlaneMesh: THREE.Mesh | null = null;
   /** The visible beams of spot lights, shared by the fog and the water. */
   private readonly beams = makeBeamUniforms3D();
@@ -1079,6 +1080,7 @@ export class Renderer3D {
     const nextTerrainSig = tCfg?.enabled ? JSON.stringify(tCfg) : 'off';
     if (nextTerrainSig !== this.terrainSig) {
       this.terrainSig = nextTerrainSig;
+      this.terrainVersion++;
       if (this.terrainMesh) {
         this.scene.remove(this.terrainMesh);
         disposeObject3D(this.terrainMesh);
@@ -2036,7 +2038,7 @@ export class Renderer3D {
     const state = e.get<VehicleState3D>('state:vehicle3d');
     if (!state || !node.lodHigh) return;
     if (!node.wheelNodes) {
-      const map = new Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3 }>();
+      const map = new Map<string, { objs: THREE.Object3D[]; restPos: THREE.Vector3; restQuats: THREE.Quaternion[] }>();
       const tiers = [node.lodHigh, node.lodMedium, node.lodLow].filter((t): t is THREE.Object3D => Boolean(t));
       for (const wheel of cfg.wheels) {
         if (typeof wheel.node !== 'string' || !wheel.node || this.sceneIdToEntityId.has(wheel.node) || map.has(wheel.node)) continue;
@@ -2045,7 +2047,13 @@ export class Renderer3D {
           const found = tier.getObjectByName(wheel.node);
           if (found) objs.push(found);
         }
-        if (objs.length > 0) map.set(wheel.node, { objs, restPos: objs[0]!.position.clone() });
+        if (objs.length > 0) {
+          map.set(wheel.node, {
+            objs,
+            restPos: objs[0]!.position.clone(),
+            restQuats: objs.map((o) => o.quaternion.clone()),
+          });
+        }
       }
       node.wheelNodes = map;
     }
@@ -2063,9 +2071,10 @@ export class Renderer3D {
       qSteer.setFromAxisAngle(yAxis, wState.steer);
       qSpin.setFromAxisAngle(xAxis, wState.spin);
       qSteer.multiply(qSpin);
-      for (const obj of entry.objs) {
+      for (let oi = 0; oi < entry.objs.length; oi++) {
+        const obj = entry.objs[oi]!;
         obj.position.set(entry.restPos.x, localY, entry.restPos.z);
-        obj.quaternion.copy(qSteer);
+        obj.quaternion.copy(qSteer).multiply(entry.restQuats[oi]!);
       }
     }
   }
@@ -2090,7 +2099,7 @@ export class Renderer3D {
     const yaw = Math.atan2(nose.x, nose.z);
     const state = e.get<VehicleState3D>('state:vehicle3d');
     const groundedMask = state ? state.wheels.map((w) => (w.grounded ? 1 : 0)).join('') : '1111';
-    const key = `${Math.round(pos.x * 100)},${Math.round(pos.y * 100)},${Math.round(pos.z * 100)},${Math.round(yaw * 200)},${groundedMask},${this.terrainSig.slice(0, 24)}`;
+    const key = `${Math.round(pos.x * 100)},${Math.round(pos.y * 100)},${Math.round(pos.z * 100)},${Math.round(yaw * 200)},${groundedMask},${this.terrainVersion}`;
     if (key === shadow.lastKey) return;
     shadow.lastKey = key;
 
@@ -2109,7 +2118,8 @@ export class Renderer3D {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 
-    const centerGround = sampleWorldGroundY(pos.x, pos.z, this.lastMapRef, this.env.terrain, 0);
+    const rawCenterGround = sampleWorldGroundY(pos.x, pos.z, this.lastMapRef, this.env.terrain, -Infinity);
+    const centerGround = Number.isFinite(rawCenterGround) ? rawCenterGround : 0;
     const lift = Math.max(0, pos.y - centerGround - wheelRadius * 1.1);
     const airFade = Math.max(0, Math.min(1, 1 - lift / 1.4));
     const soft = (d: number, r0: number): number => {
@@ -2125,7 +2135,8 @@ export class Renderer3D {
         const lx = (i / SHADOW_GRID_X - 0.5) * 2 * halfW;
         const wx = pos.x + lx * cosY + lz * sinY;
         const wz = pos.z - lx * sinY + lz * cosY;
-        const gy = sampleWorldGroundY(wx, wz, this.lastMapRef, this.env.terrain, 0);
+        const rawGy = sampleWorldGroundY(wx, wz, this.lastMapRef, this.env.terrain, -Infinity);
+        const gy = Number.isFinite(rawGy) ? rawGy : 0;
         const qx = Math.max(Math.abs(lx) - bodyHalfW, 0);
         const qz = Math.max(Math.abs(lz) - bodyHalfL, 0);
         let alpha = 0.56 * soft(Math.hypot(qx, qz), 0.72) * airFade;
@@ -2563,7 +2574,7 @@ export class Renderer3D {
       return;
     }
     const t3 = e.get<Transform3D>(C3D.Transform3D);
-    const sig = JSON.stringify({ sc, wind: node.wind, x: Math.round((t3?.x ?? 0) * 10), z: Math.round((t3?.z ?? 0) * 10), t: this.terrainSig.slice(0, 24) });
+    const sig = JSON.stringify({ sc, wind: node.wind, x: Math.round((t3?.x ?? 0) * 10), z: Math.round((t3?.z ?? 0) * 10), t: this.terrainVersion });
     if (sig === node.scatterSig) return;
     node.scatterSig = sig;
     if (node.scatter) {

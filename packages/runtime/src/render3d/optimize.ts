@@ -149,7 +149,7 @@ export function simplifyGeometry(
 
   const vertCount = posAttr.count;
   const clusterOf = new Int32Array(vertCount);
-  const cellClusters = new Map<string, number[]>();
+  const cellClusters = new Map<number, number[]>();
 
   // Accumulate weighted centroid + normal + UV per cluster
   const sumX: number[] = [];
@@ -179,7 +179,7 @@ export function simplifyGeometry(
     const gy = Math.floor((y - bbox.min.y) * invCell);
     const gz = Math.floor((z - bbox.min.z) * invCell);
 
-    let key = `${gx},${gy},${gz}`;
+    let nBucket = 0;
     if (preserveCreases && normAttr) {
       // Quantize normal into 6 coarse octants/directions so sharp 90° edges stay crisp!
       const nx = normAttr.getX(i);
@@ -188,10 +188,11 @@ export function simplifyGeometry(
       const ax = Math.abs(nx);
       const ay = Math.abs(ny);
       const az = Math.abs(nz);
-      const nBucket =
+      nBucket =
         ax >= ay && ax >= az ? (nx >= 0 ? 0 : 1) : ay >= ax && ay >= az ? (ny >= 0 ? 2 : 3) : nz >= 0 ? 4 : 5;
-      key = `${gx},${gy},${gz}:${nBucket}`;
     }
+    // Pack (gx, gy, gz, nBucket) into a 53-bit safe integer key (no per-vertex string allocation).
+    const key = (((gx + 2048) * 4096 + (gy + 2048)) * 4096 + (gz + 2048)) * 8 + nBucket;
 
     const u = uvAttr ? uvAttr.getX(i) : 0;
     const v = uvAttr ? uvAttr.getY(i) : 0;

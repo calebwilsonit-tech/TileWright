@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GltfHumanoidAdapter, disposeObject3D } from './humanoid-rig';
 import { simplifyGeometry } from './optimize';
+import { sampleWorldGroundY } from './physics3d';
+import { defaultTerrain3D } from './types';
 
 describe('disposeObject3D and GltfHumanoidAdapter.dispose', () => {
   it('disposes shared geometry, materials, textures (including ShaderMaterial uniforms), and skeletons once each', () => {
@@ -101,5 +103,24 @@ describe('simplifyGeometry vertex color preservation', () => {
 
     sphere.dispose();
     simplified.dispose();
+  });
+});
+
+describe('sampleWorldGroundY negative-height valleys', () => {
+  it('returns negative terrain height when floorY is -Infinity instead of clamping to 0', () => {
+    const terrain = defaultTerrain3D({
+      enabled: true,
+      width: 10,
+      depth: 10,
+      segments: 8,
+      offsetX: 0,
+      offsetZ: 0,
+      baseY: 0,
+      heightScale: 1,
+      heights: new Array(81).fill(-2.5),
+    });
+    const y = sampleWorldGroundY(0, 0, null, terrain, -Infinity);
+    expect(y).toBeCloseTo(-2.5, 3);
+    expect(sampleWorldGroundY(999, 999, null, terrain, -Infinity)).toBe(-Infinity);
   });
 });
