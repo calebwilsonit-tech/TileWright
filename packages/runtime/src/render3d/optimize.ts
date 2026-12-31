@@ -164,9 +164,11 @@ export function simplifyGeometry(
   const anchorV: number[] = [];
   const sumU1: number[] = [];
   const sumV1: number[] = [];
+  const colorItemSize = colorAttr ? (colorAttr.itemSize >= 4 ? 4 : 3) : 0;
   const sumR: number[] = [];
   const sumG: number[] = [];
   const sumB: number[] = [];
+  const sumA: number[] = [];
   const counts: number[] = [];
 
   for (let i = 0; i < vertCount; i++) {
@@ -229,6 +231,7 @@ export function simplifyGeometry(
       sumR.push(0);
       sumG.push(0);
       sumB.push(0);
+      if (colorItemSize === 4) sumA.push(0);
       counts.push(0);
     }
 
@@ -253,6 +256,7 @@ export function simplifyGeometry(
       sumR[cid]! += colorAttr.getX(i);
       sumG[cid]! += colorAttr.getY(i);
       sumB[cid]! += colorAttr.getZ(i);
+      if (colorItemSize === 4) sumA[cid]! += colorAttr.getW(i);
     }
     counts[cid]! += 1;
   }
@@ -292,7 +296,7 @@ export function simplifyGeometry(
   const outNorm = new Float32Array(clusterCount * 3);
   const outUv = uvAttr ? new Float32Array(clusterCount * 2) : null;
   const outUv1 = uv1Attr ? new Float32Array(clusterCount * 2) : null;
-  const outColor = colorAttr ? new Float32Array(clusterCount * 3) : null;
+  const outColor = colorAttr ? new Float32Array(clusterCount * colorItemSize) : null;
 
   for (let c = 0; c < clusterCount; c++) {
     const n = Math.max(1, counts[c]!);
@@ -317,9 +321,10 @@ export function simplifyGeometry(
       outUv1[c * 2 + 1] = sumV1[c]! / n;
     }
     if (outColor) {
-      outColor[c * 3] = sumR[c]! / n;
-      outColor[c * 3 + 1] = sumG[c]! / n;
-      outColor[c * 3 + 2] = sumB[c]! / n;
+      outColor[c * colorItemSize] = sumR[c]! / n;
+      outColor[c * colorItemSize + 1] = sumG[c]! / n;
+      outColor[c * colorItemSize + 2] = sumB[c]! / n;
+      if (colorItemSize === 4) outColor[c * colorItemSize + 3] = sumA[c]! / n;
     }
   }
 
@@ -328,7 +333,7 @@ export function simplifyGeometry(
   out.setAttribute('normal', new THREE.BufferAttribute(outNorm, 3));
   if (outUv) out.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
   if (outUv1) out.setAttribute('uv1', new THREE.BufferAttribute(outUv1, 2));
-  if (outColor) out.setAttribute('color', new THREE.BufferAttribute(outColor, 3));
+  if (outColor) out.setAttribute('color', new THREE.BufferAttribute(outColor, colorItemSize));
   out.setIndex(newIndices);
   if (options.flatNormals) {
     const nonIdx = out.toNonIndexed();

@@ -734,13 +734,49 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   }
 
   dispose(): void {
-    this.root.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.geometry?.dispose();
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) m?.dispose();
-      }
-    });
+    disposeObject3D(this.root);
   }
+}
+
+/** Dispose all geometries, materials, textures (including ShaderMaterial uniforms), and skeletons in a Three.js hierarchy once each. */
+export function disposeObject3D(root: THREE.Object3D): void {
+  const disposedGeometries = new Set<THREE.BufferGeometry>();
+  const disposedTextures = new Set<THREE.Texture>();
+  const disposedSkeletons = new Set<THREE.Skeleton>();
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposeTex = (val: unknown): void => {
+    if (val && typeof val === 'object' && (val as THREE.Texture).isTexture && !disposedTextures.has(val as THREE.Texture)) {
+      disposedTextures.add(val as THREE.Texture);
+      (val as THREE.Texture).dispose();
+    }
+  };
+  root.traverse((obj) => {
+    const skinned = obj as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton && !disposedSkeletons.has(skinned.skeleton)) {
+      disposedSkeletons.add(skinned.skeleton);
+      skinned.skeleton.dispose();
+    }
+    const renderable = obj as { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+    if (renderable.geometry && !disposedGeometries.has(renderable.geometry)) {
+      disposedGeometries.add(renderable.geometry);
+      renderable.geometry.dispose();
+    }
+    if (renderable.material) {
+      const mats = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+      for (const m of mats) {
+        if (!m || disposedMaterials.has(m)) continue;
+        disposedMaterials.add(m);
+        for (const val of Object.values(m as unknown as Record<string, unknown>)) {
+          disposeTex(val);
+        }
+        const uniforms = (m as THREE.ShaderMaterial).uniforms;
+        if (uniforms && typeof uniforms === 'object') {
+          for (const u of Object.values(uniforms)) {
+            if (u && typeof u === 'object' && 'value' in u) disposeTex((u as { value: unknown }).value);
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
 }

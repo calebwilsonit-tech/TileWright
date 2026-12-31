@@ -14,6 +14,7 @@ import {
   applyLooks3D,
   clipLoopSeam,
   detectBestLoopWindow,
+  disposeObject3D,
   mergeMocapClips,
   mocapHub,
   trimAndLoopMocapClip,
@@ -219,7 +220,8 @@ export function MocapStudioView() {
     floor.position.y = -0.04;
     floor.receiveShadow = true;
     scene.add(floor);
-    scene.add(new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e293b));
+    const grid = new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e293b);
+    scene.add(grid);
 
     const avatarGroup = new THREE.Group();
     scene.add(avatarGroup);
@@ -247,7 +249,10 @@ export function MocapStudioView() {
           if (disposed) return;
           const loader = new GLTFLoader();
           const gltf = await loader.parseAsync(bytes.slice().buffer, '');
-          if (disposed) return;
+          if (disposed) {
+            disposeObject3D(gltf.scene);
+            return;
+          }
           applyLooks3D(gltf.scene);
           gltf.scene.traverse((o) => {
             const m = o as THREE.Mesh;
@@ -257,10 +262,6 @@ export function MocapStudioView() {
             }
           });
           const adapter = new GltfHumanoidAdapter(gltf.scene);
-          if (disposed) {
-            adapter.dispose();
-            return;
-          }
           if (avatarRef.current) {
             avatarGroup.remove(avatarRef.current.root);
             avatarRef.current.dispose();
@@ -326,6 +327,8 @@ export function MocapStudioView() {
         avatarRef.current.dispose();
         avatarRef.current = null;
       }
+      disposeObject3D(floor);
+      disposeObject3D(grid);
       renderer.dispose();
       renderer.domElement.remove();
     };
