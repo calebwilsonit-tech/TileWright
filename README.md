@@ -4,7 +4,7 @@
 
 Tilewright 3D is a free, open-source game engine and all-in-one studio for **Windows** and **Linux**. Build 3D worlds with a Godot-style Scene Tree, drop in characters or 3D models, drive them live with **built-in offline AI Face & Body Motion Capture**, turn 2D sprites into rigged 3D characters, wire up gameplay with no-code behaviors and event sheets, press Play, and export a standalone game anyone can run.
 
-> **Latest Release:** `v0.10.0` — Native installers & portable builds available for **Windows** (`.exe` / `.zip`) and **Linux** (`AppImage` / `.tar.gz`) on the [Releases page](https://github.com/calebwilsonit-tech/TileWright/releases).
+> **Latest Release:** `v0.11.0` — Native installers & portable builds available for **Windows** (`.exe` / `.zip`) and **Linux** (`AppImage` / `.tar.gz`) on the [Releases page](https://github.com/calebwilsonit-tech/TileWright/releases).
 
 ![The Tilewright Home hub](docs/images/home-hub.jpg)
 
@@ -16,15 +16,15 @@ Tilewright 3D is a free, open-source game engine and all-in-one studio for **Win
 
 ---
 
-## Work in progress: assets made by the engine
+## Assets made by the engine
 
-The aim is for Tilewright and its AI to build game-ready assets themselves, with no downloaded models. The first one is a rally car, modelled entirely by a script. The asset tools are still being improved.
+Tilewright and its AI (in-editor or via MCP) can build game-ready 3D assets themselves — either procedurally by script or with optional local GPU models — with automatic 3-tier LOD triangle reduction across characters, creatures, vehicles, weapons, props, vegetation, buildings, and terrain.
 
 ![Studio render of the rally car](docs/images/rally-car-studio.jpg)
 
 ![The rally car driving on sand in the Tilewright editor](docs/images/rally-car-in-editor.jpg)
 
-With the optional local models installed, the engine also makes whole characters on your own graphics card, with a skeleton, 52 face shapes and walk, run and idle clips:
+With the optional local models installed, the engine also makes whole characters on your own graphics card, with a 55-bone skeleton, 52 ARKit face shapes, separate fingers, and walk, run and idle clips:
 
 ![A character made locally by Tilewright, seen from four sides](docs/images/local-character.jpg)
 
@@ -32,7 +32,7 @@ Clothes go on and come off in the editor and in a running game:
 
 ![A dressed character in the Tilewright engine, standing, turning and walking](docs/images/outfits.jpg)
 
-Trees and shrubs get layered alpha-tested leaf cards and 3-tier LODs automatically, whether generated locally or by script:
+Trees and shrubs get layered alpha-tested leaf cards, volumetric canopy normals, automatic GPU wind motion, and 3-tier LODs whether generated locally or by script:
 
 ![A gnarled oak tree and bushy berry shrub made with Tilewright botanical foliage and LODs](docs/images/vegetation.jpg)
 
@@ -42,16 +42,22 @@ Trees and shrubs get layered alpha-tested leaf cards and 3-tier LODs automatical
 
 ### Full 3D Game Engine (No-Code + Code)
 - **Scene Tree, Gizmos & Prefabs:** Hierarchical 3D node tree with `Shift+Click` multi-select, subtree duplication, reusable 3D Prefabs, interactive Move/Rotate/Scale gizmos with grid & surface snapping, and clean collapsible inspector panels.
-- **3D Physics, NavMesh & Spatial Audio:** Box/Sphere/Capsule/Mesh colliders, rigidbodies, trigger volumes, raycasting, multi-level 3D NavMesh A* pathfinding, and Web Audio HRTF 3D spatial sound.
+- **3D Physics, Vehicles, NavMesh & Spatial Audio:** Box/Sphere/Capsule/Mesh colliders, rigidbodies, trigger volumes, raycasting, 3D vehicle suspension physics with rest stability and dynamic dirt painting (including the **Desert Rally** starter), multi-level 3D NavMesh A* pathfinding, and Web Audio HRTF 3D spatial sound.
 - **Cameras & Gameplay Behaviors:** Orbit/Fly editor cameras plus FPS mouse-look, TPS spring-arm wall-avoidance, non-isometric Top-Down, 2.5D Side-Scroller, and HD-2D cameras, paired with ready-to-use 3D gameplay behaviors (controllers, shooters, projectiles, NavAgents, state machines).
-- **Modern Visuals & Worlds:** Full PBR texture maps (Albedo, Normal, Roughness, Metalness, AO, Emissive), stylized shaders (`Toon`, `Hologram`, `Water`, `Fresnel Glow`, `Custom GLSL`), PMREM IBL reflections, Post-Processing (Unreal Bloom, Vignette, Color Grading, Chromatic Aberration), sculptable heightmap **3D Terrain**, animated **3D Water**, and GPU-instanced **Scatter** foliage/props.
-- **IK & Bone Sockets:** 2-bone limb IK, head look-at IK, foot-planting IK, and runtime bone sockets for attaching weapons, hats, or props to any character bone.
+- **Modern Visuals, Realism Kit & Automatic Wind:** Full PBR texture maps (Albedo, Normal, Roughness, Metalness, AO, Emissive) with a built-in material texture picker, stylized shaders (`Toon`, `Hologram`, `Water`, `Fresnel Glow`, `Custom GLSL` with live compile-before-apply), 1-click **"Make it realistic"** lighting/sky/IBL/shadows, automatic GPU wind motion for hair, foliage, and clothing, Post-Processing (Unreal Bloom, Vignette, Color Grading, Chromatic Aberration), sculptable heightmap **3D Terrain**, animated **3D Water**, and GPU-instanced **Scatter** foliage/props.
+- **IK, Outfits & Bone Sockets:** 2-bone limb IK, head look-at IK, foot-planting IK, swappable runtime outfits, and bone sockets for attaching weapons, hats, or props to any character bone.
 
-### Built-in AI Face & Body Motion Capture + 3D Animator
-- **100% Offline MediaPipe Tracking:** Captures 33 3D body joints, 478 face landmarks, 52 ARKit facial blendshapes, head pose, and hand landmarks right from your webcam — no external services required.
+### Built-in AI Face & Body Motion Capture, Video-to-Animation & 3D Animator
+- **100% Offline MediaPipe Tracking:** Captures 33 3D body joints, 478 face landmarks, 52 ARKit facial blendshapes, head pose, and hand landmarks right from your webcam — including live preview and retargeting onto 55-bone generated characters — with no external services required.
+- **Video-to-Animation Clips:** Turn `.mp4` or `.webm` videos into trimmed, seamless SLERP-looped character animation clips right from the AI assistant or MCP (`video_to_animation`).
 - **Three Capture Modes + Voice Sync:** Record **Full (Face + Body)**, **Body Only**, or **Face + Voice** (synced microphone audio for one-off monologues and dialogue clips), combine takes in the **Track Merger**, and crossfade animations smoothly with SLERP blending.
 - **Depth & Anti-Jitter Solver:** Far-range head tracking, scale-normalized depth, 2D foreshortening arm depth reconstruction, continuity-preserving limb solver, visibility gating, and spike rejection.
 - **3D Keyframe Animator:** Create pose and action clips without code using limb sliders, L/R mirror, hand prop previews (pistol, rifle, sword), starter templates, and live webcam pose stamping.
+
+### Redesigned Studio UI & Local MCP
+- **Modern Studio Workspace:** Redesigned Home hub with real 3D project thumbnails, grouped Tools menu, drag-resizable docks with persistent named layouts, keyboard-accessible navigation, and unified Light/Dark themes.
+- **Checked TypeScript Project Scripting:** Shared checked module graphs between Play and exported games, with typed 2D/3D APIs and live reload.
+- **Local MCP for AI Clients:** Edit the open scene, generate 3D assets and animations, write and check scripts, drive Play, and capture screenshots from Claude Code, Codex, or other MCP clients. [MCP setup](docs/MCP.md)
 
 ### Mix 2D & 3D + Turn 2D Sprites into Rigged 3D Characters
 - **HD-2D, Top-Down & 2.5D Side-Scrollers:** Place live **Sprite Studio** animations directly into 3D scenes (`Sprite3D` billboards, cards, or ground decals with crisp pixel art and silhouette shadows) and map **Tile Studio** art onto 3D blocks. Includes built-in **2.5D Side-Scroller** and **HD-2D Top-Down** starter templates.
@@ -132,6 +138,7 @@ Full documentation lives in [`docs/`](docs/README.md):
 | Make something specific (a lever door, a boss...) | [recipes.md](docs/recipes.md) |
 | Design menus and HUDs | [ui-designer.md](docs/ui-designer.md) |
 | Make a 3D scene look realistic | [realism.md](docs/realism.md) |
+| Connect external AI clients via MCP | [MCP.md](docs/MCP.md) |
 | Draw sprites and tiles | [sprite-studio.md](docs/sprite-studio.md), [tile-studio.md](docs/tile-studio.md) |
 | Export a standalone game | [export.md](docs/export.md) |
 | Write a plugin | [plugins/](docs/plugins/README.md) |
