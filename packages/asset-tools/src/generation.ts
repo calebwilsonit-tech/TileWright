@@ -96,7 +96,7 @@ export async function generate(request: Request, opts: ToolkitOptions, blender: 
         if (kind === 'vegetation') {
           opts.onProgress?.('Upgrading canopy with layered botanical leaf cards…');
           const upgraded = file('foliage.glb');
-          await run('tw_foliage', { model: source, glb: upgraded, prompt: prompt ?? '', seed: seed ?? 1 });
+          await run('tw_foliage', { model: source, glb: upgraded, prompt: prompt ?? '', seed: seed ?? 1, ...(height !== undefined ? { height } : {}) });
           await fs.rename(upgraded, source);
         }
       }

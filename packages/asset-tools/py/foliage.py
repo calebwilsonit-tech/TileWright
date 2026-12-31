@@ -773,7 +773,40 @@ def _cylinder_uv_project(me, height):
             uv[li].vector = (u * 2.0, v.z / (scale * 0.35))
 
 
-def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
+def _normalize_and_ground(objs, target_height=None, wood_obj=None):
+    """Ground objects at z=0 (anchored on wood_obj when present), prevent leaf cards from dipping
+    below z=0, and uniformly scale vertex coordinates so total height matches target_height."""
+    valid = [o for o in objs if o is not None and len(o.data.vertices) > 0]
+    if not valid:
+        return
+    bpy.context.view_layer.update()
+    # Bake any object matrix into mesh vertices so scaling around (0, 0, 0) is uniform & clean.
+    for o in valid:
+        if o.matrix_world != Matrix.Identity(4):
+            o.data.transform(o.matrix_world)
+            o.matrix_world = Matrix.Identity(4)
+    wood_ok = wood_obj is not None and wood_obj in valid and len(wood_obj.data.vertices) > 0
+    base_z = min(v.co.z for v in wood_obj.data.vertices) if wood_ok else min(min(v.co.z for v in o.data.vertices) for o in valid)
+    for o in valid:
+        for v in o.data.vertices:
+            v.co.z -= base_z
+        if o is not wood_obj:
+            for v in o.data.vertices:
+                if v.co.z < 0.0:
+                    v.co.z = 0.0
+    max_z = max(max(v.co.z for v in o.data.vertices) for o in valid)
+    if target_height is not None and float(target_height) > 0.05 and max_z > 1e-4:
+        s = float(target_height) / max_z
+        for o in valid:
+            for v in o.data.vertices:
+                v.co.x *= s
+                v.co.y *= s
+                v.co.z *= s
+    for o in valid:
+        o.data.update()
+
+
+def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1, height=None):
     """Convert a solid local-generated tree or shrub GLB into a hybrid AA asset:
     clean woody trunk/branches/roots with procedural bark + layered curved alpha-tested leaf cards."""
     traits = classify_prompt(prompt)
@@ -1133,13 +1166,12 @@ def upgrade_local_vegetation(src_glb, out_glb, prompt="", seed=1):
     # Remove the original solid blob mesh
     bpy.data.objects.remove(src, do_unlink=True)
 
-    # Ensure ground contact (z_min == 0)
+    # Ensure ground contact (z_min == 0) and normalize final height after adding leaf cards
     final_obs = [o for o in (wood_obj, foliage_obj) if o is not None and len(o.data.vertices) > 0 and len(o.data.polygons) > 0]
     if not final_obs:
         raise RuntimeError("Degenerate vegetation source produced no output geometry.")
-    min_z = min(min((o.matrix_world @ v.co).z for v in o.data.vertices) for o in final_obs)
-    for o in final_obs:
-        o.location.z -= min_z
+    target_h = float(height) if height else (float(span[2]) if float(span[2]) > 0.05 else None)
+    _normalize_and_ground(final_obs, target_h, wood_obj=wood_obj)
 
     bpy.ops.object.select_all(action="DESELECT")
     for o in final_obs:
@@ -1167,7 +1199,7 @@ def build_procedural_vegetation(out_glb, prompt="", seed=1, height=None):
     root flare, bark PBR maps, and layered curved alpha-tested leaf cards."""
     traits = classify_prompt(prompt)
     rng = np.random.default_rng(seed)
-    h = float(height or (1.3 if traits["shrub"] else 5.8))
+    h = max(0.2, float(height or (1.3 if traits["shrub"] else 5.8)))
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     pal = _default_palette(traits)
@@ -1181,22 +1213,28 @@ def build_procedural_vegetation(out_glb, prompt="", seed=1, height=None):
     tip_nodes = []  # (position, outward_dir, cluster_radius)
 
     def grow_branch(origin, direction, length, radius, depth, max_depth, sides=8):
-        steps = 6 if depth == 0 else 4
-        pts, rads = [origin.copy()], [radius]
+        steps = 10 if depth == 0 else (6 if depth == 1 else 4)
+        base_rad = radius * (1.0 + 1.65 * 0.38) if depth == 0 else radius
+        pts, rads = [origin.copy()], [base_rad]
         cur = origin.copy()
         d = direction / max(float(np.linalg.norm(direction)), 1e-6)
         step_len = length / steps
+        # Organic S-curve bend for gnarled deciduous trunks/boughs
+        bend_az = rng.uniform(0.0, math.tau)
+        bend_axis = np.array([math.cos(bend_az), math.sin(bend_az), 0.0], np.float32)
         for s in range(1, steps + 1):
             t = s / steps
-            wobble = rng.uniform(-0.18, 0.18, 3).astype(np.float32) * (0.5 if depth == 0 else 1.0)
+            wobble = rng.uniform(-0.22, 0.22, 3).astype(np.float32) * (0.65 if depth == 0 else 1.05)
+            gnarl = bend_axis * (math.sin(t * math.tau) * (0.16 if depth == 0 else 0.12)) if (not traits["shrub"] and traits["species"] != "conifer") else 0.0
             up_pull = -0.18 if traits["species"] == "willow" and depth >= 2 else 0.14
-            d = d + wobble + np.array([0.0, 0.0, up_pull * 0.25], np.float32)
+            d = d + wobble + gnarl + np.array([0.0, 0.0, up_pull * 0.25], np.float32)
             d /= max(float(np.linalg.norm(d)), 1e-6)
             cur = cur + d * step_len
             pts.append(cur.copy())
-            # Flared base on main trunk
-            flare = 1.45 * ((1.0 - t * 3.0) ** 2) if (depth == 0 and t < 0.33) else 0.0
-            rads.append(radius * ((1.0 - 0.52 * t) + flare * 0.35))
+            # Flared base + subtle knot swelling on main trunk
+            flare = 1.65 * ((1.0 - t * 3.0) ** 2) if (depth == 0 and t < 0.33) else 0.0
+            knot = 0.08 * math.sin(t * math.tau * 2.5) if depth == 0 else 0.0
+            rads.append(max(radius * 0.18, radius * ((1.0 - 0.52 * t) + flare * 0.38 + knot)))
         _add_tube(bm, pts, rads, sides=sides, uv_layer=uv_layer, v_scale=2.0 / max(h, 0.5))
 
         if depth >= max_depth:
@@ -1219,13 +1257,30 @@ def build_procedural_vegetation(out_glb, prompt="", seed=1, height=None):
             tip_nodes.append((cur.copy(), d.copy(), max(length * 0.75, h * 0.12)))
 
     if traits["shrub"]:
-        n_stems = 7
+        # Connected woody root collar at z=0 so stems survive aggressive LOD2 cleanup
+        _add_tube(
+            bm,
+            [np.array([0.0, 0.0, 0.0], np.float32), np.array([0.0, 0.0, h * 0.06], np.float32)],
+            [h * 0.085, h * 0.06],
+            sides=8,
+            uv_layer=uv_layer,
+            v_scale=2.0 / max(h, 0.5),
+        )
+        # Asymmetric sub-mounds: low sprawling outer canes, medium arching canes, and 1-2 taller off-center shoots
+        base_lobe = rng.uniform(0.0, math.tau)
+        lobe_az = [base_lobe + k * (math.tau / 3.0) + rng.uniform(-0.35, 0.35) for k in range(3)]
+        n_stems = 9
         for i in range(n_stems):
-            az = i * (math.tau / n_stems) + rng.uniform(-0.3, 0.3)
-            tilt = rng.uniform(0.32, 0.88)
-            d = np.array([math.cos(az) * math.sin(tilt), math.sin(az) * math.sin(tilt), math.cos(tilt)], np.float32)
-            origin = np.array([math.cos(az) * h * 0.06, math.sin(az) * h * 0.06, 0.0], np.float32)
-            grow_branch(origin, d, h * rng.uniform(0.42, 0.58), h * 0.024, 0, 2, sides=6)
+            base_az = lobe_az[i % 3] + rng.uniform(-0.55, 0.55)
+            if i < 2:
+                tilt, stem_len = rng.uniform(0.22, 0.45), h * rng.uniform(0.55, 0.72)
+            elif i < 5:
+                tilt, stem_len = rng.uniform(0.50, 0.85), h * rng.uniform(0.40, 0.56)
+            else:
+                tilt, stem_len = rng.uniform(0.82, 1.18), h * rng.uniform(0.34, 0.48)
+            d = np.array([math.cos(base_az) * math.sin(tilt), math.sin(base_az) * math.sin(tilt), math.cos(tilt)], np.float32)
+            origin = np.array([math.cos(base_az) * h * 0.04, math.sin(base_az) * h * 0.04, h * 0.02], np.float32)
+            grow_branch(origin, d, stem_len, h * 0.024, 0, 2, sides=6)
     elif traits["species"] == "conifer":
         # Central straight trunk + tiered whorls
         grow_branch(np.array([0.0, 0.0, 0.0], np.float32), np.array([0.0, 0.0, 1.0], np.float32), h * 0.92, h * 0.045, 0, 0, sides=10)
@@ -1239,15 +1294,28 @@ def build_procedural_vegetation(out_glb, prompt="", seed=1, height=None):
                 grow_branch(np.array([0.0, 0.0, tz * h], np.float32), d, b_len, h * 0.016 * (1.1 - 0.5 * tz), 1, 2, sides=5)
         tip_nodes.append((np.array([0.0, 0.0, h * 0.95], np.float32), np.array([0.0, 0.0, 1.0], np.float32), h * 0.14))
     else:
-        # Deciduous hardwood tree with exposed buttress roots
-        for r_idx in range(6):
-            az = r_idx * (math.tau / 6.0) + rng.uniform(-0.25, 0.25)
-            r_pts = [
-                np.array([math.cos(az) * h * 0.03, math.sin(az) * h * 0.03, h * 0.10], np.float32),
-                np.array([math.cos(az) * h * 0.11, math.sin(az) * h * 0.11, h * 0.03], np.float32),
-                np.array([math.cos(az) * h * 0.20, math.sin(az) * h * 0.20, 0.0], np.float32),
-            ]
-            _add_tube(bm, r_pts, [h * 0.038, h * 0.024, h * 0.008], sides=6, uv_layer=uv_layer, v_scale=2.0 / h)
+        # Deciduous hardwood tree with snaking, organic buttress roots + secondary root spurs
+        n_roots = 6
+        for r_idx in range(n_roots):
+            az = r_idx * (math.tau / n_roots) + rng.uniform(-0.32, 0.32)
+            reach = h * rng.uniform(0.17, 0.28)
+            start_z = h * rng.uniform(0.11, 0.19)
+            curve = rng.uniform(-0.32, 0.32)
+            r_pts = []
+            for k, frac in enumerate((0.0, 0.25, 0.55, 0.82, 1.0)):
+                a = az + curve * math.sin(frac * math.pi)
+                rr = h * 0.03 + frac * reach
+                rz = max(0.0, start_z * ((1.0 - frac) ** 1.65) + (0.015 * h * math.sin(frac * math.pi) if k == 2 else 0.0))
+                r_pts.append(np.array([math.cos(a) * rr, math.sin(a) * rr, rz], np.float32))
+            _add_tube(bm, r_pts, [h * 0.044, h * 0.034, h * 0.024, h * 0.014, h * 0.007], sides=6, uv_layer=uv_layer, v_scale=2.0 / max(h, 0.5))
+            if r_idx % 2 == 0:
+                spur_az = az + rng.choice([-1.0, 1.0]) * rng.uniform(0.35, 0.65)
+                spur_pts = [
+                    r_pts[2].copy(),
+                    r_pts[2] + np.array([math.cos(spur_az) * h * 0.06, math.sin(spur_az) * h * 0.06, -r_pts[2][2] * 0.6], np.float32),
+                    np.array([r_pts[2][0] + math.cos(spur_az) * h * 0.12, r_pts[2][1] + math.sin(spur_az) * h * 0.12, 0.0], np.float32),
+                ]
+                _add_tube(bm, spur_pts, [h * 0.018, h * 0.012, h * 0.005], sides=5, uv_layer=uv_layer, v_scale=2.0 / max(h, 0.5))
         grow_branch(np.array([0.0, 0.0, 0.0], np.float32), np.array([0.0, 0.0, 1.0], np.float32), h * 0.44, h * 0.068, 0, 3, sides=10)
 
     trunk_me = bpy.data.meshes.new("trunk")
@@ -1283,6 +1351,9 @@ def build_procedural_vegetation(out_glb, prompt="", seed=1, height=None):
 
     foliage_obj = _build_curved_fronds(centers, dirs, sizes, tints, canopy_center, canopy_radii, seed=seed, name="foliage")
     foliage_obj.data.materials.append(foliage_mat)
+
+    # Normalize final height to requested `h` and ensure wood + foliage are grounded at z = 0
+    _normalize_and_ground([trunk_obj, foliage_obj], h, wood_obj=trunk_obj)
 
     bpy.ops.object.select_all(action="DESELECT")
     trunk_obj.select_set(True)

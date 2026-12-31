@@ -163,15 +163,23 @@ for v in obj.data.vertices:
       const hillCheck = await runAssetTool('check_model', { model: 'assets/models/hill-opt.glb' }, { root });
       expect(hillCheck.report!.warnings.join(' ')).not.toMatch(/no material|no UVs/);
 
-      // 4. Code-built vegetation (procedural tree/shrub with curved alpha-masked leaf cards + LOD reduction)
-      const shrub = await runAssetTool('generate_asset', { name: 'berry-shrub', method: 'code', kind: 'vegetation', prompt: 'bushy forest shrub with berries', height: 1.4, triangles: 2400, lods: [1, 0.4], texture: 512 }, { root });
-      expect(shrub.files).toEqual(['assets/models/berry-shrub.glb', 'assets/models/berry-shrub-lod1.glb', 'assets/models/berry-shrub-slim.json']);
+      // 4. Code-built vegetation (procedural tree/shrub with curved alpha-masked leaf cards + normalized height + grounded LOD2)
+      const shrub = await runAssetTool('generate_asset', { name: 'berry-shrub', method: 'code', kind: 'vegetation', prompt: 'bushy forest shrub with berries', height: 1.4, triangles: 2400, lods: [1, 0.4, 0.12], texture: 512 }, { root });
+      expect(shrub.files).toEqual(['assets/models/berry-shrub.glb', 'assets/models/berry-shrub-lod1.glb', 'assets/models/berry-shrub-lod2.glb', 'assets/models/berry-shrub-slim.json']);
       const shrubSlim = JSON.parse(await fs.readFile(path.join(root, 'assets/models/berry-shrub-slim.json'), 'utf8')) as {
         lods: { triangles: number; ways: Record<string, string>; parts: Record<string, number> }[];
       };
       expect(shrubSlim.lods[0]!.ways.foliage).toBe('leaves');
       expect(shrubSlim.lods[0]!.ways.trunk).toBe('collapse and bake');
       expect(shrubSlim.lods[1]!.triangles).toBeLessThan(shrubSlim.lods[0]!.triangles);
+      expect(shrubSlim.lods[2]!.triangles).toBeLessThan(shrubSlim.lods[1]!.triangles);
+      const shrubCheck0 = await runAssetTool('check_model', { model: 'assets/models/berry-shrub.glb' }, { root });
+      const shrubCheck2 = await runAssetTool('check_model', { model: 'assets/models/berry-shrub-lod2.glb' }, { root });
+      // Height normalized to requested 1.4m and both LOD0 + LOD2 grounded without floating warnings
+      expect(shrubCheck0.report!.size).toBeDefined();
+      expect(Math.abs(shrubCheck0.report!.size![1] - 1.4)).toBeLessThan(0.08);
+      expect(shrubCheck0.report!.warnings.join(' ')).not.toMatch(/float|above the ground|below the ground/i);
+      expect(shrubCheck2.report!.warnings.join(' ')).not.toMatch(/float|above the ground|below the ground/i);
 
       // 5. Degenerate vegetation meshes: flat plane (zero canopy height) & isolated wood vertices (zero extracted wood faces)
       const flatScript = `

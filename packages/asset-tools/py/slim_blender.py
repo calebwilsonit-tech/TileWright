@@ -1346,6 +1346,9 @@ def main(job):
             bpy.data.objects.remove(o)
     clips_in_order(job["model"])
     everything = [o for o in bpy.context.scene.objects if o.type == "MESH" and len(o.data.polygons)]
+    orig_wood = [o for o in everything if not cutout(o)]
+    orig_anchor = orig_wood or everything
+    orig_min_z = min(min((o.matrix_world @ v.co).z for v in o.data.vertices) for o in orig_anchor) if orig_anchor else 0.0
     empties = [o for o in bpy.context.scene.objects if o.type != "MESH"]
     for m in {o.data for o in everything}:
         corner_colours(m)
@@ -1467,6 +1470,21 @@ def main(job):
             n["slim_named"] = o.name
             final.append(n)
         bpy.context.view_layer.update()
+        # Keep reduced vegetation LODs (especially LOD2) grounded at orig_min_z in world space without double-shifting children.
+        if kind == "vegetation" and not bones and final:
+            wood_parts = [n for n in final if n.get("slim_way") != "leaves" and not cutout(n) and len(n.data.vertices) > 0]
+            anchor_parts = wood_parts or [n for n in final if len(n.data.vertices) > 0]
+            if anchor_parts:
+                lod_min_z = min(min((n.matrix_world @ v.co).z for v in n.data.vertices) for n in anchor_parts)
+                dz = orig_min_z - lod_min_z
+                if abs(dz) > 1e-4:
+                    final_set = set(final)
+                    for n in final:
+                        if n.parent not in final_set:
+                            mw = n.matrix_world.copy()
+                            mw.translation.z += dz
+                            n.matrix_world = mw
+                    bpy.context.view_layer.update()
         facts = {"level": level, "triangles": sum(count(n.data) for n in final), "texture": size, **measure(original, final)}
         names = {}
         for n in final:  # the original steps aside while the new one takes its name

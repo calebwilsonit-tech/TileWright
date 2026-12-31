@@ -151,11 +151,13 @@ it('upgrades local vegetation with botanical leaf cards before LOD baking and su
     steps.push(kind);
     if (kind === 'tw_foliage') {
       expect(await fs.readFile(String(job.model), 'utf8')).toBe('raw-tree');
+      expect(job.height).toBe(6.5);
       await fs.writeFile(String(job.glb), 'hybrid-tree');
       return { report: { foliage: { species: 'oak', leafCards: 1000 } }, log: '' };
     }
     if (kind === 'tw_generate') {
       expect(job.kind).toBe('vegetation');
+      expect(job.height).toBe(1.3);
       await fs.writeFile(String(job.glb), 'code-shrub');
       return { report: {}, log: '' };
     }
