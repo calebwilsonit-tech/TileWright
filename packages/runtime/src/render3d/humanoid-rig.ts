@@ -547,6 +547,7 @@ const BONE_PATTERNS: Record<HumanoidBoneName, RegExp[]> = {
 export class GltfHumanoidAdapter implements HumanoidPoseTarget {
   readonly root = new THREE.Group();
   private readonly boneMap = new Map<HumanoidBoneName, THREE.Object3D>();
+  private readonly allBonesByName = new Map<string, THREE.Object3D>();
   private readonly restQuats = new Map<HumanoidBoneName, THREE.Quaternion>();
   private readonly allBoneRest = new Map<THREE.Object3D, { position: THREE.Vector3; quaternion: THREE.Quaternion }>();
   private readonly restHipsPos = new THREE.Vector3();
@@ -594,6 +595,10 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
     model.traverse((obj) => {
       if ((obj as THREE.Bone).isBone || obj.type === 'Bone') {
         allBones.push(obj);
+        if (obj.name) {
+          const lower = obj.name.toLowerCase();
+          if (!this.allBonesByName.has(lower)) this.allBonesByName.set(lower, obj);
+        }
         this.allBoneRest.set(obj, { position: obj.position.clone(), quaternion: obj.quaternion.clone() });
         if (/(thumb|index|middle|ring|little|pinky)/i.test(obj.name)) fingerCount++;
       }
@@ -712,8 +717,8 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
     }
   }
 
-  getBoneObject(name: HumanoidBoneName): THREE.Object3D | null {
-    return this.boneMap.get(name) ?? null;
+  getBoneObject(name: HumanoidBoneName | string): THREE.Object3D | null {
+    return this.boneMap.get(name as HumanoidBoneName) ?? this.allBonesByName.get(name.toLowerCase()) ?? null;
   }
 
   resetPose(): void {

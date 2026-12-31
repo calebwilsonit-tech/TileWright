@@ -2,7 +2,7 @@ import { lineDiff, type ToolOutput } from '@tilewright/assistant';
 import type { NodePatch } from '../../../../assistant/src/engine-tools';
 import {
   C3D, Environment3DSchema, LEVEL_HEIGHT_3D, defaultEnvironment3D, makeBody3D, makeCamera3D,
-  makeCollider3D, makeLight3D, makeMesh3D, makeSpriteRig3D, makeTransform3D, isGarmentPath, vehiclePreset3D,
+  makeCollider3D, makeCreatureAppearance, makeLight3D, makeMesh3D, makeSpriteRig3D, makeTransform3D, isGarmentPath, vehiclePreset3D,
   type Body3D, type Camera3D, type Collider3D, type EntityData, type Light3D, type Mesh3D, type Vehicle3D,
 } from '@tilewright/runtime';
 import type { EditorDoc } from '../model/doc';
@@ -68,11 +68,12 @@ function patchNode(doc: EditorDoc, e: Entity, patch: Partial<NodePatch>, id?: st
   if (patch.mesh === null) delete c[C3D.Mesh3D];
   else if (patch.mesh) {
     const previous = c[C3D.Mesh3D] as Mesh3D | undefined;
-    const { spriteRig, material, ...mesh } = patch.mesh;
+    const { spriteRig, creature, material, ...mesh } = patch.mesh;
     const merged = makeMesh3D({
       ...previous, ...mesh,
       material: { ...makeMesh3D(previous).material, ...material },
       ...(spriteRig ? { spriteRig: makeSpriteRig3D({ ...previous?.spriteRig, ...spriteRig }) } : {}),
+      ...(creature ? { creature: makeCreatureAppearance({ ...previous?.creature, ...creature }) } : {}),
     });
     if (merged.shape === 'gltf' && !merged.modelAsset) fail('Set mesh.modelAsset to an imported project model for the gltf shape.');
     c[C3D.Mesh3D] = merged;

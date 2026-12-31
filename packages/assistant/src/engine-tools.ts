@@ -27,12 +27,17 @@ const material = z.strictObject({
   subsurface: z.number().min(0).max(3), subsurfaceColor: color, rimStrength: z.number().min(0).max(3), rimColor: color, rimPower: z.number().min(1).max(8),
 }).partial();
 const mesh = z.strictObject({
-  shape: z.enum(['box', 'sphere', 'cylinder', 'capsule', 'cone', 'plane', 'torus', 'humanoid', 'spriteRig', 'gltf', 'empty']),
+  shape: z.enum(['box', 'sphere', 'cylinder', 'capsule', 'cone', 'plane', 'torus', 'humanoid', 'creature', 'spriteRig', 'gltf', 'empty']),
   w: size, h: size, d: size, radius: size, segments: z.number().int().min(3).max(128), visible: z.boolean(),
   modelAsset: asset, modelOwnSize: z.boolean(), modelClip: name, material,
   outfit: z.array(asset).max(16).describe('What a gltf character wears: .garment.json files from list_garments, in any order. The whole list, so leave one out to take it off and send [] to undress to the underwear, which is part of the body. One garment for each slot; each must fit this model (fit_garment).'),
   windMode: z.enum(['auto', 'off', 'foliage', 'hair', 'cloth']), windScale: z.number().min(0).max(3),
   meshQuality: z.number().min(0.1).max(1),
+  creature: z.strictObject({
+    archetype: z.enum(['quadruped', 'avian', 'arachnid']),
+    bodyColor: color, accentColor: color, eyeColor: color,
+    scale: z.number().min(0.25).max(4), legLength: z.number().min(0.5).max(2), tailLength: z.number().min(0.25).max(2.5), wingSpan: z.number().min(0.5).max(2.5),
+  }).partial(),
   spriteRig: z.strictObject({ spriteAsset: asset, backSpriteAsset: asset, style: z.enum(['inflated', 'voxel']), puffiness: unit, resolution: z.number().int().min(20).max(64), pixelArt: z.boolean(), autoRig: z.boolean(), chibiMode: z.boolean(), height: size }).partial(),
 }).partial();
 const light = z.strictObject({

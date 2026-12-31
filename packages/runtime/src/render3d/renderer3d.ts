@@ -1,5 +1,6 @@
 import { withGltfResources } from './gltf-resources';
 import { bakedLevels, followPose } from './baked-lods';
+import { ProceduralCreatureRig, generateCreatureClips } from './creature-rig';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -16,6 +17,7 @@ import {
   LEVEL_HEIGHT_3D,
   defaultEnvironment3D,
   defaultOptimization3D,
+  makeCreatureAppearance,
   makeHumanoidAppearance,
   makeMaterial3D,
   makeSprite3D,
@@ -228,6 +230,7 @@ interface EntityNode3D {
   avatar?: HumanoidPoseTarget;
   /** True while mocap body pose owns the skeleton (pauses baked GLTF clip animation so unmapped bones stay at bind pose). */
   mocapBodyActive?: boolean;
+  creatureRig?: ProceduralCreatureRig;
   animator?: ModelAnimator;
   face: ModelFace;
   light?: THREE.Light;
@@ -1641,7 +1644,10 @@ export class Renderer3D {
           if (byTag) hostId = byTag.id;
         }
         const hostNode = hostId !== undefined && hostId !== e.id ? this.nodes.get(hostId) : undefined;
-        const boneObj = hostNode?.avatar?.getBoneObject(socket.bone as HumanoidBoneName) ?? hostNode?.group;
+        const boneObj =
+          hostNode?.avatar?.getBoneObject(socket.bone as HumanoidBoneName) ??
+          hostNode?.creatureRig?.getBoneObject(socket.bone) ??
+          hostNode?.group;
         if (boneObj) {
           if (node.group.parent !== boneObj) boneObj.add(node.group);
           node.group.position.set(socket.offsetX || 0, socket.offsetY || 0, socket.offsetZ || 0);
@@ -1829,13 +1835,14 @@ export class Renderer3D {
         modelOwnSize: mesh3d.modelOwnSize,
         mat: mesh3d.material,
         hum: mesh3d.humanoid,
+        creature: mesh3d.creature,
         rig: mesh3d.spriteRig,
         q: Math.round(effectiveQ * 100),
         mq: Math.round(medQ * 100),
         lq: Math.round(lowQ * 100),
       });
       // the clip is not part of the signature: changing it fades across rather than loading the model again
-      node.animator?.play(mesh3d.modelClip);
+      node.animator?.play(mesh3d.modelClip || (mesh3d.shape === 'creature' ? 'idle' : undefined));
       node.outfit?.wear(mesh3d.outfit); // nor is what it wears: the body stays while clothes change
       if (sig === node.meshSig) return;
       node.meshSig = sig;
@@ -1866,6 +1873,19 @@ export class Renderer3D {
         const medProxy = buildLowPolyHumanoidProxy(mesh3d.humanoid, 'medium', e.id);
         const lowProxy = buildLowPolyHumanoidProxy(mesh3d.humanoid, 'low', e.id);
         this.setTierObjects(node, avatar.root, medProxy, lowProxy, countObjectTriangles(avatar.root));
+        return;
+      }
+
+      if (mesh3d.shape === 'creature') {
+        const rig = new ProceduralCreatureRig(makeCreatureAppearance(mesh3d.creature));
+        rig.root.traverse((o) => {
+          o.userData = { entityId: e.id };
+        });
+        node.creatureRig = rig;
+        const clips = generateCreatureClips(rig);
+        node.animator = new ModelAnimator(rig.root, clips);
+        node.animator.play(mesh3d.modelClip || 'idle');
+        this.setTierObjects(node, rig.root, undefined, undefined, countObjectTriangles(rig.root));
         return;
       }
 
@@ -2013,13 +2033,16 @@ export class Renderer3D {
         if (!m.isMesh) return;
         const original = this.originalMats.get(m);
         if (original) { m.material = original; this.originalMats.delete(m); }
-        if (tier === node.avatar?.root && !(node.avatar instanceof GltfHumanoidAdapter)) {
+        if ((tier === node.avatar?.root && !(node.avatar instanceof GltfHumanoidAdapter)) || tier === node.creatureRig?.root) {
           for (const mat of [m.material].flat()) if (windPatch3D(mat)) mat.dispose();
         }
       });
       if (tier === node.avatar?.root) {
         node.avatar.dispose();
         node.avatar = undefined;
+      } else if (tier === node.creatureRig?.root) {
+        node.creatureRig.dispose();
+        node.creatureRig = undefined;
       } else {
         disposeObject3D(tier);
       }

@@ -157,6 +157,13 @@ function meshCollider(mesh?: Mesh3D): Collider3D {
   if (mesh.shape === 'humanoid' || mesh.shape === 'gltf') {
     return makeCollider3D({ shape: 'capsule', radius: 0.38, height: 1.75, offsetY: 0.875 });
   }
+  if (mesh.shape === 'creature') {
+    const s = Math.max(0.25, Math.min(4, mesh.creature?.scale ?? 1));
+    const arch = mesh.creature?.archetype ?? 'quadruped';
+    if (arch === 'arachnid') return makeCollider3D({ shape: 'box', w: 1.1 * s, h: 0.65 * s, d: 1.1 * s, offsetY: 0.325 * s });
+    if (arch === 'avian') return makeCollider3D({ shape: 'capsule', radius: 0.32 * s, height: 0.95 * s, offsetY: 0.475 * s });
+    return makeCollider3D({ shape: 'box', w: 0.72 * s, h: 1.05 * s, d: 1.35 * s, offsetY: 0.525 * s });
+  }
   if (mesh.shape === 'sphere') {
     const r = mesh.radius || 0.5;
     return makeCollider3D({ shape: 'sphere', radius: r, offsetY: r });

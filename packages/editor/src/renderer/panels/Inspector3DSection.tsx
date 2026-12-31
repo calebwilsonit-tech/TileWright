@@ -16,6 +16,8 @@ import {
   makeBoneSocket3D,
   makeCamera3D,
   makeCollider3D,
+  makeCreatureAppearance,
+  type CreatureArchetype,
   VEHICLE_PRESETS_3D,
   vehiclePreset3D,
   type Vehicle3D,
@@ -214,6 +216,7 @@ function TextureSlotField({
 
 const MESH_SHAPES: { value: Mesh3DShape; label: string }[] = [
   { value: 'humanoid', label: 'Articulated Humanoid (Mocap Ready)' },
+  { value: 'creature', label: 'Non-Humanoid Creature Rig (Quadruped / Avian / Arachnid)' },
   { value: 'spriteRig', label: '2D Sprite → Rigged 3D Character' },
   { value: 'gltf', label: '3D Model (.glb / .gltf / .vrm / .fbx / .obj / .stl / .ply)' },
   { value: 'box', label: 'Box' },
@@ -544,7 +547,55 @@ export function Inspector3DSection({
               </>
             )}
 
-            {mesh.shape !== 'humanoid' && mesh.shape !== 'gltf' && mesh.shape !== 'empty' && (
+            {mesh.shape === 'creature' && (() => {
+              const cr = makeCreatureAppearance(mesh.creature);
+              const setCr = (patch: Partial<typeof cr>) =>
+                edit('Style creature', (x) => {
+                  const m = ensureMesh(x);
+                  m.creature = makeCreatureAppearance({ ...m.creature, ...patch });
+                });
+              const clipOptions = cr.archetype === 'avian'
+                ? [{ value: 'idle', label: 'Idle' }, { value: 'walk', label: 'Walk' }, { value: 'run', label: 'Run' }, { value: 'fly', label: 'Fly' }]
+                : [{ value: 'idle', label: 'Idle' }, { value: 'walk', label: 'Walk' }, { value: 'run', label: 'Run' }];
+              return (
+                <>
+                  <SelectField<CreatureArchetype>
+                    testId="insp-creature-archetype"
+                    label="Archetype"
+                    value={cr.archetype}
+                    options={[
+                      { value: 'quadruped', label: 'Quadruped (wolf / horse / beast)' },
+                      { value: 'avian', label: 'Avian / Winged (bird / dragon)' },
+                      { value: 'arachnid', label: 'Arachnid / Multi-limb (spider / crawler)' },
+                    ]}
+                    onChange={(archetype) => setCr({ archetype })}
+                  />
+                  <SelectField<string>
+                    testId="insp-creature-clip"
+                    label="Animation Clip"
+                    value={mesh.modelClip || 'idle'}
+                    options={clipOptions}
+                    onChange={(v) => edit('Change creature clip', (x) => (ensureMesh(x).modelClip = v))}
+                  />
+                  <div className="insp-grid pair">
+                    <NumberField label="Scale" step={0.1} min={0.25} max={4} value={cr.scale} onCommit={(scale) => setCr({ scale })} />
+                    <NumberField label="Leg length" step={0.1} min={0.5} max={2} value={cr.legLength} onCommit={(legLength) => setCr({ legLength })} />
+                    {cr.archetype === 'quadruped' && <NumberField label="Tail length" step={0.1} min={0.25} max={2.5} value={cr.tailLength} onCommit={(tailLength) => setCr({ tailLength })} />}
+                    {cr.archetype === 'avian' && <NumberField label="Wing span" step={0.1} min={0.5} max={2.5} value={cr.wingSpan} onCommit={(wingSpan) => setCr({ wingSpan })} />}
+                  </div>
+                  <div className="insp-grid pair">
+                    {(['bodyColor', 'accentColor', 'eyeColor'] as const).map((k) => (
+                      <label key={k} className="field">
+                        <span>{k.replace('Color', '')}</span>
+                        <input type="color" value={numberToHex(cr[k])} onChange={(ev) => setCr({ [k]: hexToNumber(ev.target.value) })} />
+                      </label>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+
+            {mesh.shape !== 'humanoid' && mesh.shape !== 'creature' && mesh.shape !== 'gltf' && mesh.shape !== 'empty' && (
               <>
                 <div className="insp-grid axes">
                   <NumberField label="Width" step={0.2} min={0.05} value={mesh.w} onCommit={(v) => edit('Resize 3D W', (x) => (ensureMesh(x).w = v))} />

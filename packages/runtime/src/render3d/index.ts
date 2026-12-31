@@ -1,6 +1,7 @@
 export * from './types';
 export * from './optimize';
 export * from './humanoid-rig';
+export * from './creature-rig';
 export * from './physics3d';
 export { VEHICLE_PRESETS_3D, attachVehicle3D, configureVehicle3D, driveVehicles3D, resetVehicle3D, setVehicleInput3D, vehiclePreset3D, vehicleState3D } from './vehicle3d';
 export type * from './physics-api3d';

@@ -138,9 +138,36 @@ export type Mesh3DShape =
   | 'plane'
   | 'torus'
   | 'humanoid'
+  | 'creature'
   | 'spriteRig'
   | 'gltf'
   | 'empty';
+
+export type CreatureArchetype = 'quadruped' | 'avian' | 'arachnid';
+
+export interface CreatureAppearance {
+  archetype: CreatureArchetype;
+  bodyColor: number;
+  accentColor: number;
+  eyeColor: number;
+  scale: number;
+  legLength: number;
+  tailLength: number;
+  wingSpan: number;
+}
+
+export function makeCreatureAppearance(partial: Partial<CreatureAppearance> = {}): CreatureAppearance {
+  return {
+    archetype: partial.archetype ?? 'quadruped',
+    bodyColor: partial.bodyColor ?? 0x6b5b4a,
+    accentColor: partial.accentColor ?? 0x9c8870,
+    eyeColor: partial.eyeColor ?? 0xf5c542,
+    scale: partial.scale ?? 1,
+    legLength: partial.legLength ?? 1,
+    tailLength: partial.tailLength ?? 1,
+    wingSpan: partial.wingSpan ?? 1,
+  };
+}
 
 export type SpriteRig3DStyle = 'inflated' | 'voxel';
 
@@ -224,6 +251,8 @@ export interface Mesh3D {
   material: Material3D;
   /** Styling for the built-in articulated 3D humanoid rig. */
   humanoid?: HumanoidAppearance;
+  /** Styling & archetype for the built-in articulated non-humanoid 3D creature rig (quadruped, avian, arachnid). */
+  creature?: CreatureAppearance;
   /** Settings for turning any 2D Sprite Studio art / PNG into an inflated/voxel 3D SkinnedMesh skeleton! */
   spriteRig?: SpriteRig3DConfig;
   /** Intuitive face-count quality multiplier (0.1 = ultra-low poly .. 1.0 = full detail). */
@@ -843,7 +872,7 @@ export function makeSpriteRig3D(partial: Partial<SpriteRig3DConfig> = {}): Sprit
 }
 
 export function makeMesh3D(partial: Partial<Mesh3D> = {}): Mesh3D {
-  const { material, humanoid, spriteRig, ...rest } = partial;
+  const { material, humanoid, creature, spriteRig, ...rest } = partial;
   return {
     shape: 'box',
     w: 1,
@@ -855,6 +884,7 @@ export function makeMesh3D(partial: Partial<Mesh3D> = {}): Mesh3D {
     ...rest,
     material: makeMaterial3D(material),
     ...(humanoid || rest.shape === 'humanoid' ? { humanoid: makeHumanoidAppearance(humanoid) } : {}),
+    ...(creature || rest.shape === 'creature' ? { creature: makeCreatureAppearance(creature) } : {}),
     ...(spriteRig || rest.shape === 'spriteRig' ? { spriteRig: makeSpriteRig3D(spriteRig) } : {}),
   };
 }
