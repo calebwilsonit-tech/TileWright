@@ -41,55 +41,59 @@ function TileArt({ tiles }: { tiles: TileDefData[] }) {
     save([...own, t], t.id);
   };
   return (
-    <fieldset className="tile-art" data-testid="tile-art">
-      <legend>Tile art</legend>
-      <p className="hint">Cover the top of a tile with a sprite from the Sprites tab (draw it there, or import a PNG). A 64 x 32 picture of a diamond fits a tile exactly; a square picture is stretched and cut to the diamond.</p>
-      {tile && (
-        <label className="field">
-          <span>Top of "{tile.name}"</span>
-          <select data-testid="tile-art-sprite" value={tile.art ?? ''} onChange={(e) => save(setTileArt(own, tile.id, e.target.value || undefined))}>
-            <option value="">(a flat colour)</option>
+    <details className="tw-card tile-art" open data-testid="tile-art">
+      <summary className="tw-card-head">
+        <span>Tile art</span>
+      </summary>
+      <div className="tw-card-body" role="group" aria-label="Tile art">
+        <p className="hint">Cover the top of a tile with a sprite from the Sprites tab (draw it there, or import a PNG). A 64 x 32 picture of a diamond fits a tile exactly; a square picture is stretched and cut to the diamond.</p>
+        {tile && (
+          <label className="field">
+            <span>Top of "{tile.name}"</span>
+            <select data-testid="tile-art-sprite" value={tile.art ?? ''} onChange={(e) => save(setTileArt(own, tile.id, e.target.value || undefined))}>
+              <option value="">(a flat colour)</option>
+              {sprites.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+              {tile.art && !sprites.includes(tile.art) && <option value={tile.art}>{tile.art} (missing)</option>}
+            </select>
+          </label>
+        )}
+        <div className="row wrap">
+          <select data-testid="tile-from-sprite" value={fresh} onChange={(e) => setFresh(e.target.value)} aria-label="Sprite for a new tile">
+            <option value="">New tile from a sprite...</option>
             {sprites.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
-            {tile.art && !sprites.includes(tile.art) && <option value={tile.art}>{tile.art} (missing)</option>}
           </select>
-        </label>
-      )}
-      <div className="row wrap">
-        <select data-testid="tile-from-sprite" value={fresh} onChange={(e) => setFresh(e.target.value)} aria-label="Sprite for a new tile">
-          <option value="">New tile from a sprite...</option>
-          {sprites.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-        <button
-          data-testid="tile-from-sprite-add"
-          disabled={!fresh}
-          onClick={() => {
-            addFrom(fresh);
-            setFresh('');
-          }}
-        >
-          Make a tile
-        </button>
-        <button
-          data-testid="tile-import-png"
-          onClick={() =>
-            void studio.importFile().then((name) => {
-              if (name) addFrom(name);
-            })
-          }
-          title="Pick a PNG file: it becomes a sprite and a tile covered by it"
-        >
-          Import a PNG as a tile…
-        </button>
+          <button
+            data-testid="tile-from-sprite-add"
+            disabled={!fresh}
+            onClick={() => {
+              addFrom(fresh);
+              setFresh('');
+            }}
+          >
+            Make a tile
+          </button>
+          <button
+            data-testid="tile-import-png"
+            onClick={() =>
+              void studio.importFile().then((name) => {
+                if (name) addFrom(name);
+              })
+            }
+            title="Pick a PNG file: it becomes a sprite and a tile covered by it"
+          >
+            Import a PNG as a tile…
+          </button>
+        </div>
       </div>
-    </fieldset>
+    </details>
   );
 }
 
@@ -132,11 +136,16 @@ export function TilesPanel() {
   const projectTiles = useApp((s) => s.project?.project.tileset);
   useStudio((s) => s.assetsVersion);
   const [query, setQuery] = useState('');
+  const [focusedTileInfo, setFocusedTileInfo] = useState<string | null>(null);
   const tiles = useMemo(() => {
     const list = (projectTiles && projectTiles.length > 0 ? projectTiles : Object.entries(DEFAULT_TILESET).map(([id, t]) => ({ id: Number(id), ...t }))).filter((t) => t.group === undefined); // variants are chosen by the autotile rules, not painted
     const q = query.trim().toLowerCase();
     return q ? list.filter((t) => t.name.toLowerCase().includes(q)) : list;
   }, [projectTiles, query]);
+  const selectedTile = tiles.find((t) => t.id === selected);
+  const tileSummary =
+    focusedTileInfo ??
+    (selectedTile ? `${selectedTile.name} (tile ${selectedTile.id})${selectedTile.art ? ` · art: ${selectedTile.art}` : ''}` : 'Select a tile to paint');
 
   return (
     <div className="panel tiles-panel" data-testid="tiles-panel">
@@ -145,13 +154,29 @@ export function TilesPanel() {
       </button>
       <BlockKinds />
       <input data-testid="tile-search" className="search" type="search" placeholder="Search tiles…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tiles" />
-      <div className="tile-grid">
+      <div
+        className="tile-grid"
+        onFocusCapture={(e) => {
+          const btn = (e.target as HTMLElement).closest<HTMLElement>('button.tile-swatch');
+          if (btn?.dataset.readout) setFocusedTileInfo(btn.dataset.readout);
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedTileInfo(null);
+        }}
+        onMouseOver={(e) => {
+          const btn = (e.target as HTMLElement).closest<HTMLElement>('button.tile-swatch');
+          if (btn?.dataset.readout) setFocusedTileInfo(btn.dataset.readout);
+        }}
+        onMouseLeave={() => setFocusedTileInfo(null)}
+      >
         {tiles.map((t) => {
           const art = t.art ? studio.assets.get(t.art) : undefined;
+          const readout = `${t.name} (tile ${t.id})${t.art ? ` · art: ${t.art}` : ''}`;
           return (
             <button
               key={t.id}
               data-testid={`tile-${t.name}`}
+              data-readout={readout}
               className={`tile-swatch${selected === t.id ? ' on' : ''}`}
               title={`${t.name} (tile ${t.id})${t.art ? `, covered by ${t.art}` : ''}`}
               aria-pressed={selected === t.id}
@@ -169,6 +194,9 @@ export function TilesPanel() {
           );
         })}
         {tiles.length === 0 && <p className="hint">No tile matches “{query}”.</p>}
+      </div>
+      <div className="panel-readout" data-testid="tile-readout">
+        {tileSummary}
       </div>
       <TileArt tiles={tiles} />
     </div>

@@ -85,7 +85,7 @@ export function AssetsPanel() {
           onChange={(e) => studio.set({ query: e.target.value })}
         />
         <span className="grow" />
-        {renderMode === '3d' && (
+        {renderMode === '3d' ? (
           <button
             className="tw-btn-icon"
             onClick={() => document.dispatchEvent(new CustomEvent('tw:open-model-hub'))}
@@ -93,6 +93,16 @@ export function AssetsPanel() {
           >
             <Icon name="plus" size={13} />
             <span>Import 3D…</span>
+          </button>
+        ) : (
+          <button
+            className="tw-btn-icon"
+            data-testid="asset-new-sprite"
+            onClick={() => store.set({ workspace: 'sprites' })}
+            title="Open the Sprite Studio to draw or import a 2D sprite"
+          >
+            <Icon name="plus" size={13} />
+            <span>New sprite…</span>
           </button>
         )}
         <button className="tw-btn-icon" data-testid="sound-add" onClick={() => void studio.importSoundFile()} title="Import WAV, OGG or MP3 sound file">

@@ -78,10 +78,10 @@ export function LayersPanel() {
           </label>
         </li>
         <li>
-          <label>
-            <span>Show only blocks below level </span>
-            <input data-testid="view-slice" type="number" min={0} max={12} value={view.slice} style={{ width: 54 }} onChange={(e) => store.setView({ slice: Math.max(0, Math.min(255, Math.round(Number(e.target.value) || 0))) })} />
-            <span> (0 shows all)</span>
+          <label className="layer-slice-row">
+            <span>Show only blocks below level</span>
+            <input data-testid="view-slice" type="number" min={0} max={12} value={view.slice} onChange={(e) => store.setView({ slice: Math.max(0, Math.min(255, Math.round(Number(e.target.value) || 0))) })} />
+            <small>(0 shows all)</small>
           </label>
         </li>
         <li>

@@ -56,6 +56,28 @@ test('2D mode parity: floating toolbar, View/Add popovers, collapsible Inspector
     await expect(page.getByTestId('insp-collision-2d')).toHaveClass(/tw-card/);
     await saveShot(page, '02-2d-inspector-cards-dark.png');
 
+    // Verify 2D panel ergonomics: Tools readout + aria-pressed, Tiles tw-card + readout, Assets "+ New sprite…"
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'tools' })));
+    await expect(page.getByTestId('tool-readout')).toBeVisible();
+    await page.getByTestId('tool-blocks').focus();
+    await expect(page.getByTestId('tool-readout')).toContainText('Blocks');
+    await page.getByTestId('tool-blocks').click();
+    await expect(page.getByTestId('block-mode-add')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('tool-select').click();
+
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'tiles' })));
+    await expect(page.getByTestId('tile-readout')).toBeVisible();
+    await expect(page.getByTestId('tile-art')).toHaveClass(/tw-card/);
+    await expect(page.getByRole('group', { name: 'Tile art' })).toBeVisible();
+    await page.getByTestId('tile-stone').focus();
+    await expect(page.getByTestId('tile-readout')).toContainText('stone');
+
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'assets' })));
+    await expect(page.getByTestId('asset-new-sprite')).toBeVisible();
+    await page.getByTestId('asset-new-sprite').click();
+    await expect(page.getByTestId('studio')).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __store?: { set: (p: Record<string, unknown>) => void } }).__store?.set({ workspace: 'world' }));
+
     // Verify 2D Scene Tree tabs WITHIN Tools (no second left column), shows "+ 2D Object", hides 3D Parent selector
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('tw:show-panel', { detail: 'sceneTree' })));
     await expect(page.getByTestId('scene-tree-panel')).toBeVisible();

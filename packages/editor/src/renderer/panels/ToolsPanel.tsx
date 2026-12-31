@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { SLOPE, type SlopeDir } from '@tilewright/runtime';
 import { useApp, store, type ToolId, type ToolOptions } from '../app/store';
 import { describeKeys } from '../app/commands';
@@ -45,7 +46,7 @@ function Hotbar({ options }: { options: ToolOptions }) {
           const label = `${names(slot.tile)}${slot.shape === 'cube' ? '' : ` ${slot.shape}${slot.rot ? ` ${ROT_NAMES[slot.rot]}` : ''}`}${slot.solid ? '' : ' (not solid)'}`;
           const on = options.tile === slot.tile && options.blockShape === slot.shape && options.blockSolid === slot.solid && (slot.shape === 'cube' || options.blockRot === slot.rot);
           return (
-            <button key={`${i}-${label}`} data-testid={`hotbar-${i + 1}`} className={on ? 'on' : ''} title={label} onClick={() => store.setOptions({ tile: slot.tile, blockShape: slot.shape, blockRot: slot.rot, blockSolid: slot.solid })}>
+            <button key={`${i}-${label}`} data-testid={`hotbar-${i + 1}`} className={on ? 'on' : ''} aria-pressed={on} title={label} onClick={() => store.setOptions({ tile: slot.tile, blockShape: slot.shape, blockRot: slot.rot, blockSolid: slot.solid })}>
               {i + 1} {label}
             </button>
           );
@@ -122,7 +123,7 @@ export function ToolOptionsView({ tool, options }: { tool: ToolId; options: Tool
                 ['delete', 'removes it'],
               ] as const
             ).map(([mode, label]) => (
-              <button key={mode} data-testid={`block-mode-${mode}`} className={options.blockMode === mode ? 'on' : ''} onClick={() => set({ blockMode: mode })}>
+              <button key={mode} data-testid={`block-mode-${mode}`} className={options.blockMode === mode ? 'on' : ''} aria-pressed={options.blockMode === mode} onClick={() => set({ blockMode: mode })}>
                 {label}
               </button>
             ))}
@@ -141,7 +142,7 @@ export function ToolOptionsView({ tool, options }: { tool: ToolId; options: Tool
                 ['ramp', 'a ramp'],
               ] as const
             ).map(([shape, label]) => (
-              <button key={shape} data-testid={`block-shape-${shape}`} className={options.blockShape === shape ? 'on' : ''} onClick={() => set({ blockShape: shape })}>
+              <button key={shape} data-testid={`block-shape-${shape}`} className={options.blockShape === shape ? 'on' : ''} aria-pressed={options.blockShape === shape} onClick={() => set({ blockShape: shape })}>
                 {label}
               </button>
             ))}
@@ -151,7 +152,7 @@ export function ToolOptionsView({ tool, options }: { tool: ToolId; options: Tool
               <span>Rises toward (R turns)</span>
               <div className="seg" role="group" aria-label="Way the stairs rise">
                 {(['north', 'east', 'south', 'west'] as const).map((name, i) => (
-                  <button key={name} data-testid={`block-rot-${i}`} className={options.blockRot === i ? 'on' : ''} onClick={() => set({ blockRot: i as 0 | 1 | 2 | 3 })}>
+                  <button key={name} data-testid={`block-rot-${i}`} className={options.blockRot === i ? 'on' : ''} aria-pressed={options.blockRot === i} onClick={() => set({ blockRot: i as 0 | 1 | 2 | 3 })}>
                     {name}
                   </button>
                 ))}
@@ -177,7 +178,7 @@ export function ToolOptionsView({ tool, options }: { tool: ToolId; options: Tool
           <span>Climbs toward (R turns)</span>
           <div className="seg" role="group" aria-label="Direction the stairs climb">
             {DIRS.map((d) => (
-              <button key={d.dir} data-testid={`dir-${d.dir}`} className={options.slopeDir === d.dir ? 'on' : ''} title={d.label} aria-label={d.label} onClick={() => set({ slopeDir: d.dir })}>
+              <button key={d.dir} data-testid={`dir-${d.dir}`} className={options.slopeDir === d.dir ? 'on' : ''} aria-pressed={options.slopeDir === d.dir} title={d.label} aria-label={d.label} onClick={() => set({ slopeDir: d.dir })}>
                 {d.arrow}
               </button>
             ))}
@@ -189,7 +190,7 @@ export function ToolOptionsView({ tool, options }: { tool: ToolId; options: Tool
           <span>Edge that cannot be entered</span>
           <div className="seg" role="group" aria-label="Edge">
             {EDGES.map((e) => (
-              <button key={e.bit} className={options.edge === e.bit ? 'on' : ''} title={e.label} onClick={() => set({ edge: e.bit })}>
+              <button key={e.bit} className={options.edge === e.bit ? 'on' : ''} aria-pressed={options.edge === e.bit} title={e.label} aria-label={e.label} onClick={() => set({ edge: e.bit })}>
                 {e.short}
               </button>
             ))}
@@ -225,53 +226,78 @@ export function ToolsPanel() {
   const locks = useApp((s) => s.locks);
   usePlugins();
   const pluginTools = [...host.editor.tools.values()];
+  const [focusedToolInfo, setFocusedToolInfo] = useState<string | null>(null);
+  const activeMeta = toolMeta(tool);
+  const activeSummary = focusedToolInfo ?? `${activeMeta.label}${activeMeta.hotkey ? ` (${describeKeys(activeMeta.hotkey)})` : ''} — ${activeMeta.hint}`;
   return (
     <div className="panel tools-panel" data-testid="tools-panel">
-      {GROUPS.map((g) => (
-        <section key={g}>
-          <h3>{g}</h3>
-          <div className="tool-grid">
-            {TOOL_META.filter((t) => t.group === g && t.id !== 'plugin').map((t) => {
-              const locked = (t.edits === 'ground' && locks.ground) || (t.edits === 'objects' && locks.objects) || (t.edits === 'regions' && locks.regions);
-              return (
+      <div
+        className="tools-groups"
+        onFocusCapture={(e) => {
+          const btn = (e.target as HTMLElement).closest<HTMLElement>('button.tool');
+          if (btn?.dataset.readout) setFocusedToolInfo(btn.dataset.readout);
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedToolInfo(null);
+        }}
+        onMouseOver={(e) => {
+          const btn = (e.target as HTMLElement).closest<HTMLElement>('button.tool');
+          if (btn?.dataset.readout) setFocusedToolInfo(btn.dataset.readout);
+        }}
+        onMouseLeave={() => setFocusedToolInfo(null)}
+      >
+        {GROUPS.map((g) => (
+          <section key={g}>
+            <h3>{g}</h3>
+            <div className="tool-grid">
+              {TOOL_META.filter((t) => t.group === g && t.id !== 'plugin').map((t) => {
+                const locked = (t.edits === 'ground' && locks.ground) || (t.edits === 'objects' && locks.objects) || (t.edits === 'regions' && locks.regions);
+                const readout = `${t.label}${t.hotkey ? ` (${describeKeys(t.hotkey)})` : ''} — ${t.hint}`;
+                return (
+                  <button
+                    key={t.id}
+                    data-testid={`tool-${t.id}`}
+                    data-readout={readout}
+                    className={`tool${tool === t.id ? ' on' : ''}${locked ? ' locked' : ''}`}
+                    title={`${t.hint}${t.hotkey ? ` (${describeKeys(t.hotkey)})` : ''}`}
+                    aria-pressed={tool === t.id}
+                    onClick={() => store.set({ tool: t.id })}
+                  >
+                    <span>{t.label}</span>
+                    {t.hotkey && <kbd>{t.hotkey}</kbd>}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+        {pluginTools.length > 0 && (
+          <section data-testid="plugin-tools">
+            <h3>Plugins</h3>
+            <div className="tool-grid">
+              {pluginTools.map((t) => (
                 <button
                   key={t.id}
-                  data-testid={`tool-${t.id}`}
-                  className={`tool${tool === t.id ? ' on' : ''}${locked ? ' locked' : ''}`}
-                  title={`${t.hint}${t.hotkey ? ` (${describeKeys(t.hotkey)})` : ''}`}
-                  aria-pressed={tool === t.id}
-                  onClick={() => store.set({ tool: t.id })}
+                  data-testid={`plugin-tool-${t.id}`}
+                  data-readout={`${t.label}${t.help ? ` — ${t.help}` : ''}`}
+                  className={`tool${tool === 'plugin' && options.pluginTool === t.id ? ' on' : ''}`}
+                  title={t.help ?? t.label}
+                  aria-pressed={tool === 'plugin' && options.pluginTool === t.id}
+                  onClick={() => {
+                    store.setOptions({ pluginTool: t.id });
+                    store.set({ tool: 'plugin' });
+                  }}
                 >
                   <span>{t.label}</span>
-                  {t.hotkey && <kbd>{t.hotkey}</kbd>}
                 </button>
-              );
-            })}
-          </div>
-        </section>
-      ))}
-      {pluginTools.length > 0 && (
-        <section data-testid="plugin-tools">
-          <h3>Plugins</h3>
-          <div className="tool-grid">
-            {pluginTools.map((t) => (
-              <button
-                key={t.id}
-                data-testid={`plugin-tool-${t.id}`}
-                className={`tool${tool === 'plugin' && options.pluginTool === t.id ? ' on' : ''}`}
-                title={t.help ?? t.label}
-                aria-pressed={tool === 'plugin' && options.pluginTool === t.id}
-                onClick={() => {
-                  store.setOptions({ pluginTool: t.id });
-                  store.set({ tool: 'plugin' });
-                }}
-              >
-                <span>{t.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+      <div className="panel-readout" data-testid="tool-readout">
+        {activeSummary}
+      </div>
       <ToolOptionsView tool={tool} options={options} />
     </div>
   );
