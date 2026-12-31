@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { parseStyleGuide, STYLE_GUIDE_FILE, type StyleGuide } from '@tilewright/runtime';
 import { api, joinPath } from '../project/api';
 import type { OpenProject } from '../project/io';
+import { queueStyleGuideWrite } from '../project/style-guide-writes';
 import { store, useApp } from './store';
 
 type Field = { key: string; label: string; kind?: 'long' | 'lines' | 'bpm'; options?: readonly string[] };
@@ -58,21 +59,30 @@ function toDraft(guide: StyleGuide): Draft {
   return draft;
 }
 
-function lines(value: string): string[] {
+function lines(value: string, original?: string[]): string[] {
+  if (original?.join('\n') === value) return original;
   return value.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
-function fromDraft(draft: Draft): ReturnType<typeof parseStyleGuide> {
+function fromDraft(draft: Draft, original?: StyleGuide): ReturnType<typeof parseStyleGuide> {
   const value: Record<string, unknown> = { version: 1 };
   for (const { key, fields } of sections) {
     const section: Record<string, unknown> = {};
     for (const field of fields) {
-      const text = draft[`${key}.${field.key}`]?.trim();
-      if (text) section[field.key] = field.kind === 'lines' ? lines(text) : field.kind === 'bpm' ? Number(text) : text;
+      const raw = draft[`${key}.${field.key}`] ?? '';
+      const text = raw.trim();
+      if (field.kind === 'lines') {
+        const saved = key === 'overview' && (field.key === 'referenceKeywords' || field.key === 'avoid')
+          ? original?.overview?.[field.key] : undefined;
+        if (text || saved?.join('\n') === raw) section[field.key] = lines(raw, saved);
+      } else if (text) {
+        section[field.key] = field.kind === 'bpm' ? Number(text) : text;
+      }
     }
     if (Object.keys(section).length) value[key] = section;
   }
-  if (draft.rules?.trim()) value.rules = lines(draft.rules);
+  const rules = draft.rules ?? '';
+  if (rules.trim() || original?.rules?.join('\n') === rules) value.rules = lines(rules, original?.rules);
   return parseStyleGuide(value);
 }
 
@@ -121,7 +131,7 @@ export function StyleGuideTab({ project }: { project: OpenProject }) {
     return () => { active = false; };
   }, [file, project, reload]);
 
-  const checked = fromDraft(draft);
+  const checked = fromDraft(draft, snapshot?.guide);
   const savedDraft = snapshot ? toDraft(snapshot.guide) : {};
   const dirty = !!snapshot && [...Object.keys(draft), ...Object.keys(savedDraft)].some((key) => draft[key] !== savedDraft[key]);
   function change(field: string, value: string): void {
@@ -142,11 +152,15 @@ export function StyleGuideTab({ project }: { project: OpenProject }) {
     setNotice('');
     const next = action === 'save' ? `${JSON.stringify(checked.value, null, 2)}\n` : undo?.raw;
     try {
-      const current = await read(file);
-      if (store.state.project !== project || store.state.mode !== 'edit') throw new Error('The open project or editor mode changed.');
-      if (current !== snapshot.raw) throw new Error('The file changed on disk. Reload to see the latest version.');
-      if (next === undefined) await api().fs.remove(file);
-      else await api().fs.write(file, next);
+      await queueStyleGuideWrite(project.dir, async () => {
+        const isCurrent = () => store.state.project === project && store.state.mode === 'edit';
+        if (!isCurrent()) throw new Error('The open project or editor mode changed.');
+        const current = await read(file);
+        if (!isCurrent()) throw new Error('The open project or editor mode changed.');
+        if (current !== snapshot.raw) throw new Error('The file changed on disk. Reload to see the latest version.');
+        if (next === undefined) await api().fs.remove(file);
+        else await api().fs.write(file, next);
+      });
       const guide = decode(next);
       setSnapshot({ raw: next, guide });
       setDraft(toDraft(guide));

@@ -2,6 +2,7 @@ import { cleanEditablePath, fileKind, lineDiff } from '@tilewright/assistant';
 import { STYLE_GUIDE_FILE } from '@tilewright/runtime';
 import { store } from '../app/store';
 import { assistantFiles } from '../project/assistant-files';
+import { queueStyleGuideWrite } from '../project/style-guide-writes';
 import { fail, requireEditing, type Proposal } from './tool-core';
 
 function editablePath(raw: string): string {
@@ -33,8 +34,11 @@ export function prepareStyleGuideUpdate(update: (before: string | undefined) => 
 async function prepareFileEdit(file: string, update: (before: string | undefined) => string | undefined, bindProject: boolean): Promise<Proposal> {
   requireEditing();
   const project = store.state.project;
+  if (!project) return fail('No project is open.');
   const files = assistantFiles(project);
-  const isCurrent = () => store.state.mode === 'edit' && (bindProject ? store.state.project === project : store.state.project?.dir === project?.dir);
+  const isCurrent = () => store.state.mode === 'edit' && (bindProject ? store.state.project === project : store.state.project?.dir === project.dir);
+  const mutate = <T>(change: () => Promise<T>): Promise<T> =>
+    bindProject ? queueStyleGuideWrite(project.dir, change) : change();
   const read = (): Promise<string | undefined> => files.read(file).then((text) => {
     if (text.length > 350_000 || text.includes('\u0000') || text.includes('\uFFFD')) return fail('The existing file is too large or is not UTF-8 text.');
     return text;
@@ -53,7 +57,7 @@ async function prepareFileEdit(file: string, update: (before: string | undefined
     title: `${remove ? 'Delete' : before === undefined ? 'Create' : 'Edit'} ${file}`,
     lines: [`${remove ? 'Remove' : 'Write'} ${file} in the open project.`],
     diff: { name: file, lines: lineDiff(before ?? '', next ?? '') },
-    async apply() {
+    apply: () => mutate(async () => {
       if (!isCurrent() || await read() !== before || !isCurrent()) {
         return fail('The file or editor changed. Request the edit again.');
       }
@@ -61,13 +65,13 @@ async function prepareFileEdit(file: string, update: (before: string | undefined
       else await files.write(file, next);
       applied = true;
       return `${remove ? 'Deleted' : 'Saved'} ${file}.`;
-    },
-    async undo() {
+    }),
+    undo: () => mutate(async () => {
       if (!applied || !isCurrent() || await read() !== next || !isCurrent()) return false;
       if (before === undefined) await files.remove(file);
       else await files.write(file, before);
       applied = false;
       return true;
-    },
+    }),
   };
 }

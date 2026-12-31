@@ -38,11 +38,26 @@ test('project style guide validates, saves, reloads and undoes a save', async ()
     await expect(page.getByLabel('Mood', { exact: true })).toHaveValue('Warm and quiet');
 
     // A write from another tool after opening the tab must not be lost.
-    await fs.writeFile(file, '{"version":1,"overview":{"mood":"Written by another tool"}}\n');
+    const external = {
+      version: 1,
+      overview: { mood: 'Written by another tool', referenceKeywords: ['Clouds\nWind', 'Stone'], avoid: [] },
+      rules: ['Keep the path clear.\nShow the destination.'],
+    };
+    await fs.writeFile(file, JSON.stringify(external));
     await page.getByLabel('Mood', { exact: true }).fill('Unsaved edit');
     await save.click();
     await expect(page.getByTestId('ps-style-guide').getByRole('alert')).toContainText('changed on disk');
     expect(JSON.parse(await fs.readFile(file, 'utf8')).overview.mood).toBe('Written by another tool');
+    await page.getByRole('button', { name: 'Discard and reload' }).click();
+    const mood = page.getByLabel('Mood', { exact: true });
+    await expect(mood).toHaveValue(external.overview.mood);
+    await mood.fill('Bright again');
+    await save.click();
+    await expect(page.getByText('Style guide saved.')).toBeVisible();
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({
+      ...external,
+      overview: { ...external.overview, mood: 'Bright again' },
+    });
     expect(errors).toEqual([]);
   } finally {
     await app.close();

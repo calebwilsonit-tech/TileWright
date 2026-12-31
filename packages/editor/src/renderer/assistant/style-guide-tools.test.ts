@@ -3,6 +3,7 @@ import { newScene } from '@tilewright/runtime';
 import { store } from '../app/store';
 import { EditorDoc } from '../model/doc';
 import * as files from '../project/assistant-files';
+import { queueStyleGuideWrite } from '../project/style-guide-writes';
 import { prepareAction } from './editor-tools';
 
 const originalState = store.state;
@@ -79,4 +80,22 @@ it('merges a valid guide and can undo its own change', async () => {
   expect(JSON.parse(contents)).toEqual({ version: 1, overview: { title: 'Original', mood: 'Quiet' } });
   expect(await proposal.undo!()).toBe(true);
   expect(contents).toBe(initialGuide);
+});
+
+it('does not overwrite a competing same-project save that is still in progress', async () => {
+  let contents = initialGuide;
+  const write = mockFiles(async () => contents);
+  const proposal = await update();
+  const pendingWrite = deferredRead();
+  const editorSave = queueStyleGuideWrite(store.state.project!.dir, async () => {
+    contents = await pendingWrite.promise;
+  });
+  const rejection = expect(proposal.apply()).rejects.toThrow(/file or editor changed/i);
+  await Promise.resolve();
+  expect(write).not.toHaveBeenCalled();
+  pendingWrite.resolve(newerGuide);
+  await editorSave;
+  await rejection;
+  expect(contents).toBe(newerGuide);
+  expect(write).not.toHaveBeenCalled();
 });
