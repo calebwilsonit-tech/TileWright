@@ -13,6 +13,8 @@ import {
   makeDirt3D,
   makeMaterial3D,
   makeMesh3D,
+  makeParticles3D,
+  makeScatter3D,
   makeTransform3D,
   realisticEnvironment3D,
   sampleTerrainHeight3D,
@@ -142,7 +144,7 @@ export const desertRally: TemplateDef = {
     rally.collider = makeCollider3D({ w: 1.82, h: 0.72, d: 4.0, offsetY: 0.74, offsetZ: 0.02 });
 
     const startY = groundAt(START.x, START.z);
-    add(
+    const carId = add(
       'Rally Car',
       { x: START.x, y: startY, z: START.z, ry: 180 },
       { shape: 'gltf', modelAsset: 'assets/models/rally-car.glb', modelOwnSize: true },
@@ -155,7 +157,7 @@ export const desertRally: TemplateDef = {
       ['player'],
     );
 
-    // Weathered rusted rally milepost and steel drums beside the starting track (showcases procedural rust material without blocking the vista).
+    // Weathered rusted rally milepost and steel drums beside the starting track (e2 keeps rust material for inspection/tests).
     const rustMetal: Partial<Material3D> = { color: 0x2f7d78, roughness: 0.48, metalness: 0.55, surface: 'rust', surfaceScale: 1.4, surfaceWear: 0.45, surfaceBump: 0.7 };
     const drumX = 35.8;
     const drumZ = 48.2;
@@ -174,18 +176,64 @@ export const desertRally: TemplateDef = {
     });
     add('Checkpoint Pennant', { x: markerX - 0.48, y: groundAt(markerX, markerZ) + 2.02, z: markerZ }, { shape: 'box', w: 0.92, h: 0.48, d: 0.025, mat: { color: 0x187470, roughness: 0.85, metalness: 0.05, doubleSided: true, subsurface: 0.8, subsurfaceColor: 0x35b8ae } });
 
-    // ---------- the desert canyon ----------
+    // Soft world-space desert dust plumes trailing from both rear tyres when the rally car is moving.
+    const dustCfg = makeParticles3D({
+      enabled: true,
+      color: 0xdcc196,
+      endColor: 0xc29e6d,
+      rate: 28,
+      maxCount: 90,
+      lifetime: 1.15,
+      size: 1.35,
+      speed: 1.05,
+      spread: 1.45,
+      gravity: 0.25,
+      blending: 'normal',
+      opacity: 0.42,
+      soft: true,
+      worldSpace: true,
+      minSpeed: 1.2,
+    });
+    add('Rear Left Dust', { parent: carId, x: 0.78, y: 0.14, z: -1.65 }, { shape: 'empty' }, { [C3D.Particles3D]: { ...dustCfg } }, ['dust']);
+    add('Rear Right Dust', { parent: carId, x: -0.78, y: 0.14, z: -1.65 }, { shape: 'empty' }, { [C3D.Particles3D]: { ...dustCfg } }, ['dust']);
+
+    // ---------- the desert canyon: sculpted stepped sandstone mesas & stratified rock outcrops ----------
     const rock: Partial<Material3D> = { color: 0xa66949, roughness: 0.94, metalness: 0, flatShading: true, surface: 'rock', surfaceScale: 0.8, surfaceBump: 1.0, surfaceColor: 0.75 };
+    const rockBand: Partial<Material3D> = { ...rock, color: 0x874e34, surfaceScale: 1.1 };
+    const rockTalus: Partial<Material3D> = { ...rock, color: 0xbe855c, surfaceScale: 1.25 };
+    const rockCap: Partial<Material3D> = { ...rock, color: 0xb57752, surfaceScale: 0.95 };
     const mesas: [number, number, number, number][] = [[8, 12, 5.5, 11], [18, 4, 6, 9], [31, 1, 5, 6.5], [45, 3, 6.5, 10], [57, 11, 6, 13], [60, 28, 5, 9], [4, 29, 5, 10], [6, 46, 4, 7], [59, 46, 4.5, 8]];
     mesas.forEach(([x, z, radius, h], i) => {
-      const baseY = groundAt(x, z) - 1.2;
-      add('Mesa', { x, y: baseY, z, ry: i * 37, sz: 0.8 + (i % 3) * 0.2 }, { shape: 'cylinder', radius, h, segments: 9 + (i % 4), mat: rock }, { [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: radius * 0.95, height: h, offsetY: h / 2 }) });
-      add('Mesa cap', { x: x + 0.6, y: baseY + h - 0.15, z: z + 0.4, ry: i * 61 }, { shape: 'cylinder', radius: radius * 0.72, h: h * 0.22, segments: 8, mat: rock });
+      const baseY = groundAt(x, z) - 1.4;
+      const sx = 0.88 + (i % 3) * 0.14;
+      const sz = 0.78 + ((i + 1) % 3) * 0.18;
+      const segs = 8 + (i % 4);
+      // 1. Sloped sandstone talus apron sunk deeply into the rim so downhill edges stay grounded
+      add('Mesa talus', { x, y: baseY - 1.6, z, ry: i * 37, sx: sx * 1.06, sz: sz * 1.06 }, { shape: 'cone', radius: radius * 1.28, h: h * 0.48, segments: segs, mat: rockTalus });
+      // 2. Sculpted cliff core with collider sized to cover the mesa base and talus shoulder
+      add('Mesa', { x, y: baseY, z, ry: i * 37, sx, sz }, { shape: 'cylinder', radius, h, segments: segs, mat: rock }, { [C3D.Collider3D]: makeCollider3D({ shape: 'cylinder', radius: radius * Math.max(sx, sz) * 1.08, height: h, offsetY: h / 2 }) });
+      // 3. Protruding darker sedimentary iron-oxide stratum band (strictly wider than cliff core to prevent Z-fighting)
+      add('Mesa stratum', { x, y: baseY + h * 0.56, z, ry: i * 37, sx: sx * 1.05, sz: sz * 1.05 }, { shape: 'cylinder', radius: radius * 1.04, h: h * 0.16, segments: segs, mat: rockBand });
+      // 4. Weathered stepped caprock
+      add('Mesa cap', { x: x + 0.45, y: baseY + h - 0.18, z: z + 0.3, ry: i * 61, sx: sx * 0.82, sz: sz * 0.76 }, { shape: 'cylinder', radius: radius * 0.84, h: h * 0.2, segments: 7 + (i % 3), mat: rockCap });
     });
+
+    // Clustered angular sandstone outcrops around the basin and oasis shore
     const boulders: [number, number, number][] = [[24, 37, 0.9], [41, 41, 1.2], [22, 27, 1.1], [40.5, 21, 1.3], [28.5, 23, 0.7], [35.5, 27, 0.6], [32.5, 20, 0.8], [46, 32, 0.8]];
     boulders.forEach(([x, z, radius], i) => {
       const gy = groundAt(x, z);
-      add('Boulder', { x, y: gy - radius * 0.28, z, ry: i * 50, sy: 0.75 }, { shape: 'sphere', radius, segments: 10, mat: { ...rock, surfaceScale: 1.6 } }, { [C3D.Collider3D]: makeCollider3D({ shape: 'sphere', radius: radius * 0.9, offsetY: radius }) });
+      add('Outcrop', { x, y: gy - radius * 0.32, z, ry: i * 50, rx: 8 - (i % 3) * 6, rz: -6 + (i % 2) * 12, sx: 1.25, sy: 0.68, sz: 0.92 }, { shape: 'sphere', radius, segments: 6, mat: { ...rock, surfaceScale: 1.6 } }, { [C3D.Collider3D]: makeCollider3D({ shape: 'sphere', radius: radius * 0.85, offsetY: radius * 0.55 }) });
+      const ox = x + Math.cos(i * 2.3) * radius * 0.95;
+      const oz = z + Math.sin(i * 2.3) * radius * 0.95;
+      add('Outcrop slab', { x: ox, y: groundAt(ox, oz) - radius * 0.22, z: oz, ry: i * 83 + 25, rx: 12, rz: -10, sx: 1.1, sy: 0.45, sz: 0.75 }, { shape: 'box', w: radius * 1.15, h: radius * 0.65, d: radius * 0.85, mat: rockTalus });
+    });
+
+    // Instanced desert sandstone scree along the western and eastern canyon flanks (1 draw call each, clear of oasis pool)
+    add('West Canyon Scree', { x: 15, y: 0, z: 32 }, { shape: 'empty' }, {
+      [C3D.Scatter3D]: makeScatter3D({ enabled: true, kind: 'rocks', count: 80, areaW: 14, areaD: 34, seed: 4201, minScale: 0.28, maxScale: 0.85, color: 0xb67e57, secondaryColor: 0x8e593c, windSway: 0, snapToGround: true, castShadow: true }),
+    });
+    add('East Canyon Scree', { x: 49, y: 0, z: 32 }, { shape: 'empty' }, {
+      [C3D.Scatter3D]: makeScatter3D({ enabled: true, kind: 'rocks', count: 80, areaW: 14, areaD: 34, seed: 4202, minScale: 0.28, maxScale: 0.85, color: 0xb67e57, secondaryColor: 0x8e593c, windSway: 0, snapToGround: true, castShadow: true }),
     });
 
     add('Chase camera', { x: START.x, y: startY + 2.4, z: START.z + 5.8 }, { shape: 'empty' }, {

@@ -34,7 +34,7 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
     }),
     { timeout: 30_000 },
   ).toEqual(['VehicleContactShadow', 'body', 'wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']);
-  await page.screenshot({ path: shot('desert-rally-editor.png') });
+  await page.screenshot({ path: shot('desert-rally-editor.png'), animations: 'disabled', timeout: 60_000 });
 
   // 3. Play mode: car loads, settles cleanly on all 4 tyres without shaking or drifting when parked.
   await page.getByTestId('btn-play').click();
@@ -83,17 +83,36 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
   expect(restCheck.driftMm).toBeLessThan(5);
   expect(restCheck.maxSpd).toBeLessThan(0.01);
 
-  // 4. Drive & steer: car accelerates forward, wheels spin & steer on the GLB, and dynamic dirt accumulates.
+  // 4. Drive & steer: car accelerates forward, wheels spin & steer on the GLB, dynamic dirt accumulates, and soft dust plumes emit while moving.
   const beforePos = await page.evaluate(() => ({ ...(window.__play!.sim.world.withTag('player')[0]!.get('transform3d') as { x: number; z: number }) }));
   const driven = await page.evaluate(() => {
     const sim = window.__play!.sim;
     const r = (window as unknown as {
-      __viewport3d: { renderer3d: { syncWorld(w: unknown, dt: number, game: boolean): void; render(): void; scene: { traverse(fn: (o: { name: string; quaternion?: { x: number; y: number; z: number; w: number } }) => void): void } } };
+      __viewport3d: {
+        renderer3d: {
+          syncWorld(w: unknown, dt: number, game: boolean): void;
+          render(): void;
+          nodes: Map<number, { particles?: { aliveCount: number } }>;
+          scene: { traverse(fn: (o: { name: string; quaternion?: { x: number; y: number; z: number; w: number } }) => void): void };
+        };
+      };
     }).__viewport3d.renderer3d;
-    for (let i = 0; i < 90; i++) sim.step({ move_up: 1 });
-    for (let i = 0; i < 45; i++) sim.step({ move_up: 1, move_left: 1 });
+    const dustIds = sim.world.withTag('dust').map((e) => e.id);
+    const dustAlive = () => dustIds.reduce((sum, id) => sum + (r.nodes.get(id)?.particles?.aliveCount ?? 0), 0);
+    // Sync a few frames while parked so prevWorld is initialized; parked car must not emit dust.
+    for (let i = 0; i < 4; i++) r.syncWorld(sim.world, 1 / 60, true);
+    const parkedDust = dustAlive();
+    for (let i = 0; i < 90; i++) {
+      sim.step({ move_up: 1 });
+      if (i % 6 === 0) r.syncWorld(sim.world, 6 / 60, true);
+    }
+    for (let i = 0; i < 45; i++) {
+      sim.step({ move_up: 1, move_left: 1 });
+      if (i % 6 === 0) r.syncWorld(sim.world, 6 / 60, true);
+    }
     r.syncWorld(sim.world, 1 / 60, true);
     r.render();
+    const drivenDust = dustAlive();
     const car = sim.world.withTag('player')[0]!;
     const t = car.get('transform3d') as { x: number; z: number };
     const state = car.get('state:vehicle3d') as { speed: number; steering: number; wheels: { spin: number; steer: number }[] };
@@ -112,11 +131,17 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
       frontSteer: state.wheels[1]?.steer ?? 0,
       spin: state.wheels[0]?.spin ?? 0,
       dirt: dirt.amount,
+      dustEmitterCount: dustIds.length,
+      parkedDust,
+      drivenDust,
       wheelFlQuat: wheelFlQuat as [number, number, number, number] | null,
       wheelRlQuat: wheelRlQuat as [number, number, number, number] | null,
     };
   });
 
+  expect(driven.dustEmitterCount).toBe(2);
+  expect(driven.parkedDust).toBe(0);
+  expect(driven.drivenDust).toBeGreaterThan(0);
   expect(driven.z).toBeLessThan(beforePos.z - 3);
   expect(driven.speed).toBeGreaterThan(2);
   expect(Math.abs(driven.frontSteer)).toBeGreaterThan(0.15);
@@ -143,7 +168,7 @@ test('Desert Rally ships the code-built rally car GLB, sits grounded without sha
   expect(Math.abs(front.spin)).toBeGreaterThan(0.05);
   // Rear-left wheel rolls without steering (yaw ~ 0 across all wheel revolutions).
   expect(Math.abs(rear.yaw)).toBeLessThan(0.05);
-  await page.screenshot({ path: shot('desert-rally-play.png') });
+  await page.screenshot({ path: shot('desert-rally-play.png'), animations: 'disabled', timeout: 60_000 });
 
   expect(errors).toEqual([]);
   await app.close();

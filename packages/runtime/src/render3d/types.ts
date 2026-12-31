@@ -439,6 +439,16 @@ export interface Particles3D {
   speed: number;
   spread: number;
   gravity: number;
+  /** Blending mode: 'additive' (default, glowing sparks/magic) or 'normal' (opaque/translucent dust, smoke). */
+  blending?: 'additive' | 'normal';
+  /** Base opacity (0..1, default 0.9). */
+  opacity?: number;
+  /** Use a soft radial puff sprite instead of hard square points (default true). */
+  soft?: boolean;
+  /** Emit particles into world space so trails stay behind moving vehicles/objects (default false). */
+  worldSpace?: boolean;
+  /** Minimum emitter world speed (m/s) before emitting; 0 always emits (default 0). */
+  minSpeed?: number;
 }
 
 export interface BoneSocket3D {

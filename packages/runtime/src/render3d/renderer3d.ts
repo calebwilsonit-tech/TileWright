@@ -322,9 +322,32 @@ interface MapChunk3D {
   tris: number;
 }
 
+let cachedSoftParticleTex: THREE.CanvasTexture | null = null;
+function getSoftParticleTexture(): THREE.CanvasTexture | null {
+  if (cachedSoftParticleTex) return cachedSoftParticleTex;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.65)');
+  grad.addColorStop(0.8, 'rgba(255,255,255,0.18)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  cachedSoftParticleTex = tex;
+  return tex;
+}
+
 class ParticlePool3D {
   readonly points: THREE.Points;
-  private readonly max: number;
+  readonly worldSpace: boolean;
+  readonly max: number;
   private readonly positions: Float32Array;
   private readonly colors: Float32Array;
   private readonly velocities: Float32Array;
@@ -334,10 +357,17 @@ class ParticlePool3D {
   private readonly geom: THREE.BufferGeometry;
   private readonly mat: THREE.PointsMaterial;
   private accum = 0;
+  private _aliveCount = 0;
+  private readonly prevWorld = new THREE.Vector3();
+  private readonly tmpStartColor = new THREE.Color();
+  private readonly tmpEndColor = new THREE.Color();
+  private hasPrevWorld = false;
 
-  constructor(maxCount: number, size: number) {
+  constructor(maxCount: number, size: number, cfg?: Particles3D) {
     this.max = Math.max(8, Math.min(2000, maxCount));
+    this.worldSpace = cfg?.worldSpace === true;
     this.positions = new Float32Array(this.max * 3);
+    for (let i = 0; i < this.max; i++) this.positions[i * 3 + 1] = -9999;
     this.colors = new Float32Array(this.max * 3);
     this.velocities = new Float32Array(this.max * 3);
     this.ages = new Float32Array(this.max);
@@ -346,36 +376,84 @@ class ParticlePool3D {
     this.geom = new THREE.BufferGeometry();
     this.geom.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     this.geom.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    const useSoft = cfg?.soft !== false;
     this.mat = new THREE.PointsMaterial({
       size,
+      map: useSoft ? getSoftParticleTexture() : null,
+      alphaTest: 0.01,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: cfg?.opacity ?? 0.9,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: cfg?.blending === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending,
     });
     this.points = new THREE.Points(this.geom, this.mat);
+    this.points.name = 'Particles3D';
     this.points.frustumCulled = false;
+    this.points.visible = false;
   }
 
-  update(dt: number, cfg: Particles3D): void {
-    this.mat.size = cfg.size;
-    const cStart = new THREE.Color(cfg.color);
-    const cEnd = new THREE.Color(cfg.endColor);
+  get aliveCount(): number {
+    return this._aliveCount;
+  }
 
-    if (cfg.enabled && cfg.rate > 0) {
-      this.accum += dt * cfg.rate;
+  update(dt: number, cfg: Particles3D, worldOrigin?: THREE.Vector3): void {
+    this.mat.size = cfg.size;
+    this.mat.opacity = cfg.opacity ?? 0.9;
+    const wantBlending = cfg.blending === 'normal' ? THREE.NormalBlending : THREE.AdditiveBlending;
+    if (this.mat.blending !== wantBlending) {
+      this.mat.blending = wantBlending;
+      this.mat.needsUpdate = true;
+    }
+    const wantMap = cfg.soft !== false ? getSoftParticleTexture() : null;
+    if (this.mat.map !== wantMap) {
+      this.mat.map = wantMap;
+      this.mat.needsUpdate = true;
+    }
+
+    let speedScale = 1;
+    const minSpeed = cfg.minSpeed ?? 0;
+    if (worldOrigin) {
+      if (this.hasPrevWorld && dt > 1e-4) {
+        const horizDist = Math.hypot(worldOrigin.x - this.prevWorld.x, worldOrigin.z - this.prevWorld.z);
+        const moveSpeed = horizDist / dt;
+        if (minSpeed > 0) {
+          // Ignore single-frame teleports/resets (> 60 m/s) and vertical suspension settling.
+          speedScale = moveSpeed >= minSpeed && moveSpeed <= 60 ? Math.min(2, (moveSpeed - minSpeed) / Math.max(1, minSpeed * 2) + 0.5) : 0;
+        }
+      } else if (minSpeed > 0) {
+        speedScale = 0;
+      }
+      this.prevWorld.copy(worldOrigin);
+      this.hasPrevWorld = true;
+    } else if (minSpeed > 0) {
+      speedScale = 0;
+    }
+
+    const ox = this.worldSpace && worldOrigin ? worldOrigin.x : 0;
+    const oy = this.worldSpace && worldOrigin ? worldOrigin.y : 0;
+    const oz = this.worldSpace && worldOrigin ? worldOrigin.z : 0;
+
+    const cStart = this.tmpStartColor.setHex(cfg.color);
+    const cEnd = this.tmpEndColor.setHex(cfg.endColor);
+    let spawned = false;
+    if (cfg.enabled && cfg.rate > 0 && speedScale > 0) {
+      this.accum += dt * cfg.rate * speedScale;
       while (this.accum >= 1) {
         this.accum -= 1;
-        this.spawn(cfg, cStart);
+        if (this.spawn(cfg, cStart, ox, oy, oz)) spawned = true;
       }
     }
 
+    // Idle fast-path: skip vertex loop, VBO uploads, and draw call when no particles are alive.
+    if (this._aliveCount === 0 && !spawned) {
+      this.points.visible = false;
+      return;
+    }
+
+    let aliveNow = 0;
     for (let i = 0; i < this.max; i++) {
-      if (!this.alive[i]) {
-        this.positions[i * 3 + 1] = -9999;
-        continue;
-      }
+      if (!this.alive[i]) continue;
       this.ages[i]! += dt;
       const t = this.ages[i]! / Math.max(0.05, this.lifetimes[i]!);
       if (t >= 1) {
@@ -383,6 +461,7 @@ class ParticlePool3D {
         this.positions[i * 3 + 1] = -9999;
         continue;
       }
+      aliveNow++;
       this.velocities[i * 3 + 1]! += cfg.gravity * dt;
       this.positions[i * 3]! += this.velocities[i * 3]! * dt;
       this.positions[i * 3 + 1]! += this.velocities[i * 3 + 1]! * dt;
@@ -392,31 +471,35 @@ class ParticlePool3D {
       this.colors[i * 3 + 1] = cStart.g + (cEnd.g - cStart.g) * t;
       this.colors[i * 3 + 2] = cStart.b + (cEnd.b - cStart.b) * t;
     }
-
+    this._aliveCount = aliveNow;
+    this.points.visible = aliveNow > 0;
     this.geom.attributes.position!.needsUpdate = true;
     this.geom.attributes.color!.needsUpdate = true;
   }
 
-  private spawn(cfg: Particles3D, cStart: THREE.Color): void {
+  private spawn(cfg: Particles3D, cStart: THREE.Color, ox: number, oy: number, oz: number): boolean {
     for (let i = 0; i < this.max; i++) {
       if (this.alive[i]) continue;
       this.alive[i] = 1;
+      this._aliveCount++;
       this.ages[i] = 0;
       this.lifetimes[i] = cfg.lifetime * (0.7 + Math.random() * 0.6);
-      this.positions[i * 3] = (Math.random() - 0.5) * 0.2;
-      this.positions[i * 3 + 1] = 0.05;
-      this.positions[i * 3 + 2] = (Math.random() - 0.5) * 0.2;
+      this.positions[i * 3] = ox + (Math.random() - 0.5) * 0.28;
+      this.positions[i * 3 + 1] = oy + 0.05;
+      this.positions[i * 3 + 2] = oz + (Math.random() - 0.5) * 0.28;
       this.velocities[i * 3] = (Math.random() - 0.5) * cfg.spread * cfg.speed;
       this.velocities[i * 3 + 1] = (0.5 + Math.random() * 0.7) * cfg.speed;
       this.velocities[i * 3 + 2] = (Math.random() - 0.5) * cfg.spread * cfg.speed;
       this.colors[i * 3] = cStart.r;
       this.colors[i * 3 + 1] = cStart.g;
       this.colors[i * 3 + 2] = cStart.b;
-      return;
+      return true;
     }
+    return false;
   }
 
   dispose(): void {
+    this.points.parent?.remove(this.points);
     this.geom.dispose();
     this.mat.dispose();
   }
@@ -1623,7 +1706,6 @@ export class Renderer3D {
       this.syncEntitySprite3D(e, node, dt);
       this.syncEntityLight(e, node);
       this.syncEntityLabel(e, node, useSceneCamera);
-      this.syncEntityParticles(e, node, dt);
       this.syncEntityScatter(e, node);
       if (this.showHelpers) this.syncEntityHelpers(e, node);
       this.syncEntityPoseAndAnimation(e, node, dt);
@@ -1687,10 +1769,12 @@ export class Renderer3D {
       }
     }
 
-    // Pose GLB sub-node wheels (steer, spin, suspension) and drape grounded contact shadows for vehicles.
+    // Sync particles (after transforms & parenting so worldSpace/minSpeed use current-frame world positions),
+    // and pose GLB sub-node wheels + grounded contact shadows for vehicles.
     for (const e of world.all()) {
       const node = this.nodes.get(e.id);
       if (!node) continue;
+      this.syncEntityParticles(e, node, dt);
       const veh = e.get<Vehicle3D>(C3D.Vehicle3D);
       if (!veh) {
         if (node.vehicleShadow) {
@@ -2568,21 +2652,34 @@ export class Renderer3D {
     node.group.add(spr);
   }
 
+  private readonly tmpParticleOrigin = new THREE.Vector3();
+
   private syncEntityParticles(e: Entity, node: EntityNode3D, dt: number): void {
     const p = e.get<Particles3D>(C3D.Particles3D);
     if (!p) {
       if (node.particles) {
-        node.group.remove(node.particles.points);
         node.particles.dispose();
         node.particles = undefined;
       }
       return;
     }
-    if (!node.particles) {
-      node.particles = new ParticlePool3D(p.maxCount, p.size);
-      node.group.add(node.particles.points);
+    const wantWorld = p.worldSpace === true;
+    const wantMax = Math.max(8, Math.min(2000, p.maxCount));
+    if (node.particles && (node.particles.worldSpace !== wantWorld || node.particles.max !== wantMax)) {
+      node.particles.dispose();
+      node.particles = undefined;
     }
-    node.particles.update(dt, p);
+    if (!node.particles) {
+      node.particles = new ParticlePool3D(wantMax, p.size, p);
+      if (wantWorld) this.scene.add(node.particles.points);
+      else node.group.add(node.particles.points);
+    }
+    let origin: THREE.Vector3 | undefined;
+    if (wantWorld || (p.minSpeed ?? 0) > 0) {
+      node.group.updateWorldMatrix(true, false);
+      origin = node.group.getWorldPosition(this.tmpParticleOrigin);
+    }
+    node.particles.update(dt, p, origin);
   }
 
   private syncEntityScatter(e: Entity, node: EntityNode3D): void {
