@@ -15,17 +15,22 @@ export async function listScripts(fs: AssetFs, dir: string): Promise<string[]> {
   }
 }
 
-export async function loadScripts(fs: AssetFs, dir: string): Promise<{ scripts: Map<string, string>; problems: string[] }> {
+export async function loadScripts(fs: AssetFs, dir: string): Promise<{ scripts: Map<string, string>; helpers: Map<string, string>; problems: string[] }> {
   const scripts = new Map<string, string>();
   const problems: string[] = [];
-  for (const name of await listScripts(fs, dir)) {
+  const helpers = new Map<string, string>();
+  const entries = await fs.list(joinPath(dir, SCRIPT_DIR)).catch(() => []);
+  for (const { name, dir: folder } of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (folder || !name.endsWith('.ts') || name.endsWith('.d.ts') || /[\\/]/.test(name)) continue;
     try {
-      scripts.set(name, await fs.read(joinPath(dir, SCRIPT_DIR, `${name}${EXT}`)));
+      const source = await fs.read(joinPath(dir, SCRIPT_DIR, name));
+      if (name.endsWith(EXT)) scripts.set(name.slice(0, -EXT.length), source);
+      else helpers.set(name, source);
     } catch (e) {
       problems.push(`The script "${name}" could not be read (${(e as Error).message}).`);
     }
   }
-  return { scripts, problems };
+  return { scripts, helpers, problems };
 }
 
 export async function saveScript(fs: AssetFs, dir: string, name: string, source: string): Promise<void> {

@@ -58,7 +58,7 @@ import { deletePrefab, loadAllPrefabs, prefabNameProblem, savePrefab } from '../
 import { deleteStructure, loadStructures, saveStructure } from '../project/structures';
 import { structureNameProblem, type Region, type Structure } from '../structures/structure';
 import { analyseLevel, analysePushPuzzles, type LevelIssue } from '@tilewright/playbot';
-import { checkProject, type ProjectProblem } from '../project/check';
+import { checkProject, usesGridPaths, type ProjectProblem } from '../project/check';
 import { deletePlaythrough, listPlaythroughs, loadPlaythrough, nextPlaythroughName, savePlaythrough } from '../project/playthroughs';
 import { Game, newPlaythrough, replayPlaythrough, type GameSetup } from '@tilewright/playbot';
 import { dataKinds, dataKnown, eventsToScript, hudPieceKinds, setActivePacks, setProjectLayers, syncCustomBlocks, useProject, type DataKnown, type ProjectKnown } from '@tilewright/behaviors';
@@ -643,8 +643,9 @@ class AppStore {
     }
 
     if (rel.startsWith('assets/scripts/')) {
+      const before = this.compiled;
       await this.guard('Reloading the scripts', () => this.loadScripts());
-      this.notify('info', `Live reload: updated script ${rel} from disk.`);
+      if (before !== this.compiled && this.state.project === p) this.notify('info', `Live reload: scripts changed on disk (${rel}).`);
       return;
     }
 
@@ -811,6 +812,7 @@ class AppStore {
   private attachDoc(doc: EditorDoc, scenePath: string): void {
     this.unsubDoc?.();
     this.doc = doc;
+    doc.scriptProblems = this.state.scriptProblems;
     this.refreshTileContext();
     this.unsubDoc = doc.subscribe(() => this.bumpDoc());
     this.set({ scenePath, recovery: null, selection: [], selectedRegion: null, mode: 'edit', paused: false, docVersion: this.state.docVersion + 1 });
@@ -975,6 +977,7 @@ class AppStore {
       this.scriptTrust = null;
       this.scriptsAllowed = false;
       this.scriptSources = new Map();
+      this.helpers = new Map();
       await this.recompileScripts();
       const recent = await api().recent.list().catch(() => this.state.recent);
       this.set({ screen: 'projects', workspace: 'world', project: null, scenePath: null, recovery: null, selection: [], mode: 'edit', recent });
@@ -1483,6 +1486,11 @@ class AppStore {
   }
   // ---- scripts (code) ----
 
+  private helpers = new Map<string, string>();
+  get scriptHelpers(): ReadonlyMap<string, string> {
+    return this.scriptsAllowed ? this.helpers : NO_SCRIPTS;
+  }
+  private compiled?: { trust: ProjectScriptTrust | null; key: string; result: ReturnType<typeof reloadScripts> };
   private scriptSources = new Map<string, string>();
 
   /** Renderers and exporters only receive sources from a trusted project folder. */
@@ -1503,14 +1511,16 @@ class AppStore {
     const p = this.state.project;
     if (!p) {
       this.scriptSources = new Map();
+      this.helpers = new Map();
       return;
     }
-    const { scripts, problems } = await loadScriptFiles(assetFs, p.dir);
+    const { scripts, helpers, problems } = await loadScriptFiles(assetFs, p.dir);
     if (this.state.project?.dir !== p.dir) return;
     for (const [name, source] of this.scriptSources) {
       if (this.pendingWrites.has(`script:${name}`)) scripts.set(name, source);
     }
     this.scriptSources = scripts;
+    this.helpers = helpers;
     for (const problem of problems) this.notify('warn', problem);
     // (kept in the settings file, not localStorage: the first localStorage read after a crash can stall for seconds)
     const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
@@ -1526,15 +1536,40 @@ class AppStore {
     if (this.scriptTrust !== trust) return;
     this.scriptsAllowed = allowed === true;
     this.set({ scriptsRestricted: hasScripts && !this.scriptsAllowed });
-    const r = await reloadScripts(this.scripts, this.state.breakpoints, {
+    // The save timer and the file watcher can both see the same revision. Share even an in-flight load.
+    const entries = (files: ReadonlyMap<string, string>) => [...files]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, source]) => [name, source.replace(/\n$/, '')]);
+    const key = JSON.stringify([entries(this.scripts), entries(this.scriptHelpers), this.state.breakpoints]);
+    const sameProject = this.compiled?.trust === trust;
+    if (sameProject && this.compiled?.key === key) {
+      await this.compiled.result;
+      return;
+    }
+    const result = reloadScripts(this.scripts, this.state.breakpoints, {
       log: (kind, text) => this.logLine(kind === 'log' ? 'info' : kind === 'warn' ? 'warn' : 'error', text),
       onBreak: (hit) => {
         this.hitContext = hit;
         this.set({ paused: true, debugHit: { script: hit.script, line: hit.line } });
       },
-    });
+    }, this.scriptHelpers, sameProject);
+    this.compiled = { trust, key, result };
+    const r = await result;
+    if (this.compiled.result !== result || this.scriptTrust !== trust) return;
+    if (this.doc) this.doc.scriptProblems = r.problems;
     this.set({ scriptProblems: r.problems, scriptVersion: this.state.scriptVersion + 1, docVersion: this.state.docVersion + 1 });
     for (const [script, lines] of Object.entries(r.unplaced)) this.logLine('warn', `Breakpoint${lines.length === 1 ? '' : 's'} on line${lines.length === 1 ? '' : 's'} ${lines.join(', ')} of "${script}" could not be placed: a breakpoint must be on the first line of a statement.`);
+  }
+
+  /** Export uses checked project sources, without debugger instrumentation or another module evaluation. */
+  async scriptsForExport() {
+    await this.recompileScripts();
+    const checked = await this.compiled?.result;
+    if (checked && !checked.problems.length && Object.values(this.state.breakpoints).some((lines) => lines.length)) {
+      const { compileProject } = await import('../code/compile-project');
+      return compileProject(this.scripts, this.scriptHelpers);
+    }
+    return checked;
   }
 
   /** A line in the Console without a pop-up (script output). */
@@ -1708,7 +1743,7 @@ class AppStore {
     const doc = this.doc;
     if (!doc) return [];
     const scene = doc.toScene();
-    const issues = [...analyseLevel(scene, this.prefabs), ...(deep ? analysePushPuzzles(scene, this.prefabs) : [])];
+    const issues = usesGridPaths(scene, this.state.project?.project.renderMode) ? [...analyseLevel(scene, this.prefabs), ...(deep ? analysePushPuzzles(scene, this.prefabs) : [])] : [];
     this.set({ analysis: { issues, version: this.state.docVersion, deep } });
     return issues;
   }

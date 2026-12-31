@@ -6,6 +6,7 @@ import { analyseLevel, analysePushPuzzles } from '@tilewright/playbot';
 import { EditorDoc } from '../model/doc';
 import { validateScene } from '../model/validate';
 import { madeVariables, storyVariables } from '../model/story-vars';
+import { joinPath } from './api';
 import { loadScene, type ProjectFs } from './io';
 import { checkRules, missingTiles, ownTiles, tileArtProblems } from './tiles';
 import { collectStrings, coverage, interfaceTexts } from './localization';
@@ -34,6 +35,12 @@ function* allRows(rows: readonly EventRow[]): Generator<EventRow> {
     yield r;
     yield* allRows(r.children);
   }
+}
+
+/** Grid pathfinding cannot establish reachability over 3D colliders, jumps or moving platforms. */
+export function usesGridPaths(scene: SceneData, mode?: ProjectData['renderMode']): boolean {
+  if (mode) return mode === '2d';
+  return !scene.env3d?.enabled && !scene.entities.some((e) => e.components.mesh3d || e.components.transform3d || e.components.sprite3d);
 }
 
 /**
@@ -76,6 +83,7 @@ export async function checkProject(
   const tables = extras.tables ?? [];
   const projectKnown = { data: dataKnownNow, dialogues: new Set(story.dialogues.keys()), cutscenes: new Set(story.cutscenes.keys()) };
 
+  const models = new Map<string, boolean>();
   for (const [path, scene] of scenes) {
     const doc = EditorDoc.fromScene(scene, prefabs);
     const lost = missingTiles(doc.map.tiles, tiles);
@@ -83,7 +91,7 @@ export async function checkProject(
     for (const p of validateScene(doc, spriteNames, prefabNames, new Set([...storyVariables(story.dialogues, story.cutscenes), ...madeVariables(doc.entities, prefabs.values(), tables)]), soundNames, projectKnown)) {
       out.push({ id: `${path}:${p.id}`, severity: p.severity, scene: path, message: p.message, entity: p.target?.kind === 'entity' ? p.target.id : undefined, x: p.target?.x, y: p.target?.y });
     }
-    for (const i of [...analyseLevel(scene, prefabs), ...analysePushPuzzles(scene, prefabs)]) {
+    for (const i of usesGridPaths(scene, project.renderMode) ? [...analyseLevel(scene, prefabs), ...analysePushPuzzles(scene, prefabs)] : []) {
       out.push({ id: `${path}:${i.id}`, severity: i.severity, scene: path, message: i.message, entity: i.entity, x: i.x, y: i.y });
     }
     const { entities } = expandEntities(scene.entities, prefabs);
@@ -92,6 +100,12 @@ export async function checkProject(
       return t ? { x: Math.floor(t.x), y: Math.floor(t.y) } : {};
     };
     for (const e of entities) {
+      const model = (e.components.mesh3d as { modelAsset?: string } | undefined)?.modelAsset;
+      if (model && /\.(glb|gltf|vrm)$/i.test(model) && !model.startsWith('data:')) {
+        const safe = !model.includes(':') && model.split(/[\\/]/).every((part) => part && part !== '..' && part !== '.');
+        if (!models.has(model)) models.set(model, safe && await fs.exists(joinPath(dir, model)).catch(() => false));
+        if (!models.get(model)) out.push({ id: `${path}:model-missing-${e.id}`, severity: 'error', scene: path, entity: e.id, ...at(e), message: `"${e.name}" uses missing model "${model}". Restore the file or choose another model in the Inspector.` });
+      }
       const portal = e.components.portal as { scene?: string; spawn?: string } | undefined;
       if (portal) {
         const dest = portal.scene || path;

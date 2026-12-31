@@ -51,6 +51,7 @@ const ready = (page: Page) => page.waitForFunction(() => (window as unknown as P
 
 async function changesClothes(page: Page): Promise<void> {
   await wears(page, 'boots', 'tee');
+  expect(await page.evaluate(() => (window as unknown as Win).__game.session.sim.runtime.vars.starts)).toBe(1);
   await tell(page, 'wear shirt');
   await wears(page, 'boots', 'shirt');
   // instead of the tee, not over it: only a game that knows both are tops before it has seen the shirt can tell
@@ -73,10 +74,20 @@ test('a finished game: clothes swap by their slot, are saved and loaded, and eve
   const dir = path.join(workDir, 'Dressed');
   writeWardrobe(dir);
   fs.mkdirSync(path.join(dir, 'assets', 'scripts'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'assets', 'scripts', 'Dresser.script.ts'), `export default defineScript({
+  fs.writeFileSync(path.join(dir, 'assets', 'scripts', 'command.ts'), 'export const command = (text: string) => text.split(" ");');
+  fs.writeFileSync(path.join(dir, 'assets', 'scripts', 'Dresser.script.ts'), `import { command } from './command.ts';
+export default defineScript({
   name: 'Dresser',
+  start(me, game) {
+    game.camera.focus(null);
+    game.audio.play('equip', 0.25);
+    game.particles.burst('hit', me.x, me.y, { count: 1 });
+    game.ui.setText('equipment', 'Ready');
+    me.mesh3d({ visible: true });
+    game.vars.starts = Number(game.vars.starts ?? 0) + 1;
+  },
   update(me, game) {
-    const [what, which] = String(game.vars.tell ?? '').split(' ');
+    const [what, which] = command(String(game.vars.tell ?? ''));
     if (!which) return;
     game.vars.tell = '';
     if (what === 'wear') me.wear(which);

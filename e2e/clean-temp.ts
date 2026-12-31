@@ -9,17 +9,15 @@ import path from 'node:path';
  * by the next one.
  */
 
-const RUN = /^tw-run-(\d+)-/;
-/** Folders from before runs had one of their own: only old ones, which no run can still be using. */
-const LOOSE = /^tilewright-(e2e|game)-/;
-const LOOSE_AGE_MS = 6 * 60 * 60 * 1000;
+// Legacy loose folders have no ownership record. Even an old one may belong to a live Electron process.
+const RUN = /^tw-run-([1-9]\d*)-[a-zA-Z0-9]{6}$/;
 
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
 
@@ -32,15 +30,10 @@ function remove(dir: string): void {
 }
 
 function sweep(base: string): void {
-  for (const name of fs.readdirSync(base)) {
-    const dir = path.join(base, name);
-    const owner = RUN.exec(name)?.[1];
-    if (owner !== undefined) {
-      if (!alive(Number(owner))) remove(dir);
-    } else if (LOOSE.test(name)) {
-      const changed = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
-      if (changed !== undefined && Date.now() - changed > LOOSE_AGE_MS) remove(dir);
-    }
+  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const owner = RUN.exec(entry.name)?.[1];
+    if (owner && !alive(Number(owner))) remove(path.join(base, entry.name));
   }
 }
 

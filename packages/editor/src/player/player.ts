@@ -1,10 +1,11 @@
+import { loadBundle } from '../script-bundle';
 import '../bundled';
 import 'pixi.js/unsafe-eval'; // Pixi's shader helpers without `new Function`, which the Content-Security-Policy forbids
 import { IsoRenderer, MocapClipSchema, Renderer3D, compatOf, crashReport, formatCrashReport, mocapHub, tilesetFromList, type MocapClip, type SpriteData } from '@tilewright/runtime';
 import * as sdk from '@tilewright/plugin-sdk/legacy'; // (a plugin shipped with a game is handed the whole old SDK too)
 import * as PIXI from 'pixi.js';
 import { PluginsBundleSchema } from '@tilewright/exporter';
-import { activate, defaultImporter, evaluatePlugin, host, parseManifest, shareModule, installScriptGlobals, loadScript, syncCustomBlocks, useProject, type AiBridge, type NetBridge, type Transpiler } from '@tilewright/behaviors';
+import { activate, evaluatePlugin, host, parseManifest, shareModule, installScriptGlobals, syncCustomBlocks, useProject, type AiBridge, type NetBridge } from '@tilewright/behaviors';
 import { GameManifestSchema, ScriptsBundleSchema, type GameManifest } from '@tilewright/exporter';
 import { api, joinPath } from '../renderer/project/api';
 import { assetFs } from '../renderer/project/assetFs';
@@ -171,19 +172,9 @@ async function boot(): Promise<void> {
   // scripts were compiled when the game was exported; they become behaviours exactly as in the editor
   const bundle = ScriptsBundleSchema.parse(JSON.parse(await assetFs.read(joinPath(root, 'scripts.json'))));
   installScriptGlobals({ log: (kind, text) => console[kind === 'log' ? 'log' : kind](text) });
-  const precompiled: Transpiler = {
-    transpile(_source, file) {
-      const name = /([^/\\]+)\.script\.ts$/.exec(file)?.[1] ?? '';
-      const s = bundle.scripts[name];
-      return s ? { js: s.js, ...(s.map ? { map: s.map } : {}), problems: [] } : { js: '', problems: [{ line: 0, message: `The compiled script "${name}" is missing.` }] };
-    },
-  };
-  const importer = defaultImporter();
-  for (const name of manifest.scripts) {
-    const r = await loadScript(`assets/scripts/${name}.script.ts`, '', precompiled, importer, []);
-    if (!r.loaded) throw new Error(`The script "${name}" could not start: ${r.problems.map((p) => p.message).join(' ')}`);
-    activate(r.loaded, { log: (kind, text) => console[kind === 'log' ? 'log' : kind](text) });
-  }
+  const result = await loadBundle(bundle, manifest.scripts);
+  if (result.problems.length) throw new Error(result.problems.map((p) => `${p.script}, line ${p.line}: ${p.message}`).join('\n'));
+  for (const script of result.loaded) activate(script, { log: (kind, text) => console[kind](text) });
 
   const renderer = new IsoRenderer({ antialias: true, layerSource: () => host.ext.screenLayers.values() });
   await renderer.init(stage);

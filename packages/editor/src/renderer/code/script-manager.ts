@@ -1,4 +1,6 @@
-import { activate, clearScripts, defaultImporter, installScriptGlobals, loadScript, tsTranspiler, type ScriptEntity, type ScriptGame, type Transpiler } from '@tilewright/behaviors';
+import { loadBundle } from '../../script-bundle';
+import type { ScriptsBundle } from '@tilewright/exporter';
+import { activate, clearScripts, defaultImporter, installScriptGlobals, tsTranspiler, type ScriptEntity, type ScriptGame, type Transpiler } from '@tilewright/behaviors';
 
 export interface ScriptProblemEntry {
   /** Script name (file without the extension). */
@@ -28,6 +30,7 @@ export function getTranspiler(): Promise<Transpiler> {
 }
 
 export interface ReloadResult {
+  bundle: ScriptsBundle;
   problems: ScriptProblemEntry[];
   /** Breakpoint lines that could not be placed, by script. */
   unplaced: Record<string, number[]>;
@@ -41,36 +44,19 @@ let queue: Promise<unknown> = Promise.resolve();
  * Compile every script and register it as a behaviour (replacing what was there), so the Add menu, the
  * Inspector and the running game all see the new code at once. Reloads are queued so they never overlap.
  */
-export function reloadScripts(sources: ReadonlyMap<string, string>, breakpoints: Readonly<Record<string, number[]>>, hooks: ManagerHooks): Promise<ReloadResult> {
+export function reloadScripts(sources: ReadonlyMap<string, string>, breakpoints: Readonly<Record<string, number[]>>, hooks: ManagerHooks, helpers: ReadonlyMap<string, string> = new Map(), sameProject = false): Promise<ReloadResult> {
   const run = async (): Promise<ReloadResult> => {
-    if (sources.size === 0) {
-      clearScripts();
-      return { problems: [], unplaced: {}, loaded: [] };
-    }
-    const t = await getTranspiler();
-    const importer = defaultImporter();
-    clearScripts();
+    if (!sameProject || !sources.size) clearScripts();
+    if (!sources.size) return { bundle: { format: 1, scripts: {} }, problems: [], unplaced: {}, loaded: [] };
+    const { compileProject } = await import('./compile-project');
+    const { bundle, problems, unplaced } = compileProject(sources, helpers, breakpoints);
+    if (problems.length) return { bundle, problems, unplaced, loaded: [] };
     installScriptGlobals({ log: hooks.log });
-    const problems: ScriptProblemEntry[] = [];
-    const unplaced: Record<string, number[]> = {};
-    const loaded: string[] = [];
-    const seen = new Map<string, string>();
-    for (const [name, source] of sources) {
-      const file = `assets/scripts/${name}.script.ts`;
-      const r = await loadScript(file, source, t, importer, breakpoints[name] ?? []);
-      for (const p of r.problems) problems.push({ script: name, line: p.line, message: p.message });
-      if (r.unplaced.length > 0) unplaced[name] = r.unplaced;
-      if (!r.loaded) continue;
-      const display = r.loaded.def.name?.trim() || name;
-      if (seen.has(display)) {
-        problems.push({ script: name, line: 0, message: `Two scripts are both called "${display}" (${seen.get(display)} and ${name}). Give one a different name.` });
-        continue;
-      }
-      seen.set(display, name);
-      activate(r.loaded, { log: hooks.log, onBreak: (hit) => hooks.onBreak({ script: hit.script, line: hit.line, me: hit.me, game: hit.game }) });
-      loaded.push(display);
-    }
-    return { problems, unplaced, loaded };
+    const result = await loadBundle(bundle);
+    if (result.problems.length) return { bundle, problems: result.problems, unplaced, loaded: [] };
+    clearScripts();
+    for (const script of result.loaded) activate(script, { log: hooks.log, onBreak: hooks.onBreak });
+    return { bundle, problems, unplaced, loaded: result.loaded.map((s) => s.def.name || s.file) };
   };
   const next = queue.then(run, run);
   queue = next.catch(() => undefined);

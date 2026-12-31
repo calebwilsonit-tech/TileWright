@@ -1,6 +1,15 @@
 import {
   C,
   C3D,
+  ANIMATOR,
+  makeAnimator,
+  makeMaterial3D,
+  type Animator,
+  emitFx,
+  addImpact,
+  openScreen,
+  closeScreen,
+  projectEntity,
   DIRT3D,
   makeDirt3D,
   type Dirt3D,
@@ -267,9 +276,29 @@ class EntityView implements ScriptEntity {
   set sz(v: number) {
     this.ensureT3().sz = v;
   }
+  setSprite(asset: string, clip?: string): boolean {
+    if (!this.sprite) return false;
+    this.sprite.asset = asset;
+    const current = this.entity.get<Animator>(ANIMATOR);
+    if (clip !== undefined && (current?.clip !== clip || current.asset !== asset || current.controller)) {
+      this.entity.set(ANIMATOR, makeAnimator({ asset, clip, follow: true }));
+    } else if (current && current.asset !== asset) {
+      current.asset = asset;
+      current.time = current.frame = current.pos = 0;
+      current.done = false;
+    }
+    return true;
+  }
+  mesh3d(changes: Parameters<ScriptEntity['mesh3d']>[0]): boolean {
+    const mesh = this.entity.get<Mesh3D>(C3D.Mesh3D);
+    if (!mesh) return false;
+    const { material, ...properties } = changes;
+    Object.assign(mesh, properties);
+    if (material) Object.assign(mesh.material ??= makeMaterial3D(), material);
+    return true;
+  }
   setColor3d(hex: number): void {
-    const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
-    if (m) m.material.color = hex;
+    this.mesh3d({ material: { color: hex } });
   }
   animate(clip: string): void {
     const m = this.entity.get<Mesh3D>(C3D.Mesh3D);
@@ -601,6 +630,42 @@ class GameView implements ScriptGame {
       findPath: (from, to) => {
         if (!nav3dHub.mesh) nav3dHub.build(this.ctx.world, this.ctx.map, this.ctx.runtime.terrain3d);
         return nav3dHub.findPath(from, to);
+      },
+    };
+  }
+  get audio(): ScriptGame['audio'] {
+    const { runtime } = this.ctx;
+    return {
+      play: (name, volume = 1, at) => emitFx(runtime, { kind: 'sound', name, volume, ...(at ? { at: { x: at.x, y: at.y, near: at.near ?? 2, far: at.far ?? 16 } } : {}) }),
+      music: (name) => emitFx(runtime, { kind: 'music', name }),
+    };
+  }
+  get camera(): ScriptGame['camera'] {
+    const { runtime } = this.ctx;
+    return {
+      focus: (point) => { runtime.view.cameraTarget = point && { x: point.x, y: point.y }; },
+      zoom: (factor) => { if (factor === null || (Number.isFinite(factor) && factor > 0)) runtime.view.cameraZoom = factor; },
+      shake: (pixels) => addImpact(runtime, pixels),
+    };
+  }
+  get particles(): ScriptGame['particles'] {
+    return {
+      burst: (preset, x, y, options) => emitFx(this.ctx.runtime, { kind: 'burst', preset, x, y, h: options?.h ?? 0, color: options?.color, count: options?.count }),
+    };
+  }
+  get ui(): ScriptGame['ui'] {
+    const { runtime } = this.ctx;
+    return {
+      open: (name) => openScreen(this.ctx, name),
+      close: (name) => closeScreen(this.ctx, name),
+      setText: (id, text) => {
+        if (text === null) runtime.scratch.delete('ui.text.' + id);
+        else runtime.scratch.set('ui.text.' + id, text);
+      },
+      mark: (x, y, color, h = 0) => { runtime.view.cells.push({ x, y, color, h }); },
+      worldToScreen: (target, height = 0) => {
+        const entity = this.entityOf(target);
+        return entity ? projectEntity(this.ctx, entity, height) : null;
       },
     };
   }

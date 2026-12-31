@@ -1,3 +1,4 @@
+import { withGltfResources } from './gltf-resources';
 import { bakedLevels, followPose } from './baked-lods';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -6,6 +7,8 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { C, LABEL, type Label, type Sprite, type TransformIso } from '../scene/components';
+import type { SimContext } from '../core/simulation';
+import { pictureOf, readPointer } from '../input/pointer';
 import type { Entity, World } from '../scene/world';
 import { FLAG, SLOPE, type TileMap, type TileSet } from '../tilemap/tilemap';
 import {
@@ -131,6 +134,30 @@ export function environmentFor(env: Partial<Environment3D> | undefined, picture:
     ...(fast && env.ambientOcclusion ? { ambientOcclusion: { ...env.ambientOcclusion, enabled: false } } : {}),
     ...(env.water ? { water: { ...env.water, reflectionQuality: Math.min(env.water.reflectionQuality ?? 1, fast ? 0.25 : 0.4), ...(fast ? { caustics: false } : {}) } } : {}),
   };
+}
+
+// Only Play registers a projector. World identity separates the editor preview and simultaneous simulations.
+const playViews = new WeakMap<World, Renderer3D>();
+
+export function projectPoint3D(point: THREE.Vector3, camera: THREE.Camera, width: number, height: number) {
+  const p = point.clone().project(camera);
+  if (!(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1)) return null;
+  return { x: (1 + p.x) * width / 2, y: (1 - p.y) * height / 2 };
+}
+
+export function projectEntity(ctx: Pick<SimContext, 'world' | 'input' | 'runtime' | 'map'>, entity: Entity, height: number) {
+  const renderer = playViews.get(ctx.world);
+  if (renderer) {
+    const point = renderer.getEntityObject(entity.id)?.getWorldPosition(new THREE.Vector3());
+    if (!point) return null;
+    point.y += height;
+    return projectPoint3D(point, renderer.activeCamera, renderer.canvas.clientWidth, renderer.canvas.clientHeight);
+  }
+  const cam = readPointer(ctx.input).camera;
+  const t = entity.get<TransformIso>(C.Transform);
+  if (!cam || !t) return null;
+  const p = pictureOf(cam, ctx.runtime.view.rotation, ctx.map, t.x, t.y, t.h + height);
+  return p.x < 0 || p.y < 0 || p.x > cam.w || p.y > cam.h ? null : p;
 }
 
 /** Shared active 3D play-camera orientation & position so behaviors (camera-relative controller, shooters) stay in sync. */
@@ -1659,6 +1686,7 @@ export class Renderer3D {
 
     if (useSceneCamera) {
       this.updatePlayCamera(world, dt);
+      playViews.set(world, this);
     }
 
     // Sync 3D Spatial Audio listener & camera3dState every frame!
@@ -2287,6 +2315,9 @@ export class Renderer3D {
           } catch {
             /* invalid ply */
           }
+        } else if (ext === 'gltf' && !(copy.length >= 4 && new DataView(copy.buffer).getUint32(0, true) === 0x46546c67)) {
+          void withGltfResources(assetPath, copy, this.loadAssetBytes!, (text) => this.gltfLoader.parseAsync(text, ''))
+            .then(onLoaded, () => undefined);
         } else {
           this.gltfLoader.parse(copy.buffer, '', (gltf) => {
             shareGlbImages(gltf, copy, this.glbImages);

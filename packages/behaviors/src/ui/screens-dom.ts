@@ -1,4 +1,4 @@
-import { parseRichText, pictureOf, readPointer, screenIsOverlay, type Simulation, type TransformIso, type UiNode, type UiScreen, type UiStyle } from '@tilewright/runtime';
+import { parseRichText, projectEntity, screenIsOverlay, type Simulation, type UiNode, type UiScreen, type UiStyle } from '@tilewright/runtime';
 import {
   activateWidget,
   claimedButtons,
@@ -39,12 +39,13 @@ export const SCREENS_CSS = `
 .tw-screens { position: absolute; inset: 0; pointer-events: none; }
 .tw-screen { position: absolute; inset: 0; }
 .tw-screen.dim { pointer-events: auto; }
-.tw-w { box-sizing: border-box; pointer-events: none; position: absolute; font-family: var(--tw-font, Georgia, serif); color: var(--tw-text, #f4efe6); }
+.tw-screens .tw-w { scrollbar-width: thin; scrollbar-color: var(--tw-border, #d9c6a0) transparent; }
+.tw-w { box-sizing: border-box; pointer-events: none; position: absolute; font-family: var(--tw-font, system-ui, sans-serif); color: var(--tw-text, #f4efe6); }
 .tw-w.flow { position: relative; }
 .tw-w.hit { pointer-events: auto; }
 .tw-w.hidden { display: none !important; }
 /* a panel widget is a plain box: the editor's own .panel rule (a dock panel) must not give it a background, padding or scrollbars */
-.tw-w.panel { height: auto; overflow: visible; padding: 0; background: none; }
+.tw-screens .tw-w.panel { height: auto; overflow: visible; scrollbar-gutter: auto; padding: 0; background: none; }
 .tw-w.button, .tw-w.clickable { cursor: pointer; }
 .tw-w.button { display: flex; align-items: center; justify-content: center; user-select: none; }
 .tw-w.bar .fill { height: 100%; transition: width 0.12s linear; }
@@ -114,18 +115,31 @@ const FIT_H = 720;
 
 type StyleKey = 'hover' | 'pressed' | 'disabled' | 'focus';
 
-function cssOf(s: UiStyle, scrollerOn = false): Record<string, string> {
+export function cssOf(s: UiStyle, scrollerOn = false, spriteUrl?: (name: string) => string | null): Record<string, string> {
   const out: Record<string, string> = {};
   if (s.fill !== undefined) out.background = s.fill;
   if (s.border !== undefined || s.borderWidth !== undefined) {
     out.border = `${s.borderWidth ?? 2}px solid ${s.border ?? 'var(--tw-border, #d9c6a0)'}`;
   }
+  if (s.gradient) out['background-image'] = `linear-gradient(${s.gradient.angle}deg, ${s.gradient.from}, ${s.gradient.to})`;
+  if (s.nineSlice) {
+    const { sprite, slice, width = slice } = s.nineSlice;
+    const url = spriteUrl?.(sprite);
+    if (url) {
+      out.border = `${width}px solid transparent`;
+      out['border-image'] = `url(${JSON.stringify(url)}) ${slice} fill / ${width}px stretch`;
+    }
+  }
+  if (s.letterSpacing !== undefined) out['letter-spacing'] = `${s.letterSpacing}px`;
+  if (s.lineHeight !== undefined) out['line-height'] = String(s.lineHeight);
+  if (s.blur) out['backdrop-filter'] = `blur(${s.blur}px)`;
+  if (s.insets) out.padding = s.insets.map((v) => `${v}px`).join(' ');
   if (s.radius !== undefined) out['border-radius'] = `${s.radius}px`;
   if (s.color !== undefined) out.color = s.color;
   if (s.fontSize !== undefined) out['font-size'] = `${s.fontSize}px`;
   if (s.bold) out['font-weight'] = '700';
   // (every widget reads --tw-font, so what is inside follows)
-  if (s.font) out['--tw-font'] = `${s.font.split(',').map((f) => `'${f.trim().replaceAll("'", '')}'`).join(', ')}, Georgia, serif`;
+  if (s.font) out['--tw-font'] = `${s.font.split(',').map((f) => `'${f.trim().replaceAll("'", '')}'`).join(', ')}, system-ui, sans-serif`;
   if (s.align !== undefined) out['text-align'] = s.align;
   if (s.opacity !== undefined) out.opacity = String(s.opacity);
   if (s.shadow) out['box-shadow'] = '0 3px 10px #0008';
@@ -512,7 +526,7 @@ export class UiScreens {
   /** Interface hanging over objects, kept above them as the camera moves. */
   private drawWorld(): void {
     const sim = this.sim;
-    const cam = readPointer(sim.input).camera;
+
     const wanted = new Set<number>();
     for (const { entity, view, height } of worldViews(sim)) {
       wanted.add(entity.id);
@@ -525,17 +539,17 @@ export class UiScreens {
         this.worldItems.set(entity.id, wrap);
       }
       this.sync(view, null, wrap, null, false, wrap);
-      const t = entity.get<TransformIso>('transform');
-      if (!cam || !t) {
+      const p = projectEntity(sim, entity, height);
+      if (!p) {
         wrap.style.display = 'none';
         continue;
       }
-      const p = pictureOf(cam, sim.runtime.view.rotation, sim.map, t.x, t.y, t.h + height);
+
       wrap.style.display = '';
       wrap.style.width = `${view.node.w}px`;
       wrap.style.height = `${view.node.h}px`;
-      wrap.style.left = `${Math.round(p.x)}px`;
-      wrap.style.top = `${Math.round(p.y)}px`;
+      wrap.style.left = `${Math.round(p.x - this.root.offsetLeft)}px`;
+      wrap.style.top = `${Math.round(p.y - this.root.offsetTop)}px`;
       wrap.style.transform = 'translate(-50%, -100%)';
     }
     for (const [id, wrap] of this.worldItems) {
@@ -931,7 +945,7 @@ export class UiScreens {
     live.paintKey = paintKey;
     const merged: UiStyle = { ...n.style };
     for (const k of order) Object.assign(merged, n.states[k] ?? {});
-    const css = cssOf(merged, vn.scroll !== undefined);
+    const css = cssOf(merged, vn.scroll !== undefined, uiBridge(this.sim)?.spriteUrl);
     // (a button centres its words by laying them out, so its alignment is said the same way)
     if (n.type === 'button' && merged.align) css['justify-content'] = { left: 'flex-start', center: 'center', right: 'flex-end' }[merged.align];
     const prev = (live.el.dataset.paint ?? '').split('|').filter(Boolean);

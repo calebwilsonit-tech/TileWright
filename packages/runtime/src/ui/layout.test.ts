@@ -21,7 +21,10 @@ describe('interface layout', () => {
     const v = themeVars(defaultUiLayout().theme);
     expect(v['--tw-accent']).toBe('#ffd98a');
     expect(v['--tw-radius']).toBe('10px');
-    expect(v['--tw-font']).toContain('Georgia');
+    expect(v['--tw-font']).toContain('system-ui');
+    const theme = UiLayoutSchema.parse({ theme: { font: 'serif', colors: { danger: '#ee0000' } } }).theme;
+    expect(themeVars(theme)['--tw-font']).toContain('Georgia');
+    expect(themeVars(theme)['--tw-color-danger']).toBe('#ee0000');
     expect(UiLayoutSchema.safeParse({ theme: { accent: 'gold' } }).success).toBe(false);
   });
 

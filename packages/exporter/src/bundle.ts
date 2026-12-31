@@ -37,10 +37,18 @@ export async function listGameFiles(fs: ListFs, root: string, join: (...parts: s
   return out;
 }
 
+const CompiledModule = z.object({
+  js: z.string(),
+  map: z.string().optional(),
+  // Offsets of static module specifiers in the emitted JavaScript, in source order.
+  imports: z.array(z.object({ start: z.number().int(), end: z.number().int(), file: z.string() })).optional(),
+});
+
 /** The compiled scripts, shipped as one file so the game does not need the TypeScript compiler. */
 export const ScriptsBundleSchema = z.object({
   format: z.literal(1),
-  scripts: z.record(z.string(), z.object({ js: z.string(), map: z.string().optional() })),
+  scripts: z.record(z.string(), CompiledModule),
+  helpers: z.record(z.string(), CompiledModule).optional(),
 });
 export type ScriptsBundle = z.infer<typeof ScriptsBundleSchema>;
 

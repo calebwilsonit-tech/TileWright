@@ -79,6 +79,13 @@ const Css = z.string().max(80);
 /** How a widget looks. Every field is optional: what is missing comes from the theme (or from the normal look of the state). */
 export const UiStyleSchema = z.object({
   fill: Css.optional(),
+  gradient: z.object({ from: Css, to: Css, angle: z.number().default(180) }).optional(),
+  /** Frame sprite. Keep the corners at their original pixel size while stretching the edges and centre. */
+  nineSlice: z.object({ sprite: z.string().min(1), slice: z.number().int().min(1).max(512), width: z.number().min(1).max(512).optional() }).optional(),
+  letterSpacing: z.number().min(-5).max(40).optional(),
+  lineHeight: z.number().min(0.5).max(4).optional(),
+  blur: z.number().min(0).max(48).optional(),
+  insets: z.tuple([z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative(), z.number().nonnegative()]).optional(),
   border: Css.optional(),
   borderWidth: z.number().min(0).max(20).optional(),
   radius: z.number().min(0).max(60).optional(),

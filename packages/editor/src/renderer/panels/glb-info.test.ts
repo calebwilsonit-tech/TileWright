@@ -35,3 +35,10 @@ describe('glbInfo', () => {
     expect(glbInfo(bytes.subarray(0, head.length + 20)).joints).toEqual({}); // cut short
   });
 });
+
+it('uses the GLTFLoader fallback for unnamed clips in JSON glTF and binary GLB', () => {
+  const model = { animations: [{ name: 'walk' }, {}] };
+  for (const bytes of [glb(model), new TextEncoder().encode(JSON.stringify(model))]) {
+    expect(glbInfo(bytes).clips).toEqual(['walk', 'animation_1']);
+  }
+});

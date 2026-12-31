@@ -86,6 +86,15 @@ export default function CodeView() {
     };
   }, []);
 
+  const helperSources = store.scriptHelpers;
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    const helpers = [...helperSources].map(([name, content]) =>
+      monaco.typescript.typescriptDefaults.addExtraLib(content, monaco.Uri.file('/scripts/' + name).toString()));
+    return () => { for (const helper of helpers) helper.dispose(); };
+  }, [helperSources]);
+
   // one model per script, kept in step with the store
   useEffect(() => {
     const monaco = monacoRef.current;
@@ -94,7 +103,7 @@ export default function CodeView() {
     for (const [name, source] of store.scripts) {
       let m = models.current.get(name);
       if (!m) {
-        m = monaco.editor.createModel(source, 'typescript', monaco.Uri.parse(`file:///scripts/${name}.ts`));
+        m = monaco.editor.createModel(source, 'typescript', monaco.Uri.file(`/scripts/${name}.script.ts`));
         m.onDidChangeContent(() => {
           if (!quiet.current) store.putScript(name, m!.getValue());
         });

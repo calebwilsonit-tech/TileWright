@@ -50,6 +50,17 @@ describe('script files', () => {
     expect(await listScripts(fs, '/p')).toEqual(['Spinner']);
   });
 
+  it('reads local helper modules separately from attachable behaviours', async () => {
+    const fs = memoryFs();
+    await saveScript(fs, '/p', 'Main', 'export default defineScript({});');
+    fs.files.set('/p/assets/scripts/math.ts', 'export const value = 42;');
+    fs.files.set('/p/assets/scripts/api.d.ts', 'declare const api: unknown;');
+    fs.files.set('/p/assets/scripts/../outside.ts', 'throw new Error();');
+    const { scripts, helpers } = await loadScripts(fs, '/p');
+    expect([...scripts.keys()]).toEqual(['Main']);
+    expect([...helpers.keys()]).toEqual(['math.ts']);
+  });
+
   it('refuses names that could not be a file name', async () => {
     await expect(saveScript(memoryFs(), '/p', '../evil', 'x')).rejects.toThrow();
     await expect(saveScript(memoryFs(), '/p', '', 'x')).rejects.toThrow();

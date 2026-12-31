@@ -176,6 +176,7 @@ export class Sprite3DVisual {
             metalness: 0.02,
             alphaTest: wantTransparent ? 0.02 : 0.35,
             transparent: wantTransparent,
+            depthWrite: !wantTransparent,
             opacity: cfg.opacity ?? 1,
             side: THREE.DoubleSide,
           })
@@ -183,6 +184,7 @@ export class Sprite3DVisual {
             color: cfg.tint ?? 0xffffff,
             alphaTest: wantTransparent ? 0.02 : 0.35,
             transparent: wantTransparent,
+            depthWrite: !wantTransparent,
             opacity: cfg.opacity ?? 1,
             side: THREE.DoubleSide,
           });

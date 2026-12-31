@@ -84,6 +84,13 @@ export interface ScriptEntity {
   sx: number;
   sy: number;
   sz: number;
+  /** Switch sprite art and optionally start a clip. Repeating the same request keeps its playback position. */
+  setSprite(asset: string, clip?: string): boolean;
+  /** Update an existing mesh, including its PBR material, without replacing unrelated settings. */
+  mesh3d(changes: {
+    visible?: boolean; w?: number; h?: number; d?: number; modelAsset?: string; modelClip?: string;
+    material?: { color?: number; emissive?: number; emissiveIntensity?: number; opacity?: number; roughness?: number; metalness?: number; transparent?: boolean };
+  }): boolean;
   /** Change this 3D object's PBR albedo colour (0xRRGGBB). */
   setColor3d(hex: number): void;
   /** Play one of an imported 3D model's animation clips by name ("idle", "walk"), fading across from the last. "" stands still. */
@@ -241,6 +248,31 @@ export interface ScriptGame {
   readonly nav3d: {
     rebuild(): void;
     findPath(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): Array<{ x: number; y: number; z: number }>;
+  };
+  /** Mixer sound names. Omit the position for non-positional playback. */
+  readonly audio: {
+    play(name: string, volume?: number, at?: { x: number; y: number; near?: number; far?: number }): void;
+    music(name: string): void;
+  };
+  readonly camera: {
+    /** Aim at a grid point, or resume following the player with null. */
+    focus(point: { x: number; y: number } | null): void;
+    /** Zoom factor relative to player settings, or null to restore them. */
+    zoom(factor: number | null): void;
+    shake(pixels: number): void;
+  };
+  readonly particles: {
+    burst(preset: string, x: number, y: number, options?: { h?: number; color?: number; count?: number }): void;
+  };
+  readonly ui: {
+    open(screen: string): boolean;
+    close(screen: string): void;
+    /** Override a widget by id for this scene. Pass null to resume its normal binding. */
+    setText(id: string, text: string | null): void;
+    /** Highlight one ground cell for this frame. */
+    mark(x: number, y: number, color: number, h?: number): void;
+    /** CSS pixels from the viewport origin, or null when off camera or unavailable. */
+    worldToScreen(entity: ScriptEntity, height?: number): { x: number; y: number } | null;
   };
   /** 3D spatial / positional audio engine synced to active 3D camera. */
   readonly audio3d: {

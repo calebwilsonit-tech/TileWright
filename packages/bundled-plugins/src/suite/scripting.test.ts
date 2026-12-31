@@ -363,3 +363,38 @@ describe('what a script remembers between plays', () => {
     expect(cap.logs).toEqual([]);
   });
 });
+
+it('routes visual, sound and HUD calls through the simulation once per entity start on each scene load', async () => {
+  const { id } = await install('Visual.script.ts', `export default defineScript({
+    start(me, game) {
+      game.vars.starts = Number(game.vars.starts ?? 0) + 1;
+      game.audio.play('bell', 0.5, me);
+      game.audio.music('theme');
+      game.camera.focus(me);
+      game.camera.zoom(1.5);
+      game.camera.shake(4);
+      game.particles.burst('dust', me.x, me.y, { count: 3, color: 42 });
+      game.ui.setText('score', 'Ready');
+      me.setSprite('ship', 'run');
+      me.mesh3d({ visible: true, material: { color: 42 } });
+      me.animate('walk');
+    }
+  });`);
+  const entity = withScript(id);
+  entity.components.sprite = { asset: 'old' };
+  entity.components.mesh3d = { material: { roughness: 0.6 } };
+  const level = scene(entity, { ...structuredClone(entity), id: 'other' });
+  for (let run = 0; run < 2; run++) {
+    const r = rig(level);
+    r.run(5);
+    const rt = r.sim.runtime;
+    expect(rt.vars.starts).toBe(2);
+    expect(rt.view).toMatchObject({ cameraTarget: { x: 8.5, y: 8.5 }, cameraZoom: 1.5 });
+    expect(rt.fx.filter((fx) => fx.kind === 'sound')).toHaveLength(2);
+    expect(rt.fx).toContainEqual({ kind: 'music', name: 'theme' });
+    expect(rt.fx).toContainEqual({ kind: 'burst', preset: 'dust', x: 8.5, y: 8.5, h: 0, count: 3, color: 42 });
+    expect(rt.scratch.get('ui.text.score')).toBe('Ready');
+    expect(r.get('s').get('animator')).toMatchObject({ asset: 'ship', clip: 'run' });
+    expect(r.get('s').get('mesh3d')).toMatchObject({ visible: true, modelClip: 'walk', material: { color: 42, roughness: 0.6 } });
+  }
+});
