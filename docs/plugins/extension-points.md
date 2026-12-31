@@ -40,6 +40,9 @@ A plugin's `install(api)` is the **game part** (runs in the editor and in the ex
 | `api.provide(name, value)` | Something for other plugins to take with `api.use(id, name)`; the screens of the game are provided as `gameUi`. | `ui.ts` game screens |
 | `api.assistantNote(text)` | A line telling the assistant what the plugin adds. | `tools.ts` assistant |
 | `api.log`, `api.fetch` | A line in the Console; a request to a host the plugin has permission for. | |
+| `api.net` | Host or join a multiplayer game over LAN or Steam (needs the `lan` permission; available in exported games and Run in a window). | |
+| `api.ai` | Ask an AI model with the player's own key during gameplay (needs the `ai` permission; available in exported games and Run in a window). | |
+| `api.features` | List of optional engine capability names supported by this build (for example `'sprite-display'`), so plugins can feature-detect cleanly. | |
 | `api.use(pluginId, name)` | Takes what a plugin you depend on offered with `api.provide` (undefined when it is off). | `ui.ts` game screens |
 | `api.id`, `api.manifest`, `api.inEditor`, `api.packId` | Who is being installed, and whether the editor (not the game) is running. `packId` is the older name of `id` and stays. | |
 | `api.adopt(members)` | Takes behaviours and blocks the engine already had into the plugin (used when the engine's own modules became plugins). | |
