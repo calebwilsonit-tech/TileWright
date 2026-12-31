@@ -113,7 +113,11 @@ export default defineScript({
     if (web) await page.getByTestId('export-for-web').check();
     await expect(page.getByTestId('export-ready')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('export-go').click();
-    await expect(page.getByTestId('export-result')).toBeVisible({ timeout: 240_000 });
+    await expect(page.getByTestId('export-result').or(page.getByTestId('export-failure'))).toBeVisible({ timeout: 240_000 });
+    if (await page.getByTestId('export-failure').isVisible()) {
+      throw new Error(`Export failed: ${(await page.getByTestId('export-failure').textContent())?.trim()}`);
+    }
+    await expect(page.getByTestId('export-result')).toBeVisible();
     const exe = (await page.getByTestId('export-exe').textContent())!;
     await page.getByTestId('export-close').click();
     return exe;

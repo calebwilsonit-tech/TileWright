@@ -442,9 +442,15 @@ export function DesignCanvas({ doc }: { doc: UiDoc }) {
                     height: box.h,
                   }}
                 >
-                  {['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) => (
-                    <span key={edge} className={`ui-handle ${edge}`} data-testid={`ui-handle-${edge}`} onPointerDown={(e) => startResize(e, edge)} />
-                  ))}
+                  {(['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const)
+                    .filter((edge) => {
+                      if (edge === 'n' || edge === 's') return box.h >= 24;
+                      if (edge === 'e' || edge === 'w') return box.w >= 24;
+                      return true;
+                    })
+                    .map((edge) => (
+                      <span key={edge} className={`ui-handle ${edge}`} data-testid={`ui-handle-${edge}`} onPointerDown={(e) => startResize(e, edge)} />
+                    ))}
                 </div>
               )}
               {box && selected && mode === 'focus' && (

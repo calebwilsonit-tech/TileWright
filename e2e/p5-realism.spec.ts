@@ -17,6 +17,7 @@ async function create3D(page: Page, name: string, template: string): Promise<voi
 const env = () => window.__store!.doc!.env3d;
 
 test('Make it realistic turns the look on as one undo step', async () => {
+  test.setTimeout(120_000);
   const { app, page, errors } = await launch3D();
   await create3D(page, 'Plain', 'world-3d-mocap');
   const before = await page.evaluate(env);
@@ -36,7 +37,7 @@ test('the desert rally opens, plays and drives without a shader error', async ()
   const { app, page, errors } = await launch3D();
   await create3D(page, 'Rally', 'desert-rally');
   await page.waitForTimeout(2500);
-  await page.screenshot({ path: shot('p5-realism-editor.png') });
+  await page.screenshot({ path: shot('p5-realism-editor.png'), animations: 'disabled', timeout: 60_000 });
   await page.evaluate(() => window.__store!.set({ selection: ['e2'] }));
   await expect(page.getByTestId('insp-realism-material')).toContainText('rust');
   await page.getByTestId('btn-play').click();

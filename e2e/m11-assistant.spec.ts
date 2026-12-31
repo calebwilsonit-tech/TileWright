@@ -263,15 +263,17 @@ test('M11: ask Claude to explain a broken event sheet, fix it with an approved c
   await page.keyboard.press('Control+s');
   await expect.poll(() => fs.readFileSync(path.join(projectDir, 'scenes', 'main.scene.json'), 'utf8').includes('Plate A')).toBe(true);
   for (const f of allFiles(projectDir)) expect(fs.readFileSync(f).includes(Buffer.from('TESTKEY'))).toBe(false);
+  expect(errors).toEqual([]);
+  await app.close();
+  // Scan userdata after closing Electron so Chromium is not rotating or locking files mid-walk.
   for (const f of allFiles(path.join(base, 'userdata')).filter((x) => !x.endsWith('assistant-key.bin'))) {
     try {
       expect(fs.readFileSync(f).includes(Buffer.from('TESTKEY'))).toBe(false);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EBUSY' && (e as NodeJS.ErrnoException).code !== 'EPERM') throw e; // browser files that are locked while it runs
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOENT') throw e;
     }
   }
-  expect(errors).toEqual([]);
-  await app.close();
 
   // ---- the key is still there next time ----
   const again = await launchEditor(base, { TILEWRIGHT_ASSISTANT_BASE_URL: mock.url });

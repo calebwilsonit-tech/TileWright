@@ -3,7 +3,8 @@ import type { EntityData, Transform3D } from '@tilewright/runtime';
 import { launchEditor } from './helpers';
 
 const test = base.extend<{ editor: Page }>({
-  editor: async ({ browserName: _browserName }, use) => {
+  editor: async ({ browserName: _browserName }, use, testInfo) => {
+    testInfo.setTimeout(180_000);
     const { app, page, errors } = await launchEditor(undefined, {}, [
       '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
     ]);

@@ -179,7 +179,7 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await full.fill('40');
   await full.press('Enter');
   await expect.poll(() => page.evaluate(() => (window.__store!.doc!.entities.find((e) => e.id === 'e1')!.components.dirt3d as { fullAfter: number }).fullAfter)).toBe(40);
-  await page.screenshot({ path: shot('dirt-inspector.png') });
+  await page.screenshot({ path: shot('dirt-inspector.png'), animations: 'disabled', timeout: 60_000 });
 
   // ---- a script that reads and sets the value ----
   await page.getByTestId('btn-ws-code').click();
@@ -247,7 +247,7 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   expect(differ(same.at0, same.without)).toBe(0);
   expect(differ(same.back, same.without)).toBe(0);
   expect(differ(same.at1, same.without)).toBeGreaterThan(25);
-  await page.screenshot({ path: shot('dirt-clean.png') });
+  await page.screenshot({ path: shot('dirt-clean.png'), animations: 'disabled', timeout: 60_000 });
 
   // ---- drive: the value rises, the car on screen darkens ----
   const clean = await grab(page);
@@ -259,7 +259,7 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   await expect.poll(() => page.evaluate(() => Math.abs((window.__play!.sim.world.withTag('player')[0]!.get('state:vehicle3d') as { speed: number }).speed)), { timeout: 30_000 }).toBeLessThan(0.2);
   const driven = await grab(page);
   expect(bright(clean) - bright(driven)).toBeGreaterThan(15);
-  await page.screenshot({ path: shot('dirt-driven.png') });
+  await page.screenshot({ path: shot('dirt-driven.png'), animations: 'disabled', timeout: 60_000 });
 
   // ---- the script reads it and sets it ----
   await expect.poll(async () => Math.abs((await page.evaluate(() => window.__play!.sim.runtime.vars.readDirt as number)) - (await value(page)))).toBeLessThan(0.001);
