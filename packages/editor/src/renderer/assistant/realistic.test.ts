@@ -3,6 +3,9 @@ import '../../bundled';
 import { C3D, makeMesh3D, newScene, type Mesh3D } from '@tilewright/runtime';
 import { store } from '../app/store';
 import { EditorDoc } from '../model/doc';
+import * as files from '../project/assistant-files';
+import { prepare3DAction } from './scene3d-tools';
+import { lookView, nodeView } from '../../shared/scene3d-data';
 import { makeRealistic } from './systems-tools';
 
 const sceneWithRock = () => {
@@ -64,4 +67,23 @@ describe('make_realistic', () => {
     expect(() => makeRealistic({ objects: [{ target: 'Tree' }] })).toThrow(/no object "Tree"/);
     expect(doc.env3d).toBeUndefined();
   });
+});
+
+it('round-trips wind through the shared scene tools, save data and undo history', async () => {
+  const doc = sceneWithRock();
+  doc.setEnv3D({ exposure: 1.3 });
+  const settings = { windStrength: 0, windDirection: 155, windTurbulence: 0.84 };
+  const patch = await prepare3DAction('set_3d_environment', { settings });
+  await patch!.apply();
+  vi.spyOn(files, 'assistantFiles').mockReturnValue({} as ReturnType<typeof files.assistantFiles>);
+  const mesh = { windMode: 'cloth', windScale: 0.6 };
+  const object = await prepare3DAction('update_3d_node', { target: 'Rock', mesh });
+  await object!.apply();
+  const saved = EditorDoc.fromScene(JSON.parse(JSON.stringify(doc.toScene())));
+  expect(lookView(saved.entities, saved.env3d)).toMatchObject({ environment: { ...settings, exposure: 1.3 } });
+  expect(nodeView(saved.entities.find((e) => e.name === 'Rock')!)).toMatchObject({ mesh });
+  expect(await object!.undo!()).toBe(true);
+  expect(await patch!.undo!()).toBe(true);
+  expect(doc.env3d?.windStrength).toBeUndefined();
+  expect(lookView(doc.entities, doc.env3d)).toMatchObject({ environment: { windStrength: 0.25, windDirection: 35, windTurbulence: 0.4 } });
 });

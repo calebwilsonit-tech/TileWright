@@ -4,6 +4,7 @@ import { GltfHumanoidAdapter } from './humanoid-rig';
 import { ModelAnimator } from './model-animator';
 import { ModelFace, blinkAt, setMorphs } from './model-face';
 import { applyLooks3D } from './looks3d';
+import { Renderer3D } from './renderer3d';
 
 const bone = (name: string, parent: THREE.Object3D, at: [number, number, number], turn?: THREE.Euler): THREE.Bone => {
   const b = new THREE.Bone();
@@ -65,6 +66,132 @@ describe('posing an imported skeleton', () => {
     adapter.resetPose();
     expect(bones.hips!.position.y).toBeCloseTo(1, 4);
   });
+
+  it('retargets a full generated 55-bone skeleton + 52 ARKit blendshapes cleanly across every joint chain', () => {
+    const ARKIT_52 = [
+      'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+      'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight',
+      'eyeBlinkLeft', 'eyeBlinkRight', 'eyeLookDownLeft', 'eyeLookDownRight',
+      'eyeLookInLeft', 'eyeLookInRight', 'eyeLookOutLeft', 'eyeLookOutRight',
+      'eyeLookUpLeft', 'eyeLookUpRight', 'eyeSquintLeft', 'eyeSquintRight', 'eyeWideLeft', 'eyeWideRight',
+      'jawForward', 'jawLeft', 'jawOpen', 'jawRight',
+      'mouthClose', 'mouthDimpleLeft', 'mouthDimpleRight', 'mouthFrownLeft', 'mouthFrownRight',
+      'mouthFunnel', 'mouthLeft', 'mouthLowerDownLeft', 'mouthLowerDownRight',
+      'mouthPressLeft', 'mouthPressRight', 'mouthPucker', 'mouthRight',
+      'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper',
+      'mouthSmileLeft', 'mouthSmileRight', 'mouthStretchLeft', 'mouthStretchRight',
+      'mouthUpperUpLeft', 'mouthUpperUpRight', 'noseSneerLeft', 'noseSneerRight', 'tongueOut',
+    ];
+
+    const root = new THREE.Group();
+    const axes = new THREE.Euler(0.9, -0.4, 0.6);
+    const hips = bone('hips', root, [0, 0.89, 0], axes);
+    const spine = bone('spine', hips, [0, 1.01, 0], axes);
+    const chest = bone('chest', spine, [0, 1.16, 0], axes);
+    const upperChest = bone('upperChest', chest, [0, 1.31, 0], axes);
+    const neck = bone('neck', upperChest, [0, 1.48, 0], axes);
+    const head = bone('head', neck, [0, 1.59, 0], axes);
+    bone('jaw', head, [0, 1.54, 0.06], axes);
+    bone('leftEye', head, [0.035, 1.63, 0.09], axes);
+    bone('rightEye', head, [-0.035, 1.63, 0.09], axes);
+
+    const buildArm = (side: 'left' | 'right', sign: number) => {
+      const sh = bone(`${side}Shoulder`, upperChest, [sign * 0.02, 1.41, -0.04], new THREE.Euler(0.2, 0.1 * sign, -1.1 * sign));
+      const ua = bone(`${side}UpperArm`, sh, [sign * 0.2, 1.41, -0.06], axes);
+      const la = bone(`${side}LowerArm`, ua, [sign * 0.3, 1.14, -0.06], axes);
+      const hand = bone(`${side}Hand`, la, [sign * 0.39, 0.87, 0.0], axes);
+      const fingers: THREE.Bone[] = [];
+      for (const f of ['Index', 'Middle', 'Ring', 'Little']) {
+        const p = bone(`${side}${f}Proximal`, hand, [sign * 0.39, 0.81, 0.05], axes);
+        const m = bone(`${side}${f}Intermediate`, p, [sign * 0.39, 0.76, 0.06], axes);
+        const d = bone(`${side}${f}Distal`, m, [sign * 0.39, 0.73, 0.07], axes);
+        fingers.push(p, m, d);
+      }
+      const tm = bone(`${side}ThumbMetacarpal`, hand, [sign * 0.36, 0.84, 0.04], axes);
+      const tp = bone(`${side}ThumbProximal`, tm, [sign * 0.34, 0.81, 0.06], axes);
+      const td = bone(`${side}ThumbDistal`, tp, [sign * 0.33, 0.79, 0.07], axes);
+      fingers.push(tm, tp, td);
+      return { sh, ua, la, hand, fingers };
+    };
+    const leftArm = buildArm('left', 1);
+    const rightArm = buildArm('right', -1);
+
+    const buildLeg = (side: 'left' | 'right', sign: number) => {
+      const ul = bone(`${side}UpperLeg`, hips, [sign * 0.1, 0.86, -0.03], axes);
+      const ll = bone(`${side}LowerLeg`, ul, [sign * 0.13, 0.47, -0.08], axes);
+      const ft = bone(`${side}Foot`, ll, [sign * 0.13, 0.13, -0.13], axes);
+      const toes = bone(`${side}Toes`, ft, [sign * 0.17, 0.03, 0.07], axes);
+      return { ul, ll, ft, toes };
+    };
+    const leftLeg = buildLeg('left', 1);
+    const rightLeg = buildLeg('right', -1);
+
+    const faceMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshStandardMaterial());
+    faceMesh.morphTargetDictionary = Object.fromEntries(ARKIT_52.map((k, i) => [k, i]));
+    faceMesh.morphTargetInfluences = new Array(ARKIT_52.length).fill(0);
+    const mouthMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial());
+    mouthMesh.morphTargetDictionary = { jawOpen: 0, mouthSmileLeft: 1, mouthSmileRight: 2 };
+    mouthMesh.morphTargetInfluences = [0, 0, 0];
+    root.add(faceMesh, mouthMesh);
+
+    const adapter = new GltfHumanoidAdapter(root, undefined, true);
+    expect(adapter.totalBoneCount).toBe(55);
+    expect(adapter.fingerBoneCount).toBe(30);
+    expect(adapter.foundBones).toHaveLength(17);
+    expect(adapter.foundMorphNames).toHaveLength(52);
+
+    // 1. Neutral stance: limbs hang down cleanly, feet keep flat floor stance, fingers follow hands rigidly
+    const restFingerDist = leftArm.hand.getWorldPosition(new THREE.Vector3()).distanceTo(leftArm.fingers[3]!.getWorldPosition(new THREE.Vector3()));
+    const neutralBones = Object.fromEntries(adapter.foundBones.map((b) => [b, none])) as Record<string, [number, number, number, number]>;
+    adapter.applyPose({ bones: neutralBones });
+    expect(way(leftArm.ua, leftArm.la).y).toBeCloseTo(-1, 4);
+    expect(way(rightArm.ua, rightArm.la).y).toBeCloseTo(-1, 4);
+    expect(way(leftLeg.ul, leftLeg.ll).y).toBeCloseTo(-1, 4);
+    expect(way(rightLeg.ul, rightLeg.ll).y).toBeCloseTo(-1, 4);
+    // Foot remains flat (toes stay below ankle y, pointing forward +Z)
+    const footDir = way(leftLeg.ft, leftLeg.toes);
+    expect(footDir.z).toBeGreaterThan(0.8);
+    expect(footDir.y).toBeLessThan(0);
+
+    // 2. Stride pose: left thigh swings forward (+Z), right thigh swings back (-Z), right arm swings forward (+Z), fingers stay rigidly attached
+    adapter.applyPose({
+      bones: {
+        ...neutralBones,
+        leftUpperLeg: turn(-0.6, 0, 0),
+        rightUpperLeg: turn(0.5, 0, 0),
+        rightLowerLeg: turn(0.7, 0, 0),
+        rightUpperArm: turn(-0.7, 0, 0),
+        leftUpperArm: turn(0.5, 0, 0),
+        head: turn(0, 0.4, 0),
+      },
+      hipsOffset: [0, -2.0, 0], // extreme downward offset must be clamped so feet never bury underground
+      blendshapes: Object.fromEntries(ARKIT_52.map((k, i) => [k, i === 24 ? 1.5 : 0.35])),
+    });
+    expect(way(leftLeg.ul, leftLeg.ll).z).toBeGreaterThan(0.45);
+    expect(way(rightLeg.ul, rightLeg.ll).z).toBeLessThan(-0.35);
+    expect(way(rightArm.ua, rightArm.la).z).toBeGreaterThan(0.55);
+    const posedFingerDist = leftArm.hand.getWorldPosition(new THREE.Vector3()).distanceTo(leftArm.fingers[3]!.getWorldPosition(new THREE.Vector3()));
+    expect(posedFingerDist).toBeCloseTo(restFingerDist, 4);
+    // Hips Y clamped safely above floor
+    expect(hips.getWorldPosition(new THREE.Vector3()).y).toBeGreaterThan(0.3);
+    // All 52 ARKit blendshapes applied & clamped to [0, 1] across both faceMesh and mouthMesh
+    expect(faceMesh.morphTargetInfluences![24]).toBe(1);
+    expect(mouthMesh.morphTargetInfluences![0]).toBe(1);
+    expect(faceMesh.morphTargetInfluences![0]).toBeCloseTo(0.35, 4);
+
+    // 3. Subsequent frame omitting jawOpen resets it cleanly back to 0 (no stuck expressions!)
+    adapter.applyPose({ bones: neutralBones, blendshapes: { eyeBlinkLeft: 0.9 } });
+    expect(faceMesh.morphTargetInfluences![24]).toBe(0);
+    expect(mouthMesh.morphTargetInfluences![0]).toBe(0);
+    expect(faceMesh.morphTargetInfluences![8]).toBeCloseTo(0.9, 4);
+
+    // 4. resetPose restores all 55 bones and zeros all 52 morphs
+    upperChest.quaternion.setFromEuler(new THREE.Euler(0.5, 0.2, 0.1));
+    adapter.resetPose();
+    expect(faceMesh.morphTargetInfluences!.every((v) => v === 0)).toBe(true);
+    expect(mouthMesh.morphTargetInfluences!.every((v) => v === 0)).toBe(true);
+    expect(hips.position.y).toBeCloseTo(0.89, 4);
+  });
 });
 
 describe('imported clips', () => {
@@ -90,6 +217,94 @@ describe('imported clips', () => {
     player.update(0.5);
     expect(player.playing).toBeUndefined();
     expect(arm.position.y).toBeCloseTo(0);
+  });
+
+  it('suspends baked ModelAnimator clips during active body mocap and cleanly resumes once body mocap stops', () => {
+    const { root, bones } = aPosed(new THREE.Euler());
+    const tail = bone('tail', bones.hips!, [0, 0.9, -0.2]);
+    const restTailY = tail.position.y;
+    const baked = new THREE.AnimationClip('idle', 1, [
+      new THREE.VectorKeyframeTrack('tail.position', [0, 0.5, 1], [0, restTailY, -0.2, 0, restTailY + 0.8, -0.2, 0, restTailY, -0.2]),
+    ]);
+    const adapter = new GltfHumanoidAdapter(root, undefined, true);
+    const animator = new ModelAnimator(root, [baked]);
+    animator.play('idle');
+
+    const entityId = 7;
+    const node = {
+      id: entityId,
+      group: new THREE.Group().add(adapter.root),
+      activeTier: 'high' as const,
+      avatar: adapter,
+      animator,
+      face: new ModelFace(),
+      mocapBodyActive: false,
+    };
+    const fakeRenderer = {
+      elapsed: 0,
+      nodes: new Map([[entityId, node]]),
+      pendingPoses: new Map(),
+    };
+    const fakeEntity = { id: entityId, get: () => undefined };
+    const step = (dt: number): void => {
+      fakeRenderer.elapsed += dt;
+      (Renderer3D.prototype as unknown as { syncEntityPoseAndAnimation(e: unknown, n: unknown, dt: number): void }).syncEntityPoseAndAnimation.call(
+        fakeRenderer,
+        fakeEntity,
+        node,
+        dt,
+      );
+    };
+
+    // 1. Before mocap: baked clip advances tail.position.y cleanly
+    step(0.25);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.3);
+
+    // 2. Start body mocap -> ModelAnimator is suspended and unmapped tail resets to bind pose
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: { leftUpperArm: turn(-Math.PI / 2, 0, 0) } },
+      { body: true, face: false },
+    );
+    step(0.25);
+    expect(node.mocapBodyActive).toBe(true);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+    expect(way(bones.upper!, bones.lower!).z).toBeGreaterThan(0.8);
+
+    // Further steps while body mocap is active keep ModelAnimator suspended
+    step(0.25);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+
+    // 3. Stop mocap via clearMocapPose -> body ownership releases and baked clip resumes cleanly!
+    Renderer3D.prototype.clearMocapPose.call(fakeRenderer as unknown as Renderer3D, entityId);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(fakeRenderer.pendingPoses.has(entityId)).toBe(false);
+
+    step(0.2);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.2);
+
+    // 4. Transitioning from body mocap to face-only mocap also releases body ownership and resumes baked clip
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: { leftUpperArm: turn(-Math.PI / 2, 0, 0) } },
+      { body: true, face: true },
+    );
+    step(0.1);
+    expect(node.mocapBodyActive).toBe(true);
+    expect(tail.position.y).toBeCloseTo(restTailY, 4);
+
+    Renderer3D.prototype.applyMocapPose.call(
+      fakeRenderer as unknown as Renderer3D,
+      entityId,
+      { bones: {}, blendshapes: { jawOpen: 0.7 } },
+      { body: false, face: true },
+    );
+    step(0.15);
+    expect(node.mocapBodyActive).toBe(false);
+    expect(tail.position.y).toBeGreaterThan(restTailY + 0.2);
   });
 });
 

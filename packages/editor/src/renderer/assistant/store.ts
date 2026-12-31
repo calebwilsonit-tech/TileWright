@@ -9,6 +9,7 @@ export { pluginToolName };
 import { store } from '../app/store';
 import { api, type AssistantEvent, type AssistantStatus, type AssistantToolCall } from '../project/api';
 import { ToolProblem, prepareAction, readNotes, runReadTool, sceneProblems, type Proposal } from './editor-tools';
+import { setPermissionGuard } from './tool-core';
 import { projectIndexText } from './file-tools';
 import { rollBack, rollBackToCheckpoint, takeCheckpoint, takeSnapshot, type Snapshot } from './snapshot';
 import type { Checkpoint } from './checkpoints';
@@ -96,9 +97,22 @@ class AssistantStore {
   private external = new Map<string, AbortController>();
   private externalPlans = new Map<string, { project: string; run: PlanRun }>();
   private externalActions = 0;
+  private activeApplyAborts = new Set<AbortController>();
   /** Proposals that need a decision, in the order Claude asked, with what to do once they are decided. */
   private proposals = new Map<string, { proposal: Proposal; decide(approve: boolean): void }>();
   private order: string[] = [];
+
+  constructor() {
+    setPermissionGuard((tool) => {
+      if (this.state.settings.permission === 'look') {
+        return 'The person has set Claude to "Look only", so nothing can be changed.';
+      }
+      if (this.state.plan?.paused && tool !== 'submit_plan') {
+        return 'The user stopped the plan between steps, so nothing can be changed now.';
+      }
+      return null;
+    });
+  }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -263,6 +277,7 @@ class AssistantStore {
   }
 
   async cancel(): Promise<void> {
+    for (const ctl of this.activeApplyAborts) ctl.abort();
     void api().assets.cancel();
     await api().assistant.cancel();
   }
@@ -314,6 +329,7 @@ class AssistantStore {
 
   private rejectAll(): void {
     this.epoch++;
+    for (const ctl of this.activeApplyAborts) ctl.abort();
     for (const id of [...this.order]) this.proposals.get(id)?.decide(false);
     this.order = [];
     this.proposals.clear();
@@ -573,8 +589,13 @@ class AssistantStore {
         }
       }
       this.push({ kind: 'proposal', id: call.callId, tool: call.name, title: proposal.title, lines: proposal.lines, diff: proposal.diff, script: proposal.script, status: 'pending', message: '', undoable: false, auto: true, ...(proposal.images ? { images: looks(proposal) } : {}) });
+      const applyController = new AbortController();
+      this.activeApplyAborts.add(applyController);
+      const offAssistant = this.subscribe(() => {
+        if (refusal()) applyController.abort();
+      });
       try {
-        const message = await proposal.apply();
+        const message = await proposal.apply(applyController.signal);
         this.changesThisRun++;
         if (this.state.plan) {
           this.stepOfCard.set(call.callId, doingStep(this.state.plan) + 1);
@@ -587,6 +608,9 @@ class AssistantStore {
         const msg = e instanceof Error ? e.message : String(e);
         this.patchItem(call.callId, { status: 'failed', message: msg } as Partial<ChatItem>);
         reply({ isError: true, content: `The change could not be applied: ${msg}` });
+      } finally {
+        offAssistant();
+        this.activeApplyAborts.delete(applyController);
       }
       return;
     }
@@ -608,10 +632,23 @@ class AssistantStore {
       reply({ content: 'The user rejected this change, so nothing was changed. Do not try the same change again: ask what they would like instead.' });
       return;
     }
+    const applyController = new AbortController();
+    const onExternalAbort = (): void => applyController.abort();
+    if (external?.signal.aborted) applyController.abort();
+    else external?.signal.addEventListener('abort', onExternalAbort, { once: true });
+    this.activeApplyAborts.add(applyController);
+    const offAssistant = this.subscribe(() => {
+      if (refusal()) applyController.abort();
+    });
+    const offStore = store.subscribe(() => {
+      if (external && (external.project !== store.state.project?.dir || store.state.navigating)) {
+        applyController.abort();
+      }
+    });
     try {
       const reason = stale();
       if (reason) throw new ToolProblem(`${reason} Request a fresh proposal.`);
-      let message = await proposal.apply(external?.signal);
+      let message = await proposal.apply(applyController.signal);
       if (proposal.plan) {
         if (external) {
           this.externalPlans.set(external.client, { project: external.project, run: startPlan(String(call.input.title), proposal.plan.steps) });
@@ -628,6 +665,11 @@ class AssistantStore {
       const msg = e instanceof Error ? e.message : String(e);
       this.patchItem(call.callId, { status: 'failed', message: msg } as Partial<ChatItem>);
       reply({ isError: true, content: `The change could not be applied: ${msg}` });
+    } finally {
+      offStore();
+      offAssistant();
+      this.activeApplyAborts.delete(applyController);
+      external?.signal.removeEventListener('abort', onExternalAbort);
     }
   }
   // ---- deciding on proposals ----
@@ -648,9 +690,14 @@ class AssistantStore {
     if (!item || item.kind !== 'proposal' || !item.undoable) return;
     const p = this.undoers.get(id);
     if (!p) return;
-    const ok = await p();
-    if (ok) this.patchItem(id, { status: 'undone', undoable: false } as Partial<ChatItem>);
-    else store.notify('warn', 'That change cannot be undone from here any more because you have changed the project since. Use Undo in the editor (Ctrl+Z) or the History panel.');
+    try {
+      const ok = await p();
+      if (ok) this.patchItem(id, { status: 'undone', undoable: false } as Partial<ChatItem>);
+      else store.notify('warn', 'That change cannot be undone from here any more because you have changed the project since. Use Undo in the editor (Ctrl+Z) or the History panel.');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      store.notify('error', `Could not undo that change: ${msg}`);
+    }
   }
 
   private undoers = new Map<string, () => Promise<boolean>>();

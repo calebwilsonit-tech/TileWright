@@ -107,4 +107,121 @@ describe('3D & AI Mocap behaviors, conditions, and actions', () => {
       mocapHub.clearPlayers();
     }
   });
+
+  it('does not claim body ownership for face-only overlays when trackBody is true, and releases ownership when a non-looping body clip finishes', () => {
+    const faceOnly = MocapClipSchema.parse({
+      name: 'face-only-overlay',
+      captureMode: 'face',
+      hasBody: false,
+      hasFace: true,
+      fps: 30,
+      duration: 0.5,
+      loop: false,
+      trimStart: 0,
+      trimEnd: 0.5,
+      frames: [
+        { t: 0, bones: {}, blendshapes: { jawOpen: 0.4 } },
+        { t: 0.5, bones: {}, blendshapes: { jawOpen: 0.8 } },
+      ],
+    });
+    const oneshotBody = MocapClipSchema.parse({
+      name: 'oneshot-body-clip',
+      captureMode: 'body',
+      hasBody: true,
+      hasFace: false,
+      fps: 30,
+      duration: 0.05,
+      loop: false,
+      trimStart: 0,
+      trimEnd: 0.05,
+      frames: [
+        { t: 0, bones: { rightUpperArm: [0.2, 0, 0, 0.98] } },
+        { t: 0.05, bones: { rightUpperArm: [0.3, 0, 0, 0.95] } },
+      ],
+    });
+    mocapHub.registerClip(faceOnly);
+    mocapHub.registerClip(oneshotBody);
+
+    const sim = new Simulation(1);
+    sim.map = new TileMap(16, 16);
+    addStandardSystems(sim, physicsSystem);
+
+    const faceHero = sim.world.spawn({
+      name: 'FaceHero',
+      tags: [],
+      components: {
+        transform: { x: 2, y: 2, h: 0, facing: 2 },
+        [C3D.Transform3D]: makeTransform3D({ x: 2, y: 0, z: 2 }),
+        [C3D.Mesh3D]: makeMesh3D({ shape: 'humanoid' }),
+        mocapAvatar: {
+          source: 'clip',
+          clipName: '',
+          faceClipName: 'face-only-overlay',
+          trackBody: true,
+          trackFace: true,
+          trackHands: false,
+          mirror: false,
+          upperBodyOnly: false,
+          rootMotion: true,
+          smoothing: 0.4,
+          loop: false,
+          playbackSpeed: 1,
+          playClipAudio: false,
+          autoStartCamera: false,
+        },
+      },
+    });
+
+    const bodyHero = sim.world.spawn({
+      name: 'BodyHero',
+      tags: [],
+      components: {
+        transform: { x: 5, y: 2, h: 0, facing: 2 },
+        [C3D.Transform3D]: makeTransform3D({ x: 5, y: 0, z: 2 }),
+        [C3D.Mesh3D]: makeMesh3D({ shape: 'humanoid' }),
+        mocapAvatar: {
+          source: 'clip',
+          clipName: 'oneshot-body-clip',
+          trackBody: true,
+          trackFace: false,
+          trackHands: false,
+          mirror: false,
+          upperBodyOnly: false,
+          rootMotion: true,
+          smoothing: 0.4,
+          loop: false,
+          playbackSpeed: 1,
+          playClipAudio: false,
+          autoStartCamera: false,
+        },
+      },
+    });
+
+    const faceOpts: { body: boolean; face: boolean }[] = [];
+    const bodyOpts: { body: boolean; face: boolean }[] = [];
+    const cleared: number[] = [];
+    const offPose = mocapHub.onEntityPose((id, _pose, opts) => {
+      if (id === faceHero.id) faceOpts.push({ body: opts.body, face: opts.face });
+      if (id === bodyHero.id) bodyOpts.push({ body: opts.body, face: opts.face });
+    });
+    const offClear = mocapHub.onEntityPoseClear((id) => {
+      cleared.push(id);
+    });
+
+    try {
+      // Tick 1 (~16.7ms): face-only overlay pushes face=true, body=false; oneshot body clip pushes body=true
+      sim.step();
+      expect(faceOpts).toEqual([{ body: false, face: true }]);
+      expect(bodyOpts).toEqual([{ body: true, face: false }]);
+
+      // Advance past the 0.05s oneshot body clip -> clip unregisters and emits pose clear for bodyHero
+      for (let i = 0; i < 6; i++) sim.step();
+      expect(mocapHub.getEntityClipName(bodyHero.id)).toBeNull();
+      expect(cleared).toContain(bodyHero.id);
+    } finally {
+      offPose();
+      offClear();
+      mocapHub.clearPlayers();
+    }
+  });
 });

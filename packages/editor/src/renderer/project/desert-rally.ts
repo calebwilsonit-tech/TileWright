@@ -22,7 +22,6 @@ import {
   type Mesh3D,
   type Transform3D,
 } from '@tilewright/runtime';
-import rallyCarUrl from '../assets/models/rally-car.glb?url';
 
 const SIZE = 64;
 const TERRAIN_SIZE = 160;
@@ -32,14 +31,15 @@ const START = { x: 32, z: 52 };
 
 /** Load the bundled code-built rally car GLB in both Electron/Vite renderer and Node test/compat runs. */
 async function loadRallyCarBytes(): Promise<Uint8Array> {
+  const assetUrl = new URL('../assets/models/rally-car.glb', import.meta.url);
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
-    const res = await fetch(rallyCarUrl);
+    const res = await fetch(assetUrl.href);
     if (!res.ok) throw new Error(`Could not load rally car model (${res.status}).`);
     return new Uint8Array(await res.arrayBuffer());
   }
   const mod = 'node:fs/promises';
   const { readFile } = (await import(/* @vite-ignore */ mod)) as { readFile(path: URL): Promise<Uint8Array> };
-  return new Uint8Array(await readFile(new URL('../assets/models/rally-car.glb', import.meta.url)));
+  return new Uint8Array(await readFile(assetUrl));
 }
 
 /** Rolling desert dunes with a shallow oasis pool, a smooth canyon rim, and broad outer dunes to the horizon. */

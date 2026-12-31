@@ -31,19 +31,40 @@ export async function loadMocapClips(projectDir: string): Promise<MocapClip[]> {
   return clips;
 }
 
+export function mocapClipPath(projectDir: string, name: string): string {
+  return joinPath(projectDir, ...MOCAP_DIR, `${safeClipName(name)}.mocap.json`);
+}
+
+export async function readMocapClipRawBytes(projectDir: string, name: string): Promise<Uint8Array | null> {
+  const file = mocapClipPath(projectDir, name);
+  try {
+    return await api().fs.readBinary(file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException | null | undefined)?.code;
+    const msg = e instanceof Error ? e.message : String(e);
+    if (code === 'ENOENT' || /\bENOENT\b/i.test(msg)) return null;
+    throw e;
+  }
+}
+
+export async function writeMocapClipRawBytes(projectDir: string, name: string, bytes: Uint8Array): Promise<void> {
+  const file = mocapClipPath(projectDir, name);
+  await api().fs.writeBinary(file, bytes);
+}
+
 export async function saveMocapClip(projectDir: string, clip: MocapClip): Promise<MocapClip> {
   const normalized: MocapClip = MocapClipSchema.parse({
     ...clip,
     name: safeClipName(clip.name),
   });
-  const file = joinPath(projectDir, ...MOCAP_DIR, `${normalized.name}.mocap.json`);
+  const file = mocapClipPath(projectDir, normalized.name);
   await api().fs.write(file, JSON.stringify(normalized, null, 2));
   return normalized;
 }
 
 export async function deleteMocapClip(projectDir: string, name: string): Promise<void> {
-  const file = joinPath(projectDir, ...MOCAP_DIR, `${safeClipName(name)}.mocap.json`);
-  await api().fs.remove(file).catch(() => undefined);
+  const file = mocapClipPath(projectDir, name);
+  await api().fs.remove(file);
 }
 
 export async function listModels3D(projectDir: string): Promise<string[]> {

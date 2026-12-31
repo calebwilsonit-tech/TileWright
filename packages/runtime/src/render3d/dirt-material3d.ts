@@ -160,22 +160,22 @@ export class DirtPainter3D {
   private readonly gone = new WeakSet<Dirtied[]>();
 
   /** Look for dirt masks in a model that has just been loaded for an object. */
-  add(entityId: number, gltf: DirtGltf, root: THREE.Object3D): void {
+  add(entityId: number, gltf: DirtGltf, root: THREE.Object3D, ...copies: (THREE.Object3D | undefined)[]): void {
     this.remove(entityId);
-    this.attach(entityId, gltf, root, false);
+    this.attach(entityId, gltf, [root, ...copies], false);
   }
 
   /** Attach dirt masks from an additional baked LOD level of the same entity, sharing its live uniforms. */
   addExtra(entityId: number, gltf: DirtGltf, root: THREE.Object3D): void {
-    this.attach(entityId, gltf, root, true);
+    this.attach(entityId, gltf, [root], true);
   }
 
-  private attach(entityId: number, gltf: DirtGltf, root: THREE.Object3D, append: boolean): void {
+  private attach(entityId: number, gltf: DirtGltf, roots: (THREE.Object3D | undefined)[], append: boolean): void {
     const parser = gltf.parser;
     if (!parser) return;
     const textureCount = Array.isArray(parser.json?.textures) ? parser.json.textures.length : null;
     const found = new Map<THREE.Material, number>();
-    root.traverse((o) => {
+    for (const root of roots) root?.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (!m) return;
       for (const material of Array.isArray(m) ? m : [m]) {

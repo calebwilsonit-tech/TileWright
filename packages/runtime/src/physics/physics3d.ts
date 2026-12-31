@@ -79,8 +79,11 @@ function sweep(w: Work, box: Aabb, axis: number, dir: 1 | -1, want: number, forS
     if (gap < dist) {
       dist = Math.max(0, gap);
       by = 'terrain';
+      // A flush contact is already the nearest possible hit. Ties keep the first hit.
+      if (dist === 0) return true;
     }
   });
+  if (dist === 0) return { dist, by };
   const b = w.b;
   for (const s of w.solids) {
     if (s.e === w.self || !s.e.alive) continue;
@@ -94,6 +97,7 @@ function sweep(w: Work, box: Aabb, axis: number, dir: 1 | -1, want: number, forS
     if (gap < dist) {
       dist = Math.max(0, gap);
       by = s.e.id;
+      if (dist === 0) break;
     }
   }
   return { dist, by };

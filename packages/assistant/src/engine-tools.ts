@@ -31,6 +31,7 @@ const mesh = z.strictObject({
   w: size, h: size, d: size, radius: size, segments: z.number().int().min(3).max(128), visible: z.boolean(),
   modelAsset: asset, modelOwnSize: z.boolean(), modelClip: name, material,
   outfit: z.array(asset).max(16).describe('What a gltf character wears: .garment.json files from list_garments, in any order. The whole list, so leave one out to take it off and send [] to undress to the underwear, which is part of the body. One garment for each slot; each must fit this model (fit_garment).'),
+  windMode: z.enum(['auto', 'off', 'foliage', 'hair', 'cloth']), windScale: z.number().min(0).max(3),
   meshQuality: z.number().min(0.1).max(1),
   spriteRig: z.strictObject({ spriteAsset: asset, backSpriteAsset: asset, style: z.enum(['inflated', 'voxel']), puffiness: unit, resolution: z.number().int().min(20).max(64), pixelArt: z.boolean(), autoRig: z.boolean(), chibiMode: z.boolean(), height: size }).partial(),
 }).partial();
@@ -105,7 +106,7 @@ export const ENGINE_TOOL_SPECS: ToolSpec[] = [
   { name: 'create_3d_node', kind: 'act', description: 'Create a 3D node with an optional parent, mesh including model and material, light, camera, collider, rigid body and vehicle. An empty node can group children. Setting a vehicle preset adds its chassis body and collider. Returns the new node ID.', schema: nodePatch },
   { name: 'update_3d_node', kind: 'act', description: 'Update the named 3D node. Change its transform to move, rotate or scale it, and parent to reparent it. Component objects merge into current settings. Use null to remove a component. Set a vehicle preset to reset its chassis and tuning.', schema: nodePatch.partial().extend({ target: ref }) },
   { name: 'delete_3d_node', kind: 'act', description: 'Delete a 3D node. Set recursive to also remove its transform descendants. Needs a person’s approval.', schema: z.strictObject({ target: ref, recursive: z.boolean().optional() }) },
-  { name: 'set_3d_environment', kind: 'act', description: 'Patch the 3D environment. Use get_3d_look to inspect current fields. Supports sky, sun, ambient light, fog, HDRI, shadows, postProcess, ambientOcclusion, volumetricFog, rain, terrain, water and optimization. Nested objects merge. Optional effects can be removed with null.', schema: z.strictObject({ settings: environmentPatch(Environment3DSchema, true) }) },
+  { name: 'set_3d_environment', kind: 'act', description: 'Patch the 3D environment. Use get_3d_look to inspect current fields. Supports sky, sun, ambient light, fog, HDRI, shadows, postProcess, ambientOcclusion, volumetricFog, rain, windStrength (0 calm to 2), windDirection (degrees from +X toward +Z), windTurbulence (0 to 1), terrain, water and optimization. Nested objects merge. Optional effects can be removed with null.', schema: z.strictObject({ settings: environmentPatch(Environment3DSchema, true) }) },
   { name: 'write_project_file', kind: 'act', description: 'Create or replace a project text file such as a Markdown document, JSON data, or source in a project source folder. Uses a diff and reversible approval. For assets/scripts game behaviors use write_script.', schema: z.strictObject({ path: projectPath, text: z.string().max(350_000) }) },
   { name: 'delete_project_file', kind: 'act', description: 'Delete a project text file with approval and offer undo. Scene and engine-managed files are protected; use the corresponding editor tool.', schema: z.strictObject({ path: projectPath }) },
   { name: 'typecheck_scripts', kind: 'read', description: 'Check project TypeScript game behaviors against the engine API without running their code. Includes syntax, semantic and type errors with file, line and column. Pass name to limit the displayed diagnostics.', schema: z.strictObject({ name: name.optional(), ...page }) },
@@ -114,4 +115,21 @@ export const ENGINE_TOOL_SPECS: ToolSpec[] = [
   { name: 'stop_play', kind: 'act', description: 'Stop the current Play session and return to editing.', schema: z.strictObject({}) },
   { name: 'send_game_input', kind: 'act', description: 'Hold one or more raw game controls for a bounded time. Input goes only to the current game session, and releases automatically. Requires approval.', schema: z.strictObject({ inputs: z.array(rawInput).min(1).max(12), durationMs: z.number().int().min(30).max(3000).optional() }) },
   { name: 'get_game_state', kind: 'read', description: 'Read the active play session, tick, player and live objects, with 2D and 3D transforms, velocity and vehicle telemetry. Pass target to inspect an object by scene ID, runtime ID or name.', schema: z.strictObject({ target: ref.optional(), ...page }) },
+  {
+    name: 'video_to_animation',
+    kind: 'act',
+    description: 'Convert a project .mp4 or .webm video into a trimmed, seamlessly looped 3D humanoid animation clip (assets/mocap/<name>.mocap.json) using offline AI pose/face tracking, and optionally assign it to a 3D character node with undo.',
+    schema: z.strictObject({
+      video: z.string().min(1).max(400).describe('Project-relative path to a .mp4 or .webm video inside the open project, e.g. assets/video/walk.mp4.'),
+      name: z.string().trim().min(1).max(80).describe('Output animation clip name (saved to assets/mocap/<name>.mocap.json).'),
+      mode: z.enum(['full', 'body', 'face']).optional().describe('Capture mode: "body" (default, 33-joint body motion), "full" (body + 52 ARKit face expressions), or "face" (head + 52 face expressions).'),
+      startSec: z.number().min(0).max(600).optional().describe('Optional trim start time in seconds.'),
+      endSec: z.number().positive().max(600).optional().describe('Optional trim end time in seconds (must be greater than startSec).'),
+      loop: z.boolean().optional().describe('Apply quaternion SLERP seamless loop crossfading and set loop=true on the clip (default true).'),
+      autoTrimLoop: z.boolean().optional().describe('When true and startSec/endSec are omitted, automatically detect the best repeating walk/run cycle window before crossfading.'),
+      crossfadeSec: z.number().min(0).max(2).optional().describe('Optional seamless loop SLERP crossfade duration in seconds (default ~15% of trimmed clip).'),
+      fps: z.number().int().min(5).max(30).optional().describe('Video sampling rate in FPS (5..30, default 24).'),
+      target: ref.optional().describe('Optional 3D node ID or unique name from list_3d_nodes to immediately assign the new animation clip to (configures mocapAvatar with undo).'),
+    }),
+  },
 ];

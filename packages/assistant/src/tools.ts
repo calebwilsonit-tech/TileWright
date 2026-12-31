@@ -338,7 +338,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'get_3d_look',
     kind: 'read',
-    description: 'How the open scene looks in 3D: the environment settings (sky, sun, shadows, exposure, tone mapping, ambient occlusion, fog, bloom, rain, terrain, water) and, for every 3D object, its shape and material. Call it before make_realistic.',
+    description: 'How the open scene looks in 3D: the environment settings (sky, sun, shadows, exposure, tone mapping, ambient occlusion, fog, bloom, rain, wind, terrain, water) and, for every 3D object, its shape and material. Call it before make_realistic.',
     schema: z.object({}),
   },
   {

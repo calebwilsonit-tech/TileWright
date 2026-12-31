@@ -41,6 +41,7 @@ export class MocapHub {
   private readonly entityPoseCallbacks = new Set<
     (entityId: number, pose: HumanoidPoseData, opts: { body: boolean; face: boolean; rootMotion: boolean }) => void
   >();
+  private readonly entityPoseClearCallbacks = new Set<(entityId: number) => void>();
 
   /** Provide a resolver that turns a relative project path ("assets/audio/line1.webm") into a playable URL. */
   setAudioResolver(resolver: AudioUrlResolver | null): void {
@@ -212,6 +213,7 @@ export class MocapHub {
     this.players.delete(entityId);
     this.faceOverlays.delete(entityId);
     this.stopAudioOnEntity(entityId);
+    this.clearEntityPose(entityId);
   }
 
   stopFaceOverlayOnEntity(entityId: number): void {
@@ -220,9 +222,11 @@ export class MocapHub {
   }
 
   clearPlayers(): void {
+    const ids = new Set<number>([...this.players.keys(), ...this.faceOverlays.keys()]);
     for (const id of [...this.activeAudio.keys()]) this.stopAudioOnEntity(id);
     this.players.clear();
     this.faceOverlays.clear();
+    for (const id of ids) this.clearEntityPose(id);
   }
 
   /** Step active clip layers for an entity (compositing crossfaded Body + Face overlay cleanly!). */
@@ -243,8 +247,14 @@ export class MocapHub {
           bodyEntry.fadeDuration = 0;
         }
       }
-      bodyEntry.lastPose = cur;
-      bodyPose = cur;
+      if (!bodyEntry.player.playing && !bodyEntry.player.loop) {
+        // Cleanly release finished non-looping body clip so baked animations can resume.
+        this.players.delete(entityId);
+        if (!this.faceOverlays.has(entityId)) this.stopAudioOnEntity(entityId);
+      } else {
+        bodyEntry.lastPose = cur;
+        bodyPose = cur;
+      }
     }
     let facePose: HumanoidPoseData | null = null;
     if (faceEntry) {
@@ -277,6 +287,17 @@ export class MocapHub {
   ): () => void {
     this.entityPoseCallbacks.add(fn);
     return () => this.entityPoseCallbacks.delete(fn);
+  }
+
+  /** Subscribe Renderer3D instances to be notified when an entity releases mocap pose ownership. */
+  onEntityPoseClear(fn: (entityId: number) => void): () => void {
+    this.entityPoseClearCallbacks.add(fn);
+    return () => this.entityPoseClearCallbacks.delete(fn);
+  }
+
+  /** Notify any attached 3D renderer that mocap is no longer driving `entityId`. */
+  clearEntityPose(entityId: number): void {
+    for (const fn of this.entityPoseClearCallbacks) fn(entityId);
   }
 
   /** Push a retargeted pose to any attached 3D renderer for `entityId`. */

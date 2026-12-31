@@ -91,7 +91,7 @@ describe('tool definitions', () => {
   it('keep reading and changing apart: every tool that changes the project is an act tool', () => {
     const act = TOOLS.filter((t) => t.kind === 'act').map((t) => t.name);
     expect(act).toEqual(['run_playbot', 'profile_game', 'run_playthroughs', 'place_objects', 'update_objects', 'delete_objects', 'paint_tiles', 'connect_wires', 'remove_wires', 'set_event_sheet', 'write_dialogue', 'write_cutscene', 'write_skins', 'write_world_map', 'write_mixer', 'write_ui_layout', 'write_controls', 'set_project_settings', 'edit_event_rows', 'create_prefab', 'set_regions', 'write_translation', 'set_plugins', 'make_realistic', 'write_table', 'set_variables', 'generate_map', 'write_ui_screen', 'write_script', 'write_project_notes', 'submit_plan', 'draw_sprite', 'paint_sprite', 'write_art_script', 'build_art', 'animate_sprite', 'draw_tile', 'generate_image', 'place_blocks', 'set_gravity', 'create_3d_node', 'update_3d_node', 'delete_3d_node', 'set_3d_environment',
-      'write_project_file', 'delete_project_file', 'save_scene', 'start_play', 'stop_play', 'send_game_input',
+      'write_project_file', 'delete_project_file', 'save_scene', 'start_play', 'stop_play', 'send_game_input', 'video_to_animation',
       'generate_asset', 'reduce_model', 'install_local_3d', 'cancel_3d_job', 'uninstall_local_3d', 'install_blender', 'run_model_script', 'make_face', 'make_humanoid', 'edit_model', 'make_garment', 'fit_garment', 'make_character', 'save_style']);
   });
 
@@ -106,6 +106,18 @@ describe('tool definitions', () => {
     expect(SYSTEM_PROMPT).toContain('Map widget');
   });
 
+  it('uses the engine wind limits for assistant and MCP patches, preserving explicit zeroes', () => {
+    const settings = { windStrength: 0, windDirection: 360, windTurbulence: 0 };
+    expect(checkToolInput('set_3d_environment', { settings })).toMatchObject({ ok: true });
+    for (const bad of [{ windStrength: 2.01 }, { windDirection: -1 }, { windTurbulence: 1.1 }]) {
+      expect(checkToolInput('set_3d_environment', { settings: bad }).ok).toBe(false);
+    }
+    expect(checkToolInput('create_3d_node', { name: 'Silk', mesh: { windMode: 'cloth', windScale: 3 } }).ok).toBe(true);
+    for (const mesh of [{ windMode: 'rigid' }, { windScale: 3.1 }, { windScale: -1 }]) {
+      expect(checkToolInput('update_3d_node', { target: 'Silk', mesh }).ok).toBe(false);
+    }
+  });
+
   it('checks the genre tools\' inputs with messages Claude can act on', () => {
     expect(checkToolInput('set_plugins', { enable: ['turns'] }).ok).toBe(true);
     expect(checkToolInput('generate_map', { kind: 'volcano', width: 40, height: 30 }).ok).toBe(false);
@@ -113,6 +125,12 @@ describe('tool definitions', () => {
     expect(checkToolInput('write_table', { name: '1bad', columns: [{ id: 'a' }], rows: [] }).ok).toBe(false);
     expect(checkToolInput('write_table', { name: 'Waves', columns: [{ id: 'count', type: 'number' }], rows: [{ id: 'w1', count: 5 }] }).ok).toBe(true);
     expect(checkToolInput('set_variables', { variables: [] }).ok).toBe(false);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.mp4', name: 'walk_pad', mode: 'body', startSec: 0.5, endSec: 2.0, loop: true, fps: 24, target: 'Hero' }).ok).toBe(true);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.webm', name: 'walk_auto', autoTrimLoop: true }).ok).toBe(true);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.mp4', name: 'bad', mode: 'invalid' }).ok).toBe(false);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.mp4', name: 'bad', fps: 120 }).ok).toBe(false);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.mp4', name: 'bad', startSec: -1 }).ok).toBe(false);
+    expect(checkToolInput('video_to_animation', { video: 'assets/video/walk.mp4', name: 'bad', extraField: 1 }).ok).toBe(false);
   });
 
   it('checks the inputs of the drawing, search and reading tools', () => {

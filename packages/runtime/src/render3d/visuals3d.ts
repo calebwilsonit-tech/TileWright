@@ -133,12 +133,12 @@ export function createAdvancedMaterial3D(
       varying vec2 vUv;
       void main() {
         vUv = uv;
-        vec3 p = position;
-        ${preset === 'water' ? 'p.y += sin(p.x * 2.5 + uTime * 2.0) * 0.04 + cos(p.z * 2.1 + uTime * 1.7) * 0.04;' : ''}
-        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vec3 transformed = position;
+        ${preset === 'water' ? 'transformed.y += sin(transformed.x * 2.5 + uTime * 2.0) * 0.04 + cos(transformed.z * 2.1 + uTime * 1.7) * 0.04;' : ''}
+        #include <project_vertex>
+        vec4 wp = modelMatrix * vec4(transformed, 1.0);
         vWorldPos = wp.xyz;
         vNormalW = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `;
 

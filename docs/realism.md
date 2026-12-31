@@ -8,6 +8,16 @@
 
 **Quick start:** new project, **Desert Rally (realism showcase)**. Or, in any 3D scene, select nothing and press **Inspector -> Realism -> Make it realistic**. It is one undo step, and it keeps your colours, your sun and your terrain.
 
+## Wind in a 3D scene
+
+Deselect all objects and open **Inspector → 3D World Environment**. The editor previews the breeze and Play pauses it with the game. Strength ranges from 0 (calm) to 2, direction runs from 0° (+X) through 90° (+Z) to 360°, and turbulence ranges from 0 to 1. Scenes without wind settings use 0.25, 35° and 0.4. Rain has its own drift setting.
+
+Automatic motion uses the mesh and material names, generated hair and garment metadata, and cutout foliage. Name imported parts separately, for example `Bark` and `Leaves`. The top of hair and cloth stays pinned, while plants stay pinned at the bottom. Fitted shirts and jackets move less than capes. Give fabric enough vertices along its length to bend. The effect runs on the GPU and leaves collision shapes unchanged.
+
+On a mesh, **Wind motion** can force **Hair**, **Cloth** or **Foliage** on the whole object, or disable it. **Wind scale** multiplies its response from 0 to 3. Use **Off** for a masked decal classified as foliage. For a custom vertex shader, use Three.js’s `transformed` position and `#include <project_vertex>` to receive wind.
+
+The assistant and MCP share `get_3d_look` and `set_3d_environment`. Mesh edits use `windMode` and `windScale` in `update_3d_node`. A script can change the weather with `game.look3d({ windStrength: 1, windDirection: 90, windTurbulence: 0.7 })`. Each call replaces the previous look. Use `game.look3d(null)` to restore the scene.
+
 ## The twelve
 
 | # | Technique | What it does | In Tilewright |

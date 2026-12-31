@@ -81,6 +81,8 @@ At the last two levels a copy of the project is taken before the first change of
 
 **Blocks and gravity.** `place_blocks` (boxes of cells, stairs, ramps, removing) and `set_gravity` (which way, and whether the game may place and break blocks while it runs) do what the Blocks tool and the scene settings do, as one undo step each.
 
+**Video to 3D animation.** `video_to_animation` converts a project `.mp4` or `.webm` video into a trimmed, seamlessly looped `.mocap.json` humanoid animation clip (`assets/mocap/<name>.mocap.json`) using offline MediaPipe pose/face tracking and quaternion SLERP loop crossfading, and can assign it straight to a 3D character node (`target`) with approval and undo.
+
 **Plugins** add tools with `api.assistantTool` (a tool that only reads runs at once, but only when its plugin was not granted anything beyond reading the project: a plugin that can write, use the network or run programs cannot make its own tool skip the question by calling it "read"; one that changes things is shown as a card, always, even at the "do it" level), readers with `api.fileReader` and picture makers with `api.imageProvider`.
 
 ## Reading more of the project, drawing and plans (round 2)

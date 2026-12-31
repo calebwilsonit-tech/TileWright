@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { windPatch3D } from './wind3d';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import {
@@ -252,7 +253,8 @@ function hairShader(shader: { vertexShader: string; fragmentShader: string }): v
 }
 
 function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchState>): void {
-  const state: PatchState = { ...(_patched.get(mat) ?? { realism: null, caustics: null, hair: false, lining: false }), ...change };
+  const wind = windPatch3D(mat);
+  const state: PatchState = { ...(_patched.get(mat) ?? (wind && _patched.get(wind.source)) ?? { realism: null, caustics: null, hair: false, lining: false }), ...change };
   _patched.set(mat, state);
   const r = state.realism;
   const surf = r && r.surface !== 'none' ? SURFACE_ID[r.surface] : 0;
@@ -357,6 +359,7 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchSta
     if (state.lining) frag('#include <metalnessmap_fragment>', 'if (!gl_FrontFacing) { diffuseColor.rgb *= 0.5; roughnessFactor = 0.95; metalnessFactor = 0.0; }');
     if (state.hair) hairShader(shader); // last: it puts some of the anchors above in other words
   };
+  wind?.install();
   mat.needsUpdate = true;
 }
 

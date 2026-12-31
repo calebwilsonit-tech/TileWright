@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker } from '@mediapipe/tasks-vision';
 import * as THREE from 'three';
 import { OneEuroFilter, QuatSmoother } from './filters';
 import { MocapRetargeter } from './retarget';
 import { MocapClipPlayer, mergeMocapClips, sampleMocapClip } from './player';
+import { clipLoopSeam, detectBestLoopWindow, makeSeamlessLoopClip, poseDistance, trimAndLoopMocapClip, trimMocapClip } from './postprocess';
 import { ANIMATION_TEMPLATES, POSE_PRESETS, eulerPoseToHumanoidPose, humanoidPoseToEulerPose, keyframesToMocapClip, mirrorEulerPose } from './poses';
 import { MocapClipSchema, type Landmark3D } from './types';
-import { MocapTracker, buildDemoMocapFrame } from './tracker';
+import { MocapTracker, buildDemoMocapFrame, type VideoTrackStats } from './tracker';
 import { MocapHub } from './hub';
 import { AVATAR_PRESETS, GltfHumanoidAdapter, ProceduralHumanoidAvatar, defaultEnvironment3D, makeMesh3D, makeTransform3D } from '../render3d';
 
@@ -345,6 +347,17 @@ describe('MocapClip sampling, Zod schema & MocapHub', () => {
     const afterDone = hub.stepEntityClip(99, 0.2)!;
     expect(afterDone.bones.rightUpperArm).toBeDefined();
 
+    // Non-looping body clip releases registration & stops supplying poses once finished
+    const oneshotBody = { ...bodyClip, name: 'body-oneshot', loop: false, duration: 0.5, trimEnd: 0.5 };
+    hub.registerClip(oneshotBody);
+    hub.playClipOnEntity(101, 'body-oneshot', { loop: false, playAudio: false });
+    expect(hub.getEntityClipName(101)).toBe('body-oneshot');
+    expect(hub.stepEntityClip(101, 0.2)?.bones.rightUpperArm).toBeDefined();
+    // Advance past end of non-looping clip -> unregisters & returns null so baked animations resume
+    expect(hub.stepEntityClip(101, 0.5)).toBeNull();
+    expect(hub.getEntityClipName(101)).toBeNull();
+    expect(hub.stepEntityClip(101, 0.1)).toBeNull();
+
     // 3. Verify 3 capture modes on MocapTracker
     const tr = new MocapTracker();
     tr.setCaptureMode('body');
@@ -366,5 +379,362 @@ describe('MocapClip sampling, Zod schema & MocapHub', () => {
     expect(t3.sx).toBe(1);
     expect(m3.humanoid).toBeDefined();
     expect(env.enabled).toBe(true);
+  });
+});
+
+describe('Clip trimming, auto-cycle detection & quaternion SLERP seamless looping', () => {
+  const qEuler = (x: number, y: number, z: number): [number, number, number, number] => {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ'));
+    return [q.x, q.y, q.z, q.w];
+  };
+
+  function makeWalkClip(durationSec = 3.0, fps = 30, periodSec = 1.0): ReturnType<typeof MocapClipSchema.parse> {
+    const frames = [];
+    const total = Math.round(durationSec * fps);
+    for (let i = 0; i <= total; i++) {
+      const t = Math.round((i / fps) * 1000) / 1000;
+      // Lead-in ramp 0..0.4s, clean periodic walk 0.4..2.4s (2 full cycles), cooldown 2.4..3.0s
+      const env = t < 0.4 ? t / 0.4 : t > 2.4 ? Math.max(0.2, 1 - (t - 2.4) / 0.6) : 1;
+      const phase = ((t - 0.4) / periodSec) * Math.PI * 2;
+      const swing = Math.sin(phase) * 0.55 * env;
+      const knee = Math.max(0, -Math.cos(phase)) * 0.6 * env;
+      const oppKnee = Math.max(0, Math.cos(phase)) * 0.6 * env;
+      frames.push({
+        t,
+        bones: {
+          hips: qEuler(0, Math.sin(phase) * 0.1 * env, 0),
+          leftUpperLeg: qEuler(swing, 0, 0),
+          leftLowerLeg: qEuler(knee, 0, 0),
+          rightUpperLeg: qEuler(-swing, 0, 0),
+          rightLowerLeg: qEuler(oppKnee, 0, 0),
+          leftUpperArm: qEuler(-swing * 0.7, 0, 0.1),
+          rightUpperArm: qEuler(swing * 0.7, 0, -0.1),
+        },
+        hipsOffset: [0, Math.abs(Math.sin(phase)) * 0.04 * env, 0] as [number, number, number],
+        blendshapes: { mouthSmileLeft: 0.2 + 0.3 * (0.5 + 0.5 * Math.sin(phase)) },
+      });
+    }
+    return MocapClipSchema.parse({
+      name: 'pad-walk',
+      captureMode: 'body',
+      fps,
+      duration: durationSec,
+      loop: false,
+      trimStart: 0,
+      trimEnd: durationSec,
+      frames,
+    });
+  }
+
+  it('trims deterministically to exact [startSec, endSec] bounds and round-trips through JSON + Zod', () => {
+    const raw = makeWalkClip(3.0, 30, 1.0);
+    const trimmed = trimMocapClip(raw, 0.5, 1.5);
+    expect(trimmed.duration).toBeCloseTo(1.0, 3);
+    expect(trimmed.trimStart).toBe(0);
+    expect(trimmed.trimEnd).toBeCloseTo(1.0, 3);
+    expect(trimmed.frames[0]!.t).toBe(0);
+    expect(trimmed.frames[trimmed.frames.length - 1]!.t).toBeCloseTo(1.0, 3);
+    for (let i = 1; i < trimmed.frames.length; i++) {
+      expect(trimmed.frames[i]!.t).toBeGreaterThan(trimmed.frames[i - 1]!.t);
+    }
+    const roundTripped = MocapClipSchema.parse(JSON.parse(JSON.stringify(trimmed)));
+    expect(roundTripped).toEqual(trimmed);
+  });
+
+  it('auto-detects a full repeating walk cycle (matching phase velocity, not a half-cycle mirror)', () => {
+    const raw = makeWalkClip(3.0, 30, 1.0);
+    const win = detectBestLoopWindow(raw, { minDurationSec: 0.4, maxDurationSec: 1.4 });
+    const span = win.endSec - win.startSec;
+    // Period is 1.0s (a half-cycle is 0.5s with opposite leg velocity — must pick ~1.0s full stride!)
+    expect(span).toBeGreaterThan(0.85);
+    expect(span).toBeLessThan(1.15);
+    expect(win.score).toBeLessThan(0.08);
+  });
+
+  it('eliminates start-to-end pose & blendshape discontinuity via quaternion SLERP seamless loop blending', () => {
+    // Construct a clip with a stark jump between t=0 and t=1.2
+    const frames = [];
+    for (let i = 0; i <= 36; i++) {
+      const t = Math.round((i / 30) * 1000) / 1000;
+      const frac = i / 36;
+      frames.push({
+        t,
+        bones: {
+          leftUpperArm: qEuler(-1.1 * frac, 0.3 * frac, 0.1),
+          rightUpperLeg: qEuler(0.8 * frac, 0, 0),
+          head: qEuler(0, 0.5 * frac, 0),
+        },
+        hipsOffset: [0, 0.12 * frac, 0] as [number, number, number],
+        blendshapes: { jawOpen: 0.9 * frac, mouthSmileLeft: 0.1 + 0.7 * frac },
+      });
+    }
+    const disjoint = MocapClipSchema.parse({ name: 'disjoint', fps: 30, duration: 1.2, loop: false, frames });
+    const beforeSeam = clipLoopSeam(disjoint);
+    expect(beforeSeam).toBeGreaterThan(0.6);
+
+    const seamless = makeSeamlessLoopClip(disjoint, { crossfadeSec: 0.24 });
+    expect(seamless.loop).toBe(true);
+    const afterSeam = clipLoopSeam(seamless);
+    expect(afterSeam).toBeLessThan(0.005);
+
+    // Sampling right before wrap (t = 1.199) and right after wrap (t = 0.001) must be virtually identical!
+    const nearEnd = sampleMocapClip(seamless, 1.195, true);
+    const nearStart = sampleMocapClip(seamless, 0.005, true);
+    expect(poseDistance(nearEnd, nearStart)).toBeLessThan(0.04);
+
+    // All bone quaternions remain unit length
+    for (const f of seamless.frames) {
+      for (const q of Object.values(f.bones)) {
+        const len = Math.hypot(q[0], q[1], q[2], q[3]);
+        expect(len).toBeCloseTo(1, 3);
+      }
+    }
+
+    // Pipeline with lead-in trim preserves smooth wrap
+    const rawWalk = makeWalkClip(3.0, 30, 1.0);
+    const res = trimAndLoopMocapClip(rawWalk, { startSec: 0.5, endSec: 1.35, loop: true, crossfadeSec: 0.2 });
+    expect(res.loopBlended).toBe(true);
+    expect(res.seamBeforeRad).toBeGreaterThan(0.2);
+    expect(res.seamAfterRad).toBeLessThan(0.005);
+  });
+
+  it('clamps reversed/out-of-range trim bounds strictly within [0, duration] and handles empty or non-finite clips cleanly', () => {
+    const clip = makeWalkClip(1.0, 20, 0.5);
+
+    // Reversed [1.0, 0.5] on a 1.0s clip must NEVER extend endSec past 1.0!
+    const reversed = trimMocapClip(clip, 1.0, 0.5);
+    expect(reversed.duration).toBe(0);
+    expect(reversed.trimEnd).toBe(0);
+    expect(reversed.frames).toHaveLength(1);
+
+    const reversedPipe = trimAndLoopMocapClip(clip, { startSec: 1.0, endSec: 0.5, loop: true });
+    expect(reversedPipe.startSec).toBeLessThanOrEqual(1.0);
+    expect(reversedPipe.endSec).toBeLessThanOrEqual(1.0);
+    expect(reversedPipe.endSec).toBeGreaterThanOrEqual(reversedPipe.startSec);
+    expect(reversedPipe.clip.duration).toBe(0);
+    expect(reversedPipe.loopBlended).toBe(false);
+
+    // Tight near-end window [0.98, 0.99] must clamp inside [0, 1.0] without extending to 1.03
+    const nearEnd = trimAndLoopMocapClip(clip, { startSec: 0.98, endSec: 0.99, loop: false });
+    expect(nearEnd.startSec).toBeCloseTo(0.98, 3);
+    expect(nearEnd.endSec).toBeCloseTo(0.99, 3);
+    expect(nearEnd.clip.duration).toBeCloseTo(0.01, 3);
+
+    // Empty clip returns valid zero-duration empty clip
+    const empty = MocapClipSchema.parse({ name: 'empty', fps: 24, duration: 0, frames: [] });
+    const emptyTrim = trimAndLoopMocapClip(empty, { startSec: 0, endSec: 1, loop: true });
+    expect(emptyTrim.startSec).toBe(0);
+    expect(emptyTrim.endSec).toBe(0);
+    expect(emptyTrim.clip.duration).toBe(0);
+    expect(emptyTrim.clip.frames).toEqual([]);
+    expect(emptyTrim.loopBlended).toBe(false);
+
+    // Non-finite clip.duration (NaN / Infinity) falls back cleanly to frame timestamps
+    const nanClip = { ...clip, duration: Number.NaN };
+    const nanRes = trimAndLoopMocapClip(nanClip, { startSec: 0.2, endSec: 0.8, loop: false });
+    expect(Number.isFinite(nanRes.clip.duration)).toBe(true);
+    expect(nanRes.clip.duration).toBeCloseTo(0.6, 3);
+
+    const infClip = { ...clip, duration: Number.POSITIVE_INFINITY };
+    const infRes = trimAndLoopMocapClip(infClip, { startSec: 0.2, endSec: 2.5, loop: false });
+    expect(Number.isFinite(infRes.endSec)).toBe(true);
+    expect(infRes.endSec).toBeLessThanOrEqual(1.0);
+  });
+});
+
+describe('MocapTracker lazy landmarker loading, seek failure rejection & genuine in-window detections', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('lazily loads face and hand landmarkers on live capture mode changes, deduplicates concurrent loads, and cleans up partial failures', async () => {
+    const poseClose = vi.fn();
+    const faceClose = vi.fn();
+    const handClose = vi.fn();
+
+    vi.spyOn(FilesetResolver, 'forVisionTasks').mockResolvedValue({} as Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>);
+    const poseSpy = vi.spyOn(PoseLandmarker, 'createFromOptions').mockResolvedValue({ close: poseClose, detectForVideo: vi.fn() } as unknown as PoseLandmarker);
+    const faceSpy = vi.spyOn(FaceLandmarker, 'createFromOptions').mockResolvedValue({ close: faceClose, detectForVideo: vi.fn() } as unknown as FaceLandmarker);
+    const handSpy = vi.spyOn(HandLandmarker, 'createFromOptions').mockResolvedValue({ close: handClose, detectForVideo: vi.fn() } as unknown as HandLandmarker);
+
+    // 1. Start in body-only mode: only PoseLandmarker loads
+    const tracker = new MocapTracker({ trackBody: true, trackFace: false, trackHands: false });
+    await tracker.ensureModelsLoaded();
+    expect(poseSpy).toHaveBeenCalledTimes(1);
+    expect(faceSpy).toHaveBeenCalledTimes(0);
+    expect(handSpy).toHaveBeenCalledTimes(0);
+
+    // 2. Switch live from body-only to face+body -> automatically triggers FaceLandmarker load
+    tracker.setCaptureMode('full');
+    await vi.waitFor(() => expect(faceSpy).toHaveBeenCalledTimes(1));
+    expect(poseSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Concurrent setConfig calls enabling hands deduplicate HandLandmarker creation
+    await Promise.all([tracker.setConfig({ trackHands: true }), tracker.setConfig({ trackHands: true })]);
+    expect(handSpy).toHaveBeenCalledTimes(1);
+
+    tracker.dispose();
+    expect(poseClose).toHaveBeenCalledTimes(1);
+    expect(faceClose).toHaveBeenCalledTimes(1);
+    expect(handClose).toHaveBeenCalledTimes(1);
+
+    // 4. Parallel load failure closes partially initialized landmarkers so nothing leaks
+    const partialPoseClose = vi.fn();
+    poseSpy.mockResolvedValueOnce({ close: partialPoseClose, detectForVideo: vi.fn() } as unknown as PoseLandmarker);
+    faceSpy.mockRejectedValue(new Error('face model corrupt'));
+
+    const failingTracker = new MocapTracker({ trackBody: true, trackFace: true, trackHands: false });
+    await expect(failingTracker.ensureModelsLoaded()).rejects.toThrow('face model corrupt');
+    expect(partialPoseClose).toHaveBeenCalledTimes(1);
+    failingTracker.dispose();
+  });
+
+  function installFakeVideo(behavior: {
+    duration: number;
+    onSeek: (targetSec: number, emit: (ev: 'seeked' | 'error') => void) => void;
+  }) {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake-video');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+    const listeners = new Map<string, Set<() => void>>();
+    let currentTimeVal = 0;
+    const videoEl = {
+      muted: false,
+      playsInline: false,
+      preload: '',
+      readyState: 2,
+      duration: behavior.duration,
+      onloadedmetadata: null as null | (() => void),
+      onerror: null as null | (() => void),
+      addEventListener(ev: string, fn: () => void) {
+        let set = listeners.get(ev);
+        if (!set) {
+          set = new Set();
+          listeners.set(ev, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(ev: string, fn: () => void) {
+        listeners.get(ev)?.delete(fn);
+      },
+      emit(ev: 'seeked' | 'error') {
+        for (const fn of [...(listeners.get(ev) ?? [])]) fn();
+      },
+      get src() {
+        return 'blob:fake-video';
+      },
+      set src(val: string) {
+        if (val) {
+          queueMicrotask(() => videoEl.onloadedmetadata?.());
+        }
+      },
+      get currentTime() {
+        return currentTimeVal;
+      },
+      set currentTime(t: number) {
+        currentTimeVal = t;
+        behavior.onSeek(t, (ev) => videoEl.emit(ev));
+      },
+    };
+
+    vi.stubGlobal('document', {
+      createElement: (tag: string) => {
+        if (tag === 'video') return videoEl;
+        throw new Error(`Unexpected element: ${tag}`);
+      },
+    });
+    return { videoEl, createObjectURL, revokeObjectURL };
+  }
+
+  it('rejects trackVideoFile on video seek error and seek timeout instead of silently resolving stale frames', async () => {
+    vi.spyOn(FilesetResolver, 'forVisionTasks').mockResolvedValue({} as Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>);
+    vi.spyOn(PoseLandmarker, 'createFromOptions').mockResolvedValue({
+      close: vi.fn(),
+      detectForVideo: vi.fn(() => ({ worldLandmarks: [], landmarks: [] })),
+    } as unknown as PoseLandmarker);
+
+    // 1. Seek error event rejects
+    installFakeVideo({
+      duration: 1.0,
+      onSeek: (t, emit) => {
+        queueMicrotask(() => emit(t > 0.05 ? 'error' : 'seeked'));
+      },
+    });
+    const t1 = new MocapTracker({ trackBody: true, trackFace: false });
+    await expect(t1.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'broken', undefined, 10)).rejects.toThrow(/decode error/i);
+    t1.dispose();
+
+    // 2. Seek timeout rejects
+    installFakeVideo({
+      duration: 1.0,
+      onSeek: (t, emit) => {
+        if (t <= 0.05) queueMicrotask(() => emit('seeked'));
+        // never emit seeked for t > 0.05 -> timeout!
+      },
+    });
+    const t2 = new MocapTracker({ trackBody: true, trackFace: false });
+    await expect(
+      t2.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'stalled', undefined, 10, { seekTimeoutMs: 30 }),
+    ).rejects.toThrow(/Timed out seeking/i);
+    t2.dispose();
+  });
+
+  it('counts only genuine non-carried-forward detections strictly inside the requested [startSec, endSec] window', async () => {
+    const standing = makeStandingLandmarks();
+    const detectForVideo = vi.fn((video: { currentTime: number }) => {
+      // Detection ONLY during lead-in (t < 1.0s) and NOT inside the requested window [1.0, 1.5]!
+      if (video.currentTime < 0.95) {
+        return { worldLandmarks: [standing], landmarks: [standing] };
+      }
+      return { worldLandmarks: [], landmarks: [] };
+    });
+
+    vi.spyOn(FilesetResolver, 'forVisionTasks').mockResolvedValue({} as Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>);
+    vi.spyOn(PoseLandmarker, 'createFromOptions').mockResolvedValue({
+      close: vi.fn(),
+      detectForVideo,
+    } as unknown as PoseLandmarker);
+
+    installFakeVideo({
+      duration: 2.0,
+      onSeek: (_t, emit) => queueMicrotask(() => emit('seeked')),
+    });
+
+    const tracker = new MocapTracker({ trackBody: true, trackFace: false });
+    let stats: VideoTrackStats | null = null;
+    const clip = await tracker.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'lead-in-only', undefined, 10, {
+      startSec: 1.0,
+      endSec: 1.5,
+      onStats: (s) => {
+        stats = s;
+      },
+    });
+
+    // Even though frames in [1.0, 1.5] carry forward bones from lead-in, genuine in-window detections must be 0!
+    expect(clip.frames.some((f) => f.t >= 1.0 && Object.keys(f.bones).length > 0)).toBe(true);
+    expect(stats).not.toBeNull();
+    expect(stats!.windowFrames).toBeGreaterThan(0);
+    expect(stats!.bodyDetections).toBe(0);
+    expect(stats!.detectedFrames).toBe(0);
+
+    // Now test genuine detection strictly inside [1.0, 1.5] on exactly 2 timestamps
+    detectForVideo.mockImplementation((video: { currentTime: number }) => {
+      if (video.currentTime >= 1.15 && video.currentTime <= 1.35) {
+        return { worldLandmarks: [standing], landmarks: [standing] };
+      }
+      return { worldLandmarks: [], landmarks: [] };
+    });
+    let stats2: VideoTrackStats | null = null;
+    await tracker.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'in-window', undefined, 10, {
+      startSec: 1.0,
+      endSec: 1.5,
+      onStats: (s) => {
+        stats2 = s;
+      },
+    });
+    expect(stats2!.bodyDetections).toBe(2);
+    expect(stats2!.detectedFrames).toBe(2);
+    tracker.dispose();
   });
 });
