@@ -500,9 +500,12 @@ test('video_to_animation works over real stdio MCP with approval, undo, 55-bone 
       )
       .toBe(null);
 
-    // 8. Verify Mocap Studio previews the 55-bone GLB character and exposes Trim + Seamless Loop controls
+    // 8. Verify Mocap Studio previews both the built-in Realistic Male template and the project 55-bone GLB character
     await page.getByTestId('btn-ws-mocap').click();
     await expect(page.getByTestId('mocap-studio')).toBeVisible();
+    await page.getByTestId('mocap-preview-avatar-select').selectOption('builtin:realistic-male');
+    await expect(page.getByTestId('mocap-model-rig-info')).toContainText('55 bones', { timeout: 20_000 });
+    await expect(page.getByTestId('mocap-model-rig-info')).toContainText('morphs');
     await page.getByTestId('mocap-preview-avatar-select').selectOption('model:assets/models/hero55.glb');
     await expect(page.getByTestId('mocap-model-rig-info')).toContainText('17/17 rig · 55 bones (30 fingers) · 52 morphs', {
       timeout: 15_000,

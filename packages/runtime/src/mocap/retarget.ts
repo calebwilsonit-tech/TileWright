@@ -561,8 +561,10 @@ export class MocapRetargeter {
         hipsOffset = [this.hipFilterX.filter(dx, t), this.hipFilterY.filter(dy, t), this.hipFilterZ.filter(dz, t)];
       }
 
-      // Convert MediaPipe camera face euler to avatar head local euler with responsive gain
-      const pitch = clamp(-e.x * sens, -0.95, 0.95);
+      // Convert MediaPipe camera face euler to avatar head local euler with responsive gain.
+      // Both MediaPipe facialTransformationMatrixes and avatar head bones are right-handed (+Y up, +Z forward):
+      // looking up tilts +Z toward +Y (negative X rotation), looking down tilts +Z toward -Y (positive X rotation).
+      const pitch = clamp(e.x * sens, -0.95, 0.95);
       const yaw = clamp((mirror ? -e.y : e.y) * sens, -1.25, 1.25);
       const roll = clamp((mirror ? e.z : -e.z) * sens, -0.85, 0.85);
       this.lastHeadEuler.set(pitch, yaw, roll, 'YXZ');

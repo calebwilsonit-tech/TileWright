@@ -211,6 +211,56 @@ describe('MocapRetargeter & Gestures', () => {
     expect(Math.abs(moved.pose.hipsOffset![0])).toBeGreaterThan(0.1); // side-to-side X tracking!
   });
 
+  it('tilts avatar head UP when looking up and DOWN when looking down via MediaPipe faceMatrix', () => {
+    // In MediaPipe's right-handed camera frame (+Y up, +Z toward camera), looking UP tilts +Z toward +Y (negative X rotation)
+    // and looking DOWN tilts +Z toward -Y (positive X rotation). The avatar head shares (+Y up, +Z forward).
+    const gazeFromFrame = (frame: ReturnType<MocapRetargeter['retarget']>): THREE.Vector3 => {
+      const qNeck = new THREE.Quaternion(...frame.pose.bones.neck!);
+      const qHead = new THREE.Quaternion(...frame.pose.bones.head!);
+      return new THREE.Vector3(0, 0, 1).applyQuaternion(qNeck.multiply(qHead));
+    };
+
+    for (const mirror of [true, false]) {
+      const retargeter = new MocapRetargeter();
+      const lookUpMat = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.35, 0, 0, 'YXZ')).elements;
+      const upFrame = retargeter.retarget({
+        t: 0.1,
+        faceMatrix: lookUpMat,
+        mirror,
+        upperBodyOnly: true,
+        smoothing: 0,
+        headSensitivity: 1.0,
+      });
+      expect(gazeFromFrame(upFrame).y).toBeGreaterThan(0.25);
+
+      const lookDownMat = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.35, 0, 0, 'YXZ')).elements;
+      const downFrame = retargeter.retarget({
+        t: 0.2,
+        faceMatrix: lookDownMat,
+        mirror,
+        upperBodyOnly: true,
+        smoothing: 0,
+        headSensitivity: 1.0,
+      });
+      expect(gazeFromFrame(downFrame).y).toBeLessThan(-0.25);
+    }
+
+    // Verify pose2d/poseWorld fallback agrees in pitch sign when faceMatrix is absent.
+    const fb = new MocapRetargeter();
+    const pwUp = makeStandingLandmarks();
+    pwUp[0] = { x: 0, y: -0.74, z: -0.1, visibility: 0.99 }; // nose higher than ears (-Y is up in MediaPipe)
+    const p2Up: Landmark3D[] = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.99 }));
+    p2Up[0] = { x: 0.5, y: 0.19, z: 0, visibility: 0.99 };
+    p2Up[2] = { x: 0.52, y: 0.22, z: 0, visibility: 0.99 };
+    p2Up[5] = { x: 0.48, y: 0.22, z: 0, visibility: 0.99 };
+    p2Up[7] = { x: 0.54, y: 0.24, z: 0, visibility: 0.99 };
+    p2Up[8] = { x: 0.46, y: 0.24, z: 0, visibility: 0.99 };
+    p2Up[9] = { x: 0.515, y: 0.27, z: 0, visibility: 0.99 };
+    p2Up[10] = { x: 0.485, y: 0.27, z: 0, visibility: 0.99 };
+    const fbUp = fb.retarget({ t: 0.1, poseWorld: pwUp, pose2d: p2Up, mirror: true, upperBodyOnly: true, smoothing: 0 });
+    expect(gazeFromFrame(fbUp).y).toBeGreaterThan(0.15);
+  });
+
   it('builds all 6 stylized avatar presets and auto-normalizes oversized imported GLTF models', () => {
     for (const preset of Object.values(AVATAR_PRESETS)) {
       const av = new ProceduralHumanoidAvatar(preset.appearance);

@@ -29,6 +29,15 @@ import { api, joinPath } from '../project/api';
 import { resolveProjectAudioUrl } from '../project/mocap';
 import { store, useApp } from '../app/store';
 
+type PreviewModelSource = { kind: 'project'; path: string } | { kind: 'builtin'; key: string };
+
+const BUILTIN_GLB_AVATARS: Record<string, { label: string; url: string }> = {
+  'realistic-male': {
+    label: 'Realistic Male (55-Bone + 52 Face)',
+    url: new URL('../assets/models/realistic-male.glb', import.meta.url).href,
+  },
+};
+
 /**
  * Built-in AI Face & Body Motion Capture Studio for Tilewright 3D.
  * - Live webcam tracking with neon 33-point body skeleton + 478-point face mesh + hand HUD
@@ -86,7 +95,7 @@ export function MocapStudioView() {
   const [armDepthGain, setArmDepthGain] = useState(mocapHub.tracker.options.armDepthGain);
   const [stability, setStability] = useState(mocapHub.tracker.options.stability);
   const [avatarPresetKey, setAvatarPresetKey] = useState<string>('cyber');
-  const [previewModelAsset, setPreviewModelAsset] = useState<string | null>(null);
+  const [previewModelSource, setPreviewModelSource] = useState<PreviewModelSource | null>(null);
   const [previewModelInfo, setPreviewModelInfo] = useState<string>('');
   const [previewAppearance, setPreviewAppearance] = useState<Partial<HumanoidAppearance>>(AVATAR_PRESETS.cyber!.appearance);
 
@@ -239,16 +248,26 @@ export function MocapStudioView() {
       setPreviewModelInfo('');
     };
 
-    if (previewModelAsset && store.state.project) {
+    const builtinEntry = previewModelSource?.kind === 'builtin' ? BUILTIN_GLB_AVATARS[previewModelSource.key] : undefined;
+    const projectAssetRel = previewModelSource?.kind === 'project' && store.state.project ? previewModelSource.path : null;
+
+    if (builtinEntry || projectAssetRel) {
       setPreviewModelInfo('Loading 3D model…');
-      const projectDir = store.state.project.dir;
-      const assetRel = previewModelAsset;
+      const projectDir = store.state.project?.dir;
       void (async () => {
         try {
-          const bytes = await api().fs.readBinary(joinPath(projectDir, ...assetRel.split('/')));
+          let buffer: ArrayBuffer;
+          if (builtinEntry) {
+            const res = await fetch(builtinEntry.url);
+            if (!res.ok) throw new Error(`Could not load ${builtinEntry.label} (${res.status}).`);
+            buffer = await res.arrayBuffer();
+          } else {
+            const bytes = await api().fs.readBinary(joinPath(projectDir!, ...projectAssetRel!.split('/')));
+            buffer = bytes.slice().buffer;
+          }
           if (disposed) return;
           const loader = new GLTFLoader();
-          const gltf = await loader.parseAsync(bytes.slice().buffer, '');
+          const gltf = await loader.parseAsync(buffer, '');
           if (disposed) {
             disposeObject3D(gltf.scene);
             return;
@@ -332,7 +351,7 @@ export function MocapStudioView() {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [previewAppearance, previewModelAsset]);
+  }, [previewAppearance, previewModelSource]);
 
   const startWebcam = async (): Promise<void> => {
     setClipPlaying(false);
@@ -655,6 +674,7 @@ export function MocapStudioView() {
       shirtColor,
       faceTexture: pngDataUrl,
     };
+    setPreviewModelSource(null);
     setPreviewAppearance(nextApp);
     await store.applyWebcamSelfAvatar({
       facePngDataUrl: pngDataUrl,
@@ -884,13 +904,21 @@ export function MocapStudioView() {
             <select
               data-testid="mocap-preview-avatar-select"
               aria-label="Preview Avatar Style"
-              value={previewModelAsset ? `model:${previewModelAsset}` : avatarPresetKey}
+              value={
+                previewModelSource?.kind === 'project'
+                  ? `model:${previewModelSource.path}`
+                  : previewModelSource?.kind === 'builtin'
+                    ? `builtin:${previewModelSource.key}`
+                    : avatarPresetKey
+              }
               onChange={(e) => {
                 const k = e.target.value;
                 if (k.startsWith('model:')) {
-                  setPreviewModelAsset(k.slice(6));
+                  setPreviewModelSource({ kind: 'project', path: k.slice(6) });
+                } else if (k.startsWith('builtin:')) {
+                  setPreviewModelSource({ kind: 'builtin', key: k.slice(8) });
                 } else {
-                  setPreviewModelAsset(null);
+                  setPreviewModelSource(null);
                   setAvatarPresetKey(k);
                   const p = AVATAR_PRESETS[k];
                   if (p) setPreviewAppearance(p.appearance);
@@ -898,6 +926,11 @@ export function MocapStudioView() {
               }}
               style={{ fontSize: 12 }}
             >
+              <optgroup label="High-End 3D Character Templates">
+                {Object.entries(BUILTIN_GLB_AVATARS).map(([k, m]) => (
+                  <option key={k} value={`builtin:${k}`}>{m.label}</option>
+                ))}
+              </optgroup>
               {models3d.filter((m) => /\.(glb|gltf|vrm)$/i.test(m)).length > 0 && (
                 <optgroup label="Project 3D Characters (.glb)">
                   {models3d
