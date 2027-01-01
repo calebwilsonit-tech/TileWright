@@ -170,16 +170,21 @@ export class MocapTracker {
     if (mode === 'body') {
       this.options.trackBody = true;
       this.options.trackFace = false;
+      this.options.trackHands = true;
       this.failedModels.delete('body');
+      this.failedModels.delete('hands');
     } else if (mode === 'face') {
       this.options.trackBody = false;
       this.options.trackFace = true;
+      this.options.trackHands = false;
       this.failedModels.delete('face');
     } else {
       this.options.trackBody = true;
       this.options.trackFace = true;
+      this.options.trackHands = true;
       this.failedModels.delete('body');
       this.failedModels.delete('face');
+      this.failedModels.delete('hands');
     }
     void this.maybeLazyLoadModels().catch(() => undefined);
   }
@@ -714,6 +719,8 @@ export class MocapTracker {
     let faceMatrix: Float32Array | number[] | undefined;
     let leftHand2d: Landmark3D[] | undefined;
     let rightHand2d: Landmark3D[] | undefined;
+    let leftHandWorld: Landmark3D[] | undefined;
+    let rightHandWorld: Landmark3D[] | undefined;
 
     if (this.options.trackBody && this.poseLandmarker) {
       const res = this.poseLandmarker.detectForVideo(video, timestampMs);
@@ -739,10 +746,42 @@ export class MocapTracker {
     if (this.options.trackHands && this.handLandmarker) {
       const res = this.handLandmarker.detectForVideo(video, timestampMs);
       if (res.landmarks) {
+        const pL = pose2d?.[15];
+        const pR = pose2d?.[16];
+        const usePoseMatch = Boolean(pL && pR && (pL.visibility ?? 0.5) > 0.25 && (pR.visibility ?? 0.5) > 0.25);
         res.landmarks.forEach((hand, i) => {
-          const side = res.handedness?.[i]?.[0]?.categoryName;
-          if (side === 'Left') leftHand2d = hand as Landmark3D[];
-          else rightHand2d = hand as Landmark3D[];
+          const h2 = hand as Landmark3D[];
+          const hw = res.worldLandmarks?.[i] as Landmark3D[] | undefined;
+          let isAvatarLeft: boolean;
+          if (usePoseMatch && h2[0]) {
+            // Match each detected hand wrist to the closer pose wrist (when within reasonable proximity) so mirror & handedness never conflict.
+            const dL = Math.hypot(h2[0].x - pL!.x, h2[0].y - pL!.y);
+            const dR = Math.hypot(h2[0].x - pR!.x, h2[0].y - pR!.y);
+            if (Math.min(dL, dR) < 0.2) {
+              const anatomicalLeft = dL <= dR;
+              isAvatarLeft = this.options.mirror ? !anatomicalLeft : anatomicalLeft;
+            } else {
+              const side = res.handedness?.[i]?.[0]?.categoryName;
+              isAvatarLeft = this.options.mirror ? side === 'Left' : side === 'Right';
+            }
+          } else {
+            // MediaPipe HandLandmarker assumes a mirrored selfie image, so "Left" in raw camera frames is anatomical right.
+            const side = res.handedness?.[i]?.[0]?.categoryName;
+            isAvatarLeft = this.options.mirror ? side === 'Left' : side === 'Right';
+          }
+          if (isAvatarLeft && !leftHand2d) {
+            leftHand2d = h2;
+            leftHandWorld = hw;
+          } else if (!isAvatarLeft && !rightHand2d) {
+            rightHand2d = h2;
+            rightHandWorld = hw;
+          } else if (!leftHand2d) {
+            leftHand2d = h2;
+            leftHandWorld = hw;
+          } else if (!rightHand2d) {
+            rightHand2d = h2;
+            rightHandWorld = hw;
+          }
         });
       }
     }
@@ -764,6 +803,8 @@ export class MocapTracker {
       faceMatrix,
       leftHand2d,
       rightHand2d,
+      leftHandWorld,
+      rightHandWorld,
       mirror: this.options.mirror,
       upperBodyOnly: this.options.upperBodyOnly,
       smoothing: this.options.smoothing,

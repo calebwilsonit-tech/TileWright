@@ -74,6 +74,9 @@ export interface RetargetInput {
   faceMatrix?: Float32Array | number[];
   leftHand2d?: Landmark3D[];
   rightHand2d?: Landmark3D[];
+  /** Optional 21-point 3D metric hand landmarks from MediaPipe HandLandmarker.worldLandmarks. */
+  leftHandWorld?: Landmark3D[];
+  rightHandWorld?: Landmark3D[];
   mirror: boolean;
   upperBodyOnly: boolean;
   smoothing: number;
@@ -221,17 +224,148 @@ export class MocapRetargeter {
     vW.z = vE.z + fZ;
   }
 
+  /**
+   * Calibrate MediaPipe's compressed [0.15..0.55] ARKit blendshape scores into expressive [0..1] weights
+   * with a small resting noise floor and smooth concave gain so smiles, brows, jaw, and blinks read clearly.
+   */
+  private calibrateBlendshape(name: string, rawVal: number): number {
+    const v = clamp(rawVal, 0, 1);
+    const floor = 0.02;
+    if (v <= floor) return 0;
+    const norm = (v - floor) / (1 - floor);
+    const power = name.startsWith('eyeBlink') ? 1.45 : name === 'jawOpen' ? 1.5 : name.startsWith('eyeLook') ? 1.35 : 1.6;
+    return clamp(1 - Math.pow(1 - norm, power), 0, 1);
+  }
+
   private smoothBlendshape(name: string, val: number, t: number, smoothing: number): number {
-    if (smoothing <= 0.01) return clamp(val, 0, 1);
+    const calibrated = this.calibrateBlendshape(name, val);
+    if (smoothing <= 0.01) return calibrated;
+    const isFast = name.startsWith('eyeBlink') || name === 'jawOpen' || name.startsWith('eyeWide');
+    const minCutoff = (isFast ? 3.2 : 1.8) + (1 - smoothing) * (isFast ? 7.5 : 5.5);
+    const beta = isFast ? 0.65 : 0.35;
     let f = this.bsFilters.get(name);
     if (!f) {
-      const minCutoff = 1.2 + (1 - smoothing) * 4.5;
-      f = new OneEuroFilter(minCutoff, 0.25);
+      f = new OneEuroFilter(minCutoff, beta);
       this.bsFilters.set(name, f);
     } else {
-      f.minCutoff = 1.2 + (1 - smoothing) * 4.5;
+      f.minCutoff = minCutoff;
+      f.beta = beta;
     }
-    return clamp(f.filter(val, t), 0, 1);
+    return clamp(f.filter(calibrated, t), 0, 1);
+  }
+
+  /**
+   * Solve true 3-DOF hand orientation (palm up/down/camera/sideways + forearm pronation twist)
+   * AND all 15 individual finger bones from MediaPipe's 21-point HandLandmarker landmarks.
+   */
+  private solveHandAndFingers(
+    side: 'left' | 'right',
+    handWorld: Landmark3D[] | undefined,
+    hand2d: Landmark3D[] | undefined,
+    mirror: boolean,
+    t: number,
+    smoothing: number,
+    stability: number,
+    worldQuats: Map<HumanoidBoneName, THREE.Quaternion>,
+    bones: Partial<Record<HumanoidBoneName, QuatTuple>>,
+  ): void {
+    const lms = handWorld && handWorld.length >= 21 ? handWorld : hand2d && hand2d.length >= 21 ? hand2d : null;
+    if (!lms) return;
+    const isWorld = Boolean(handWorld && handWorld.length >= 21);
+    const pt = (idx: number): THREE.Vector3 => {
+      const lm = lms[idx]!;
+      return isWorld
+        ? this.lmToVec(lm, mirror)
+        : new THREE.Vector3(mirror ? -(lm.x - 0.5) : lm.x - 0.5, -(lm.y - 0.5), -lm.z);
+    };
+
+    const vWrist = pt(0);
+    const vIndexMcp = pt(5);
+    const vMidMcp = pt(9);
+    const vPinkyMcp = pt(17);
+
+    // Canonical hand basis: Y = wrist-up (opposite of hand->middle), Z = pinky->index (thumb-side forward), X = Y x Z.
+    const up = vWrist.clone().sub(vMidMcp);
+    const across = vIndexMcp.clone().sub(vPinkyMcp);
+    if (up.lengthSq() < 1e-8 || across.lengthSq() < 1e-8) return;
+    up.normalize();
+    const xAxis = new THREE.Vector3().crossVectors(up, across);
+    if (xAxis.lengthSq() < 1e-8) return;
+    xAxis.normalize();
+    const zAxis = new THREE.Vector3().crossVectors(xAxis, up).normalize();
+    const handTargetWorldQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, zAxis));
+
+    const lowerArmName: HumanoidBoneName = side === 'left' ? 'leftLowerArm' : 'rightLowerArm';
+    const handName: HumanoidBoneName = side === 'left' ? 'leftHand' : 'rightHand';
+    let forearmWorldQ = worldQuats.get(lowerArmName)?.clone() ?? new THREE.Quaternion();
+
+    // Smooth 3-DOF hand orientation first (full spike-rejection & smoothing), then share 40% of the smoothed Y-twist onto lowerArm.
+    const handLocalRaw = forearmWorldQ.clone().invert().multiply(handTargetWorldQ).normalize();
+    const handSmoothed = this.smoothBone(handName, handLocalRaw, t, smoothing * 0.55, stability * 0.45, 0.95);
+    let finalHandLocal = handSmoothed.clone();
+
+    if (bones[lowerArmName]) {
+      const twistSq = handSmoothed.y * handSmoothed.y + handSmoothed.w * handSmoothed.w;
+      if (twistSq > 1e-6) {
+        const twistQ = new THREE.Quaternion(0, handSmoothed.y, 0, handSmoothed.w).normalize();
+        if (twistQ.w < 0) twistQ.set(-twistQ.x, -twistQ.y, -twistQ.z, -twistQ.w);
+        const partialTwist = new THREE.Quaternion().slerp(twistQ, 0.4);
+        const prevForearmLocal = new THREE.Quaternion(...bones[lowerArmName]!);
+        const twistedForearmLocal = prevForearmLocal.multiply(partialTwist).normalize();
+        bones[lowerArmName] = toQuatTuple(twistedForearmLocal);
+        forearmWorldQ = forearmWorldQ.multiply(partialTwist).normalize();
+        worldQuats.set(lowerArmName, forearmWorldQ);
+        finalHandLocal = partialTwist.clone().invert().multiply(handSmoothed).normalize();
+      }
+    }
+
+    bones[handName] = toQuatTuple(finalHandLocal);
+    const handWorldQ = forearmWorldQ.clone().multiply(finalHandLocal).normalize();
+    worldQuats.set(handName, handWorldQ);
+
+    // Solve all 5 fingers (3 phalanges each = 15 bones per hand) in parent-bone space.
+    const S = side === 'left' ? 'left' : 'right';
+    const chains: [HumanoidBoneName, number, number][][] = [
+      [
+        [`${S}ThumbMetacarpal` as HumanoidBoneName, 1, 2],
+        [`${S}ThumbProximal` as HumanoidBoneName, 2, 3],
+        [`${S}ThumbDistal` as HumanoidBoneName, 3, 4],
+      ],
+      [
+        [`${S}IndexProximal` as HumanoidBoneName, 5, 6],
+        [`${S}IndexIntermediate` as HumanoidBoneName, 6, 7],
+        [`${S}IndexDistal` as HumanoidBoneName, 7, 8],
+      ],
+      [
+        [`${S}MiddleProximal` as HumanoidBoneName, 9, 10],
+        [`${S}MiddleIntermediate` as HumanoidBoneName, 10, 11],
+        [`${S}MiddleDistal` as HumanoidBoneName, 11, 12],
+      ],
+      [
+        [`${S}RingProximal` as HumanoidBoneName, 13, 14],
+        [`${S}RingIntermediate` as HumanoidBoneName, 14, 15],
+        [`${S}RingDistal` as HumanoidBoneName, 15, 16],
+      ],
+      [
+        [`${S}LittleProximal` as HumanoidBoneName, 17, 18],
+        [`${S}LittleIntermediate` as HumanoidBoneName, 18, 19],
+        [`${S}LittleDistal` as HumanoidBoneName, 19, 20],
+      ],
+    ];
+
+    for (const chain of chains) {
+      let parentW = handWorldQ;
+      for (const [boneName, a, b] of chain) {
+        const dirW = pt(b).sub(pt(a));
+        if (dirW.lengthSq() < 1e-8) continue;
+        dirW.normalize();
+        const dirInParent = dirW.applyQuaternion(parentW.clone().invert()).normalize();
+        const localQ = new THREE.Quaternion().setFromUnitVectors(DOWN, dirInParent);
+        const smoothed = this.smoothBone(boneName, localQ, t, smoothing * 0.4, stability * 0.35, 0.95);
+        bones[boneName] = toQuatTuple(smoothed);
+        parentW = parentW.clone().multiply(smoothed).normalize();
+      }
+    }
   }
 
   /** Convert MediaPipe world landmark into avatar 3D space (+X = avatar left, +Y = up, +Z = forward). */
@@ -397,14 +531,17 @@ export class MocapRetargeter {
 
       const confOf = (a: number, b: number): number => Math.min(pw[a]?.visibility ?? 0.9, pw[b]?.visibility ?? 0.9);
 
-      // Arms (with visibility gating + enhanced forward/back depth!)
+      // Arms (with visibility gating + enhanced forward/back depth!).
+      // Skip 2-DOF pose wrist->index hand solve when 21-point HandLandmarker data is present so it never collides on the same QuatSmoother.
+      const hasLeftHand3D = Boolean((input.leftHandWorld && input.leftHandWorld.length >= 21) || (input.leftHand2d && input.leftHand2d.length >= 21));
+      const hasRightHand3D = Boolean((input.rightHandWorld && input.rightHandWorld.length >= 21) || (input.rightHand2d && input.rightHand2d.length >= 21));
       const lUpperW = solveLimb('leftUpperArm', chestWorldQ, vLS, vLE, confOf(iLS, iLE));
       const lLowerW = solveLimb('leftLowerArm', lUpperW, vLE, vLW, confOf(iLE, iLW));
-      solveLimb('leftHand', lLowerW, vLW, vLI, confOf(iLW, iLI));
+      if (!hasLeftHand3D) solveLimb('leftHand', lLowerW, vLW, vLI, confOf(iLW, iLI));
 
       const rUpperW = solveLimb('rightUpperArm', chestWorldQ, vRS, vRE, confOf(iRS, iRE));
       const rLowerW = solveLimb('rightLowerArm', rUpperW, vRE, vRW, confOf(iRE, iRW));
-      solveLimb('rightHand', rLowerW, vRW, vRI, confOf(iRW, iRI));
+      if (!hasRightHand3D) solveLimb('rightHand', rLowerW, vRW, vRI, confOf(iRW, iRI));
 
       // Legs (skip or keep neutral when upperBodyOnly is enabled)
       if (!upperBodyOnly) {
@@ -516,7 +653,7 @@ export class MocapRetargeter {
           const rawRoll = Math.atan2(lEye.y - rEye.y, lEye.x - rEye.x);
           // Wrap near 0 since in 2D image lEye.x > rEye.x for facing camera
           const rollAdj = Math.atan2(Math.sin(rawRoll), Math.cos(rawRoll));
-          const roll = clamp((mirror ? -rollAdj : rollAdj) * 0.9 * sens, -0.75, 0.75);
+          const roll = clamp((mirror ? rollAdj : -rollAdj) * 0.9 * sens, -0.75, 0.75);
 
           this.lastHeadEuler.set(pitch, yaw, roll, 'YXZ');
           const cal = this.calibration;
@@ -563,10 +700,11 @@ export class MocapRetargeter {
 
       // Convert MediaPipe camera face euler to avatar head local euler with responsive gain.
       // Both MediaPipe facialTransformationMatrixes and avatar head bones are right-handed (+Y up, +Z forward):
-      // looking up tilts +Z toward +Y (negative X rotation), looking down tilts +Z toward -Y (positive X rotation).
+      // looking up tilts +Z toward +Y (negative X), looking down tilts +Z toward -Y (positive X);
+      // tilting head toward viewer-left (-X) rotates +Y toward -X (+Z rotation), which mirrors to -e.z when mirror=true.
       const pitch = clamp(e.x * sens, -0.95, 0.95);
       const yaw = clamp((mirror ? -e.y : e.y) * sens, -1.25, 1.25);
-      const roll = clamp((mirror ? e.z : -e.z) * sens, -0.85, 0.85);
+      const roll = clamp((mirror ? -e.z : e.z) * sens, -0.85, 0.85);
       this.lastHeadEuler.set(pitch, yaw, roll, 'YXZ');
 
       const cal = this.calibration;
@@ -582,6 +720,15 @@ export class MocapRetargeter {
       bones.neck = toQuatTuple(neckQ);
       bones.head = toQuatTuple(headQ);
       confidence = Math.max(confidence, 0.9);
+    }
+
+    // 3b. Full 3-DOF hand orientation & 30 individual finger bones from MediaPipe HandLandmarker
+    const handStability = input.stability ?? 0.6;
+    if (input.leftHandWorld || input.leftHand2d) {
+      this.solveHandAndFingers('left', input.leftHandWorld, input.leftHand2d, mirror, t, smoothing, handStability, worldQuats, bones);
+    }
+    if (input.rightHandWorld || input.rightHand2d) {
+      this.solveHandAndFingers('right', input.rightHandWorld, input.rightHand2d, mirror, t, smoothing, handStability, worldQuats, bones);
     }
 
     // 4. Record sliding history & evaluate high-level gestures & expressions

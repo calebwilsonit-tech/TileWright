@@ -7,7 +7,8 @@ import { makeHumanoidAppearance, type HairStyle3D, type HumanoidAppearance } fro
  * Both the built-in stylized 3D Humanoid Avatar and imported GLTF/GLB/VRM models
  * implement `HumanoidPoseTarget` so mocap clips and live webcam tracking work identically on both!
  */
-export type HumanoidBoneName =
+/** Core 17 humanoid body/head bones shared by ProceduralHumanoidAvatar and imported GLB/VRM models. */
+export type HumanoidBodyBoneName =
   | 'hips'
   | 'spine'
   | 'chest'
@@ -25,6 +26,41 @@ export type HumanoidBoneName =
   | 'rightUpperLeg'
   | 'rightLowerLeg'
   | 'rightFoot';
+
+/** Individual 30 finger phalanx bones (3 joints × 5 fingers × 2 hands) for full hand & finger mocap. */
+export type HumanoidFingerBoneName =
+  | 'leftThumbMetacarpal'
+  | 'leftThumbProximal'
+  | 'leftThumbDistal'
+  | 'leftIndexProximal'
+  | 'leftIndexIntermediate'
+  | 'leftIndexDistal'
+  | 'leftMiddleProximal'
+  | 'leftMiddleIntermediate'
+  | 'leftMiddleDistal'
+  | 'leftRingProximal'
+  | 'leftRingIntermediate'
+  | 'leftRingDistal'
+  | 'leftLittleProximal'
+  | 'leftLittleIntermediate'
+  | 'leftLittleDistal'
+  | 'rightThumbMetacarpal'
+  | 'rightThumbProximal'
+  | 'rightThumbDistal'
+  | 'rightIndexProximal'
+  | 'rightIndexIntermediate'
+  | 'rightIndexDistal'
+  | 'rightMiddleProximal'
+  | 'rightMiddleIntermediate'
+  | 'rightMiddleDistal'
+  | 'rightRingProximal'
+  | 'rightRingIntermediate'
+  | 'rightRingDistal'
+  | 'rightLittleProximal'
+  | 'rightLittleIntermediate'
+  | 'rightLittleDistal';
+
+export type HumanoidBoneName = HumanoidBodyBoneName | HumanoidFingerBoneName;
 
 export type QuatTuple = [number, number, number, number]; // [x, y, z, w]
 
@@ -519,7 +555,7 @@ export class ProceduralHumanoidAvatar implements HumanoidPoseTarget {
 /**
  * Bone name aliases for automatic retargeting onto imported GLTF / GLB / VRM / Mixamo / ReadyPlayerMe / Meshy / Tripo / Godot avatars.
  */
-const BONE_PATTERNS: Record<HumanoidBoneName, RegExp[]> = {
+const BONE_PATTERNS: Record<HumanoidBodyBoneName, RegExp[]> = {
   hips: [/^mixamorig:?hips$/i, /^hips$/i, /^pelvis$/i, /j_bip_c_hips/i, /^root_hips$/i, /^cc_base_hip$/i, /hip/i],
   spine: [/^mixamorig:?spine$/i, /^spine$/i, /^spine_?0?1$/i, /j_bip_c_spine/i, /^cc_base_waist$/i],
   chest: [/^mixamorig:?spine2$/i, /^mixamorig:?spine1$/i, /^chest$/i, /^upperchest$/i, /^spine_?0?2$/i, /j_bip_c_chest/i, /^cc_base_spine02$/i],
@@ -538,6 +574,44 @@ const BONE_PATTERNS: Record<HumanoidBoneName, RegExp[]> = {
   rightLowerLeg: [/^mixamorig:?rightleg$/i, /^rightlowerleg$/i, /^shin[_.]?r$/i, /^calf[_.]?r$/i, /j_bip_r_lowerleg/i, /right_?calf/i, /r_calf/i],
   rightFoot: [/^mixamorig:?rightfoot$/i, /^rightfoot$/i, /^foot[_.]?r$/i, /j_bip_r_foot/i, /right_?foot/i, /r_foot/i],
 };
+
+function makeFingerPatterns(side: 'left' | 'right'): Partial<Record<HumanoidFingerBoneName, RegExp[]>> {
+  const S = side === 'left' ? 'left' : 'right';
+  const ch = side === 'left' ? 'l' : 'r';
+  const p = (finger: string, alt: string | null, seg: string, num: 1 | 2 | 3): RegExp[] => {
+    const fRe = alt ? `(?:${finger}|${alt})` : finger;
+    return [
+      new RegExp(`^${S}${finger}${seg}$`, 'i'),
+      new RegExp(`^(?:mixamorig\\d*:?)?${S}hand${fRe}${num}$`, 'i'),
+      new RegExp(`^cc_base_${ch}_${fRe}${num}$`, 'i'),
+      new RegExp(`j_bip_${ch}_${fRe}${num}`, 'i'),
+      new RegExp(`^${fRe}[_.]?0?${num}[_.]?${ch}$`, 'i'),
+      new RegExp(`^${S}[_.]?${fRe}[_.]?(?:${seg}|0?${num})$`, 'i'),
+    ];
+  };
+  return {
+    [`${S}ThumbMetacarpal`]: p('Thumb', null, 'Metacarpal', 1),
+    [`${S}ThumbProximal`]: p('Thumb', null, 'Proximal', 2),
+    [`${S}ThumbDistal`]: p('Thumb', null, 'Distal', 3),
+    [`${S}IndexProximal`]: p('Index', null, 'Proximal', 1),
+    [`${S}IndexIntermediate`]: p('Index', null, 'Intermediate', 2),
+    [`${S}IndexDistal`]: p('Index', null, 'Distal', 3),
+    [`${S}MiddleProximal`]: p('Middle', null, 'Proximal', 1),
+    [`${S}MiddleIntermediate`]: p('Middle', null, 'Intermediate', 2),
+    [`${S}MiddleDistal`]: p('Middle', null, 'Distal', 3),
+    [`${S}RingProximal`]: p('Ring', null, 'Proximal', 1),
+    [`${S}RingIntermediate`]: p('Ring', null, 'Intermediate', 2),
+    [`${S}RingDistal`]: p('Ring', null, 'Distal', 3),
+    [`${S}LittleProximal`]: p('Little', 'Pinky', 'Proximal', 1),
+    [`${S}LittleIntermediate`]: p('Little', 'Pinky', 'Intermediate', 2),
+    [`${S}LittleDistal`]: p('Little', 'Pinky', 'Distal', 3),
+  } as Partial<Record<HumanoidFingerBoneName, RegExp[]>>;
+}
+
+const FINGER_BONE_PATTERNS: Record<HumanoidFingerBoneName, RegExp[]> = {
+  ...makeFingerPatterns('left'),
+  ...makeFingerPatterns('right'),
+} as Record<HumanoidFingerBoneName, RegExp[]>;
 
 /**
  * Wraps any imported GLB / GLTF / VRM scene root, auto-normalizes its scale & grounding
@@ -618,27 +692,31 @@ export class GltfHumanoidAdapter implements HumanoidPoseTarget {
 
     // Priority-ordered bone matching: exact canonical names always beat loose fallback regexes.
     const usedBones = new Set<THREE.Object3D>();
-    for (const [canonical, regexes] of Object.entries(BONE_PATTERNS) as [HumanoidBoneName, RegExp[]][]) {
-      let bestBone: THREE.Object3D | null = null;
-      let bestRank = Infinity;
-      for (const boneObj of allBones) {
-        if (usedBones.has(boneObj)) continue;
-        const clean = boneObj.name.trim();
-        const rank = regexes.findIndex((rx) => rx.test(clean));
-        if (rank !== -1 && rank < bestRank) {
-          bestRank = rank;
-          bestBone = boneObj;
-          if (rank === 0) break;
+    const matchTable = (entries: [HumanoidBoneName, RegExp[]][], recordCore: boolean): void => {
+      for (const [canonical, regexes] of entries) {
+        let bestBone: THREE.Object3D | null = null;
+        let bestRank = Infinity;
+        for (const boneObj of allBones) {
+          if (usedBones.has(boneObj)) continue;
+          const clean = boneObj.name.trim();
+          const rank = regexes.findIndex((rx) => rx.test(clean));
+          if (rank !== -1 && rank < bestRank) {
+            bestRank = rank;
+            bestBone = boneObj;
+            if (rank === 0) break;
+          }
+        }
+        if (bestBone) {
+          usedBones.add(bestBone);
+          this.boneMap.set(canonical, bestBone);
+          this.restQuats.set(canonical, bestBone.quaternion.clone());
+          if (recordCore) this.foundBones.push(canonical);
+          if (canonical === 'hips') this.restHipsPos.copy(bestBone.position);
         }
       }
-      if (bestBone) {
-        usedBones.add(bestBone);
-        this.boneMap.set(canonical, bestBone);
-        this.restQuats.set(canonical, bestBone.quaternion.clone());
-        this.foundBones.push(canonical);
-        if (canonical === 'hips') this.restHipsPos.copy(bestBone.position);
-      }
-    }
+    };
+    matchTable(Object.entries(BONE_PATTERNS) as [HumanoidBoneName, RegExp[]][], true);
+    matchTable(Object.entries(FINGER_BONE_PATTERNS) as [HumanoidBoneName, RegExp[]][], false);
 
     this.foundMorphCount = morphCount;
     this.foundMorphNames = [...uniqueMorphs].sort();

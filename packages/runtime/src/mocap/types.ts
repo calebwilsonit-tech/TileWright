@@ -72,7 +72,7 @@ export function defaultMocapOptions(partial: Partial<MocapTrackOptions> = {}): M
   return {
     trackBody: true,
     trackFace: true,
-    trackHands: false,
+    trackHands: true,
     mirror: true,
     upperBodyOnly: false,
     smoothing: 0.45,

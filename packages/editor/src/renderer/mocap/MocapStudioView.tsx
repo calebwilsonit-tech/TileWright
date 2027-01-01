@@ -164,7 +164,7 @@ export function MocapStudioView() {
       }
       // Apply live pose to 3D avatar preview if not currently playing back a recorded clip
       if (!clipPlayingRef.current && avatarRef.current) {
-        avatarRef.current.applyPose(f.pose, { body: trackBody, face: trackFace, rootMotion: true });
+        avatarRef.current.applyPose(f.pose, { body: trackBody || trackHands, face: trackFace, rootMotion: true });
       }
       // Throttle React telemetry re-renders to ~15fps so UI stays buttery smooth
       const now = performance.now();
@@ -376,14 +376,17 @@ export function MocapStudioView() {
     if (mode === 'body') {
       setTrackBody(true);
       setTrackFace(false);
+      setTrackHands(true);
       setRecordMicAudio(false);
     } else if (mode === 'face') {
       setTrackBody(false);
       setTrackFace(true);
+      setTrackHands(false);
       setRecordMicAudio(true);
     } else {
       setTrackBody(true);
       setTrackFace(true);
+      setTrackHands(true);
     }
   };
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { compositeFrame, type SpriteData } from '../sprites';
-import type { HumanoidBoneName, HumanoidPoseData, HumanoidPoseTarget } from './humanoid-rig';
+import type { HumanoidBodyBoneName, HumanoidBoneName, HumanoidPoseData, HumanoidPoseTarget } from './humanoid-rig';
 import { makeMaterial3D, makeSpriteRig3D, type Material3D, type SpriteRig3DConfig } from './types';
 
 export interface RgbaImage2D {
@@ -19,7 +19,7 @@ export const SPRITE_RIG_3D_TIPS: readonly string[] = [
   'Once generated, your 2D character automatically works with live AI Webcam Mocap, 3D Animator clips (Aim Gun, Walk, Wave), Bone Sockets (hold 3D weapons!), and 1-click Export to .GLB!',
 ];
 
-const BONE_ORDER: readonly HumanoidBoneName[] = [
+const BONE_ORDER: readonly HumanoidBodyBoneName[] = [
   'hips',
   'spine',
   'chest',
@@ -39,7 +39,7 @@ const BONE_ORDER: readonly HumanoidBoneName[] = [
   'rightFoot',
 ];
 
-const BONE_PARENTS: Partial<Record<HumanoidBoneName, HumanoidBoneName>> = {
+const BONE_PARENTS: Partial<Record<HumanoidBodyBoneName, HumanoidBodyBoneName>> = {
   spine: 'hips',
   chest: 'spine',
   neck: 'chest',
@@ -491,7 +491,7 @@ export class InflatedSpriteAvatar implements HumanoidPoseTarget {
     const kneeY = hipY * 0.5;
     const footY = 0.06;
 
-    const worldJoints: Record<HumanoidBoneName, THREE.Vector3> = {
+    const worldJoints: Record<HumanoidBodyBoneName, THREE.Vector3> = {
       hips: new THREE.Vector3(0, hipY, 0),
       spine: new THREE.Vector3(0, spineY, 0),
       chest: new THREE.Vector3(0, chestY, 0),
@@ -531,7 +531,7 @@ export class InflatedSpriteAvatar implements HumanoidPoseTarget {
     }
 
     // 4. Anatomical region-aware smooth 4-bone Linear Blend Skinning!
-    const boneIndexOf = (n: HumanoidBoneName): number => BONE_ORDER.indexOf(n);
+    const boneIndexOf = (n: HumanoidBodyBoneName): number => BONE_ORDER.indexOf(n);
     const segments: Array<{ boneIdx: number; a: THREE.Vector3; b: THREE.Vector3; region: 'head' | 'torso' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg' }> = [
       { boneIdx: boneIndexOf('hips'), a: worldJoints.hips, b: worldJoints.spine, region: 'torso' },
       { boneIdx: boneIndexOf('spine'), a: worldJoints.spine, b: worldJoints.chest, region: 'torso' },

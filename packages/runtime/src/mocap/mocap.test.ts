@@ -152,8 +152,9 @@ describe('MocapRetargeter & Gestures', () => {
     expect(frame.pose.bones.leftUpperArm).toBeDefined();
     expect(frame.pose.bones.rightUpperArm).toBeDefined();
     expect(frame.pose.bones.leftUpperLeg).toBeDefined();
-    // Mirror mode swaps Left/Right eyeBlink
-    expect(frame.pose.blendshapes?.eyeBlinkRight).toBeCloseTo(0.9, 2);
+    // Mirror mode swaps Left/Right eyeBlink (calibrated curve boosts 0.9 -> ~0.96 while staying <= 1.0)
+    expect(frame.pose.blendshapes?.eyeBlinkRight).toBeGreaterThan(0.88);
+    expect(frame.pose.blendshapes?.eyeBlinkRight).toBeLessThanOrEqual(1);
     expect(frame.gestures.smile).toBe(true);
     expect(frame.gestures.jawOpen).toBe(true);
     expect(frame.gestures.handsUp).toBe(true);
@@ -259,6 +260,126 @@ describe('MocapRetargeter & Gestures', () => {
     p2Up[10] = { x: 0.485, y: 0.27, z: 0, visibility: 0.99 };
     const fbUp = fb.retarget({ t: 0.1, poseWorld: pwUp, pose2d: p2Up, mirror: true, upperBodyOnly: true, smoothing: 0 });
     expect(gazeFromFrame(fbUp).y).toBeGreaterThan(0.15);
+  });
+
+  it('tilts avatar head roll in the matching direction for both mirror modes, boosts subtle face expressions, and solves 3-DOF hand orientation + individual fingers', () => {
+    // 1. Head roll: tilting head toward viewer-left (-X) rotates +Y toward -X (+Z in MediaPipe).
+    // With mirror=true, avatar head tilts toward viewer-left (+X in avatar space -> -Z rotation -> top vector x > 0).
+    // With mirror=false, avatar head tilts toward avatar's right shoulder (-X in avatar space -> +Z rotation -> top vector x < 0).
+    const topFromFrame = (frame: ReturnType<MocapRetargeter['retarget']>): THREE.Vector3 => {
+      const qNeck = new THREE.Quaternion(...frame.pose.bones.neck!);
+      const qHead = new THREE.Quaternion(...frame.pose.bones.head!);
+      return new THREE.Vector3(0, 1, 0).applyQuaternion(qNeck.multiply(qHead));
+    };
+    const tiltViewerLeft = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 0, 0.35, 'YXZ')).elements;
+    const mirrorRoll = new MocapRetargeter().retarget({ t: 0.1, faceMatrix: tiltViewerLeft, mirror: true, upperBodyOnly: true, smoothing: 0, headSensitivity: 1 });
+    expect(topFromFrame(mirrorRoll).x).toBeGreaterThan(0.25);
+    const unmirrorRoll = new MocapRetargeter().retarget({ t: 0.1, faceMatrix: tiltViewerLeft, mirror: false, upperBodyOnly: true, smoothing: 0, headSensitivity: 1 });
+    expect(topFromFrame(unmirrorRoll).x).toBeLessThan(-0.25);
+
+    // 2. Perceptual expression calibration wakes up subtle MediaPipe scores while keeping neutral at 0.
+    const exprFrame = new MocapRetargeter().retarget({
+      t: 0.1,
+      faceBlendshapes: { mouthSmileLeft: 0.35, jawOpen: 0.3, browInnerUp: 0.01 },
+      mirror: false,
+      upperBodyOnly: true,
+      smoothing: 0,
+    });
+    expect(exprFrame.pose.blendshapes?.mouthSmileLeft).toBeGreaterThan(0.45);
+    expect(exprFrame.pose.blendshapes?.jawOpen).toBeGreaterThan(0.38);
+    expect(exprFrame.pose.blendshapes?.browInnerUp).toBe(0);
+
+    // 3. 3-DOF hand orientation + individual finger control (curled index finger vs straight middle finger).
+    const makeHandWorld = (palmTowardCamera: boolean, curlIndex: boolean): Landmark3D[] => {
+      const h: Landmark3D[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+      if (palmTowardCamera) {
+        // Right hand raised with palm facing camera (mirror=true -> avatar left hand):
+        // fingers point UP (-Y in MediaPipe), thumb/index toward viewer-right (+X in MediaPipe).
+        h[0] = { x: 0, y: 0, z: 0 }; // wrist
+        h[1] = { x: 0.03, y: -0.02, z: -0.01 };
+        h[2] = { x: 0.05, y: -0.04, z: -0.01 };
+        h[3] = { x: 0.06, y: -0.06, z: -0.01 };
+        h[4] = { x: 0.07, y: -0.08, z: -0.01 };
+        // Index
+        h[5] = { x: 0.03, y: -0.08, z: 0 };
+        h[6] = curlIndex ? { x: 0.03, y: -0.08, z: -0.04 } : { x: 0.03, y: -0.12, z: 0 };
+        h[7] = curlIndex ? { x: 0.03, y: -0.05, z: -0.04 } : { x: 0.03, y: -0.15, z: 0 };
+        h[8] = curlIndex ? { x: 0.03, y: -0.04, z: -0.01 } : { x: 0.03, y: -0.18, z: 0 };
+        // Middle (straight)
+        h[9] = { x: 0.0, y: -0.09, z: 0 };
+        h[10] = { x: 0.0, y: -0.13, z: 0 };
+        h[11] = { x: 0.0, y: -0.16, z: 0 };
+        h[12] = { x: 0.0, y: -0.19, z: 0 };
+        // Ring (straight)
+        h[13] = { x: -0.02, y: -0.085, z: 0 };
+        h[14] = { x: -0.02, y: -0.125, z: 0 };
+        h[15] = { x: -0.02, y: -0.155, z: 0 };
+        h[16] = { x: -0.02, y: -0.18, z: 0 };
+        // Little (straight)
+        h[17] = { x: -0.04, y: -0.075, z: 0 };
+        h[18] = { x: -0.04, y: -0.11, z: 0 };
+        h[19] = { x: -0.04, y: -0.135, z: 0 };
+        h[20] = { x: -0.04, y: -0.155, z: 0 };
+      } else {
+        // Hand pointing straight down, palm facing inward (canonical rest).
+        h[0] = { x: 0, y: 0, z: 0 };
+        h[5] = { x: 0, y: 0.08, z: -0.03 };
+        h[9] = { x: 0, y: 0.09, z: 0 };
+        h[17] = { x: 0, y: 0.08, z: 0.03 };
+      }
+      return h;
+    };
+
+    const handRetarget = new MocapRetargeter();
+    const openCam = handRetarget.retarget({
+      t: 0.1,
+      leftHandWorld: makeHandWorld(true, true),
+      mirror: true,
+      upperBodyOnly: true,
+      smoothing: 0,
+      stability: 0,
+    });
+    expect(openCam.pose.bones.leftHand).toBeDefined();
+    expect(openCam.pose.bones.leftIndexProximal).toBeDefined();
+    expect(openCam.pose.bones.leftMiddleProximal).toBeDefined();
+
+    // Left hand canonical palm normal is (-1, 0, 0) -> when palm faces camera, rotated palm normal points toward +Z!
+    const qHandCam = new THREE.Quaternion(...openCam.pose.bones.leftHand!);
+    const palmNormal = new THREE.Vector3(-1, 0, 0).applyQuaternion(qHandCam);
+    expect(palmNormal.z).toBeGreaterThan(0.85);
+
+    // Index finger curled strongly while middle finger stays nearly straight!
+    const qIdx = new THREE.Quaternion(...openCam.pose.bones.leftIndexProximal!);
+    const qMid = new THREE.Quaternion(...openCam.pose.bones.leftMiddleProximal!);
+    expect(qIdx.angleTo(new THREE.Quaternion())).toBeGreaterThan(0.9);
+    expect(qMid.angleTo(new THREE.Quaternion())).toBeLessThan(0.25);
+
+    // 4. Live-tracking integration: poseWorld + leftHandWorld together with default smoothing/stability
+    // must NOT collide on the same QuatSmoother or reject palm-facing-camera orientation!
+    const liveRetarget = new MocapRetargeter();
+    const pw = makeStandingLandmarks();
+    const handCam = makeHandWorld(true, true);
+    let lastLive = openCam;
+    for (let i = 0; i < 12; i++) {
+      lastLive = liveRetarget.retarget({
+        t: (i + 1) / 30,
+        poseWorld: pw,
+        leftHandWorld: handCam,
+        mirror: true,
+        upperBodyOnly: true,
+        smoothing: 0.45,
+        stability: 0.6,
+      });
+    }
+    const qHips = new THREE.Quaternion(...lastLive.pose.bones.hips!);
+    const qSpine = new THREE.Quaternion(...lastLive.pose.bones.spine!);
+    const qChest = new THREE.Quaternion(...lastLive.pose.bones.chest!);
+    const qLUpper = new THREE.Quaternion(...lastLive.pose.bones.leftUpperArm!);
+    const qLLower = new THREE.Quaternion(...lastLive.pose.bones.leftLowerArm!);
+    const qLHand = new THREE.Quaternion(...lastLive.pose.bones.leftHand!);
+    const liveHandWorldQ = qHips.multiply(qSpine).multiply(qChest).multiply(qLUpper).multiply(qLLower).multiply(qLHand);
+    const livePalmNormal = new THREE.Vector3(-1, 0, 0).applyQuaternion(liveHandWorldQ);
+    expect(livePalmNormal.z).toBeGreaterThan(0.75);
   });
 
   it('builds all 6 stylized avatar presets and auto-normalizes oversized imported GLTF models', () => {
@@ -711,7 +832,7 @@ describe('MocapTracker lazy landmarker loading, seek failure rejection & genuine
         queueMicrotask(() => emit(t > 0.05 ? 'error' : 'seeked'));
       },
     });
-    const t1 = new MocapTracker({ trackBody: true, trackFace: false });
+    const t1 = new MocapTracker({ trackBody: true, trackFace: false, trackHands: false });
     await expect(t1.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'broken', undefined, 10)).rejects.toThrow(/decode error/i);
     t1.dispose();
 
@@ -723,7 +844,7 @@ describe('MocapTracker lazy landmarker loading, seek failure rejection & genuine
         // never emit seeked for t > 0.05 -> timeout!
       },
     });
-    const t2 = new MocapTracker({ trackBody: true, trackFace: false });
+    const t2 = new MocapTracker({ trackBody: true, trackFace: false, trackHands: false });
     await expect(
       t2.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'stalled', undefined, 10, { seekTimeoutMs: 30 }),
     ).rejects.toThrow(/Timed out seeking/i);
@@ -751,7 +872,7 @@ describe('MocapTracker lazy landmarker loading, seek failure rejection & genuine
       onSeek: (_t, emit) => queueMicrotask(() => emit('seeked')),
     });
 
-    const tracker = new MocapTracker({ trackBody: true, trackFace: false });
+    const tracker = new MocapTracker({ trackBody: true, trackFace: false, trackHands: false });
     let stats: VideoTrackStats | null = null;
     const clip = await tracker.trackVideoFile(new Blob([new Uint8Array([1, 2, 3])]), 'lead-in-only', undefined, 10, {
       startSec: 1.0,

@@ -13,7 +13,7 @@ export interface Retarget {
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);
-/** Which mapped bone each limb bone points at. */
+/** Which mapped bone each limb or finger bone points at. */
 const TOWARDS: Partial<Record<HumanoidBoneName, HumanoidBoneName>> = {
   leftUpperArm: 'leftLowerArm',
   leftLowerArm: 'leftHand',
@@ -23,6 +23,26 @@ const TOWARDS: Partial<Record<HumanoidBoneName, HumanoidBoneName>> = {
   leftLowerLeg: 'leftFoot',
   rightUpperLeg: 'rightLowerLeg',
   rightLowerLeg: 'rightFoot',
+  leftThumbMetacarpal: 'leftThumbProximal',
+  leftThumbProximal: 'leftThumbDistal',
+  leftIndexProximal: 'leftIndexIntermediate',
+  leftIndexIntermediate: 'leftIndexDistal',
+  leftMiddleProximal: 'leftMiddleIntermediate',
+  leftMiddleIntermediate: 'leftMiddleDistal',
+  leftRingProximal: 'leftRingIntermediate',
+  leftRingIntermediate: 'leftRingDistal',
+  leftLittleProximal: 'leftLittleIntermediate',
+  leftLittleIntermediate: 'leftLittleDistal',
+  rightThumbMetacarpal: 'rightThumbProximal',
+  rightThumbProximal: 'rightThumbDistal',
+  rightIndexProximal: 'rightIndexIntermediate',
+  rightIndexIntermediate: 'rightIndexDistal',
+  rightMiddleProximal: 'rightMiddleIntermediate',
+  rightMiddleIntermediate: 'rightMiddleDistal',
+  rightRingProximal: 'rightRingIntermediate',
+  rightRingIntermediate: 'rightRingDistal',
+  rightLittleProximal: 'rightLittleIntermediate',
+  rightLittleIntermediate: 'rightLittleDistal',
 };
 
 /** `space` is the object the model hangs in; its axes are the ones a pose is written in. */
@@ -39,6 +59,29 @@ export function retargets(space: THREE.Object3D, bones: ReadonlyMap<HumanoidBone
     const way = place(to).sub(place(from));
     return way.lengthSq() < 1e-8 ? undefined : new THREE.Quaternion().setFromUnitVectors(way.normalize(), DOWN);
   };
+  /** Full 3-axis hand rest correction: aligns hand->middle to DOWN (0,-1,0) and little->index to FORWARD (0,0,1). */
+  const aimHand = (hand: THREE.Object3D, side: 'left' | 'right'): THREE.Quaternion | undefined => {
+    const mid = bones.get(`${side}MiddleProximal`);
+    const idx = bones.get(`${side}IndexProximal`);
+    const lit = bones.get(`${side}LittleProximal`);
+    if (mid && idx && lit) {
+      const up = place(hand).sub(place(mid));
+      const across = place(idx).sub(place(lit));
+      if (up.lengthSq() > 1e-8 && across.lengthSq() > 1e-8) {
+        up.normalize();
+        const xAxis = new THREE.Vector3().crossVectors(up, across);
+        if (xAxis.lengthSq() > 1e-8) {
+          xAxis.normalize();
+          const zAxis = new THREE.Vector3().crossVectors(xAxis, up).normalize();
+          // Model hand basis -> canonical identity basis: correction = R_model^-1.
+          const m = new THREE.Matrix4().makeBasis(xAxis, up, zAxis);
+          return new THREE.Quaternion().setFromRotationMatrix(m).invert();
+        }
+      }
+    }
+    const finger = mid ?? hand.children.find((c) => /middle/i.test(c.name)) ?? hand.children.find((c) => (c as THREE.Bone).isBone);
+    return finger ? aim(hand, finger) : undefined;
+  };
   const correction = (name: HumanoidBoneName): THREE.Quaternion => {
     let found = corrections.get(name);
     if (found) return found;
@@ -46,8 +89,9 @@ export function retargets(space: THREE.Object3D, bones: ReadonlyMap<HumanoidBone
     const next = TOWARDS[name] ? bones.get(TOWARDS[name]) : undefined;
     if (next) found = aim(bone, next);
     else if (name === 'leftHand' || name === 'rightHand') {
-      const finger = bone.children.find((c) => /middle/i.test(c.name)) ?? bone.children.find((c) => (c as THREE.Bone).isBone);
-      found = finger ? aim(bone, finger) : above(bone);
+      found = aimHand(bone, name === 'leftHand' ? 'left' : 'right') ?? above(bone);
+    } else if (name.endsWith('Distal')) {
+      found = above(bone);
     }
     found ??= new THREE.Quaternion();
     corrections.set(name, found);
