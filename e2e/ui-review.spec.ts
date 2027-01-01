@@ -81,20 +81,24 @@ for (const start of ['empty', 'world-3d-mocap']) {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await createProjectViaUi(page, 'Dock round trip', start);
       const size = async () => {
-        // Wait until Dockview's ResizeObserver finishes reflowing after a viewport or zoom change.
-        let prev = -1;
-        for (let attempt = 0; attempt < 10; attempt++) {
-          await page.waitForTimeout(120);
-          const cur = await id('viewport-3d-bar').evaluate((bar) => Math.round(bar.parentElement!.getBoundingClientRect().width));
-          if (cur > 0 && Math.abs(cur - prev) <= 1) break;
-          prev = cur;
-        }
-        const data = await id('viewport-3d-bar').evaluate((bar) => {
+        const read = () => id('viewport-3d-bar').evaluate((bar) => {
           const viewport = bar.parentElement!.getBoundingClientRect();
           const inspector = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
+          const dock = bar.closest('main')!.getBoundingClientRect();
           return { width: viewport.width, share: viewport.width / innerWidth, inspector: inspector.width / innerWidth,
+            settled: viewport.width > 0 && viewport.left >= dock.left - 1 && viewport.right <= inspector.left + 1 && Math.abs(inspector.right - dock.right) <= 1,
             rows: bar.clientHeight, overflow: bar.scrollWidth - bar.clientWidth };
         });
+        // A stable measurement can still belong to the previous window size. Wait for both docks to fit
+        // their new container before recording the width used as the round-trip baseline.
+        let data = await read();
+        let previous = data.settled ? data.width : -1;
+        await expect.poll(async () => {
+          data = await read();
+          const stable = data.settled && Math.abs(data.width - previous) <= 1;
+          previous = data.settled ? data.width : -1;
+          return stable;
+        }, { message: 'Dockview should settle within the resized workspace' }).toBe(true);
         expect(data.share, JSON.stringify(data)).toBeGreaterThan(0.53);
         expect(data.inspector).toBeLessThan(0.3);
         expect(data.rows).toBeLessThan(45);
