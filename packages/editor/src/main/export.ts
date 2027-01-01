@@ -1,12 +1,10 @@
 import { app, ipcMain } from 'electron';
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { crc32, deflateRaw } from 'node:zlib';
 import { webFileIndex, type ExportJob, type ExportResult } from '@tilewright/exporter';
-
-const run = promisify(execFile);
+import { writeWindowsZip } from './windows-archive';
 
 /** Dropped into every folder an export makes, so a later export may replace it (and never replaces anything else). */
 const MARKER = '.tilewright-export';
@@ -143,7 +141,12 @@ export function registerExport(deps: Deps): void {
 
   ipcMain.handle('export:build', async (e, job: ExportJob): Promise<ExportResult> => {
     const say = (text: string): void => {
-      if (!e.sender.isDestroyed()) e.sender.send('export:progress', text);
+      if (e.sender.isDestroyed()) return;
+      try {
+        e.sender.send('export:progress', text);
+      } catch {
+        // A reload or window close can drop progress notifications while an export is still running.
+      }
     };
     const web = job.platform === 'web';
     if (!web && job.platform !== process.platform) throw new Error('A game can only be exported for the kind of computer this editor is running on (Windows games are made on Windows, Linux games on Linux).');
@@ -203,9 +206,11 @@ export function registerExport(deps: Deps): void {
       let zip: string | null = zipPath;
       let zipProblem: string | undefined;
       try {
-        await fs.rm(zipPath, { force: true });
-        if (process.platform === 'win32') await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zipPath, '-C', target, '.'], { timeout: 10 * 60_000, windowsHide: true });
-        else await writeZip(zipPath, target, '', new Set([MARKER]));
+        if (process.platform === 'win32') await writeWindowsZip(zipPath, target, '.', say);
+        else {
+          await fs.rm(zipPath, { force: true });
+          await writeZip(zipPath, target, '', new Set([MARKER]));
+        }
       } catch (err) {
         zip = null;
         zipProblem = `The game was made, but the zip file could not be: ${err instanceof Error ? err.message : String(err)}`;
@@ -267,10 +272,11 @@ export function registerExport(deps: Deps): void {
     let zip: string | null = zipPath;
     let zipProblem: string | undefined;
     try {
-      await fs.rm(zipPath, { force: true });
-      // the Windows tar (bsdtar) writes zip files; a GNU tar earlier in PATH (from Git, say) cannot, so name it in full
-      if (process.platform === 'win32') await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zipPath, '-C', outRoot, job.folderName], { timeout: 10 * 60_000, windowsHide: true });
-      else await writeZip(zipPath, target, `${job.folderName}/`);
+      if (process.platform === 'win32') await writeWindowsZip(zipPath, outRoot, job.folderName, say);
+      else {
+        await fs.rm(zipPath, { force: true });
+        await writeZip(zipPath, target, `${job.folderName}/`);
+      }
     } catch (err) {
       zip = null;
       zipProblem = `The game was made, but the zip file could not be: ${err instanceof Error ? err.message : String(err)}`;
