@@ -327,7 +327,8 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
   const [author, setAuthor] = useState('');
   const [description, setDescription] = useState('');
   const [replace, setReplace] = useState('');
-  const [message, setMessage] = useState('');
+  const [status, setStatus] = useState<{ kind: 'saving' | 'saved' | 'error'; message: string }>();
+  const saving = useRef(false);
   if (!project) return null;
   const src = currentSource()!;
   const options: { value: string; label: string }[] =
@@ -349,97 +350,109 @@ function SaveSection({ lib, onSaved }: { lib: Library; onSaved(): void }) {
   const sameKind = lib.index.items.filter((i) => i.kind === kind);
 
   const save = async (): Promise<void> => {
-    if (name.trim().length === 0) return setMessage('Give it a name.');
-    if (picked.length === 0) return setMessage('Pick what to save.');
-    const info = { name, description, author, licence, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) };
-    let built: Built;
-    if (kind === 'tile' || kind === 'tileset') built = await buildTilePack(src, kind, info, picked.map(Number));
-    else if (kind === 'model') built = await buildModelPack(src, info, picked[0]!);
-    else if (kind === 'structure') built = await buildStructurePack(src, info, picked[0]!);
-    else if (kind === 'ui') built = buildUiPack(src, info, picked);
-    else if (kind === 'sound') built = await buildSoundPack(src, info, picked);
-    else if (kind === 'behaviour') {
-      const text = JSON.stringify(store.customBehaviors.filter((b) => picked.includes(b.name)));
-      const needs = guessBehaviourNeeds(text, store.components.map((c) => c.name), store.tables.map((t) => t.name));
-      built = await buildBehaviourPack(src, info, picked, needs);
-    } else built = await buildSpritePack(src, kind as 'character' | 'animation' | 'prop' | 'attachment', info, picked);
-    const item = await saveToLibrary(built, { id: replace || undefined, tags: info.tags });
-    setMessage(`Saved "${item.name}" (version ${item.current})${built.missing.length ? `. Missing from the project: ${built.missing.join(', ')}` : ''}.`);
-    setPicked([]);
-    setName('');
-    onSaved();
+    if (saving.current) return;
+    if (!name.trim()) return setStatus({ kind: 'error', message: 'Give it a name.' });
+    if (!picked.length) return setStatus({ kind: 'error', message: 'Pick what to save.' });
+    saving.current = true;
+    setStatus({ kind: 'saving', message: 'Saving to the library…' });
+    try {
+      const info = { name, description, author, licence, tags: tags.split(',').map((t) => t.trim()).filter(Boolean) };
+      let built: Built;
+      if (kind === 'tile' || kind === 'tileset') built = await buildTilePack(src, kind, info, picked.map(Number));
+      else if (kind === 'model') built = await buildModelPack(src, info, picked[0]!);
+      else if (kind === 'structure') built = await buildStructurePack(src, info, picked[0]!);
+      else if (kind === 'ui') built = buildUiPack(src, info, picked);
+      else if (kind === 'sound') built = await buildSoundPack(src, info, picked);
+      else if (kind === 'behaviour') {
+        const text = JSON.stringify(store.customBehaviors.filter((b) => picked.includes(b.name)));
+        const needs = guessBehaviourNeeds(text, store.components.map((c) => c.name), store.tables.map((t) => t.name));
+        built = await buildBehaviourPack(src, info, picked, needs);
+      } else built = await buildSpritePack(src, kind as 'character' | 'animation' | 'prop' | 'attachment', info, picked);
+      if (store.state.project !== project) throw new Error('The open project changed. Try saving the asset again.');
+      const item = await saveToLibrary(built, { id: replace || undefined, tags: info.tags });
+      setStatus({ kind: 'saved', message: `Saved "${item.name}" (version ${item.current})${built.missing.length ? `. Missing from the project: ${built.missing.join(', ')}` : ''}.` });
+      setPicked([]);
+      setName('');
+      onSaved();
+    } catch (error) {
+      setStatus({ kind: 'error', message: error instanceof Error ? error.message : 'The asset could not be saved.' });
+    } finally {
+      saving.current = false;
+    }
   };
 
   return (
-    <div className="library-save" data-testid="library-save">
+    <form className="library-save" data-testid="library-save" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <h3>Save to the library</h3>
-      <label className="field">
-        <span>What</span>
-        <select data-testid="library-save-kind" value={kind} onChange={(e) => { const next = e.target.value as PackKind; setKind(next); setPicked([]); setReplace(''); if (next === 'model') setLicence(''); }}>
-          {SAVE_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {PACK_KIND_LABELS[k]}
-            </option>
-          ))}
-        </select>
-      </label>
-      {kind === 'model' && <p className="hint">Choose a GLB with embedded resources (up to 16 MB). You can share its pack file directly.</p>}
-      <div className="library-picks" data-testid="library-picks">
-        {options.length === 0 && <span className="hint">The project has none of these yet.</span>}
-        {options.map((o) => (
-          <label key={o.value} className="pick">
-            <input type={single ? 'radio' : 'checkbox'} name={single ? "library-save-pick" : undefined} data-testid={`library-pick-${o.label}`} checked={picked.includes(o.value)} onChange={() => toggle(o.value)} /> {o.label}
-          </label>
-        ))}
-      </div>
-      <label className="field">
-        <span>Name</span>
-        <input data-testid="library-save-name" value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>Tags</span>
-        <input data-testid="library-save-tags" value={tags} placeholder="grass, forest" onChange={(e) => setTags(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>Licence</span>
-        <select data-testid="library-save-licence" value={licence} onChange={(e) => setLicence(e.target.value)}>
-          <option value="">Not specified</option>
-          <option value="CC0-1.0">CC0 (public domain)</option>
-          <option value="CC-BY-4.0">CC-BY (credit the author)</option>
-          <option value="CC-BY-NC-4.0">CC-BY-NC (credit, not for sale)</option>
-          <option value="free-for-any-game">Free to use in any game</option>
-          <option value="custom">Custom (explain in the description)</option>
-        </select>
-      </label>
-      <label className="field">
-        <span>Author</span>
-        <input data-testid="library-save-author" value={author} onChange={(e) => setAuthor(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>Notes</span>
-        <input data-testid="library-save-description" value={description} onChange={(e) => setDescription(e.target.value)} />
-      </label>
-      {sameKind.length > 0 && (
+      <fieldset disabled={status?.kind === 'saving'} className="library-save-fields">
         <label className="field">
-          <span>Save as</span>
-          <select data-testid="library-save-as" value={replace} onChange={(e) => setReplace(e.target.value)}>
-            <option value="">A new item</option>
-            {sameKind.map((i) => (
-              <option key={i.id} value={i.id}>
-                A new version of "{i.name}"
+          <span>What</span>
+          <select data-testid="library-save-kind" value={kind} onChange={(e) => { const next = e.target.value as PackKind; setKind(next); setPicked([]); setReplace(''); if (next === 'model') setLicence(''); }}>
+            {SAVE_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {PACK_KIND_LABELS[k]}
               </option>
             ))}
           </select>
         </label>
+        {kind === 'model' && <p className="hint">Choose a GLB with embedded resources (up to 16 MB). You can share its pack file directly.</p>}
+        <div className="library-picks" data-testid="library-picks">
+          {options.length === 0 && <span className="hint">The project has none of these yet.</span>}
+          {options.map((o) => (
+            <label key={o.value} className="pick">
+              <input type={single ? 'radio' : 'checkbox'} name={single ? "library-save-pick" : undefined} data-testid={`library-pick-${o.label}`} checked={picked.includes(o.value)} onChange={() => toggle(o.value)} /> {o.label}
+            </label>
+          ))}
+        </div>
+        <label className="field">
+          <span>Name</span>
+          <input data-testid="library-save-name" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Tags</span>
+          <input data-testid="library-save-tags" value={tags} placeholder="grass, forest" onChange={(e) => setTags(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Licence</span>
+          <select data-testid="library-save-licence" value={licence} onChange={(e) => setLicence(e.target.value)}>
+            <option value="">Not specified</option>
+            <option value="CC0-1.0">CC0 (public domain)</option>
+            <option value="CC-BY-4.0">CC-BY (credit the author)</option>
+            <option value="CC-BY-NC-4.0">CC-BY-NC (credit, not for sale)</option>
+            <option value="free-for-any-game">Free to use in any game</option>
+            <option value="custom">Custom (explain in the description)</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Author</span>
+          <input data-testid="library-save-author" value={author} onChange={(e) => setAuthor(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Notes</span>
+          <input data-testid="library-save-description" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        {sameKind.length > 0 && (
+          <label className="field">
+            <span>Save as</span>
+            <select data-testid="library-save-as" value={replace} onChange={(e) => setReplace(e.target.value)}>
+              <option value="">A new item</option>
+              {sameKind.map((i) => (
+                <option key={i.id} value={i.id}>
+                  A new version of "{i.name}"
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button type="submit" data-testid="library-save-go">
+          Save to the library
+        </button>
+      </fieldset>
+      {status?.kind === 'error' ? (
+        <p data-testid="library-save-message" className="warn" role="alert">{status.message}</p>
+      ) : (
+        <p data-testid="library-save-message" className="hint" role="status">{status?.message}</p>
       )}
-      <button data-testid="library-save-go" onClick={() => void save().catch((e) => setMessage((e as Error).message))}>
-        Save to the library
-      </button>
-      {message && (
-        <p data-testid="library-save-message" className="hint">
-          {message}
-        </p>
-      )}
-    </div>
+    </form>
   );
 }

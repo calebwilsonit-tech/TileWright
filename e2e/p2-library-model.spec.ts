@@ -9,14 +9,25 @@ test('a project GLB can be saved to the personal library and placed in a second 
   const { app, page, errors } = await launchEditor(undefined, { TILEWRIGHT_LIBRARY: path.join(temp, 'library') });
   try {
     const file = 'assets/models/rally-car.glb';
-    await createProjectViaUi(page, 'Model Library Source', 'desert-rally');
+    // Reuse the authored rally model without drawing the full rally level while saving it.
+    const bytes = await fs.readFile(new URL('../packages/editor/src/renderer/assets/models/rally-car.glb', import.meta.url));
+    await createProjectViaUi(page, 'Model Library Source', 'empty');
     const source = await page.evaluate(() => window.__store!.state.project!.dir);
-    const bytes = await fs.readFile(path.join(source, file));
+    await fs.mkdir(path.join(source, 'assets/models'), { recursive: true });
+    await fs.writeFile(path.join(source, file), bytes);
+    await page.evaluate(() => window.__store!.loadMocapAssets());
     await openPanel(page, 'Library');
     await page.getByTestId('library-save-kind').selectOption('model');
     await page.getByTestId('library-pick-rally-car.glb').check();
+    const save = page.getByTestId('library-save-go');
+    const feedback = page.getByTestId('library-save-message');
+    await save.click();
+    await expect(feedback).toHaveText('Give it a name.');
+    await expect(feedback).toHaveAttribute('role', 'alert');
     await page.getByTestId('library-save-name').fill('Library Rally Car');
-    await page.getByTestId('library-save-go').click();
+    await save.click();
+    await expect(feedback).toHaveText('Saved "Library Rally Car" (version 1).');
+    await expect(feedback).toHaveAttribute('role', 'status');
     await expect(page.getByTestId('library-item-library-rally-car')).toBeVisible();
 
     await page.evaluate(() => window.__store!.closeProject());
