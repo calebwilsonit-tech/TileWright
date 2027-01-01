@@ -10,6 +10,8 @@ import {
   World,
   boxAt,
   gridToScreen,
+  rotateBox,
+  rotateGrid,
   screenRect,
   screenToGrid,
   unrotateVec,
@@ -17,6 +19,7 @@ import {
   type Cell,
   type TileSet,
   type TransformIso,
+  type ViewRotation,
 } from '@tilewright/runtime';
 import { host, parsePoints } from '@tilewright/behaviors';
 import { objectLayerOf, type ObjectLayer } from '../model/layers';
@@ -48,7 +51,7 @@ export interface PlayState {
   runner: GameRunner;
   source: DomInputSource;
   session: PlaySession;
-  saved: { x: number; y: number; zoom: number; dzw: number; dzh: number; smoothing: number };
+  saved: { x: number; y: number; zoom: number; dzw: number; dzh: number; smoothing: number; view: ViewRotation };
   stepToken: number;
 }
 
@@ -262,7 +265,7 @@ export class ViewportController {
   frameMap(): void {
     const m = this.doc?.map;
     if (!m) return;
-    const c = gridToScreen(m.width / 2, m.height / 2, 0);
+    const c = gridToScreen(m.width / 2, m.height / 2, 0, this.renderer.iso);
     this.camera.snapTo(c);
     const needW = (m.width + m.height) * 32 + 160;
     const needH = (m.width + m.height) * 16 + 200;
@@ -323,7 +326,7 @@ export class ViewportController {
 
   focusCell(x: number, y: number): void {
     const h = this.doc?.map.inBounds(Math.floor(x), Math.floor(y)) ? cellTopHeight(this.doc.map, Math.floor(x), Math.floor(y)) : 0;
-    this.camera.snapTo(gridToScreen(x, y, h));
+    this.camera.snapTo(gridToScreen(x, y, h, this.renderer.iso));
     this.dirty = true;
   }
 
@@ -530,7 +533,7 @@ export class ViewportController {
   }
 
   private entityScreenRect(t: TransformIso, s: SpriteLike) {
-    return screenRect(boxAt(0, t.x, t.y, t.h, s.w, s.d, s.height), this.renderer.iso);
+    return screenRect(rotateBox(boxAt(0, t.x, t.y, t.h, s.w, s.d, s.height), this.renderer.iso), this.renderer.iso);
   }
 
   pickEntity(screen: { x: number; y: number }): string | null {
@@ -544,7 +547,8 @@ export class ViewportController {
       if (!t || !s || !this.objectUsable(e)) continue;
       const r = this.entityScreenRect(t, s);
       if (w.x < r.left - 4 || w.x > r.right + 4 || w.y < r.top - 4 || w.y > r.bottom + 4) continue;
-      const key = t.x + t.y + t.h * 0.01;
+      const rg = rotateGrid(t.x, t.y, this.renderer.iso);
+      const key = rg.x + rg.y + t.h * 0.01;
       if (!best || key > best.key) best = { id: e.id, key };
     }
     return best?.id ?? null;
@@ -764,7 +768,7 @@ export class ViewportController {
     }
     const project = store.state.project;
     const cam = this.camera;
-    const saved = { x: cam.x, y: cam.y, zoom: cam.zoom, dzw: cam.deadzoneW, dzh: cam.deadzoneH, smoothing: cam.smoothing };
+    const saved = { x: cam.x, y: cam.y, zoom: cam.zoom, dzw: cam.deadzoneW, dzh: cam.deadzoneH, smoothing: cam.smoothing, view: this.renderer.view };
     const autoPlay = store.autoPlay;
     store.autoPlay = null;
     const record = store.recordNext;
@@ -834,12 +838,15 @@ export class ViewportController {
     setCurrentPlay(null);
     const cam = this.camera;
     cam.bounds = null;
+    cam.clearShake();
     cam.x = p.saved.x;
     cam.y = p.saved.y;
     cam.zoom = p.saved.zoom;
     cam.deadzoneW = p.saved.dzw;
     cam.deadzoneH = p.saved.dzh;
     cam.smoothing = p.saved.smoothing;
+    if (this.renderer.view !== p.saved.view) this.renderer.setView(p.saved.view);
+    this.renderer.marks = [];
     this.renderer.focus = undefined;
     this.renderer.layerData = {};
     this.renderer.overlay.visible = true;

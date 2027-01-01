@@ -913,6 +913,8 @@ export class PlaySession {
     this.o.renderer.debugDepth = false;
     this.sim.profiler.enabled = false;
     this.profilerEl?.remove();
+    this.screensEl?.remove();
+    this.screensEl = null;
     this.fpsEl.remove();
     this.debugLayer.destroy({ children: true });
   }

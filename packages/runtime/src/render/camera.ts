@@ -71,6 +71,14 @@ export class Camera {
     this.shakeDecay = seconds > 0 ? amplitude / seconds : amplitude;
   }
 
+  /** Immediately stop any active camera shake and clear its offset. */
+  clearShake(): void {
+    this.shakeAmp = 0;
+    this.shakeDecay = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+  }
+
   /** Advance shake by one tick. Call once per simulation tick (or per frame). */
   update(dt: number): void {
     if (this.shakeAmp > 0) {

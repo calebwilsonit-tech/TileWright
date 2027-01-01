@@ -431,6 +431,14 @@ function moveInPlane(w: Work, box: Aabb, axis: number, delta: number): Aabb {
 
   if (b.state === 'ground') {
     const down = supportBelow(w, moved, b.stepDown + EPS);
+    if (b.pits === 'block' && w.frame.axis === 'z' && w.frame.sign === -1 && w.ctx.map && typeof down.by !== 'number') {
+      const cx = Math.floor((moved.x0 + moved.x1) / 2);
+      const cy = Math.floor((moved.y0 + moved.y1) / 2);
+      if (w.ctx.map.getFlags(cx, cy) & FLAG.PIT && w.ctx.map.getDeck(cx, cy) === 0) {
+        b.blockedTerrain = true;
+        return box;
+      }
+    }
     if (down.by !== null && down.dist <= b.stepDown && !(b.ledge === 'block' && !cornersSupported(w, moved))) {
       moved = shifted(moved, w.gi, w.frame.sign * down.dist);
       b.standingOn = typeof down.by === 'number' ? down.by : null;
@@ -447,14 +455,6 @@ function moveInPlane(w: Work, box: Aabb, axis: number, delta: number): Aabb {
       b.vx = v[0]!;
       b.vy = v[1]!;
       b.vz = v[2]!;
-    }
-    if (b.pits === 'block' && w.frame.axis === 'z' && w.ctx.map) {
-      const cx = Math.floor((moved.x0 + moved.x1) / 2);
-      const cy = Math.floor((moved.y0 + moved.y1) / 2);
-      if (w.ctx.map.getFlags(cx, cy) & FLAG.PIT && w.ctx.map.getDeck(cx, cy) === 0) {
-        b.blockedTerrain = true;
-        return box;
-      }
     }
   }
   return moved;

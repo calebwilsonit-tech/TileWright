@@ -55,6 +55,7 @@ export interface RendererOptions {
 
 /** A drawn sprite uploaded to the GPU: one texture per frame cut from a packed sheet. */
 interface SpriteSheetTextures {
+  base: Texture;
   atlas: Atlas;
   textures: Texture[];
   version: number;
@@ -693,17 +694,25 @@ export class IsoRenderer {
     return this.iso.view ?? 0;
   }
 
-  /** The cell whose surface is under a viewport pixel (the top of a column, or the side of a tall one), or null over nothing. */
+  /** The cell whose surface is under a viewport pixel (the top of a column, bridge/deck, or stack), or null over nothing. */
   pickCell(px: number, py: number): Cell | null {
     const map = this.tileMap;
     if (!map) return null;
     const w = this.camera.viewToWorld({ x: px, y: py });
     let top = 0;
     for (let i = 0; i < map.heights.length; i++) if (map.heights[i]! > top) top = map.heights[i]!;
+    for (let i = 0; i < map.decks.length; i++) if (map.decks[i]! > top) top = map.decks[i]!;
+    for (const s of map.stacks.values()) {
+      for (const b of s.blocks) if (b.z + 1 > top) top = b.z + 1;
+    }
     for (let h = top + 1; h >= 0; h--) {
       const c = screenToCell(w.x, w.y, h, this.iso);
-      if (!map.inBounds(c.x, c.y) || map.getTile(c.x, c.y) === 0) continue;
-      if (map.topHeight(c.x, c.y) >= h - 1e-6) return c;
+      if (!map.inBounds(c.x, c.y)) continue;
+      const deck = map.getDeck(c.x, c.y);
+      const stack = map.getStack(c.x, c.y);
+      const hasStack = !!stack && (stack.floor !== 0 || stack.blocks.length > 0);
+      if (map.getTile(c.x, c.y) === 0 && deck === 0 && !hasStack) continue;
+      if (Math.max(map.topHeight(c.x, c.y), deck) >= h - 1e-6) return c;
     }
     return null;
   }
@@ -1119,6 +1128,9 @@ export class IsoRenderer {
   /** Draw one frame. */
   render(world: World): void {
     if (!this.ready) return;
+    if (this.app.screen.width !== this.camera.viewW || this.app.screen.height !== this.camera.viewH) {
+      this.camera.setViewport(this.app.screen.width, this.app.screen.height);
+    }
     const t0 = performance.now();
     this.ensureChunks();
     const tiles = this.tiles;
@@ -1454,7 +1466,7 @@ export class IsoRenderer {
     const base = Texture.from(canvas);
     base.source.scaleMode = 'nearest';
     const textures = sheet.atlas.frames.map((f) => new Texture({ source: base.source, frame: new Rectangle(f.x, f.y, f.w, f.h) }));
-    const entry: SpriteSheetTextures = { atlas: sheet.atlas, textures, version: ++this.spriteVersion, display: data.meta?.display ?? 1 };
+    const entry: SpriteSheetTextures = { base, atlas: sheet.atlas, textures, version: ++this.spriteVersion, display: data.meta?.display ?? 1 };
     const fade = data.meta?.fade;
     if (fade) {
       // cut every frame in two at the row where the fading part ends
@@ -1474,19 +1486,36 @@ export class IsoRenderer {
     this.sprites.set(data.name, entry);
   }
 
-  unregisterSprite(name: string): void {
+  unregisterSprite(name: string, skipRebuild = false): void {
     this.artSources.delete(name);
+    let destroyedArt = false;
     for (const key of [...this.artTextures.keys()]) {
       if (key === name || key.startsWith(`${name}#`)) {
         this.artTextures.get(key)?.destroy(true);
         this.artTextures.delete(key);
+        destroyedArt = true;
       }
     }
     const old = this.sprites.get(name);
-    if (!old) return;
-    for (const t of old.textures) t.destroy(false);
-    for (const t of [...(old.fade?.top ?? []), ...(old.fade?.bottom ?? [])]) t?.destroy(false);
-    this.sprites.delete(name);
+    if (old) {
+      for (const [id, v] of [...this.entityViews.entries()]) {
+        if (v.sheet === old) {
+          this.world.removeChild(v.gfx);
+          v.gfx.destroy({ children: true, texture: false });
+          this.entityViews.delete(id);
+        }
+      }
+      for (const t of old.textures) t.destroy(false);
+      for (const t of [...(old.fade?.top ?? []), ...(old.fade?.bottom ?? [])]) t?.destroy(false);
+      old.base.destroy(true);
+      this.sprites.delete(name);
+    }
+    if (!skipRebuild && destroyedArt) {
+      const uses = (n: string | undefined): boolean => n !== undefined && n.split('#')[0] === name;
+      if (Object.values(this.tileset).some((d) => uses(d.art) || uses(d.leftArt) || uses(d.rightArt) || (d.stairArt && Object.values(d.stairArt).some(uses)) || d.anim?.frames.some(uses))) {
+        this.rebuildTiles();
+      }
+    }
   }
 
   hasSprite(name: string): boolean {
@@ -1602,6 +1631,14 @@ export class IsoRenderer {
   }
 
   destroy(): void {
+    for (const name of [...this.sprites.keys()]) this.unregisterSprite(name, true);
+    for (const tex of this.artTextures.values()) tex.destroy(true);
+    this.artTextures.clear();
+    for (const entry of this.screenLayers.values()) {
+      for (const obj of entry.layer.objects) this.app.stage.removeChild(obj);
+      entry.layer.destroy?.();
+    }
+    this.screenLayers.clear();
     for (const v of this.entityViews.values()) {
       if (v.sharedTexture) v.gfx.destroy({ texture: false });
     }
