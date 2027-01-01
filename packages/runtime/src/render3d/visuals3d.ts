@@ -476,7 +476,10 @@ export class PostProcessPipeline3D {
   ) {
     this.composer = new EffectComposer(renderer);
     this.renderPass = new RenderPass(scene, camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, width), Math.max(1, height)), 0.45, 0.35, 0.82);
+    const dpr = renderer.getPixelRatio();
+    const hw = Math.max(1, Math.floor(width * dpr * 0.5));
+    const hh = Math.max(1, Math.floor(height * dpr * 0.5));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(hw, hh), 0.45, 0.35, 0.82);
     this.gradePass = new ShaderPass(ColorGradeShader);
     this.outputPass = new OutputPass();
 
@@ -484,6 +487,7 @@ export class PostProcessPipeline3D {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.gradePass);
     this.composer.addPass(this.outputPass);
+    this.bloomPass.setSize(hw, hh);
   }
 
   configure(cfg?: Partial<PostProcess3D>, env?: Environment3D): void {
@@ -498,7 +502,8 @@ export class PostProcessPipeline3D {
       this.depth.scene.enabled = useDepth;
       this.depth.ao.enabled = ao.enabled && ao.intensity > 0;
       this.depth.ao.blendIntensity = ao.intensity;
-      this.depth.ao.updateGtaoMaterial({ radius: ao.radius, distanceExponent: 1, thickness: 1, scale: 1.8, samples: 16 });
+      this.depth.ao.updateGtaoMaterial({ radius: ao.radius, distanceExponent: 1, thickness: 1, scale: 1.8, samples: 8 });
+      this.depth.ao.updatePdMaterial({ samples: 8, rings: 2 });
       this.depth.fog.enabled = fog.enabled && fog.density > 0;
       this.depth.fog.configure(fog, env?.fogColor ?? 0xffffff);
       this.depth.fog.setWater(env?.water?.enabled ? env.water.levelY : null);
@@ -514,17 +519,34 @@ export class PostProcessPipeline3D {
     this.gradePass.uniforms.uChromatic!.value = p.chromaticAberration;
   }
 
+  private applyHalfResSizes(): void {
+    const dpr = this.composer.renderer.getPixelRatio();
+    const hw = Math.max(1, Math.floor(Math.max(1, this.width) * dpr * 0.5));
+    const hh = Math.max(1, Math.floor(Math.max(1, this.height) * dpr * 0.5));
+    this.bloomPass.setSize(hw, hh);
+    if (this.depth) this.depth.ao.setSize(hw, hh);
+  }
+
+  setPixelRatio(dpr: number): void {
+    this.composer.setPixelRatio(dpr);
+    this.applyHalfResSizes();
+  }
+
   private buildDepthPasses(): DepthPasses {
     const w = Math.max(1, this.width);
     const h = Math.max(1, this.height);
+    const dpr = this.composer.renderer.getPixelRatio();
+    const hw = Math.max(1, Math.floor(w * dpr * 0.5));
+    const hh = Math.max(1, Math.floor(h * dpr * 0.5));
     const camera = this.renderPass.camera;
     const scene = new SceneDepthPass3D(this.scene, camera, w, h);
     const depthTexture = scene.target.depthTexture!;
-    const ao = new GTAOPass(this.scene, camera, w, h, { depthTexture });
+    const ao = new GTAOPass(this.scene, camera, hw, hh, { depthTexture });
     const fog = new VolumetricFogPass3D(camera, depthTexture, this.beams);
     this.composer.insertPass(scene, 1);
     this.composer.insertPass(ao, 2);
     this.composer.insertPass(fog, 3);
+    ao.setSize(hw, hh);
     return { scene, ao, fog };
   }
 
@@ -536,8 +558,10 @@ export class PostProcessPipeline3D {
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
-    this.composer.setSize(Math.max(1, width), Math.max(1, height));
-    this.bloomPass.resolution.set(Math.max(1, width), Math.max(1, height));
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    this.composer.setSize(w, h);
+    this.applyHalfResSizes();
   }
 
   render(camera: THREE.Camera): void {
@@ -622,7 +646,7 @@ export function buildTerrainMesh3D(cfg: Terrain3D): THREE.Mesh {
   mesh.name = 'Terrain3D';
   mesh.position.set(t.offsetX, t.baseY, t.offsetZ);
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  mesh.castShadow = false;
   return mesh;
 }
 

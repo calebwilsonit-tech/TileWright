@@ -122,33 +122,45 @@ float twFbm(vec3 p) {
   float v = 0.0;
   float a = 0.5;
   float f = 1.0;
-  for (int i = 0; i < 4; i++) {
-    v += a * mix(0.5, twNoise(p * f + float(i) * 17.3), twFade(f));
+  for (int i = 0; i < 3; i++) {
+    float w = twFade(f);
+    v += a * (w > 0.02 ? mix(0.5, twNoise(p * f + float(i) * 17.3), w) : 0.5);
     f *= 2.03;
     a *= 0.5;
   }
-  return v / 0.9375;
+  return v / 0.875;
 }
 // Relief of the surface, roughly 0..1. Colour, normals and roughness all read this one field, so they line up.
 float twHeight(vec3 p) {
   #if TW_SURFACE == 1
     float warp = twNoise(p * 0.35) * 7.0 + twNoise(p * 1.1) * 1.6;
     float ripple = 0.5 + 0.5 * sin(p.x * 3.2 + p.z * 5.6 + warp);
-    ripple = mix(0.5, ripple * ripple, twFade(1.1));
-    return ripple * 0.62 + mix(0.5, twNoise(p * 26.0), twFade(26.0)) * 0.07 + twNoise(p * 0.8) * 0.31;
+    float rf = twFade(1.1);
+    ripple = rf > 0.02 ? mix(0.5, ripple * ripple, rf) : 0.5;
+    float gf = twFade(26.0);
+    float grain = gf > 0.02 ? mix(0.5, twNoise(p * 26.0), gf) : 0.5;
+    return ripple * 0.62 + grain * 0.07 + twNoise(p * 0.8) * 0.31;
   #elif TW_SURFACE == 2
     // sediment: hard and soft beds of uneven thickness, broken by a few vertical joints
-    vec3 q = p + (vec3(twNoise(p * 0.9), twNoise(p * 0.9 + 31.0), twNoise(p * 0.9 + 57.0)) - 0.5) * 0.9;
-    float beds = mix(0.5, smoothstep(0.3, 0.7, twNoise(vec3(q.x * 0.12, q.y * 2.6, q.z * 0.12))), twFade(2.6));
-    float fine = mix(0.5, twNoise(vec3(q.x * 0.5, q.y * 9.0, q.z * 0.5)), twFade(9.0));
-    float joint = 1.0 - abs(twNoise(vec3(q.x * 1.1, q.y * 0.18, q.z * 1.1) + 13.0) * 2.0 - 1.0);
-    joint = smoothstep(0.93, 1.0, joint) * smoothstep(0.45, 0.65, twNoise(p * 0.6 + 41.0)) * twFade(5.0);
-    return clamp(beds * 0.36 + fine * 0.16 + twFbm(p * 2.3) * 0.3 + twFbm(p * 11.0) * 0.22 - joint * 0.35, 0.0, 1.0);
+    float w1 = twNoise(p * 0.9);
+    vec3 q = p + vec3(w1 - 0.5, (twNoise(p * 0.9 + 31.0) - 0.5), (w1 - 0.5)) * 0.85;
+    float bf = twFade(2.6);
+    float beds = bf > 0.02 ? mix(0.5, smoothstep(0.3, 0.7, twNoise(vec3(q.x * 0.12, q.y * 2.6, q.z * 0.12))), bf) : 0.5;
+    float ff = twFade(9.0);
+    float fine = ff > 0.02 ? mix(0.5, twNoise(vec3(q.x * 0.5, q.y * 9.0, q.z * 0.5)), ff) : 0.5;
+    float jf = twFade(5.0);
+    float joint = 0.0;
+    if (jf > 0.02) {
+      float j0 = 1.0 - abs(twNoise(vec3(q.x * 1.1, q.y * 0.18, q.z * 1.1) + 13.0) * 2.0 - 1.0);
+      joint = smoothstep(0.92, 1.0, j0) * jf;
+    }
+    return clamp(beds * 0.42 + fine * 0.2 + twFbm(p * 2.5) * 0.42 - joint * 0.32, 0.0, 1.0);
   #elif TW_SURFACE == 3
     return twFbm(p * 3.1);
   #else
     float clod = twFbm(p * 2.4);
-    float pebble = smoothstep(0.62, 0.8, twNoise(p * 7.0)) * twFade(7.0);
+    float pf = twFade(7.0);
+    float pebble = pf > 0.02 ? smoothstep(0.62, 0.8, twNoise(p * 7.0)) * pf : 0.0;
     return clod * 0.7 + pebble * 0.3;
   #endif
 }
@@ -343,15 +355,19 @@ function patchMaterial(mat: THREE.MeshStandardMaterial, change: Partial<PatchSta
         #endif`);
       frag('#include <normal_fragment_maps>', `
         if (uSurf.z > 0.0) {
-          float e = max(0.015, twPix * 0.75);
-          vec3 twGrad = vec3(twHeight(twP + vec3(e, 0, 0)), twHeight(twP + vec3(0, e, 0)), twHeight(twP + vec3(0, 0, e))) - twH;
-          twGrad *= uSurf.z * 0.22 / e;
+          // Mikkelsen screen-space derivative bump mapping (-vViewPosition = mvPosition.xyz in Three.js).
+          vec3 twPos = -vViewPosition;
+          vec3 twDpx = dFdx(twPos);
+          vec3 twDpy = dFdy(twPos);
+          vec3 twR1 = cross(twDpy, normal);
+          vec3 twR2 = cross(normal, twDpx);
+          float twDet = dot(twDpx, twR1);
+          float twScale = uSurf.z * 0.35;
           #if TW_SURFACE == 3
-            twGrad *= twRust;
+            twScale *= twRust;
           #endif
-          twGrad = mat3(normalize(modelMatrix[0].xyz), normalize(modelMatrix[1].xyz), normalize(modelMatrix[2].xyz)) * twGrad;
-          twGrad = (viewMatrix * vec4(twGrad, 0.0)).xyz;
-          normal = normalize(normal - (twGrad - dot(twGrad, normal) * normal));
+          vec3 twGrad = (twR1 * dFdx(twH) + twR2 * dFdy(twH)) * twScale;
+          normal = normalize(abs(twDet) * normal - sign(twDet) * twGrad);
         }`);
       frag('#include <common>', `#define TW_SURFACE ${surf}\n${SURFACE_GLSL}`);
     }
@@ -503,18 +519,23 @@ const REFLECTIVE_WATER_SHADER = {
     ${NOISE_GLSL}
     ${BEAM_GLSL}
     float ripple(vec2 p, float t) {
-      return twNoise(vec3(p * 1.3, t * 0.6)) * 0.6 + twNoise(vec3(p * 3.1 + 7.0, t * 0.9)) * 0.28 + twNoise(vec3(p * 7.3, t * 1.3)) * 0.12;
+      return twNoise(vec3(p * 1.3, t * 0.6)) * 0.65 + twNoise(vec3(p * 3.4 + 7.0, t * 0.95)) * 0.35;
     }
     void main() {
       float t = uTime * uWaveSpeed;
       vec2 p = vWorldPos.xz;
       vec3 toEye = cameraPosition - vWorldPos;
       float dist = length(toEye);
-      vec3 V = toEye / dist;
+      vec3 V = toEye / max(dist, 1e-4);
       float h = ripple(p, t);
-      float e = 0.06;
-      float amount = (0.12 + uWaveHeight * 1.2) / (1.0 + dist * 0.035);
-      vec2 slope = vec2(ripple(p + vec2(e, 0.0), t) - h, ripple(p + vec2(0.0, e), t) - h) / e * amount;
+      float amount = (0.14 + uWaveHeight * 1.35) / (1.0 + dist * 0.035);
+      // Screen-space derivative ripple slope: 3x fewer noise evaluations than finite differences.
+      vec2 dpx = dFdx(p);
+      vec2 dpy = dFdy(p);
+      float det = dpx.x * dpy.y - dpx.y * dpy.x;
+      float dhx = dFdx(h);
+      float dhy = dFdy(h);
+      vec2 slope = abs(det) > 1e-8 ? vec2(dpy.y * dhx - dpx.y * dhy, -dpy.x * dhx + dpx.x * dhy) / det * amount : vec2(0.0);
       vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
 
       float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(N, V)), 5.0);
@@ -545,10 +566,11 @@ const REFLECTIVE_WATER_SHADER = {
 /** Water that renders the scene a second time from below and shows it as a rippled reflection. */
 export function buildReflectiveWater3D(cfg: Water3D, centerX = 8, centerZ = 8, beams?: BeamUniforms3D): Reflector {
   const w = defaultWater3D(cfg);
-  const size = Math.round(1024 * Math.max(0.25, Math.min(2, w.reflectionQuality ?? 1)));
-  const mesh = new Reflector(new THREE.PlaneGeometry(w.width, w.depth, 48, 48), {
+  const size = Math.round(512 * Math.max(0.25, Math.min(2, w.reflectionQuality ?? 1)));
+  const mesh = new Reflector(new THREE.PlaneGeometry(w.width, w.depth, 32, 32), {
     textureWidth: size,
     textureHeight: size,
+    multisample: 0,
     clipBias: 0.003,
     shader: REFLECTIVE_WATER_SHADER,
   });
@@ -592,7 +614,7 @@ export class SceneDepthPass3D extends Pass {
     super();
     this.needsSwap = false;
     const depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
-    this.target = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4, depthTexture });
+    this.target = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 2, depthTexture });
     this.copy = new THREE.ShaderMaterial({
       uniforms: { tDiffuse: { value: this.target.texture } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -672,12 +694,13 @@ export class VolumetricFogPass3D extends Pass {
         uniform float uTime;
         varying vec2 vUv;
         uniform float uWaterY;
-        #define STEPS 28
-        #define BEAM_STEPS 16
+        #define STEPS 14
+        #define BEAM_STEPS 10
         ${NOISE_GLSL}
         ${BEAM_GLSL}
         float fogAt(vec3 p) {
           float d = uFog.x * exp(-max(0.0, p.y - uFog.z) * uFog.y);
+          if (uNoise <= 0.01) return d;
           return d * mix(1.0, twNoise(p * 0.16 + vec3(uTime * 0.35, 0.0, uTime * 0.12)) * 2.0, uNoise);
         }
         /** The stretch of the ray that is inside beam i's cone (x > y: none), so a thin beam far away is never stepped over. */

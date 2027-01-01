@@ -49,7 +49,7 @@ describe('material realism', () => {
     const mat = createAdvancedMaterial3D(makeMaterial3D({ surface: 'rust', subsurface: 1, rimStrength: 1 }));
     applyCaustics3D(new THREE.Mesh(new THREE.BoxGeometry(), mat), makeCausticUniforms());
     const s = compiled(mat);
-    for (const part of ['#define TW_SURFACE 3', 'twRustColor', 'roughnessFactor = clamp', 'metalnessFactor *=', 'normal = normalize(normal - ', 'uSssColor *', 'uRimColor *', 'twCaustic(vTwWorld']) {
+    for (const part of ['#define TW_SURFACE 3', 'twRustColor', 'roughnessFactor = clamp', 'metalnessFactor *=', 'normal = normalize(abs(twDet) * normal - ', 'uSssColor *', 'uRimColor *', 'twCaustic(vTwWorld']) {
       expect(s.fragmentShader).toContain(part);
     }
     expect(s.vertexShader).toContain('vTwPos = position');

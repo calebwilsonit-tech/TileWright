@@ -19,26 +19,26 @@ const zAxis = new Vector3(0, 0, 1);
 export const VEHICLE_PRESETS_3D = ['rally', 'buggy', 'kart', 'truck'] as const;
 
 const chassis = {
-  rally: { mass: 1100, width: 1.72, track: 1.65, length: 3.3, wheelbase: 2.4, radius: 0.34, mountY: 0.04, height: 0.58, offsetY: 0.03, spring: 32500, torque: 360, restLength: 0.34, travel: 0.22, rearDrive: 1, frontDrive: 0.85, antiRoll: 10000 },
-  buggy: { mass: 930, width: 1.7, track: 1.9, length: 3.25, wheelbase: 2.2, radius: 0.48, mountY: 0.76, height: 0.64, offsetY: 0.63, spring: 26500, torque: 300, restLength: 0.36, travel: 0.26, rearDrive: 1, frontDrive: 0.65, antiRoll: 8200 },
+  rally: { mass: 1100, width: 1.72, track: 1.65, length: 3.3, wheelbase: 2.4, radius: 0.34, mountY: 0.04, height: 0.58, offsetY: 0.03, spring: 22000, torque: 410, restLength: 0.40, travel: 0.28, rearDrive: 1, frontDrive: 0.42, antiRoll: 5500 },
+  buggy: { mass: 930, width: 1.7, track: 1.9, length: 3.25, wheelbase: 2.2, radius: 0.48, mountY: 0.76, height: 0.64, offsetY: 0.63, spring: 24000, torque: 320, restLength: 0.38, travel: 0.28, rearDrive: 1, frontDrive: 0.55, antiRoll: 6500 },
   kart: { mass: 170, width: 0.9, track: 1.05, length: 1.6, wheelbase: 1.15, radius: 0.15, mountY: 0, height: 0.24, offsetY: 0, spring: 25000, torque: 35, restLength: 0.11, travel: 0.06, rearDrive: 1, frontDrive: 0, antiRoll: 4500 },
-  truck: { mass: 2400, width: 2.02, track: 1.96, length: 4.6, wheelbase: 3.05, radius: 0.43, mountY: 0.06, height: 0.9, offsetY: 0.08, spring: 58000, torque: 620, restLength: 0.39, travel: 0.27, rearDrive: 1, frontDrive: 1, antiRoll: 15000 },
+  truck: { mass: 2400, width: 2.02, track: 1.96, length: 4.6, wheelbase: 3.05, radius: 0.43, mountY: 0.06, height: 0.9, offsetY: 0.08, spring: 52000, torque: 640, restLength: 0.42, travel: 0.30, rearDrive: 1, frontDrive: 0.85, antiRoll: 12000 },
 } satisfies Record<VehiclePreset3D, Record<string, number>>;
 
 const asphalt: TyreSurface3D = {
-  longitudinal: { peakSlip: 0.12, peakGrip: 1.15, slideSlip: 0.75, slideGrip: 0.68 },
-  lateral: { peakSlip: 0.14, peakGrip: 1.1, slideSlip: 0.65, slideGrip: 0.64 },
+  longitudinal: { peakSlip: 0.14, peakGrip: 1.18, slideSlip: 0.8, slideGrip: 0.74 },
+  lateral: { peakSlip: 0.16, peakGrip: 1.14, slideSlip: 0.75, slideGrip: 0.72 },
   rollingResistance: 0.015,
 };
 const sand: TyreSurface3D = {
-  longitudinal: { peakSlip: 0.23, peakGrip: 0.86, slideSlip: 0.95, slideGrip: 0.53 },
-  lateral: { peakSlip: 0.22, peakGrip: 0.82, slideSlip: 0.8, slideGrip: 0.46 },
-  rollingResistance: 0.04,
+  longitudinal: { peakSlip: 0.28, peakGrip: 0.98, slideSlip: 1.1, slideGrip: 0.72 },
+  lateral: { peakSlip: 0.28, peakGrip: 0.96, slideSlip: 1.05, slideGrip: 0.70 },
+  rollingResistance: 0.028,
 };
 const gravel: TyreSurface3D = {
-  longitudinal: { peakSlip: 0.18, peakGrip: 0.99, slideSlip: 0.9, slideGrip: 0.59 },
-  lateral: { peakSlip: 0.2, peakGrip: 0.94, slideSlip: 0.75, slideGrip: 0.52 },
-  rollingResistance: 0.028,
+  longitudinal: { peakSlip: 0.22, peakGrip: 1.04, slideSlip: 1.0, slideGrip: 0.74 },
+  lateral: { peakSlip: 0.24, peakGrip: 1.0, slideSlip: 0.9, slideGrip: 0.70 },
+  rollingResistance: 0.022,
 };
 
 export function vehiclePreset3D(preset: VehiclePreset3D, settings?: VehicleSettings3D) {
@@ -51,29 +51,29 @@ export function vehiclePreset3D(preset: VehiclePreset3D, settings?: VehicleSetti
         axle: front ? 'front' : 'rear',
         connection: { x: side * p.track / 2, y: p.mountY, z: (front ? 1 : -1) * p.wheelbase / 2 },
         radius: p.radius, restLength: p.restLength, travel: p.travel, spring: p.spring,
-        compressionDamping: fullDamping * 0.32, reboundDamping: fullDamping * 0.55,
-        inertia: p.mass * p.radius * p.radius * 0.012,
+        compressionDamping: fullDamping * 0.25, reboundDamping: fullDamping * 0.45,
+        inertia: p.mass * p.radius * p.radius * 0.022,
         steer: front ? 1 : 0, drive: front ? p.frontDrive : p.rearDrive, brake: front ? 1 : 0.75, handbrake: front ? 0 : 1,
       });
     }
   }
   const vehicle: Vehicle3D = {
     wheels, surfaces: structuredClone({ default: asphalt, asphalt, sand, dirt: gravel, gravel, rock: asphalt }),
-    maxSteer: 34, steerResponse: 10, highSpeedSteer: 20, antiRoll: p.antiRoll,
-    brakeTorque: p.mass * 1.9, handbrakeTorque: p.mass * 3.6, handbrakeGrip: 0.5,
-    aeroDrag: p.width * 0.43, downforce: 0.26,
+    maxSteer: 34, steerResponse: 5.5, highSpeedSteer: 13, antiRoll: p.antiRoll,
+    brakeTorque: p.mass * 2.1, handbrakeTorque: p.mass * 2.4, handbrakeGrip: 0.38,
+    aeroDrag: p.width * 0.38, downforce: preset === 'rally' ? 1.35 : 0.45,
     ...structuredClone(settings ?? {}),
     engine: {
-      idleRpm: 950, redlineRpm: 7200, upshiftRpm: 6250, downshiftRpm: 3000, reverseRatio: 3.35,
+      idleRpm: 950, redlineRpm: 7200, upshiftRpm: 6350, downshiftRpm: 2900, reverseRatio: 3.35,
       finalDrive: preset === 'kart' ? 5 : 4.2, gears: preset === 'kart' ? [2.3] : [3.25, 2.12, 1.56, 1.22, 1, 0.83],
-      torque: [{ rpm: 950, torque: p.torque * 0.55 }, { rpm: 4000, torque: p.torque }, { rpm: 7200, torque: p.torque * 0.65 }],
-      efficiency: 0.88, engineBraking: p.torque * 0.13, automatic: true, shiftTime: 0.18,
+      torque: [{ rpm: 950, torque: p.torque * 0.75 }, { rpm: 3800, torque: p.torque }, { rpm: 7200, torque: p.torque * 0.72 }],
+      efficiency: 0.9, engineBraking: p.torque * 0.12, automatic: true, shiftTime: 0.06,
       ...structuredClone(settings?.engine ?? {}),
     },
   };
   return {
     vehicle,
-    body: makeBody3D({ mass: p.mass, gravityScale: 9.81 / 18, drag: 0.015, angularDrag: 0.55, lockRotation: false, bounciness: 0.04, friction: 0.42 }),
+    body: makeBody3D({ mass: p.mass, gravityScale: preset === 'rally' ? 11.0 / 18 : 9.81 / 18, drag: 0.012, angularDrag: 0.14, lockRotation: false, bounciness: 0.03, friction: 0.42 }),
     collider: makeCollider3D({ w: p.width, h: p.height, d: p.length, offsetY: p.offsetY, offsetZ: preset === 'buggy' ? -0.12 : 0 }),
   };
 }
@@ -125,9 +125,9 @@ export function driveVehicles3D(entities: Iterable<Entity>, input: VehicleDriver
     const forward = input.value(bind.throttle);
     const back = input.value(bind.brakeReverse);
     const speed = state?.speed ?? 0;
-    // the same two buttons: brake while moving the other way, then pull away
-    const reversing = back > 0 && forward === 0 && speed < 0.8;
-    const stopping = forward > 0 && speed < -0.8;
+    // the same two buttons: brake all the way down first, then pull away in reverse
+    const reversing = back > 0 && forward === 0 && speed < 0.15;
+    const stopping = forward > 0 && speed < -0.15;
     setVehicleInput3D(entity, {
       throttle: reversing ? back : stopping ? 0 : forward,
       brake: reversing ? 0 : stopping ? forward : back,
@@ -203,7 +203,11 @@ function driveTorque(cfg: Vehicle3D, state: VehicleState3D, input: VehicleInput3
   const wheelRpm = cfg.wheels.reduce((sum, w, i) => sum + Math.abs(state.wheels[i]!.angularSpeed) * Math.max(0, w.drive), 0)
     * 60 / (2 * Math.PI * Math.max(1e-4, driven));
   const ratioFor = (gear: number): number => (gear === 0 ? 0 : gear < 0 ? -e.reverseRatio : e.gears[gear - 1] ?? 0) * e.finalDrive;
-  const coupledRpm = wheelRpm * Math.abs(ratioFor(state.gear));
+  const avgRadius = cfg.wheels.reduce((sum, w) => sum + w.radius, 0) / Math.max(1, cfg.wheels.length);
+  const groundWheelRpm = Math.abs(state.speed) * 60 / (2 * Math.PI * Math.max(0.05, avgRadius));
+  // Use chassis ground speed for upshift gating so sand wheelspin does not cause 1<->2 gear hunting.
+  const shiftWheelRpm = Math.min(wheelRpm, Math.max(groundWheelRpm, wheelRpm * 0.65));
+  const coupledRpm = shiftWheelRpm * Math.abs(ratioFor(state.gear));
   // With no gear asked for, an automatic pulls away forward again after reversing.
   let selected = e.automatic && state.gear < 1 && throttle > 0 ? Math.min(1, e.gears.length) : Math.min(state.gear, e.gears.length);
   if (input.gear !== undefined) selected = Math.trunc(clamped(input.gear, -1, e.gears.length));
@@ -211,20 +215,23 @@ function driveTorque(cfg: Vehicle3D, state: VehicleState3D, input: VehicleInput3
   else if (e.automatic && state.gear > 0 && state.shiftRemaining === 0 && cfg.wheels.some((w, i) => w.drive > 0 && state.wheels[i]!.grounded)) {
     if (coupledRpm > e.upshiftRpm && state.gear < e.gears.length) selected++;
     else if (coupledRpm < e.downshiftRpm && state.gear > 1
-      && wheelRpm * Math.abs(ratioFor(state.gear - 1)) < e.upshiftRpm * 0.95) selected--;
+      && shiftWheelRpm * Math.abs(ratioFor(state.gear - 1)) < e.upshiftRpm * 0.92) selected--;
   }
   if (selected !== state.gear) {
+    const standstillFlip = Math.abs(state.speed) < 0.3 && ((selected === -1 && state.gear >= 0) || (selected === 1 && state.gear <= 0));
     state.gear = selected;
-    state.shiftRemaining = Math.max(0, e.shiftTime);
+    state.shiftRemaining = standstillFlip ? 0 : Math.max(0, e.shiftTime);
   }
   const ratio = ratioFor(state.gear);
-  const unloaded = state.gear === 0 || state.shiftRemaining > 0;
+  const shifting = state.shiftRemaining > 0;
+  const unloaded = state.gear === 0;
   const desiredRpm = unloaded ? e.idleRpm + throttle * (e.redlineRpm - e.idleRpm) : wheelRpm * Math.abs(ratio);
   state.rpm += (clamped(desiredRpm, e.idleRpm, Math.max(e.idleRpm, e.redlineRpm)) - state.rpm) * Math.min(1, dt * 14);
   if (unloaded || driven <= 0) return 0;
+  const shiftScale = shifting ? 0.3 : 1;
   const limiter = wheelRpm * Math.abs(ratio) >= e.redlineRpm ? 0 : 1;
   const coast = Math.sign(state.speed * ratio) * (1 - throttle) * e.engineBraking * Math.min(1, Math.abs(state.speed) / 3);
-  return (throttle * engineTorque(cfg, state.rpm) * limiter - coast) * ratio * e.efficiency / driven;
+  return (throttle * engineTorque(cfg, state.rpm) * limiter * shiftScale - coast) * ratio * e.efficiency / driven;
 }
 
 interface WheelContact {
@@ -288,8 +295,19 @@ export function simulateVehicle3D(
   const scale = new Vector3().setFromMatrixScale(transforms.matrix(entity));
   state.speed = velocity.dot(forward);
   state.heading = Math.atan2(forward.x, forward.z) / rad;
-  const targetSteering = -steerIn * cfg.maxSteer * rad / (1 + Math.abs(state.speed) / Math.max(1, cfg.highSpeedSteer));
-  state.steering += (targetSteering - state.steering) * Math.min(1, dt * Math.max(0, cfg.steerResponse));
+  const absSpeed = Math.abs(state.speed);
+  const maxSteerRad = cfg.maxSteer * rad / (1 + absSpeed / Math.max(1, cfg.highSpeedSteer));
+  // Subtle counter-steer assist when releasing steer mid-drift (forward only) so slides feel catchable on keyboard.
+  let targetSteering = -steerIn * maxSteerRad;
+  if (Math.abs(steerIn) < 0.05 && state.speed > 4) {
+    const rightAxis = xAxis.clone().applyQuaternion(rotation);
+    const slipRad = Math.atan2(velocity.dot(rightAxis), Math.max(2, state.speed));
+    targetSteering = clamped(slipRad * 0.28, -maxSteerRad * 0.5, maxSteerRad * 0.5);
+  }
+  const returning = Math.abs(targetSteering) < Math.abs(state.steering);
+  const baseRate = Math.max(0.5, cfg.steerResponse);
+  const steerRate = returning ? Math.max(baseRate * 1.8, 9) : baseRate / (1 + absSpeed / 22);
+  state.steering += (targetSteering - state.steering) * (1 - Math.exp(-steerRate * dt));
   const torque = driveTorque(cfg, state, input, dt);
   const contacts: Array<WheelContact | null> = [];
   let maxRate = 0;
@@ -314,8 +332,9 @@ export function simulateVehicle3D(
     const compression = wheel.restLength - travel;
     const rate = -relative.dot(normal) / Math.max(0.25, normal.dot(up));
     maxRate = Math.max(maxRate, Math.abs(rate));
-    const bump = Math.max(0, wheel.restLength - wheel.travel - travel) * wheel.spring * 4;
-    const load = Math.max(0, wheel.spring * compression + bump + (rate >= 0 ? wheel.compressionDamping : wheel.reboundDamping) * rate);
+    const bump = Math.max(0, wheel.restLength - wheel.travel - travel) * wheel.spring * 2.0;
+    const rawLoad = wheel.spring * compression + bump + (rate >= 0 ? wheel.compressionDamping : wheel.reboundDamping) * rate;
+    const load = Math.max(0, Math.min(rigid.mass() * 28, rawLoad));
     const tangent = forward.clone().applyAxisAngle(up, wheelNow.steer).projectOnPlane(normal).normalize();
     const lateral = normal.clone().cross(tangent).normalize();
     wheelNow.suspensionLength = Math.max(wheel.restLength - wheel.travel, Math.min(length, travel));
@@ -369,18 +388,22 @@ export function simulateVehicle3D(
       const slip = diff / Math.max(1.5, Math.abs(speed), Math.abs(omega * radius));
       const angle = Math.atan2(sideSpeed, Math.max(1.5, Math.abs(speed)));
       const hbGripScale = 1 - clamped(handbrake, 0, 1) * (1 - cfg.handbrakeGrip);
-      const lowSpeed = Math.abs(speed) < 0.5 && Math.abs(sideSpeed) < 0.5;
-      const lateralGrip = (lowSpeed ? surface.lateral.peakGrip : tyreGrip(surface.lateral, angle)) * hbGripScale;
+      const speedBlend = Math.min(1, Math.hypot(speed, sideSpeed) / 1.2);
+      const lateralGrip = (surface.lateral.peakGrip * (1 - speedBlend) + tyreGrip(surface.lateral, angle) * speedBlend) * hbGripScale;
       const locked = omega === 0 && (brake >= load * radius * surface.longitudinal.peakGrip || (handbrake > 0.5 && Math.abs(speed) < 0.5));
-      // Account for the roll/pitch moment arm between the contact patch and the center of mass so
-      // stopping impulses at low speed never overshoot and excite a lateral/pitch limit cycle.
-      const leverY = point.y - rigid.worldCom().y;
-      const sideInvMass = chassisInvMass * (1 + (leverY * leverY) / 0.3);
+      // Raise the tire friction Force Application Point 70% toward worldCom so the car leans realistically
+      // without violent body roll or starving the lateral impulse clamp on tall colliders.
+      const comY = rigid.worldCom().y;
+      const fap = point.clone();
+      fap.y = point.y + (comY - point.y) * 0.7;
+      const leverY = fap.y - comY;
+      const sideInvMass = chassisInvMass * (1 + (leverY * leverY) / 0.35);
       const longInvMass = chassisInvMass * (1 + (leverY * leverY) / 1.2);
       const longMass = longInvMass + (locked ? 0 : radius * radius / inertia);
       const rollingCoeff = !hasDriveInput && Math.abs(speed) < 0.25 ? Math.max(surface.rollingResistance, 0.22) : surface.rollingResistance;
       const rolling = Math.sign(speed) * Math.min(load * rollingCoeff * dt, Math.abs(speed) / longInvMass);
-      const longGrip = locked ? surface.longitudinal.peakGrip : tyreGrip(surface.longitudinal, slip);
+      // Locked wheels slide at slideGrip (not peakGrip) so handbraking smoothly breaks rear traction into a drift.
+      const longGrip = locked ? surface.longitudinal.slideGrip : tyreGrip(surface.longitudinal, slip);
       let longImpulse = Math.sign(diff) * Math.min(load * longGrip * dt, Math.abs(diff) / longMass);
       let sideImpulse = -Math.sign(sideSpeed) * Math.min(load * lateralGrip * dt, Math.abs(sideSpeed) / sideInvMass);
       const usage = Math.hypot(longImpulse / Math.max(0.01, load * dt * surface.longitudinal.peakGrip),
@@ -392,7 +415,7 @@ export function simulateVehicle3D(
       if (!locked) omega -= longImpulse * radius / inertia;
       if (parkedMode && Math.abs(omega) < 0.05 && Math.abs(speed) < 0.05) omega = 0;
 
-      // Apply suspension as continuous force; apply velocity-clamped tyre friction as impulse.
+      // Apply suspension as continuous force; apply velocity-clamped tyre friction as impulse at the raised FAP.
       if (load > 0) {
         const suspForce = normal.clone().multiplyScalar(load);
         rigid.addForceAtPoint(suspForce, point, wake);
@@ -400,7 +423,7 @@ export function simulateVehicle3D(
       }
       const frictionImpulse = contact.forward.clone().multiplyScalar(longImpulse - rolling).addScaledVector(contact.lateral, sideImpulse);
       if (frictionImpulse.lengthSq() > 1e-12) {
-        rigid.applyImpulseAtPoint(frictionImpulse, point, wake);
+        rigid.applyImpulseAtPoint(frictionImpulse, fap, wake);
         if (contact.ground?.isDynamic()) contact.ground.applyImpulseAtPoint(frictionImpulse.negate(), point, true);
       }
       Object.assign(wheelNow, { slipRatio: slip, slipAngle: angle, normalLoad: load });

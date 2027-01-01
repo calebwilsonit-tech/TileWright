@@ -22,6 +22,7 @@ import {
   makeMaterial3D,
   makeSprite3D,
   makeSpriteRig3D,
+  type Body3D,
   type BoneSocket3D,
   type Camera3D,
   type Collider3D,
@@ -251,8 +252,8 @@ interface EntityNode3D {
   vehicleShadow?: VehicleContactShadow3D;
 }
 
-const SHADOW_GRID_X = 10;
-const SHADOW_GRID_Z = 14;
+const SHADOW_GRID_X = 4;
+const SHADOW_GRID_Z = 6;
 
 interface VehicleContactShadow3D {
   mesh: THREE.Mesh;
@@ -847,7 +848,11 @@ export class Renderer3D {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
+    const heavyPost = Boolean(this.env.ambientOcclusion?.enabled || this.env.volumetricFog?.enabled);
+    const effectiveDpr = Math.min(window.devicePixelRatio || 1, heavyPost ? Math.min(1, this.opt.pixelRatioCap) : this.opt.pixelRatioCap);
+    this.renderer.setPixelRatio(effectiveDpr);
+    this.postProcess?.setPixelRatio(effectiveDpr);
+    this.causticsApplied = false;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -931,6 +936,8 @@ export class Renderer3D {
   private headingYaw: number | null = null;
   /** Where the followed vehicle was last frame, and how far speed has widened the view. */
   private chaseFrom: THREE.Vector3 | null = null;
+  private chaseSmoothY: number | null = null;
+  private causticsApplied = false;
   private fovBoost = 0;
   /** Put the play camera straight where it belongs on the next frame instead of easing there. */
   private snapCamera = false;
@@ -1213,7 +1220,11 @@ export class Renderer3D {
     }
 
     // Apply pixel ratio & shadow resolution optimization settings
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.opt.pixelRatioCap));
+    const heavyPost = Boolean(this.env.ambientOcclusion?.enabled || this.env.volumetricFog?.enabled);
+    const effectiveDpr = Math.min(window.devicePixelRatio || 1, heavyPost ? Math.min(1, this.opt.pixelRatioCap) : this.opt.pixelRatioCap);
+    this.renderer.setPixelRatio(effectiveDpr);
+    this.postProcess?.setPixelRatio(effectiveDpr);
+    this.causticsApplied = false;
     if (prevShadowSize !== this.opt.shadowMapSize) {
       this.sunLight.shadow.mapSize.set(this.opt.shadowMapSize, this.opt.shadowMapSize);
       this.sunLight.shadow.map?.dispose();
@@ -1249,6 +1260,7 @@ export class Renderer3D {
    * and distance culling automatically skip off-screen parts of large worlds!
    */
   syncMap(map: TileMap, tileset?: TileSet, force = false): void {
+    this.causticsApplied = false;
     this.lastMapRef = map;
     const chunkSize = Math.max(4, Math.min(32, this.opt.chunkSize || 8));
     const sig = `${map.width}x${map.height}:${chunkSize}:${map.stacks.size}:${this.hashMapQuick(map)}`;
@@ -1605,6 +1617,8 @@ export class Renderer3D {
     this.lastMapSig = '';
     this.headingYaw = null;
     this.chaseFrom = null;
+    this.chaseSmoothY = null;
+    this.causticsApplied = false;
     this.fovBoost = 0;
     this.snapCamera = true;
   }
@@ -1799,7 +1813,12 @@ export class Renderer3D {
     }
     if (this.caustics.uCausticStrength.value > 0) {
       this.caustics.uCausticTime.value = this.elapsed;
-      applyCaustics3D(this.scene, this.caustics);
+      if (!this.causticsApplied) {
+        applyCaustics3D(this.scene, this.caustics);
+        this.causticsApplied = true;
+      }
+    } else {
+      this.causticsApplied = false;
     }
     this.dirt.sync(world, this.sceneIdToEntityId); // (after anything else that changes materials)
     for (const node of this.nodes.values()) {
@@ -1861,6 +1880,7 @@ export class Renderer3D {
     low: THREE.Object3D | undefined,
     fullTris: number,
   ): void {
+    this.causticsApplied = false;
     if (node.wind) {
       for (const tier of [high, medium, low]) {
         if (tier) this.wind.attach(tier, node.wind, '', !(tier as THREE.Mesh).isMesh);
@@ -2822,16 +2842,27 @@ export class Renderer3D {
             cam.lookAt(tp.x + forward.x * 5, tp.y + 1.58, tp.z + forward.z * 5);
           }
         } else {
-          const pivot = { x: tp.x, y: tp.y + camCfg.lookAtHeight, z: tp.z };
           const car = targetEntity?.has(C3D.Vehicle3D) ? targetEntity : undefined;
           const nose = new THREE.Vector3(0, 0, 1).applyQuaternion(targetNode.group.quaternion);
           const speed = car?.get<VehicleState3D>('state:vehicle3d')?.speed ?? 0;
-          // the damping eases the camera's place around the car, so it does not fall further behind the faster the car goes
-          if (car && this.chaseFrom && this.chaseFrom.distanceTo(tp) < 8) cam.position.add(tp.clone().sub(this.chaseFrom));
+          // Smooth vertical pivot Y independently so dune suspension chatter does not shake the horizon.
+          if (car) {
+            if (snap || this.chaseSmoothY === null || Math.abs(tp.y - this.chaseSmoothY) > 6) this.chaseSmoothY = tp.y;
+            else this.chaseSmoothY += (tp.y - this.chaseSmoothY) * (1 - Math.exp(-dt * 4.5));
+          } else {
+            this.chaseSmoothY = null;
+          }
+          const smoothY = this.chaseSmoothY ?? tp.y;
+          const pivot = { x: tp.x, y: smoothY + camCfg.lookAtHeight, z: tp.z };
+          // Carry over horizontal XZ motion only so vertical bounces stay decoupled from camera height.
+          if (car && this.chaseFrom && this.chaseFrom.distanceTo(tp) < 8) {
+            cam.position.x += tp.x - this.chaseFrom.x;
+            cam.position.z += tp.z - this.chaseFrom.z;
+          }
           this.chaseFrom = car ? tp.clone() : null;
-          const boost = car ? (camCfg.speedFov ?? 0) * Math.min(1, Math.abs(speed) / 35) : 0;
-          this.fovBoost += (boost - this.fovBoost) * Math.min(1, dt * 3);
-          const ahead = car ? (camCfg.lookAhead ?? 0) * Math.max(0, Math.min(1, speed / 30)) : 0;
+          const boost = car ? (camCfg.speedFov ?? 0) * Math.min(1, Math.abs(speed) / 25) : 0;
+          this.fovBoost += (boost - this.fovBoost) * (1 - Math.exp(-dt * 3.5));
+          const ahead = car ? (camCfg.lookAhead ?? 0) * Math.max(0, Math.min(1, speed / 25)) : 0;
           let desiredVec: THREE.Vector3;
           if (camCfg.mouseLook) {
             const dist = Math.max(1.5, Math.hypot(camCfg.offsetX, camCfg.offsetY - camCfg.lookAtHeight, camCfg.offsetZ));
@@ -2846,13 +2877,26 @@ export class Renderer3D {
             const offset = new THREE.Vector3(camCfg.offsetX, camCfg.offsetY, camCfg.offsetZ);
             const heading = targetEntity?.get<Transform3D>(C3D.Transform3D)?.ry;
             if (camCfg.followHeading && camCfg.followMode === 'thirdPerson' && heading !== undefined) {
-              // a tilted car's `ry` is not its heading: take it from where the nose points
+              // Blend velocity heading with nose heading when drifting so the driver sees the car's slip angle.
+              let targetYaw = Math.atan2(nose.x, nose.z) / DEG2RAD;
+              if (car && speed > 3.5) {
+                const body = targetEntity?.get<Body3D>(C3D.Body3D);
+                const vx = body?.vx ?? 0;
+                const vz = body?.vz ?? 0;
+                const horizVel = Math.hypot(vx, vz);
+                if (horizVel > 3.5) {
+                  const velYaw = Math.atan2(vx, vz) / DEG2RAD;
+                  const delta = ((velYaw - targetYaw + 540) % 360) - 180;
+                  const weight = 0.65 * Math.min(1, (horizVel - 3.5) / 4.5);
+                  targetYaw += delta * weight;
+                }
+              }
               this.headingYaw = car
-                ? chaseHeadingYaw(this.headingYaw, Math.atan2(nose.x, nose.z) / DEG2RAD, dt, camCfg.headingDamping)
+                ? chaseHeadingYaw(this.headingYaw, targetYaw, dt, camCfg.headingDamping)
                 : followHeadingYaw(this.headingYaw, heading, dt, camCfg.headingDamping);
               offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.headingYaw * DEG2RAD);
             }
-            desiredVec = new THREE.Vector3(tp.x + offset.x, tp.y + offset.y, tp.z + offset.z);
+            desiredVec = new THREE.Vector3(tp.x + offset.x, smoothY + offset.y, tp.z + offset.z);
           }
 
           // Spring-Arm wall collision: pull camera inward if blocked by walls/colliders/terrain!
@@ -2866,7 +2910,8 @@ export class Renderer3D {
             desiredVec.set(safe.x, safe.y, safe.z);
           }
 
-          cam.position.lerp(desiredVec, alpha);
+          const posAlpha = snap ? 1 : 1 - Math.exp(-dt * Math.max(0.5, camCfg.smoothing));
+          cam.position.lerp(desiredVec, posAlpha);
           const flat = Math.hypot(nose.x, nose.z) || 1;
           cam.lookAt(pivot.x + (nose.x / flat) * ahead, pivot.y, pivot.z + (nose.z / flat) * ahead);
         }

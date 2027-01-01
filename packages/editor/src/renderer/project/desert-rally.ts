@@ -67,7 +67,7 @@ export function rallyHeights(): number[] {
         const blend = 1 - t * t * (3 - 2 * t);
         h = h * (1 - blend) + 0.65 * blend;
       }
-      out.push(Math.round(h * 100) / 100);
+      out.push(h);
     }
   }
   return out;
@@ -127,7 +127,7 @@ export const desertRally: TemplateDef = {
       bindings: { throttle: 'move_up', brakeReverse: 'move_down', left: 'move_left', right: 'move_right', handbrake: 'jump', reset: 'interact' },
     });
     // Match the rally car GLB's exact wheel hub coordinates (x ±0.795, y 0.325, z +1.30 / -1.25, radius 0.325).
-    // At equilibrium compression (~0.083 m on restLength 0.34), connection.y = 0.325 + 0.257 = 0.582 puts tyre bottoms flush with sand.
+    // At equilibrium compression (~0.138 m on restLength 0.40, spring 22000, g=11), connection.y = 0.325 + 0.262 = 0.587 puts tyre bottoms flush with sand.
     const wheelSpecs: Array<{ node: string; x: number; z: number }> = [
       { node: 'wheel_fr', x: -0.795, z: 1.3 },
       { node: 'wheel_fl', x: 0.795, z: 1.3 },
@@ -137,7 +137,7 @@ export const desertRally: TemplateDef = {
     rally.vehicle.wheels.forEach((wheel, i) => {
       const spec = wheelSpecs[i];
       if (!spec) return;
-      wheel.connection = { x: spec.x, y: 0.582, z: spec.z };
+      wheel.connection = { x: spec.x, y: 0.587, z: spec.z };
       wheel.radius = 0.325;
       wheel.node = spec.node;
     });
@@ -237,7 +237,7 @@ export const desertRally: TemplateDef = {
     });
 
     add('Chase camera', { x: START.x, y: startY + 2.4, z: START.z + 5.8 }, { shape: 'empty' }, {
-      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 56, offsetX: 0, offsetY: 2.35, offsetZ: 5.8, lookAtHeight: 1.05, smoothing: 7, followHeading: true, headingDamping: 4, speedFov: 12, lookAhead: 3 }),
+      [C3D.Camera3D]: makeCamera3D({ followMode: 'thirdPerson', targetTag: 'player', fov: 56, offsetX: 0, offsetY: 2.35, offsetZ: 5.8, lookAtHeight: 1.05, smoothing: 6.5, followHeading: true, headingDamping: 2.8, speedFov: 12, lookAhead: 3 }),
     }, ['camera']);
 
     const env = defaultEnvironment3D({
