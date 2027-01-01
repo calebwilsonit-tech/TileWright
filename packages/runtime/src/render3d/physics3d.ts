@@ -17,10 +17,11 @@ import {
   type Mesh3D,
   type Terrain3D,
   type Transform3D,
+  type Water3D,
 } from './types';
 
 import type { Vec3, Vehicle3D } from './physics-api3d';
-import { simulateVehicle3D } from './vehicle3d';
+import { simulateVehicle3D, type WaterVolume3D } from './vehicle3d';
 export type { Vec3 } from './physics-api3d';
 
 // The compat build embeds the bytes. Every host starts with an initialized, synchronous solver.
@@ -63,6 +64,7 @@ export interface Physics3DContext {
   world: World;
   map?: TileMap | null;
   terrain?: Terrain3D | null;
+  water?: Water3D | null;
   events?: EventBus;
   gravity?: number;
   compat?: Pick<CompatFlags, 'authoredGround3D'>;
@@ -563,6 +565,15 @@ class RapierScene3D {
     let byId: Map<number, Entity> | undefined;
     const vehicles: RAPIER.RigidBody[] = [];
     const gravityY = this.rapier.gravity.y;
+    const waterVol: WaterVolume3D | undefined = ctx.water?.enabled
+      ? {
+          levelY: ctx.water.levelY,
+          centerX: ctx.terrain?.offsetX ?? (ctx.map ? ctx.map.width / 2 : 8),
+          centerZ: ctx.terrain?.offsetZ ?? (ctx.map ? ctx.map.height / 2 : 8),
+          halfW: ctx.water.width / 2,
+          halfD: ctx.water.depth / 2,
+        }
+      : undefined;
     for (const { rigid, collider, entity, mode } of this.entries.values()) {
       const vehicle = entity.get<Vehicle3D>(C3D.Vehicle3D);
       if (!vehicle || !collider || mode !== 'dynamic') continue;
@@ -571,7 +582,7 @@ class RapierScene3D {
       vehicles.push(rigid);
       byId ??= new Map(entities.map((e) => [e.id, e]));
       simulateVehicle3D(entity, vehicle, rigid, collider, this.rapier, transforms, byId,
-        (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT, gravityY);
+        (handle) => this.sources.get(handle)?.surface ?? 'default', RAPIER, TICK_DT, gravityY, waterVol);
     }
     for (const entry of this.entries.values()) {
       const start = entry.kinematicStart;

@@ -735,6 +735,7 @@ export function buildWaterPlane3D(cfg: Water3D, centerX = 8, centerZ = 8): THREE
       uOpacity: { value: w.opacity },
       uWaveHeight: { value: w.waveHeight },
       uWaveSpeed: { value: w.waveSpeed },
+      uWaterImpacts: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -100, 0)) },
     },
     vertexShader: `
       uniform float uTime;
@@ -759,17 +760,36 @@ export function buildWaterPlane3D(cfg: Water3D, centerX = 8, centerZ = 8): THREE
       uniform vec3 uShallow;
       uniform vec3 uDeep;
       uniform float uOpacity;
+      uniform vec4 uWaterImpacts[8];
       varying vec3 vWorldPos;
       varying float vWave;
       void main() {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        vec3 n = normalize(vec3(sin(vWorldPos.x * 1.8 + uTime) * 0.14, 1.0, cos(vWorldPos.z * 1.6 - uTime * 0.9) * 0.14));
+        float wakeFoam = 0.0;
+        vec2 ringSlope = vec2(0.0);
+        for (int i = 0; i < 8; i++) {
+          vec4 imp = uWaterImpacts[i];
+          if (imp.w <= 0.001) continue;
+          float age = uTime - imp.z;
+          if (age < 0.0 || age > 2.8) continue;
+          vec2 delta = vWorldPos.xz - imp.xy;
+          float d = length(delta);
+          float radius = age * 2.6;
+          float band = exp(-abs(d - radius) * 1.35);
+          float fade = exp(-age * 1.15) * imp.w;
+          vec2 dir = d > 1e-4 ? delta / d : vec2(0.0);
+          ringSlope += dir * cos((d - radius) * 5.2) * band * fade * 0.35;
+          float core = exp(-d * 1.1) * exp(-age * 2.2) * imp.w;
+          wakeFoam += core * 0.75 + band * fade * 0.45 * max(0.0, sin((d - radius) * 5.2 + 0.8));
+        }
+        wakeFoam = clamp(wakeFoam, 0.0, 1.0);
+        vec3 n = normalize(vec3(sin(vWorldPos.x * 1.8 + uTime) * 0.14 - ringSlope.x, 1.0, cos(vWorldPos.z * 1.6 - uTime * 0.9) * 0.14 - ringSlope.y));
         float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
         vec3 base = mix(uDeep, uShallow, clamp(0.45 + vWave * 0.35 + fresnel * 0.5, 0.0, 1.0));
         float crest = smoothstep(0.85, 1.35, vWave) * 0.22;
         float spec = pow(max(dot(reflect(-normalize(vec3(0.4, 0.85, 0.35)), n), viewDir), 0.0), 40.0);
-        vec3 col = base + vec3(0.85, 0.95, 1.0) * (spec * 0.55 + crest);
-        gl_FragColor = vec4(col, uOpacity);
+        vec3 col = mix(base + vec3(0.85, 0.95, 1.0) * (spec * 0.55 + crest), vec3(0.92, 0.98, 1.0), wakeFoam * 0.72);
+        gl_FragColor = vec4(col, clamp(uOpacity + wakeFoam * 0.25, 0.0, 1.0));
       }
     `,
   });

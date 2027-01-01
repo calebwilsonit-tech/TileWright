@@ -478,6 +478,38 @@ class ParticlePool3D {
     this.geom.attributes.color!.needsUpdate = true;
   }
 
+  emitBurst(
+    ox: number,
+    oy: number,
+    oz: number,
+    baseVx: number,
+    baseVy: number,
+    baseVz: number,
+    cfg: Particles3D,
+    count: number,
+  ): void {
+    const cStart = this.tmpStartColor.setHex(cfg.color);
+    let spawned = 0;
+    for (let i = 0; i < this.max && spawned < count; i++) {
+      if (this.alive[i]) continue;
+      this.alive[i] = 1;
+      this._aliveCount++;
+      this.ages[i] = 0;
+      this.lifetimes[i] = cfg.lifetime * (0.65 + Math.random() * 0.55);
+      this.positions[i * 3] = ox + (Math.random() - 0.5) * 0.35;
+      this.positions[i * 3 + 1] = oy + 0.04 + Math.random() * 0.12;
+      this.positions[i * 3 + 2] = oz + (Math.random() - 0.5) * 0.35;
+      this.velocities[i * 3] = baseVx + (Math.random() - 0.5) * cfg.spread * cfg.speed;
+      this.velocities[i * 3 + 1] = baseVy + (0.4 + Math.random() * 0.8) * cfg.speed;
+      this.velocities[i * 3 + 2] = baseVz + (Math.random() - 0.5) * cfg.spread * cfg.speed;
+      this.colors[i * 3] = cStart.r;
+      this.colors[i * 3 + 1] = cStart.g;
+      this.colors[i * 3 + 2] = cStart.b;
+      spawned++;
+    }
+    if (spawned > 0) this.points.visible = true;
+  }
+
   private spawn(cfg: Particles3D, cStart: THREE.Color, ox: number, oy: number, oz: number): boolean {
     for (let i = 0; i < this.max; i++) {
       if (this.alive[i]) continue;
@@ -938,6 +970,13 @@ export class Renderer3D {
   private chaseFrom: THREE.Vector3 | null = null;
   private chaseSmoothY: number | null = null;
   private causticsApplied = false;
+  private waterSpray: ParticlePool3D | null = null;
+  private waterImpactIdx = 0;
+  private waterRippleWheelToggle = 0;
+  private readonly lastWaterImpactAt = new Map<number, number>();
+  private readonly waterSprayCarry = new Map<number, number>();
+  private readonly tmpWaterWheel = new THREE.Vector3();
+  private readonly tmpWaterDir = new THREE.Vector3();
   private fovBoost = 0;
   /** Put the play camera straight where it belongs on the next frame instead of easing there. */
   private snapCamera = false;
@@ -1197,7 +1236,9 @@ export class Renderer3D {
       }
       if (wCfg?.enabled) {
         const build = wCfg.reflections ? buildReflectiveWater3D : buildWaterPlane3D;
-        this.waterPlaneMesh = build(wCfg, this.env.terrain?.offsetX ?? 8, this.env.terrain?.offsetZ ?? 8, this.beams);
+        const waterCx = this.env.terrain?.offsetX ?? (this.lastMapRef ? this.lastMapRef.width / 2 : 8);
+        const waterCz = this.env.terrain?.offsetZ ?? (this.lastMapRef ? this.lastMapRef.height / 2 : 8);
+        this.waterPlaneMesh = build(wCfg, waterCx, waterCz, this.beams);
         this.scene.add(this.waterPlaneMesh);
       }
     }
@@ -1619,6 +1660,17 @@ export class Renderer3D {
     this.chaseFrom = null;
     this.chaseSmoothY = null;
     this.causticsApplied = false;
+    this.waterImpactIdx = 0;
+    this.waterRippleWheelToggle = 0;
+    this.lastWaterImpactAt.clear();
+    this.waterSprayCarry.clear();
+    const wm = this.waterPlaneMesh?.material as THREE.ShaderMaterial | undefined;
+    const impacts = wm?.uniforms?.uWaterImpacts?.value as THREE.Vector4[] | undefined;
+    if (impacts) for (const slot of impacts) slot.set(0, 0, -100, 0);
+    if (this.waterSpray) {
+      this.waterSpray.dispose();
+      this.waterSpray = null;
+    }
     this.fovBoost = 0;
     this.snapCamera = true;
   }
@@ -1662,6 +1714,8 @@ export class Renderer3D {
     disposeObject3D(node.group);
     this.nodes.delete(id);
     this.pendingPoses.delete(id);
+    this.lastWaterImpactAt.delete(id);
+    this.waterSprayCarry.delete(id);
   }
 
   syncWorld(world: World, dt = 1 / 60, useSceneCamera = false): void {
@@ -1801,6 +1855,7 @@ export class Renderer3D {
       this.syncVehicleWheels(e, node, veh);
       this.syncVehicleContactShadow(e, node, veh);
     }
+    this.syncWaterInteraction(world, dt);
 
     // Tick animated ShaderMaterials (hologram, water, fresnelGlow, custom GLSL, Water3D plane)
     if (this.waterPlaneMesh) {
@@ -2699,7 +2754,138 @@ export class Renderer3D {
       node.group.updateWorldMatrix(true, false);
       origin = node.group.getWorldPosition(this.tmpParticleOrigin);
     }
-    node.particles.update(dt, p, origin);
+    // Suppress dry dust plumes while the emitter is submerged in water (water spray takes over).
+    let effectiveCfg = p;
+    if (origin && p.blending === 'normal' && (p.minSpeed ?? 0) > 0 && this.isPointInWater(origin.x, origin.y - 0.35, origin.z)) {
+      effectiveCfg = { ...p, rate: 0 };
+    }
+    node.particles.update(dt, effectiveCfg, origin);
+  }
+
+  private isPointInWater(x: number, y: number, z: number): boolean {
+    const w = this.env.water;
+    if (!w?.enabled || y > w.levelY) return false;
+    const cx = this.env.terrain?.offsetX ?? (this.lastMapRef ? this.lastMapRef.width / 2 : 8);
+    const cz = this.env.terrain?.offsetZ ?? (this.lastMapRef ? this.lastMapRef.height / 2 : 8);
+    return Math.abs(x - cx) <= w.width * 0.5 && Math.abs(z - cz) <= w.depth * 0.5;
+  }
+
+  private static readonly WATER_SPRAY_CFG: Particles3D = {
+    enabled: false,
+    color: 0xf2fbff,
+    endColor: 0x99d9ea,
+    rate: 0,
+    maxCount: 180,
+    lifetime: 0.72,
+    size: 1.05,
+    speed: 2.1,
+    spread: 1.6,
+    gravity: -6.8,
+    blending: 'normal',
+    opacity: 0.62,
+    soft: true,
+    worldSpace: true,
+    minSpeed: 0,
+  };
+
+  private pushWaterImpact(x: number, z: number, strength: number): void {
+    const wm = this.waterPlaneMesh?.material as THREE.ShaderMaterial | undefined;
+    const impacts = wm?.uniforms?.uWaterImpacts?.value as THREE.Vector4[] | undefined;
+    if (!impacts || impacts.length === 0) return;
+    const slot = impacts[this.waterImpactIdx % impacts.length];
+    if (slot) slot.set(x, z, this.elapsed, Math.max(0.1, Math.min(1.4, strength)));
+    this.waterImpactIdx = (this.waterImpactIdx + 1) % impacts.length;
+  }
+
+  private syncWaterInteraction(world: World, dt: number): void {
+    const w = this.env.water;
+    if (!w?.enabled) {
+      if (this.waterSpray) this.waterSpray.update(dt, Renderer3D.WATER_SPRAY_CFG);
+      return;
+    }
+    const levelY = w.levelY;
+    for (const e of world.all()) {
+      const node = this.nodes.get(e.id);
+      if (!node) continue;
+      const veh = e.get<Vehicle3D>(C3D.Vehicle3D);
+      const body = e.get<Body3D>(C3D.Body3D);
+      if (!veh && !body) continue;
+      const vehState = veh ? e.get<VehicleState3D>('state:vehicle3d') : undefined;
+      const vx = body?.vx ?? 0;
+      const vz = body?.vz ?? 0;
+      const speed = vehState ? Math.abs(vehState.speed) : Math.hypot(vx, vz);
+      if (speed < 0.8) continue;
+
+      node.group.updateWorldMatrix(true, false);
+      const lastAt = this.lastWaterImpactAt.get(e.id) ?? -10;
+      const canRipple = this.elapsed - lastAt >= 0.28;
+      let splashed = false;
+
+      if (veh && veh.wheels.length > 0) {
+        const intensity = Math.min(1, speed / 12);
+        const carry = (this.waterSprayCarry.get(e.id) ?? 0) + (26 + intensity * 52) * Math.min(dt, 0.05);
+        const sprayCount = Math.min(3, Math.floor(carry));
+        this.waterSprayCarry.set(e.id, carry - sprayCount);
+        const submergedWheels: { x: number; z: number; idx: number }[] = [];
+
+        for (let i = 0; i < veh.wheels.length; i++) {
+          const wheel = veh.wheels[i]!;
+          const ws = vehState?.wheels[i];
+          const dropY = wheel.connection.y - (ws?.suspensionLength ?? wheel.restLength) - wheel.radius * 0.5;
+          this.tmpWaterWheel.set(wheel.connection.x, dropY, wheel.connection.z).applyMatrix4(node.group.matrixWorld);
+          if (!this.isPointInWater(this.tmpWaterWheel.x, this.tmpWaterWheel.y, this.tmpWaterWheel.z)) continue;
+          splashed = true;
+          submergedWheels.push({ x: this.tmpWaterWheel.x, z: this.tmpWaterWheel.z, idx: i });
+          if (sprayCount > 0) {
+            if (!this.waterSpray) {
+              this.waterSpray = new ParticlePool3D(Renderer3D.WATER_SPRAY_CFG.maxCount, Renderer3D.WATER_SPRAY_CFG.size, Renderer3D.WATER_SPRAY_CFG);
+              this.scene.add(this.waterSpray.points);
+            }
+            this.tmpWaterDir
+              .set(wheel.connection.x >= 0 ? 1 : -1, 0, 0)
+              .transformDirection(node.group.matrixWorld)
+              .multiplyScalar(0.9 + intensity * 1.4);
+            this.waterSpray.emitBurst(
+              this.tmpWaterWheel.x,
+              levelY + 0.02,
+              this.tmpWaterWheel.z,
+              vx * 0.25 + this.tmpWaterDir.x,
+              0.9 + intensity * 2.1,
+              vz * 0.25 + this.tmpWaterDir.z,
+              Renderer3D.WATER_SPRAY_CFG,
+              sprayCount,
+            );
+          }
+        }
+        if (canRipple && submergedWheels.length > 0) {
+          // Prefer rear submerged wheels when available, otherwise use any submerged wheel (e.g., nose-in entry).
+          const rear = submergedWheels.filter((sw) => sw.idx >= 2);
+          const pool = rear.length > 0 ? rear : submergedWheels;
+          const pick = pool[this.waterRippleWheelToggle++ % pool.length]!;
+          this.pushWaterImpact(pick.x, pick.z, 0.5 + intensity * 0.75);
+        }
+      } else {
+        const pos = node.group.getWorldPosition(this.tmpWaterWheel);
+        if (this.isPointInWater(pos.x, pos.y - 0.1, pos.z)) {
+          splashed = true;
+          const intensity = Math.min(1, speed / 10);
+          const carry = (this.waterSprayCarry.get(e.id) ?? 0) + (24 + intensity * 48) * Math.min(dt, 0.05);
+          const sprayCount = Math.min(3, Math.floor(carry));
+          this.waterSprayCarry.set(e.id, carry - sprayCount);
+          if (sprayCount > 0) {
+            if (!this.waterSpray) {
+              this.waterSpray = new ParticlePool3D(Renderer3D.WATER_SPRAY_CFG.maxCount, Renderer3D.WATER_SPRAY_CFG.size, Renderer3D.WATER_SPRAY_CFG);
+              this.scene.add(this.waterSpray.points);
+            }
+            this.waterSpray.emitBurst(pos.x, levelY + 0.02, pos.z, vx * 0.2, 0.7 + intensity * 1.5, vz * 0.2, Renderer3D.WATER_SPRAY_CFG, sprayCount);
+          }
+          if (canRipple) this.pushWaterImpact(pos.x, pos.z, 0.4 + intensity * 0.6);
+        }
+      }
+
+      if (splashed && canRipple) this.lastWaterImpactAt.set(e.id, this.elapsed);
+    }
+    if (this.waterSpray) this.waterSpray.update(dt, Renderer3D.WATER_SPRAY_CFG);
   }
 
   private syncEntityScatter(e: Entity, node: EntityNode3D): void {
@@ -3169,6 +3355,10 @@ export class Renderer3D {
       disposeObject3D(node.group);
     }
     this.nodes.clear();
+    if (this.waterSpray) {
+      this.waterSpray.dispose();
+      this.waterSpray = null;
+    }
     this.dirt.dispose();
     disposeObject3D(this.mapGroup);
     if (this.terrainMesh) disposeObject3D(this.terrainMesh);

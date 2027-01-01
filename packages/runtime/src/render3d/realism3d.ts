@@ -467,6 +467,8 @@ const BEAM_GLSL = /* glsl */ `
   }
 `;
 
+export const MAX_WATER_IMPACTS_3D = 8;
+
 const REFLECTIVE_WATER_SHADER = {
   name: 'TilewrightReflectiveWater',
   uniforms: {
@@ -482,6 +484,7 @@ const REFLECTIVE_WATER_SHADER = {
     uReflect: { value: 1 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunColor: { value: new THREE.Color() },
+    uWaterImpacts: { value: Array.from({ length: MAX_WATER_IMPACTS_3D }, () => new THREE.Vector4(0, 0, -100, 0)) },
     ...makeBeamUniforms3D(),
   },
   // The plane lies in local XY facing +Z, as Reflector expects; the mesh is rotated flat.
@@ -513,6 +516,7 @@ const REFLECTIVE_WATER_SHADER = {
     uniform float uReflect;
     uniform vec3 uSunDir;
     uniform vec3 uSunColor;
+    uniform vec4 uWaterImpacts[${MAX_WATER_IMPACTS_3D}];
     varying vec4 vReflUv;
     varying vec3 vWorldPos;
     #include <common>
@@ -528,6 +532,22 @@ const REFLECTIVE_WATER_SHADER = {
       float dist = length(toEye);
       vec3 V = toEye / max(dist, 1e-4);
       float h = ripple(p, t);
+      float wakeFoam = 0.0;
+      for (int i = 0; i < ${MAX_WATER_IMPACTS_3D}; i++) {
+        vec4 imp = uWaterImpacts[i];
+        if (imp.w <= 0.001) continue;
+        float age = uTime - imp.z;
+        if (age < 0.0 || age > 2.8) continue;
+        float d = length(p - imp.xy);
+        float radius = age * 2.6;
+        float band = exp(-abs(d - radius) * 1.35);
+        float fade = exp(-age * 1.15) * imp.w;
+        float ring = sin((d - radius) * 5.2) * band * fade;
+        h += ring * 0.55;
+        float core = exp(-d * 1.1) * exp(-age * 2.2) * imp.w;
+        wakeFoam += (core * 0.75 + band * fade * 0.45 * max(0.0, sin((d - radius) * 5.2 + 0.8)));
+      }
+      wakeFoam = saturate(wakeFoam);
       float amount = (0.14 + uWaveHeight * 1.35) / (1.0 + dist * 0.035);
       // Screen-space derivative ripple slope: 3x fewer noise evaluations than finite differences.
       vec2 dpx = dFdx(p);
@@ -553,9 +573,10 @@ const REFLECTIVE_WATER_SHADER = {
         vec3 lit = beamAt(i, vWorldPos);
         glint += lit * (uShallow * (0.25 + 0.5 * h) + 0.35 * pow(saturate(dot(N, normalize(L + V))), 60.0));
       }
-      vec3 col = mix(body, reflected, mirror) + glint;
+      vec3 foamCol = mix(vec3(0.88, 0.96, 1.0), uSunColor, 0.25);
+      vec3 col = mix(mix(body, reflected, mirror) + glint, foamCol, wakeFoam * 0.72);
       // Looking down you see into the water; toward the horizon it turns into a mirror.
-      float alpha = saturate(max(mix(uOpacity * 0.55, uOpacity, fresnel), mirror) + glint.r);
+      float alpha = saturate(max(mix(uOpacity * 0.55, uOpacity, fresnel), mirror) + glint.r + wakeFoam * 0.35);
       gl_FragColor = vec4(col, alpha);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -577,6 +598,10 @@ export function buildReflectiveWater3D(cfg: Water3D, centerX = 8, centerZ = 8, b
   const mat = mesh.material as THREE.ShaderMaterial;
   mat.transparent = true;
   mat.depthWrite = false;
+  // UniformsUtils.clone shallow-copies uniform arrays; allocate fresh Vector4 slots per Reflector instance.
+  mat.uniforms.uWaterImpacts = {
+    value: Array.from({ length: MAX_WATER_IMPACTS_3D }, () => new THREE.Vector4(0, 0, -100, 0)),
+  };
   if (beams) Object.assign(mat.uniforms, beams);
   mat.uniforms.uShallow!.value.set(w.color);
   mat.uniforms.uDeep!.value.set(w.deepColor);

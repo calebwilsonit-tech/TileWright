@@ -15,6 +15,7 @@ import {
   type Simulation,
   type SimContext,
   type TransformIso,
+  type Water3D,
 } from '@tilewright/runtime';
 import { defineBehavior } from './framework';
 import { eventSheetSystem } from './events/sheet';
@@ -133,7 +134,8 @@ export function addStandardSystems(sim: Simulation, physics: (ctx: SimContext) =
   sim.addSystem('physics', physics, 'gameplay');
   sim.addSystem('physics3d', (ctx) => {
     driveVehicles3D(ctx.world.all(), ctx.input);
-    stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, events: ctx.events, compat: ctx.compat }, ctx.dt);
+    const env3d = ctx.runtime.scratch.get('env3d') as { water?: Water3D } | undefined;
+    stepPhysics3D({ world: ctx.world, map: ctx.map, terrain: ctx.runtime.terrain3d, water: env3d?.water, events: ctx.events, compat: ctx.compat }, ctx.dt);
   }, 'gameplay');
   sim.addSystem('dirt', dirtSystem3D, 'gameplay');
   sim.addSystem('animation', animationSystem, 'gameplay');

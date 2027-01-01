@@ -258,6 +258,14 @@ function poseWheel(entity: Entity, cfg: VehicleWheel3D, state: WheelState3D, tra
   Object.assign(t, { x: cfg.connection.x, y: cfg.connection.y - state.suspensionLength, z: cfg.connection.z, rx: angles.x / rad, ry: angles.y / rad, rz: angles.z / rad });
 }
 
+export interface WaterVolume3D {
+  levelY: number;
+  centerX: number;
+  centerZ: number;
+  halfW: number;
+  halfD: number;
+}
+
 /** Called once per physics tick, before Rapier integrates the chassis and its contacts. */
 export function simulateVehicle3D(
   entity: Entity,
@@ -271,6 +279,7 @@ export function simulateVehicle3D(
   rapier: typeof RAPIER,
   dt: number,
   gravityY = -18,
+  water?: WaterVolume3D | null,
 ): void {
   if (!cfg.wheels?.length || !cfg.engine || !cfg.surfaces || collider.isSensor()) return;
   const rotation = new Quaternion().copy(rigid.rotation());
@@ -370,6 +379,7 @@ export function simulateVehicle3D(
   // Continuous suspension forces integrate smoothly across Rapier's internal substeps alongside gravity,
   // avoiding the per-tick impulse sawtooth that makes a parked car jitter at rest.
   const wake = hasDriveInput || Math.abs(steerIn) > 0.01 || linSpeed > 0.01 || angSpeed > 0.01 || maxRate > 0.01 || groundedWheels.length < cfg.wheels.length;
+  let waterSubSum = 0;
   for (const [i, wheel] of cfg.wheels.entries()) {
     const wheelNow = state.wheels[i]!;
     const contact = contacts[i];
@@ -383,13 +393,17 @@ export function simulateVehicle3D(
     wheelNow.surface = contact?.surface ?? null;
     if (contact) {
       const { normal, point, load, speed, sideSpeed } = contact;
+      const inWater = !!water && Math.abs(point.x - water.centerX) <= water.halfW && Math.abs(point.z - water.centerZ) <= water.halfD && point.y < water.levelY;
+      const wheelSub = inWater ? clamped((water!.levelY - point.y) / Math.max(0.25, radius * 2), 0, 1) : 0;
+      waterSubSum += wheelSub;
       const surface = cfg.surfaces[contact.surface] ?? cfg.surfaces.default ?? asphalt;
       const diff = omega * radius - speed;
       const slip = diff / Math.max(1.5, Math.abs(speed), Math.abs(omega * radius));
       const angle = Math.atan2(sideSpeed, Math.max(1.5, Math.abs(speed)));
       const hbGripScale = 1 - clamped(handbrake, 0, 1) * (1 - cfg.handbrakeGrip);
+      const wetGripScale = 1 - wheelSub * 0.14;
       const speedBlend = Math.min(1, Math.hypot(speed, sideSpeed) / 1.2);
-      const lateralGrip = (surface.lateral.peakGrip * (1 - speedBlend) + tyreGrip(surface.lateral, angle) * speedBlend) * hbGripScale;
+      const lateralGrip = (surface.lateral.peakGrip * (1 - speedBlend) + tyreGrip(surface.lateral, angle) * speedBlend) * hbGripScale * wetGripScale;
       const locked = omega === 0 && (brake >= load * radius * surface.longitudinal.peakGrip || (handbrake > 0.5 && Math.abs(speed) < 0.5));
       // Raise the tire friction Force Application Point 70% toward worldCom so the car leans realistically
       // without violent body roll or starving the lateral impulse clamp on tall colliders.
@@ -400,7 +414,8 @@ export function simulateVehicle3D(
       const sideInvMass = chassisInvMass * (1 + (leverY * leverY) / 0.35);
       const longInvMass = chassisInvMass * (1 + (leverY * leverY) / 1.2);
       const longMass = longInvMass + (locked ? 0 : radius * radius / inertia);
-      const rollingCoeff = !hasDriveInput && Math.abs(speed) < 0.25 ? Math.max(surface.rollingResistance, 0.22) : surface.rollingResistance;
+      const baseRolling = !hasDriveInput && Math.abs(speed) < 0.25 ? Math.max(surface.rollingResistance, 0.22) : surface.rollingResistance;
+      const rollingCoeff = baseRolling + wheelSub * 0.12;
       const rolling = Math.sign(speed) * Math.min(load * rollingCoeff * dt, Math.abs(speed) / longInvMass);
       // Locked wheels slide at slideGrip (not peakGrip) so handbraking smoothly breaks rear traction into a drift.
       const longGrip = locked ? surface.longitudinal.slideGrip : tyreGrip(surface.longitudinal, slip);
@@ -437,6 +452,15 @@ export function simulateVehicle3D(
   const holdingBrake = brakeIn > 0.25 || handbrakeIn > 0.25;
   const gScale = entity.get<Body3D>(C3D.Body3D)?.gravityScale ?? 1;
   const gVec = new Vector3(0, gravityY * gScale, 0);
+  // Precompute hydrodynamic submersion & buoyancy so parked-in-water equilibrium accounts for buoyancy.
+  let waterFraction = 0;
+  let waterBuoyancy = 0;
+  if (water) {
+    const chassisInWater = Math.abs(origin.x - water.centerX) <= water.halfW && Math.abs(origin.z - water.centerZ) <= water.halfD && origin.y < water.levelY + 0.15;
+    const chassisSub = chassisInWater ? clamped((water.levelY + 0.15 - origin.y) / 0.7, 0, 1) : 0;
+    waterFraction = Math.max(chassisSub, waterSubSum / Math.max(1, cfg.wheels.length));
+    if (waterFraction > 0.01) waterBuoyancy = mass * Math.abs(gVec.y) * (waterFraction * 0.35);
+  }
   if (parkedMode && linSpeed < 0.25 && angSpeed < 0.25) {
     const avgNormal = new Vector3();
     for (const c of groundedWheels) avgNormal.add(c.normal);
@@ -454,7 +478,7 @@ export function simulateVehicle3D(
       // When the chassis is already essentially still and supported within static equilibrium,
       // cancel gravity exactly at COM and zero residual velocities so Rapier substeps stay rock-steady (0 mm shake/creep).
       const weightN = mass * Math.abs(gVec.y);
-      const loadBalanced = Math.abs(totalLoad - weightN) <= weightN * 0.12;
+      const loadBalanced = Math.abs(totalLoad + waterBuoyancy - weightN) <= weightN * 0.12;
       if (postLinSpd < 0.03 && postAngSpd < 0.03 && maxRate < 0.03 && loadBalanced) {
         rigid.resetForces(false);
         rigid.resetTorques(false);
@@ -479,5 +503,14 @@ export function simulateVehicle3D(
   if (airSpeed > 0.05) {
     const aero = velocity.clone().multiplyScalar(-cfg.aeroDrag * airSpeed).addScaledVector(down, cfg.downforce * airSpeed * airSpeed);
     rigid.addForce(aero, false);
+  }
+
+  // Hydrodynamic water drag & gentle buoyancy when driving through env.water.
+  if (waterFraction > 0.01) {
+    const dragForce = new Vector3(0, waterBuoyancy, 0);
+    if (airSpeed > 0.15) {
+      dragForce.addScaledVector(velocity, -mass * waterFraction * (0.45 + 0.022 * airSpeed));
+    }
+    rigid.addForce(dragForce, wake);
   }
 }

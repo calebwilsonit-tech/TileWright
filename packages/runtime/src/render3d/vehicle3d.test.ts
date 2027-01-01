@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { TICK_DT } from '../core/timestep';
 import { World } from '../scene/world';
-import { raycast3D, stepPhysics3D } from './physics3d';
+import { disposePhysics3D, raycast3D, stepPhysics3D } from './physics3d';
 import { attachVehicle3D, driveVehicles3D, setVehicleInput3D, vehicleState3D, VEHICLE_PRESETS_3D } from './vehicle3d';
-import type { VehicleInput3D, VehiclePreset3D } from './physics-api3d';
+import type { VehicleInput3D, VehiclePreset3D, VehicleState3D } from './physics-api3d';
 import { C3D, chaseHeadingYaw, defaultTerrain3D, makeMesh3D, makeTransform3D, type Terrain3D, type Transform3D } from './types';
 
 function car(preset: VehiclePreset3D = 'rally', surface?: string) {
@@ -170,6 +170,42 @@ describe('a vehicle put into the ground', () => {
       expect(at().y).toBeCloseTo(rest, 1);
       expect(state.wheels.every((w) => w.grounded)).toBe(true);
     }
+  });
+
+  it('applies hydrodynamic water drag when driving through a submerged water plane', () => {
+    const runDrive = (withWater: boolean): number => {
+      const world = new World();
+      const car = world.spawn({ name: 'rally' });
+      car.set(C3D.Transform3D, makeTransform3D({ x: 8, y: 0.5, z: 8 }));
+      attachVehicle3D(car, 'rally');
+      const water = withWater ? { enabled: true, levelY: 0.45, width: 40, depth: 40, color: 0x2e8890, deepColor: 0x12444c, opacity: 0.8, waveHeight: 0.02, waveSpeed: 1 } : undefined;
+      for (let i = 0; i < 60; i++) stepPhysics3D({ world, water }, TICK_DT);
+      setVehicleInput3D(car, { throttle: 1 });
+      for (let i = 0; i < 90; i++) stepPhysics3D({ world, water }, TICK_DT);
+      const speed = car.get<VehicleState3D>('state:vehicle3d')?.speed ?? 0;
+      disposePhysics3D(world);
+      return speed;
+    };
+    const drySpeed = runDrive(false);
+    const wetSpeed = runDrive(true);
+    expect(drySpeed).toBeGreaterThan(8);
+    expect(wetSpeed).toBeGreaterThan(2);
+    expect(wetSpeed).toBeLessThan(drySpeed * 0.92);
+  });
+
+  it('stays rock-steady when parked in shallow water despite buoyancy', () => {
+    const world = new World();
+    const car = world.spawn({ name: 'rally' });
+    car.set(C3D.Transform3D, makeTransform3D({ x: 8, y: 0.5, z: 8 }));
+    attachVehicle3D(car, 'rally');
+    const water = { enabled: true, levelY: 0.45, width: 40, depth: 40, color: 0x2e8890, deepColor: 0x12444c, opacity: 0.8, waveHeight: 0.02, waveSpeed: 1 };
+    for (let i = 0; i < 180; i++) stepPhysics3D({ world, water }, TICK_DT);
+    const parked = { ...car.require<Transform3D>(C3D.Transform3D) };
+    for (let i = 0; i < 120; i++) stepPhysics3D({ world, water }, TICK_DT);
+    const after = car.require<Transform3D>(C3D.Transform3D);
+    expect(Math.hypot(after.x - parked.x, after.z - parked.z)).toBeLessThan(0.005);
+    expect(Math.abs(after.y - parked.y)).toBeLessThan(0.003);
+    disposePhysics3D(world);
   });
 });
 

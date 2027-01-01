@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { MAX_BEAMS_3D, applyCaustics3D, applyMaterialRealism3D, buildRain3D, makeBeamUniforms3D, makeCausticUniforms, materialRealism3D, mirrorBoxY, realisticEnvironment3D, setBeams3D } from './realism3d';
+import { MAX_BEAMS_3D, applyCaustics3D, applyMaterialRealism3D, buildRain3D, buildReflectiveWater3D, makeBeamUniforms3D, makeCausticUniforms, materialRealism3D, mirrorBoxY, realisticEnvironment3D, setBeams3D } from './realism3d';
 import { SKY_DOME_RADIUS_3D, computeSunShadowBias, hideCulled, shareGlbImages, skyDomeScaleForCamera } from './renderer3d';
 import { GltfHumanoidAdapter } from './humanoid-rig';
-import { createAdvancedMaterial3D, environmentIblCacheKey, needsPostPipeline3D } from './visuals3d';
+import { buildWaterPlane3D, createAdvancedMaterial3D, environmentIblCacheKey, needsPostPipeline3D } from './visuals3d';
 import { defaultEnvironment3D, defaultTerrain3D, defaultWater3D, makeMaterial3D, resolveRain3D } from './types';
 
 /** Run the material's shader hook on the real Three.js standard shader and hand back the result. */
@@ -59,6 +59,15 @@ describe('material realism', () => {
     expect(s.fragmentShader.indexOf('float twHash')).toBeLessThan(s.fragmentShader.indexOf('float twCell'));
   });
 
+  it('reflective water shader includes interactive uWaterImpacts ripple and wake foam uniforms', () => {
+    const water = buildReflectiveWater3D(defaultWater3D({ enabled: true, levelY: -0.15 }));
+    const mat = water.material as THREE.ShaderMaterial;
+    expect(Array.isArray(mat.uniforms.uWaterImpacts?.value)).toBe(true);
+    expect((mat.uniforms.uWaterImpacts?.value as THREE.Vector4[]).length).toBe(8);
+    expect(mat.fragmentShader).toContain('uWaterImpacts');
+    expect(mat.fragmentShader).toContain('wakeFoam');
+  });
+
   it('materials with different effects never share a program', () => {
     const key = (m: Parameters<typeof makeMaterial3D>[0]): string => createAdvancedMaterial3D(makeMaterial3D(m)).customProgramCacheKey();
     const keys = [{}, { surface: 'sand' as const }, { surface: 'rock' as const }, { subsurface: 1 }, { rimStrength: 1 }].map(key);
@@ -103,6 +112,33 @@ describe('the one-click look', () => {
 it('mirrors a box in the water line', () => {
   const out = mirrorBoxY(new THREE.Box3(new THREE.Vector3(0, 3, 0), new THREE.Vector3(1, 8, 1)), 1, new THREE.Box3());
   expect([out.min.y, out.max.y]).toEqual([-6, -1]);
+});
+
+describe('interactive water ripples', () => {
+  it('allocates isolated uWaterImpacts arrays per reflective and non-reflective water plane', () => {
+    const cfg = defaultWater3D({ enabled: true, levelY: 0.4 });
+    const r1 = buildReflectiveWater3D(cfg);
+    const r2 = buildReflectiveWater3D(cfg);
+    const m1 = r1.material as THREE.ShaderMaterial;
+    const m2 = r2.material as THREE.ShaderMaterial;
+    expect(m1.fragmentShader).toContain('uWaterImpacts');
+    expect(m1.fragmentShader).toContain('wakeFoam');
+    const u1 = m1.uniforms.uWaterImpacts!.value as THREE.Vector4[];
+    const u2 = m2.uniforms.uWaterImpacts!.value as THREE.Vector4[];
+    expect(u1).toHaveLength(8);
+    u1[0]!.set(12, 34, 5, 1);
+    expect(u2[0]!.x).toBe(0);
+    expect(u2[0]!.w).toBe(0);
+
+    const p1 = buildWaterPlane3D(cfg);
+    const p2 = buildWaterPlane3D(cfg);
+    const pm1 = p1.material as THREE.ShaderMaterial;
+    const pm2 = p2.material as THREE.ShaderMaterial;
+    expect(pm1.fragmentShader).toContain('uWaterImpacts');
+    expect(pm1.fragmentShader).toContain('wakeFoam');
+    (pm1.uniforms.uWaterImpacts!.value as THREE.Vector4[])[0]!.set(7, 8, 2, 0.9);
+    expect((pm2.uniforms.uWaterImpacts!.value as THREE.Vector4[])[0]!.w).toBe(0);
+  });
 });
 
 describe('visible beams', () => {
