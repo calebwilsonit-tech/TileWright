@@ -7,6 +7,7 @@ import { thumbnailSprite, type Built, type PackSource } from './build';
 import { emptyLinks, LINKS_FILE, parseLinks, recordInstall, type Link, type LinksFile } from './links';
 import { applyImport, checkPack, decodeFile, findClashes, parsePack, type Clash, type Pack, type Resolution } from './pack';
 import { libraryChanged } from './changes';
+import { copyLibraryModel } from './model-copy';
 import { Library, type LibraryFs, type LibraryItem, type SaveOptions } from './store';
 
 /** The glue between the library, the open project and the files on disk. */
@@ -130,12 +131,22 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
   if (blocking.length > 0) throw new Error(blocking[0]);
   const have = { files: await projectFiles(p.dir), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
   if (store.state.project !== p) throw new Error('The open project changed. Try adding the pack again.');
-  const r = applyImport(pack, have, opts.how);
-  for (const f of r.files) {
-    const data = decodeFile(f);
-    const full = joinPath(p.dir, ...f.path.split('/'));
-    if (typeof data === 'string') await assetFs.write(full, data);
-    else await assetFs.writeBinary(full, data);
+  const copyModel = pack.kind === 'model' && opts.how !== 'replace' ? opts.how : undefined;
+  const r = copyModel
+    ? await copyLibraryModel(pack, have, copyModel, (file, data) => {
+      if (store.state.project !== p) throw new Error('The open project changed. Try adding the pack again.');
+      const writeNew = api().fs.writeBinaryNew;
+      if (!writeNew) throw new Error('Safe model copy is unavailable.');
+      return writeNew(joinPath(p.dir, ...file.split('/')), data);
+    })
+    : applyImport(pack, have, opts.how);
+  if (!copyModel) {
+    for (const f of r.files) {
+      const data = decodeFile(f);
+      const full = joinPath(p.dir, ...f.path.split('/'));
+      if (typeof data === 'string') await assetFs.write(full, data);
+      else await assetFs.writeBinary(full, data);
+    }
   }
   if (pack.tiles.length > 0 || pack.autotile.length > 0) {
     const rules = [...p.project.autotile.filter((x) => !r.autotile.some((n) => n.id === x.id)), ...r.autotile];
@@ -149,7 +160,7 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
   const { studio } = await import('../studio/store');
   await studio.loadAssets();
   if (pack.kind === 'model' && store.state.project?.dir === p.dir) await store.loadMocapAssets();
-  if (opts.item) {
+  if (opts.item && (pack.kind !== 'model' || r.files.length > 0)) {
     const links = await readLinks(p.dir);
     const link: Link = { itemId: opts.item.id, name: opts.item.name, mode: pack.kind === 'model' ? 'copy' : opts.mode, version: opts.item.version, files: r.files.map((f) => f.path), tiles: pack.tiles.map((t) => r.tiles.find((x) => x.id === r.tileMap.get(t.id))?.name ?? t.name), prefabs: pack.uiPrefabs.map((x) => x.name), installedAt: new Date().toISOString(), author: pack.author, licence: pack.licence, source: opts.item.source ?? '' };
     await assetFs.write(joinPath(p.dir, LINKS_FILE), JSON.stringify(recordInstall(links, link), null, 2) + '\n');

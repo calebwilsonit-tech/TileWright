@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { store, useApp } from '../app/store';
 import { buildBehaviourPack, buildModelPack, buildSoundPack, buildSpritePack, buildStructurePack, buildTilePack, buildUiPack, guessBehaviourNeeds, type Built } from '../library/build';
 import { updatesAvailable } from '../library/links';
@@ -22,6 +22,18 @@ export function LibraryPanel() {
   const [folder, setFolder] = useState<string | undefined>(undefined);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const [addingBusy, setAddingBusy] = useState(false);
+  const addingInFlight = useRef(false);
+  async function runAdd(add: () => Promise<void>): Promise<void> {
+    if (addingInFlight.current) return;
+    addingInFlight.current = true;
+    setAddingBusy(true);
+    try { await add(); }
+    finally {
+      addingInFlight.current = false;
+      setAddingBusy(false);
+    }
+  }
   const [newFolder, setNewFolder] = useState('');
   const [updates, setUpdates] = useState(0);
   const tick = useLibraryTick();
@@ -138,14 +150,14 @@ export function LibraryPanel() {
               {PACK_KIND_LABELS[i.kind]} - v{i.current}
               {i.code ? ' - has code' : ''}
             </span>
-            <button disabled={!project} data-testid={`library-add-${i.id}`} onClick={() => setAdding(adding === i.id ? null : i.id)}>
+            <button disabled={!project || addingBusy} data-testid={`library-add-${i.id}`} onClick={() => setAdding(adding === i.id ? null : i.id)}>
               Add to project
             </button>
           </div>
         ))}
       </div>
 
-      {adding && lib.item(adding) && <AddDialog lib={lib} item={lib.item(adding)!} onClose={() => setAdding(null)} />}
+      {adding && lib.item(adding) && <AddDialog key={adding} lib={lib} item={lib.item(adding)!} busy={addingBusy} runAdd={runAdd} onClose={() => setAdding(null)} />}
       {open && lib.item(open) && <Details lib={lib} item={lib.item(open)!} folders={lib.index.folders} onChange={refresh} guard={guard} onGone={() => setOpen(null)} />}
 
       <SaveSection lib={lib} onSaved={refresh} />
@@ -153,7 +165,9 @@ export function LibraryPanel() {
   );
 }
 
-function AddDialog({ lib, item, onClose }: { lib: Library; item: LibraryItem; onClose: () => void }) {
+function AddDialog({ lib, item, busy, runAdd, onClose }: {
+  lib: Library; item: LibraryItem; busy: boolean; runAdd: (add: () => Promise<void>) => Promise<void>; onClose: () => void;
+}) {
   const [pack, setPack] = useState<Pack | null>(null);
   const [clashes, setClashes] = useState<string[]>([]);
   const [problems, setProblems] = useState<string[]>([]);
@@ -214,20 +228,23 @@ function AddDialog({ lib, item, onClose }: { lib: Library; item: LibraryItem; on
       <div className="row">
         <button
           data-testid="library-add-confirm"
-          disabled={pack.code && !approved}
-          onClick={() => {
-            void addFromLibrary(item.id, { mode: isModel ? 'copy' : mode, how, approveCode: approved, version: item.current })
-              .then((r) => {
-                const msg = `Added "${item.name}": ${r.written} files, ${r.tiles} tiles${r.renamed.length ? `; renamed ${r.renamed.join(', ')}` : ''}.`;
-                setResult(msg);
-                store.notify('info', msg);
-              })
-              .catch((e) => store.notify('error', (e as Error).message));
-          }}
+          disabled={busy || (pack.code && !approved)}
+          onClick={() => void runAdd(async () => {
+            try {
+              const report = await addFromLibrary(item.id, { mode: isModel ? 'copy' : mode, how, approveCode: approved, version: item.current });
+              const renamed = report.renamed.length ? `; renamed ${report.renamed.join(', ')}` : '';
+              const skipped = report.skipped.length ? `; kept ${report.skipped.join(', ')}` : '';
+              const message = `Added "${item.name}": ${report.written} files, ${report.tiles} tiles${renamed}${skipped}.`;
+              setResult(message);
+              store.notify('info', message);
+            } catch (error) {
+              store.notify('error', (error as Error).message);
+            }
+          })}
         >
           Add
         </button>
-        <button onClick={onClose}>Close</button>
+        <button disabled={busy} onClick={onClose}>Close</button>
       </div>
       {result && <p data-testid="library-add-result">{result}</p>}
     </div>

@@ -336,7 +336,8 @@ export function applyImport(pack: Pack, have: ProjectContents, how: Resolution):
 export const MAX_LIBRARY_MODEL_BYTES = 16 * 1024 * 1024;
 
 export function isLibraryModelPath(path: string): boolean {
-  return /^assets\/models\/[a-z0-9_-][a-z0-9_.-]*\.glb$/i.test(path) && !path.includes('..');
+  const prefix = 'assets/models/';
+  return path.startsWith(prefix) && /^[a-z0-9_-][a-z0-9_.-]*\.glb$/i.test(path.slice(prefix.length)) && !path.includes('..');
 }
 
 export function libraryModelProblem(bytes: Uint8Array): string | undefined {

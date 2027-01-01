@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TileDefData } from '@tilewright/runtime';
 import type { AssetFs } from '../studio/assets';
 import { buildBehaviourPack, buildModelPack, buildSpritePack, buildStructurePack, buildTilePack, guessBehaviourNeeds, thumbnailSprite, type PackSource } from './build';
+import { copyLibraryModel } from './model-copy';
 import { applyImport, checkPack, decodeFile, encodeFile, findClashes } from './pack';
 
 function source(files: Record<string, string>, tiles: TileDefData[] = []): PackSource {
@@ -92,6 +93,42 @@ describe('local GLB model packs', () => {
     const have = { files: new Set(['assets/models/car.glb', 'assets/models/car_2.glb']), tiles: [], uiPrefabs: [] };
     expect(findClashes(pack, have)).toHaveLength(1);
     expect(applyImport(pack, have, 'rename').files[0]!.path).toBe('assets/models/Car_3.glb');
+  });
+
+  it('requires the lowercase models folder while allowing a case-insensitive file extension', async () => {
+    const bytes = glb({});
+    const { pack } = await buildModelPack(modelSource(bytes), info, 'assets/models/Car.glb');
+    expect(checkPack({ ...pack, files: [encodeFile('assets/models/Car.GLB', bytes)] })).toEqual([]);
+    expect(checkPack({ ...pack, files: [encodeFile('assets/Models/Car.glb', bytes)] })[0]).toMatch(/one GLB/);
+    await expect(buildModelPack(modelSource(bytes), info, 'Assets/models/Car.glb')).rejects.toThrow(/Models folder/);
+  });
+
+  it('keeps an existing file and retries with the next name when a writer wins the race', async () => {
+    const bytes = glb({});
+    const { pack } = await buildModelPack(modelSource(bytes), info, 'assets/models/Car.glb');
+    const have = { files: new Set(['assets/models/car.glb']), tiles: [], uiPrefabs: [] };
+    const occupied = new Map<string, Uint8Array>([['assets/models/Car_2.glb', new Uint8Array([42])]]);
+    const attempts: string[] = [];
+    const first = await copyLibraryModel(pack, have, 'rename', async (path, data) => {
+      attempts.push(path);
+      if (occupied.has(path)) return false;
+      occupied.set(path, data);
+      return true;
+    });
+    expect(attempts).toEqual(['assets/models/Car_2.glb', 'assets/models/Car_3.glb']);
+    expect(first.files.map((file) => file.path)).toEqual(['assets/models/Car_3.glb']);
+    expect(first.renamed).toEqual(['Car -> Car_3']);
+    expect(occupied.get('assets/models/Car_2.glb')).toEqual(new Uint8Array([42]));
+    expect(occupied.get('assets/models/Car_3.glb')).toEqual(bytes);
+
+    attempts.length = 0;
+    const skipped = await copyLibraryModel(pack, { ...have, files: new Set() }, 'skip', async (path) => {
+      attempts.push(path);
+      return false;
+    });
+    expect(attempts).toEqual(['assets/models/Car.glb']);
+    expect(skipped.files).toEqual([]);
+    expect(skipped.skipped).toEqual(['assets/models/Car.glb']);
   });
 
   it('refuses GLB resources outside the pack both at save and install', async () => {

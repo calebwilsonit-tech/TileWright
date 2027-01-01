@@ -25,9 +25,14 @@ test('a project GLB can be saved to the personal library and placed in a second 
     await openPanel(page, 'Library');
     await page.getByTestId('library-add-library-rally-car').click();
     await expect(page.getByTestId('library-add-contents')).toContainText('3D model rally-car');
-    await page.getByTestId('library-add-confirm').click();
+    // Deliver two Add events in one turn, before the rendered disabled state can change.
+    await page.getByTestId('library-add-confirm').evaluate((button) => {
+      for (let i = 0; i < 2; i++) button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     await expect(page.getByTestId('library-add-result')).toContainText('Added "Library Rally Car"');
     expect(Buffer.compare(await fs.readFile(path.join(destination, file)), bytes)).toBe(0);
+    const names = await fs.readdir(path.join(destination, 'assets/models'));
+    expect(names.filter((name) => name.startsWith('rally-car'))).toEqual(['rally-car.glb']);
 
     await openPanel(page, 'Assets');
     await page.getByTestId('asset-model-rally-car.glb').click();
