@@ -40,6 +40,9 @@ export function ExportDialog() {
   useEffect(() => {
     const show = (): void => {
       setOpen(true);
+      // what the last check said is out of date: nothing is exported until this one has run
+      run.current++;
+      setProblems(null);
       setResult(null);
       setFailure('');
       setProgress('');
