@@ -51,7 +51,7 @@ function prefabTags(n: { tags: string[]; children: unknown[] }): string[] {
   return [...n.tags, ...n.children.flatMap((c) => prefabTags(c as { tags: string[]; children: unknown[] }))];
 }
 
-export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, prefabNames?: ReadonlySet<string>, storyVars?: ReadonlySet<string>, sounds?: ReadonlySet<string>, project?: ProjectKnown, missingAssets?: ReadonlySet<string>): Problem[] {
+export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, prefabNames?: ReadonlySet<string>, storyVars?: ReadonlySet<string>, sounds?: ReadonlySet<string>, project?: ProjectKnown, missingAssets?: ReadonlySet<string>, scriptIds?: ReadonlySet<string>): Problem[] {
   const out: Problem[] = doc.scriptProblems.map((p, i) => ({
     id: `script-load-${i}`, severity: 'error', message: `Script "${p.script}"${p.line ? `, line ${p.line}` : ''}: ${p.message}`,
   }));
@@ -134,7 +134,7 @@ export function validateScene(doc: EditorDoc, sprites?: ReadonlySet<string>, pre
   // scripts that were deleted or no longer compile
   for (const e of doc.entities) {
     for (const key of Object.keys(e.components)) {
-      if (key.startsWith('script_') && !getBehavior(key)) {
+      if (key.startsWith('script_') && !(scriptIds ? scriptIds.has(key) : getBehavior(key))) {
         const t = e.components.transform as T | undefined;
         out.push({ id: `script-missing-${e.id}-${key}`, severity: 'error', message: `"${e.name}" uses the script "${key.slice(7).replace(/_/g, ' ')}", which does not exist (it was deleted, renamed, or has a mistake and cannot start). Open the Code editor to fix it, or remove the behaviour from the object.`, target: t ? pos('entity', e.id, t) : undefined });
       }

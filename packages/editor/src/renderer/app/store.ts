@@ -1676,13 +1676,21 @@ class AppStore {
       // The caller that started a failed load reports it.
       await load.catch(() => undefined);
       if (load !== this.scriptLoad) continue;
+      const sources = this.scriptSources;
+      const helpers = this.helpers;
+      const breakpoints = this.state.breakpoints;
+      const project = this.state.project;
+      const trust = this.scriptTrust;
+      const isCurrent = () => load === this.scriptLoad && sources === this.scriptSources && helpers === this.helpers
+        && breakpoints === this.state.breakpoints && project === this.state.project && trust === this.scriptTrust;
       await this.recompileScripts();
-      const checked = await this.compiled?.result;
-      if (load !== this.scriptLoad) continue;
-      if (checked && !checked.problems.length && Object.values(this.state.breakpoints).some((lines) => lines.length)) {
+      const compiled = this.compiled;
+      const checked = await compiled?.result;
+      if (!isCurrent() || compiled !== this.compiled) continue;
+      if (checked && !checked.problems.length && Object.values(breakpoints).some((lines) => lines.length)) {
         const { compileProject } = await import('../code/compile-project');
-        if (load !== this.scriptLoad) continue;
-        return compileProject(this.scripts, this.scriptHelpers);
+        if (!isCurrent() || compiled !== this.compiled) continue;
+        return { ...compileProject(this.scripts, this.scriptHelpers), scriptIds: checked.scriptIds };
       }
       return checked;
     }
@@ -1865,13 +1873,15 @@ class AppStore {
   }
 
   /** Check every scene, dialogue and cutscene in the project (what Export will insist on). */
-  async checkWholeProject(): Promise<ProjectProblem[]> {
+  async checkWholeProject(exportInput?: { scriptIds: ReadonlySet<string>; scenes?: ReadonlyMap<string, string> }): Promise<ProjectProblem[]> {
     const p = this.state.project;
     if (!p) return [];
     await this.flushStory().catch(() => undefined);
     const { studio } = await import('../studio/store');
     await studio.flushMixer().catch(() => undefined);
-    const problems = await checkProject(realFs, p.dir, p.project, this.prefabs, this.story, new Set(studio.assets.keys()), new Set(studio.sounds.map((s) => s.name)), (await loadLanguages(assetFs, p.dir)).languages, this.skins, this.data, studio.mixer, this.worldMap, { input: this.input, layout: this.uiLayout, tables: this.tables });
+    const scenes = exportInput?.scenes;
+    const fs: ProjectFs = scenes ? { ...realFs, read: (file) => Promise.resolve(scenes.get(file) ?? realFs.read(file)) } : realFs;
+    const problems = await checkProject(fs, p.dir, p.project, this.prefabs, this.story, new Set(studio.assets.keys()), new Set(studio.sounds.map((s) => s.name)), (await loadLanguages(assetFs, p.dir)).languages, this.skins, this.data, studio.mixer, this.worldMap, { input: this.input, layout: this.uiLayout, tables: this.tables, scriptIds: exportInput?.scriptIds });
     this.set({ projectCheck: { problems, at: Date.now() } });
     return problems;
   }

@@ -34,8 +34,8 @@ export interface ReloadResult {
   problems: ScriptProblemEntry[];
   /** Breakpoint lines that could not be placed, by script. */
   unplaced: Record<string, number[]>;
-  /** Names of the scripts now registered as behaviours. */
-  loaded: string[];
+  /** Component IDs the compiled scripts register. */
+  scriptIds: string[];
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -47,16 +47,16 @@ let queue: Promise<unknown> = Promise.resolve();
 export function reloadScripts(sources: ReadonlyMap<string, string>, breakpoints: Readonly<Record<string, number[]>>, hooks: ManagerHooks, helpers: ReadonlyMap<string, string> = new Map(), sameProject = false): Promise<ReloadResult> {
   const run = async (): Promise<ReloadResult> => {
     if (!sameProject || !sources.size) clearScripts();
-    if (!sources.size) return { bundle: { format: 1, scripts: {} }, problems: [], unplaced: {}, loaded: [] };
+    if (!sources.size) return { bundle: { format: 1, scripts: {} }, problems: [], unplaced: {}, scriptIds: [] };
     const { compileProject } = await import('./compile-project');
     const { bundle, problems, unplaced } = compileProject(sources, helpers, breakpoints);
-    if (problems.length) return { bundle, problems, unplaced, loaded: [] };
+    if (problems.length) return { bundle, problems, unplaced, scriptIds: [] };
     installScriptGlobals({ log: hooks.log });
     const result = await loadBundle(bundle);
-    if (result.problems.length) return { bundle, problems: result.problems, unplaced, loaded: [] };
+    if (result.problems.length) return { bundle, problems: result.problems, unplaced, scriptIds: [] };
     clearScripts();
-    for (const script of result.loaded) activate(script, { log: hooks.log, onBreak: hooks.onBreak });
-    return { bundle, problems, unplaced, loaded: result.loaded.map((s) => s.def.name || s.file) };
+    const scriptIds = result.loaded.map((script) => activate(script, { log: hooks.log, onBreak: hooks.onBreak }).id);
+    return { bundle, problems, unplaced, scriptIds };
   };
   const next = queue.then(run, run);
   queue = next.catch(() => undefined);

@@ -61,7 +61,7 @@ export async function checkProject(
   data: ProjectDataSet = {},
   mixer?: MixerData,
   worldMap?: WorldMapData | null,
-  extras: { input?: ProjectInput; layout?: UiLayout; tables?: readonly TableData[] } = {},
+  extras: { input?: ProjectInput; layout?: UiLayout; tables?: readonly TableData[]; scriptIds?: ReadonlySet<string> } = {},
 ): Promise<ProjectProblem[]> {
   const out: ProjectProblem[] = [];
   const scenes = new Map<string, SceneData>();
@@ -88,7 +88,7 @@ export async function checkProject(
     const doc = EditorDoc.fromScene(scene, prefabs);
     const lost = missingTiles(doc.map.tiles, tiles);
     if (lost.length > 0) out.push({ id: `${path}:tiles-missing`, severity: 'warning', scene: path, message: `This scene uses tile number ${lost.join(', ')}, which is not in the tile list any more, so it is drawn as a magenta square. Paint over those cells or run Autotiling -> Save and apply.` });
-    for (const p of validateScene(doc, spriteNames, prefabNames, new Set([...storyVariables(story.dialogues, story.cutscenes), ...madeVariables(doc.entities, prefabs.values(), tables)]), soundNames, projectKnown)) {
+    for (const p of validateScene(doc, spriteNames, prefabNames, new Set([...storyVariables(story.dialogues, story.cutscenes), ...madeVariables(doc.entities, prefabs.values(), tables)]), soundNames, projectKnown, undefined, extras.scriptIds)) {
       out.push({ id: `${path}:${p.id}`, severity: p.severity, scene: path, message: p.message, entity: p.target?.kind === 'entity' ? p.target.id : undefined, x: p.target?.x, y: p.target?.y });
     }
     for (const i of usesGridPaths(scene, project.renderMode) ? [...analyseLevel(scene, prefabs), ...analysePushPuzzles(scene, prefabs)] : []) {

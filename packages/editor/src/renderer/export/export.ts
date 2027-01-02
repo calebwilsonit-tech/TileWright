@@ -48,9 +48,9 @@ export async function checkForExport(settings: ExportSettings): Promise<ExportCh
   // the game is made from the files on disk, so what is open in the editor is saved first
   if (store.doc?.dirty) await store.save();
   await store.flushScripts();
-  // first, because the project check looks the scripts up among those registered: compiling is what registers them
+  // Compile first so the scene check can use this bundle's behaviour IDs.
   const compiled = await compileScripts();
-  for (const r of await store.checkWholeProject()) {
+  for (const r of await store.checkWholeProject({ scriptIds: compiled.scriptIds })) {
     problems.push({ severity: r.severity === 'error' ? 'error' : 'warn', text: `${r.scene ? `${r.scene.replace(/^scenes\//, '').replace('.scene.json', '')}: ` : ''}${r.message}` });
   }
 
@@ -105,11 +105,12 @@ export function pluginsForGame(): { bundle: { format: 1; plugins: { manifest: Re
 }
 
 /** Compile every script the way an export does (and report each one that does not compile, or whose name is taken twice). */
-export async function compileScripts(): Promise<{ problems: ExportProblem[]; scripts: ScriptsBundle }> {
+export async function compileScripts(): Promise<{ problems: ExportProblem[]; scripts: ScriptsBundle; scriptIds: ReadonlySet<string> }> {
   const checked = await store.scriptsForExport();
-  if (!checked || store.state.scriptsRestricted) return { scripts: { format: 1, scripts: {} }, problems: [{ severity: 'error', text: 'Trust the project scripts before exporting.' }] };
+  if (!checked || store.state.scriptsRestricted) return { scripts: { format: 1, scripts: {} }, scriptIds: new Set(), problems: [{ severity: 'error', text: 'Trust the project scripts before exporting.' }] };
   return {
     scripts: checked.bundle,
+    scriptIds: new Set(checked.scriptIds),
     problems: checked.problems.map(({ script, line, message }) => ({ severity: 'error', text: `Script "${script}"${line ? `, line ${line}` : ''}: ${message}` })),
   };
 }
@@ -159,17 +160,31 @@ export async function exportGame(settings: ExportSettings, outRoot: string, forW
   if (!forWeb && !info.canExport) throw new Error('This computer cannot export games from this editor (Windows and Linux are supported, and the editor must have been built with `npm run build`).');
   const platform: Platform = forWeb ? 'web' : (info.platform as Platform);
   await saveExportSettings(settings);
+  if (store.doc?.dirty) await store.save();
+  await store.flushScripts();
   const files = await listGameFiles(assetFs, p.dir, joinPath);
   const shipped = pluginsForGame();
   if (shipped.problems.length > 0) throw new Error(shipped.problems.map((x) => x.text).join(' '));
-  const data = await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => assetFs.read(joinPath(p.dir, ...f.split('/')))));
+  const scenePaths = new Set(p.project.scenes.map((path) => path.replaceAll('\\', '/')));
+  const filePaths = new Set(files);
+  const read = (file: string): Promise<string> => assetFs.read(joinPath(p.dir, file));
+  const scenes = await Promise.all([...scenePaths].map(async (path) => {
+    if (!filePaths.has(path)) throw new Error(`The scene "${path}" is missing from the exported files.`);
+    return { path, text: await read(path) };
+  }));
+  const sceneSources = new Map(scenes.map(({ path, text }) => [joinPath(p.dir, path), text]));
+  const data = await Promise.all(files.filter((f) => f.endsWith('.json') && !scenePaths.has(f)).map(read));
   const credits = buildCredits(settings.gameName, creditsOf(await readLinksText(p.dir))) ?? '';
   // A script may have reloaded since the dialog checked the project or the folder picker opened.
-  const { scripts, problems } = await compileScripts();
+  const { scripts, problems, scriptIds } = await compileScripts();
   if (problems.length > 0) throw new Error(problems.map((p) => p.text).join(' '));
+  if (store.state.project !== p) throw new Error('The open project changed while export was being prepared. Start the export again.');
+  const errors = (await store.checkWholeProject({ scriptIds, scenes: sceneSources })).filter((problem) => problem.severity === 'error');
+  if (errors.length > 0) throw new Error(errors.map(({ scene, message }) => scene ? `${scene}: ${message}` : message).join(' '));
   const scriptNames = Object.keys(scripts.scripts).sort((a, b) => a.localeCompare(b));
   const manifest = buildManifest(settings, p.project.startScene, scriptNames, info.version, shipped.bundle.plugins.map((x) => String(x.manifest.id)));
-  const mocap = usesMotionCapture([...data, ...store.scripts.values(), ...store.scriptHelpers.values(), ...shipped.bundle.plugins.map((x) => x.code)]);
+  const scriptCode = [...Object.values(scripts.scripts), ...Object.values(scripts.helpers ?? {})].map((module) => module.js);
+  const mocap = usesMotionCapture([...data, ...sceneSources.values(), ...scriptCode, ...shipped.bundle.plugins.map((x) => x.code)]);
   const job: ExportJob = {
     mocap,
     projectDir: p.dir,
@@ -177,8 +192,9 @@ export async function exportGame(settings: ExportSettings, outRoot: string, forW
     platform,
     folderName: exportFolderName(settings, platform),
     exeName: exeFileName(settings, platform),
-    files,
+    files: files.filter((file) => !scenePaths.has(file)),
     generated: [
+      ...scenes,
       { path: 'game.json', text: `${JSON.stringify(manifest, null, 2)}\n` },
       { path: 'scripts.json', text: JSON.stringify(scripts) },
       { path: 'plugins.json', text: JSON.stringify(shipped.bundle) },

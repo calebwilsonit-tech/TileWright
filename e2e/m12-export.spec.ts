@@ -263,3 +263,41 @@ test('a reopened export dialog keeps its own settings when the earlier load fini
     await app.close();
   }
 });
+
+test('export checks the behaviour name again after the folder picker returns', async () => {
+  const { app, page, workDir, errors } = await launchEditor();
+  try {
+    await createProjectViaUi(page, 'Renamed Behaviour', 'starter-room');
+    await page.evaluate(async () => {
+      const store = window.__store!;
+      await store.newScript('Spinner', 'export default defineScript({ name: "Spinner" });');
+      const crate = store.doc!.entities.find((entity) => entity.name === 'Crate')!;
+      store.doc!.updateEntities([crate.id], 'Attach Spinner', (entity) => { entity.components.script_Spinner = {}; });
+      await store.save();
+    });
+    await page.getByTestId('btn-export').click();
+    await expect(page.getByTestId('export-ready')).toBeVisible();
+
+    await app.evaluate(({ ipcMain }, dest) => {
+      ipcMain.removeHandler('dialog:chooseFolder');
+      let release!: () => void;
+      const picked = new Promise<void>((resolve) => { release = resolve; });
+      const state = { opened: false, release };
+      Object.assign(globalThis, { exportPicker: state });
+      ipcMain.handle('dialog:chooseFolder', async () => {
+        state.opened = true;
+        await picked;
+        return dest;
+      });
+    }, workDir);
+    await page.getByTestId('export-go').click();
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as { exportPicker: { opened: boolean } }).exportPicker.opened)).toBe(true);
+    await page.evaluate(() => window.__store!.putScript('Spinner', 'export default defineScript({ name: "Renamed" });'));
+    await app.evaluate(() => (globalThis as unknown as { exportPicker: { release(): void } }).exportPicker.release());
+
+    await expect(page.getByTestId('export-failure')).toContainText('"Crate" uses the script "Spinner"');
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});

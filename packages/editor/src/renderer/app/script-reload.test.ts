@@ -119,7 +119,7 @@ it('exports the newer reload when it starts while the older scripts are register
   const newRegistration = deferred<scriptManager.ReloadResult>();
   const result = (js: string): scriptManager.ReloadResult => ({
     bundle: { format: 1, scripts: { Walk: { js, map: '', imports: [] } } },
-    problems: [], unplaced: {}, loaded: ['Walk'],
+    problems: [], unplaced: {}, scriptIds: ['script_Walk'],
   });
   vi.spyOn(assetFs, 'list').mockResolvedValue([{ name: 'Walk.script.ts', dir: false }]);
   vi.spyOn(assetFs, 'read').mockResolvedValueOnce('old source').mockReturnValueOnce(newSource.promise);
@@ -147,4 +147,35 @@ it('exports the newer reload when it starts while the older scripts are register
   newRegistration.resolve(result('new revision'));
   await Promise.all([oldLoad, newLoad]);
   expect((await exporting)?.bundle.scripts.Walk?.js).toBe('new revision');
+});
+
+it('exports an edit made while the previous compile was in flight', async () => {
+  const Store = store.constructor as new () => typeof store;
+  const app = new Store();
+  app['scriptTrust'] = new ProjectScriptTrust(async () => true);
+  vi.stubGlobal('window', { clearTimeout: vi.fn(), setTimeout: vi.fn() });
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const compiling = new Promise<void>((resolve) => { started = resolve; });
+  const reload = vi.spyOn(scriptManager, 'reloadScripts').mockImplementation(async (sources) => {
+    const js = sources.get('Spinner')!;
+    if (js === 'old') {
+      started();
+      await first;
+    }
+    return { bundle: { format: 1, scripts: { Spinner: { js } } }, problems: [], unplaced: {}, scriptIds: ['script_Spinner'] };
+  });
+  try {
+    app.putScript('Spinner', 'old');
+    const exported = app.scriptsForExport();
+    await compiling;
+    app.putScript('Spinner', 'new');
+    release();
+    expect((await exported)?.bundle.scripts.Spinner?.js).toBe('new');
+    expect(reload).toHaveBeenCalledTimes(2);
+  } finally {
+    reload.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
