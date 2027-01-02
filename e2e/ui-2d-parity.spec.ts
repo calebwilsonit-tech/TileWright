@@ -90,22 +90,25 @@ test('2D mode parity: floating toolbar, View/Add popovers, collapsible Inspector
 
     // Verify 2D compact 960x600 dock proportions: zero overlap between Viewport and Inspector, reachable + Add / Sprites
     await page.setViewportSize({ width: 960, height: 600 });
-    await page.waitForTimeout(250);
-    const compactBounds = await page.evaluate(() => {
-      const vp = document.querySelector('[data-testid="viewport"]')?.getBoundingClientRect();
-      const insp = document.querySelector('[data-testid="inspector"]')?.getBoundingClientRect();
-      const add = document.querySelector('[data-testid="btn-add-2d"]')?.getBoundingClientRect();
-      const spr = document.querySelector('[data-testid="btn-open-sprites-2d"]')?.getBoundingClientRect();
-      return {
-        vpRight: vp?.right ?? 0,
-        inspLeft: insp?.left ?? 0,
-        addRight: add?.right ?? 0,
-        sprRight: spr?.right ?? 0,
-      };
-    });
-    expect(compactBounds.vpRight).toBeLessThanOrEqual(compactBounds.inspLeft + 2);
-    expect(compactBounds.addRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
-    expect(compactBounds.sprRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
+    // Dockview keeps the viewport (renderer: 'always') in an overlay that it moves in a later animation frame than the
+    // grid, so on a slow renderer the viewport still has its old box just after the resize. Wait for the layout itself.
+    await expect(async () => {
+      const compactBounds = await page.evaluate(() => {
+        const vp = document.querySelector('[data-testid="viewport"]')?.getBoundingClientRect();
+        const insp = document.querySelector('[data-testid="inspector"]')?.getBoundingClientRect();
+        const add = document.querySelector('[data-testid="btn-add-2d"]')?.getBoundingClientRect();
+        const spr = document.querySelector('[data-testid="btn-open-sprites-2d"]')?.getBoundingClientRect();
+        return {
+          vpRight: vp?.right ?? 0,
+          inspLeft: insp?.left ?? 0,
+          addRight: add?.right ?? 0,
+          sprRight: spr?.right ?? 0,
+        };
+      });
+      expect(compactBounds.vpRight).toBeLessThanOrEqual(compactBounds.inspLeft + 2);
+      expect(compactBounds.addRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
+      expect(compactBounds.sprRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
+    }).toPass({ timeout: 5_000 });
     await saveShot(page, '03-2d-compact-960.png');
     await page.setViewportSize({ width: 1280, height: 800 });
 
