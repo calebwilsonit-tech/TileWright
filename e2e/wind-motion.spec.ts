@@ -77,21 +77,31 @@ function windScene(): Buffer {
 type View = { __viewport3d: { renderer3d: Renderer3D; orbit: { target: THREE.Vector3 } } };
 const active = (page: Page) => page.evaluate(() => (window as unknown as View).__viewport3d.renderer3d.windActive);
 
-// Sample the real viewport across animation frames, without advancing its clock ourselves.
+// Capture two scheduled draws. Several display frames can pass between them on a slow GPU.
 const preview = (page: Page) => page.evaluate(async () => {
   const r = (window as unknown as View).__viewport3d.renderer3d;
   const canvas = document.createElement('canvas');
   canvas.width = 192; canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  const grab = () => {
-    r.render();
-    ctx.drawImage(r.canvas, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL();
-  };
-  const before = grab();
-  for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+  const grab = (after: number) => new Promise<string>((resolve) => {
+    let frame = r.renderer.info.render.frame;
+    const check = (now: number): void => {
+      const current = r.renderer.info.render.frame;
+      const drawn = current !== frame;
+      frame = current;
+      if (now < after || !drawn) {
+        requestAnimationFrame(check);
+        return;
+      }
+      ctx.drawImage(r.canvas, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL());
+    };
+    requestAnimationFrame(check);
+  });
+  const before = await grab(0);
+  const after = await grab(performance.now() + 60);
   const hair = r.entitiesGroup.getObjectByName('Hair') as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
-  return { moving: before !== grab(), material: hair.material.uuid, version: hair.material.version };
+  return { moving: before !== after, material: hair.material.uuid, version: hair.material.version };
 });
 
 test('scene wind moves leaf cards, skinned hair and cloth, with pinned roots and rigid scenery', async () => {
@@ -130,6 +140,7 @@ test('scene wind moves leaf cards, skinned hair and cloth, with pinned roots and
       v.renderer3d.camera.position.set(60, 9.8, 56);
     });
     await expect.poll(() => active(page), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!(window as unknown as View).__viewport3d.renderer3d.entitiesGroup.getObjectByName('Hair')), { timeout: 20_000 }).toBe(true);
     const original = await preview(page);
     expect(original.moving).toBe(true);
     const strength = page.getByTestId('wind-strength');

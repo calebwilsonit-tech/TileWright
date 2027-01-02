@@ -110,12 +110,15 @@ test('Non-humanoid creature rigs (quadruped, avian, arachnid) render, animate ac
         __viewport3d: {
           renderer3d: {
             syncWorld(w: unknown, dt: number, game: boolean): void;
-            render(): void;
+            resetScene(): void;
             scene: { getObjectByName(n: string): { quaternion: { x: number; y: number; z: number; w: number }; children: unknown[] } | undefined };
           };
         };
       }).__viewport3d.renderer3d;
-      r.syncWorld(sim.world, 1 / 60, true);
+      // RAF may already have advanced the clips. Start at their known phase so the two
+      // samples cannot straddle a turning point and show nearly identical poses.
+      r.resetScene();
+      r.syncWorld(sim.world, 0, true);
       const tail0 = r.scene.getObjectByName('tail1')!.quaternion;
       const wing0 = r.scene.getObjectByName('leftWingShoulder')!.quaternion;
       const leg0 = r.scene.getObjectByName('leg1LCoxa')!.quaternion;

@@ -98,13 +98,10 @@ test('2D mode parity: floating toolbar, View/Add popovers, collapsible Inspector
         const insp = document.querySelector('[data-testid="inspector"]')?.getBoundingClientRect();
         const add = document.querySelector('[data-testid="btn-add-2d"]')?.getBoundingClientRect();
         const spr = document.querySelector('[data-testid="btn-open-sprites-2d"]')?.getBoundingClientRect();
-        return {
-          vpRight: vp?.right ?? 0,
-          inspLeft: insp?.left ?? 0,
-          addRight: add?.right ?? 0,
-          sprRight: spr?.right ?? 0,
-        };
+        if (![vp, insp, add, spr].every((rect) => rect && rect.width > 0 && rect.height > 0)) return null;
+        return { vpRight: vp!.right, inspLeft: insp!.left, addRight: add!.right, sprRight: spr!.right };
       });
+      if (!compactBounds) throw new Error('The compact layout has missing or hidden elements.');
       expect(compactBounds.vpRight).toBeLessThanOrEqual(compactBounds.inspLeft + 2);
       expect(compactBounds.addRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
       expect(compactBounds.sprRight).toBeLessThanOrEqual(compactBounds.vpRight + 2);
