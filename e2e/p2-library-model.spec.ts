@@ -40,7 +40,16 @@ test('a project GLB can be saved to the personal library and placed in a second 
     await page.getByTestId('library-add-confirm').evaluate((button) => {
       for (let i = 0; i < 2; i++) button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    await expect(page.getByTestId('library-add-result')).toContainText('Added "Library Rally Car"');
+    try {
+      await expect(page.getByTestId('library-add-result')).toContainText('Added "Library Rally Car"');
+    } catch (error) {
+      const copiedBytes = await fs.stat(path.join(destination, file)).then((stat) => stat.size, () => null);
+      await test.info().attach('model copy when Add failed', {
+        body: JSON.stringify({ copiedBytes, expectedBytes: bytes.length }),
+        contentType: 'application/json',
+      });
+      throw error;
+    }
     expect(Buffer.compare(await fs.readFile(path.join(destination, file)), bytes)).toBe(0);
     const names = await fs.readdir(path.join(destination, 'assets/models'));
     expect(names.filter((name) => name.startsWith('rally-car'))).toEqual(['rally-car.glb']);

@@ -174,7 +174,7 @@ function AddDialog({ lib, item, busy, runAdd, onClose }: {
   const [mode, setMode] = useState<'link' | 'copy'>('link');
   const [how, setHow] = useState<Resolution>('rename');
   const [approved, setApproved] = useState(false);
-  const [result, setResult] = useState('');
+  const [result, setResult] = useState<{ text: string; error?: true } | null>(null);
   useEffect(() => {
     void (async () => {
       const p = await lib.readPack(item.id, item.current);
@@ -230,15 +230,18 @@ function AddDialog({ lib, item, busy, runAdd, onClose }: {
           data-testid="library-add-confirm"
           disabled={busy || (pack.code && !approved)}
           onClick={() => void runAdd(async () => {
+            setResult(null);
             try {
               const report = await addFromLibrary(item.id, { mode: isModel ? 'copy' : mode, how, approveCode: approved, version: item.current });
               const renamed = report.renamed.length ? `; renamed ${report.renamed.join(', ')}` : '';
               const skipped = report.skipped.length ? `; kept ${report.skipped.join(', ')}` : '';
               const message = `Added "${item.name}": ${report.written} files, ${report.tiles} tiles${renamed}${skipped}.`;
-              setResult(message);
+              setResult({ text: message });
               store.notify('info', message);
             } catch (error) {
-              store.notify('error', (error as Error).message);
+              const message = (error as Error).message;
+              setResult({ text: message, error: true });
+              store.notify('error', message);
             }
           })}
         >
@@ -246,7 +249,11 @@ function AddDialog({ lib, item, busy, runAdd, onClose }: {
         </button>
         <button disabled={busy} onClick={onClose}>Close</button>
       </div>
-      {result && <p data-testid="library-add-result">{result}</p>}
+      {(busy || result) && (
+        <p data-testid="library-add-result" role={result?.error ? 'alert' : 'status'} className={result?.error ? 'warn' : undefined}>
+          {result?.text ?? 'Adding to the project…'}
+        </p>
+      )}
     </div>
   );
 }

@@ -37,10 +37,10 @@ export function currentSource(): PackSource | null {
 
 const ASSET_DIRS = ['assets/sprites', 'assets/structures', 'assets/tables', 'assets/components', 'assets/behaviors', 'assets/audio', 'assets/models'];
 
-/** Every file the project has in the folders packs write to (for finding name clashes). */
-export async function projectFiles(dir: string): Promise<Set<string>> {
+/** Files in the project folders this pack can write to, for finding name clashes. */
+async function projectFiles(dir: string, kind: Pack['kind']): Promise<Set<string>> {
   const out = new Set<string>();
-  for (const d of ASSET_DIRS) {
+  for (const d of kind === 'model' ? ['assets/models'] : ASSET_DIRS) {
     try {
       for (const e of await assetFs.list(joinPath(dir, d))) if (!e.dir) out.add(`${d}/${e.name}`);
     } catch {
@@ -117,7 +117,7 @@ export async function readLinks(dir: string): Promise<LinksFile> {
 export async function previewClashes(pack: Pack): Promise<{ clashes: Clash[]; problems: string[] }> {
   const p = store.state.project;
   if (!p) return { clashes: [], problems: [] };
-  const have = { files: await projectFiles(p.dir), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
+  const have = { files: await projectFiles(p.dir, pack.kind), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
   return { clashes: findClashes(pack, have), problems: checkPack(pack, { tileW: p.project.iso.tileW, tileH: p.project.iso.tileH }) };
 }
 
@@ -129,7 +129,7 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
   const problems = checkPack(pack, { tileW: p.project.iso.tileW, tileH: p.project.iso.tileH });
   const blocking = problems.filter((x) => !x.includes('will not line up'));
   if (blocking.length > 0) throw new Error(blocking[0]);
-  const have = { files: await projectFiles(p.dir), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
+  const have = { files: await projectFiles(p.dir, pack.kind), tiles: ownTiles(p.project), uiPrefabs: store.uiDoc.prefabs as UiPrefab[], uiScreens: store.uiDoc.screens };
   if (store.state.project !== p) throw new Error('The open project changed. Try adding the pack again.');
   const copyModel = pack.kind === 'model' && opts.how !== 'replace' ? opts.how : undefined;
   const r = copyModel
@@ -154,12 +154,16 @@ export async function installPack(pack: Pack, opts: InstallOptions): Promise<Ins
     if (!ok) throw new Error('The tiles could not be saved.');
   }
   if (pack.uiPrefabs.length > 0 || pack.uiScreens.length > 0) store.setUiDoc({ ...store.uiDoc, prefabs: pack.uiPrefabs.length > 0 ? r.uiPrefabs : store.uiDoc.prefabs, screens: pack.uiScreens.length > 0 ? r.uiScreens : store.uiDoc.screens });
-  await store.flushStory();
-  await store.loadStory();
-  await store.loadStructureFiles();
-  const { studio } = await import('../studio/store');
-  await studio.loadAssets();
-  if (pack.kind === 'model' && store.state.project?.dir === p.dir) await store.loadMocapAssets();
+  if (pack.kind === 'model') {
+    // Model packs contain just one GLB. Refresh the model list without resetting the open sprite or reloading story files.
+    if (store.state.project?.dir === p.dir) await store.loadMocapAssets();
+  } else {
+    await store.flushStory();
+    await store.loadStory();
+    await store.loadStructureFiles();
+    const { studio } = await import('../studio/store');
+    await studio.loadAssets();
+  }
   if (opts.item && (pack.kind !== 'model' || r.files.length > 0)) {
     const links = await readLinks(p.dir);
     const link: Link = { itemId: opts.item.id, name: opts.item.name, mode: pack.kind === 'model' ? 'copy' : opts.mode, version: opts.item.version, files: r.files.map((f) => f.path), tiles: pack.tiles.map((t) => r.tiles.find((x) => x.id === r.tileMap.get(t.id))?.name ?? t.name), prefabs: pack.uiPrefabs.map((x) => x.name), installedAt: new Date().toISOString(), author: pack.author, licence: pack.licence, source: opts.item.source ?? '' };
