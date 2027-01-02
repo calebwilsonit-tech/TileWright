@@ -726,7 +726,9 @@ export class Viewport3DController {
   }
 
   /** The run and scene last drawn in Play, or null while editing. */
-  private playShown: { play: object; scene: string } | null = null;
+  private playShown: { play: object; scene: number } | null = null;
+  /** The scene collecting elapsed time, including before its first draw. */
+  private playPending: { play: object; scene: number } | null = null;
 
   private frame(dt: number, capture = false): boolean {
     // Explicit screenshots still draw while export is holding the scheduled frames.
@@ -736,20 +738,27 @@ export class Viewport3DController {
     const now = drawingTime();
     if (!capture) this.pacer.poll(now);
     const play = getPlay();
-    if (this.playShown && !(play && store.state.mode === 'play')) {
+    const playing = play && store.state.mode === 'play';
+    if (!playing) {
+      this.playPending = null;
+      this.pendingPlaySeconds = 0;
+    }
+    if (this.playShown && !playing) {
       // back to editing: the edited scene's own look and objects
       this.playShown = null;
-      this.pendingPlaySeconds = 0;
       this.renderer3d.resetScene();
       this.renderer3d.applyEnvironment(this.doc?.env3d);
       this.mapDirty = true;
       this.editDirty = true;
     }
-    if (play && store.state.mode === 'play') {
+    if (playing) {
       this.pendingEditSeconds = 0;
-      const scene = `${play.session.sceneVersion}`;
-      const sceneChanged = this.playShown?.play !== play || this.playShown.scene !== scene;
-      if (sceneChanged) this.pendingPlaySeconds = 0;
+      const scene = play.session.sceneVersion;
+      if (this.playPending?.play !== play || this.playPending.scene !== scene) {
+        this.playPending = { play, scene };
+        this.pendingPlaySeconds = 0;
+      }
+      const sceneChanged = this.playShown !== this.playPending;
       if (!play.runner.paused && play.sim.modal !== 'freeze') this.pendingPlaySeconds += dt;
       if (!capture && !this.pacer.ready('changed', now)) return false;
 
@@ -759,7 +768,7 @@ export class Viewport3DController {
       this.renderer3d.setSelection(null);
 
       if (sceneChanged) {
-        this.playShown = { play, scene };
+        this.playShown = this.playPending;
         this.renderer3d.resetScene();
         this.renderer3d.applyEnvironment(play.session.env3d);
       }

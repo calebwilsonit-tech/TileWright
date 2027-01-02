@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { store } from '../app/store';
+import * as playState from './controller';
 import { whileDrawingHeld } from './drawing-hold';
 import { Viewport3DController } from './viewport3d';
 
@@ -18,10 +19,15 @@ function viewport(windActive = false) {
       renderer: { getContext: () => ({ isContextLost: () => false }) },
       render,
       syncWorld,
+      setSelection: vi.fn(),
+      resetScene: vi.fn(),
+      applyEnvironment: vi.fn(),
     },
     renderDirty: true,
     pacer: { ready, poll: vi.fn(), drawn: vi.fn(), frameMs: 0 },
     orbit: { update() {} },
+    gizmo: { detach: vi.fn() },
+    gizmoHelper: { visible: false },
     doc: {},
     editWorld: {},
     flyKeys: new Set(),
@@ -59,4 +65,26 @@ it('does not encode the canvas if the viewport cannot draw', () => {
   store.set({ renderMode: '2d' });
   expect(controller.screenshot()).toBeNull();
   expect(encode).not.toHaveBeenCalled();
+});
+
+it('accumulates skipped Play time for the pending scene and drops it when another scene loads', () => {
+  const { controller, syncWorld, ready } = viewport();
+  const play = { sim: { world: {} }, runner: { paused: false }, session: { sceneVersion: 1 } };
+  const running = vi.spyOn(playState, 'getPlay').mockReturnValue(play as unknown as playState.PlayState);
+  try {
+    store.set({ mode: 'play' });
+    ready.mockReturnValueOnce(false);
+    expect(controller['frame'](0.5)).toBe(false);
+    play.session.sceneVersion++;
+    ready.mockReturnValueOnce(false).mockReturnValueOnce(false);
+    expect(controller['frame'](0.1)).toBe(false);
+    expect(controller['frame'](0.2)).toBe(false);
+    expect(controller['frame'](0.3)).toBe(true);
+    expect(syncWorld).toHaveBeenCalledOnce();
+    expect(syncWorld.mock.lastCall?.[1]).toBeCloseTo(0.6);
+    expect(controller['frame'](0.4)).toBe(true);
+    expect(syncWorld.mock.lastCall?.[1]).toBeCloseTo(0.4);
+  } finally {
+    running.mockRestore();
+  }
 });
