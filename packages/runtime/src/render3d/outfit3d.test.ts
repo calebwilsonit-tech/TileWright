@@ -450,6 +450,43 @@ describe('an outfit', () => {
     }
   });
 
+  it('keeps the previous clothes on every tier until all tiers have the new ones', async () => {
+    const body = dressed().body;
+    const { host } = wardrobe({
+      ...FILES,
+      'g/jacket.garment.json': raw({ name: 'Jacket', slot: 'outer', layer: 40, fits: [fit('jacket', { levels: 1 })] }),
+      'g/jacket-lod1.glb': 'jacket',
+    });
+    const { read } = host;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => { started = resolve; });
+    host.read = async (path) => {
+      if (path === 'g/jacket-lod1.glb') {
+        started();
+        await gate;
+      }
+      return read(path);
+    };
+    const outfit = new Outfit3D('assets/models/man.glb', body, host);
+    const copy = light();
+    outfit.wear(['g/tee.garment.json']);
+    await outfit.addLevel(1, copy);
+    const before = [garments(body)[0], garments(copy)[0]];
+    outfit.wear(['g/tee.garment.json', 'g/jacket.garment.json']);
+    try {
+      await loading;
+      expect(garments(body)).toEqual([before[0]]);
+      expect(garments(copy)).toEqual([before[1]]);
+    } finally {
+      release();
+    }
+    await settled(outfit);
+    expect(garments(body)).toHaveLength(2);
+    expect(garments(copy)).toHaveLength(2);
+  });
+
   it('wears a garment as it is on a lighter copy where the garment\'s own is missing', async () => {
     const { body, host } = dressed();
     const { host: files } = wardrobe({ ...FILES, 'g/tee.garment.json': raw({ fits: [fit('tee', { levels: 2 })] }) });

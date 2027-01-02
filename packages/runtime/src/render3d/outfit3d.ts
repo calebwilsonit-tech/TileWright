@@ -64,8 +64,12 @@ interface Level {
   rest: number;
   /** What it was last dressed in. */
   wears?: readonly Piece[];
-  /** It is being dressed. */
-  turn?: Promise<void>;
+}
+
+interface PreparedOutfit {
+  worn: string[];
+  apply(): void;
+  discard(): void;
 }
 
 const pause = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
@@ -264,10 +268,21 @@ export class Outfit3D {
     // it was put where the first stands now, which may be on the soles of boots
     level.root.position.y = level.rest = this.levels[0]!.rest;
     this.levels[tier] = level;
-    for (let run = -1; run !== this.run && !this.gone; ) {
-      run = this.run;
+    while (!this.gone) {
+      const run = this.run;
+      const current = () => !this.gone && run === this.run;
       await this.running;
-      await this.follow(level);
+      if (!current()) continue;
+      const pieces = this.pieces;
+      if (level.wears === pieces || !pieces.length) return;
+      const prepared = await this.prepareLevel(tier, level, pieces, current);
+      if (!current()) {
+        prepared?.discard();
+        continue;
+      }
+      prepared?.apply();
+      this.host.changed?.();
+      return;
     }
   }
 
@@ -338,42 +353,37 @@ export class Outfit3D {
       if (fit) pieces.push({ path, data, fit });
       else missing.push({ garment: path, why: `${data.name} was not made for this body. Make it fit with fit_garment.` });
     }
-    const worn = await this.dressLevel(0, this.levels[0]!, pieces, current, missing);
-    if (!worn || !current()) return;
-    this.pieces = pieces;
-    this.arriving = false;
-    this.state.worn = worn;
-    this.state.missing = missing;
-    for (const m of missing) console.warn(`${m.garment}: ${m.why}`);
-    this.host.changed?.();
-    // one that arrives from now on sees to itself
-    if (current()) await Promise.all(this.levels.slice(1).map((level) => level && this.follow(level)));
-  }
-
-  /** Dress a lighter copy like the body, and again if that changes meanwhile. */
-  private follow(level: Level): Promise<void> {
-    return (level.turn ??= (async () => {
-      await null; // `turn` is set by now, also when there is nothing to do
-      try {
-        while (!this.gone && level.wears !== this.pieces) {
-          const pieces = this.pieces;
-          if (pieces.length || level.added.length) {
-            await this.dressLevel(this.levels.indexOf(level), level, pieces, () => !this.gone && pieces === this.pieces);
-            if (pieces !== this.pieces) continue;
-            this.host.changed?.();
-          }
-          level.wears = pieces;
-        }
-      } finally {
-        level.turn = undefined; // in one go with the last look at what is worn, so that no change falls between
+    if (!current()) return;
+    const levels = this.levels.slice();
+    const results = await Promise.allSettled(levels.map((level, tier) =>
+      this.prepareLevel(tier, level, pieces, current, tier === 0 ? missing : undefined)));
+    const prepared = results.map((r) => r.status === 'fulfilled' ? r.value : null);
+    try {
+      const failed = results.find((r) => r.status === 'rejected');
+      if (failed) throw failed.reason;
+      if (!current() || !prepared[0]) return;
+      // Publish every prepared tier together. Switching detail during a change must keep showing the same clothes.
+      for (const [tier, level] of levels.entries()) {
+        const update = prepared[tier];
+        if (!update) continue;
+        update.apply();
+        level.wears = pieces;
       }
-    })());
+      this.pieces = pieces;
+      this.arriving = false;
+      this.state.worn = prepared[0].worn;
+      this.state.missing = missing;
+      for (const m of missing) console.warn(`${m.garment}: ${m.why}`);
+      this.host.changed?.();
+    } finally {
+      for (const update of prepared) update?.discard();
+    }
   }
 
-  /** What is worn on it afterwards, or null when it was not dressed. */
-  private async dressLevel(i: number, level: Level, pieces: readonly Piece[], current: () => boolean, missing?: OutfitState['missing']): Promise<string[] | null> {
+  /** Load and fit the clothes for a tier before changing any visible geometry. */
+  private async prepareLevel(i: number, level: Level, pieces: readonly Piece[], current: () => boolean, missing?: OutfitState['missing']): Promise<PreparedOutfit | null> {
     const loaded: Loaded[] = [];
-    let worn: string[] | null = null;
+    let prepared: PreparedOutfit | null = null;
     try {
       // Overlap independent asset reads. Promise.all preserves layer order even if boots load last.
       const models = await Promise.all(pieces.map(async (p) => {
@@ -392,14 +402,13 @@ export class Outfit3D {
         else if (current()) missing?.push({ garment: p.path, why: `Its model ${p.fit.model} cannot be read.` });
       }
       if (!current()) return null; // finally discards every model that completed before cancellation
-      return (worn = await this.put(level, loaded, current, missing));
+      return (prepared = await this.fitLevel(level, loaded, current, missing));
     } finally {
-      if (!worn) for (const l of loaded) discard(l.model);
+      if (!prepared) for (const l of loaded) discard(l.model);
     }
   }
 
-  /** Dress one level in what was loaded for it, all in one go once everything is worked out. */
-  private async put(level: Level, pieces: Loaded[], current: () => boolean, missing?: OutfitState['missing']): Promise<string[] | null> {
+  private async fitLevel(level: Level, pieces: Loaded[], current: () => boolean, missing?: OutfitState['missing']): Promise<PreparedOutfit | null> {
     const first = level.own[0]?.mesh;
     if (!first) return null;
     let clock = performance.now();
@@ -470,20 +479,29 @@ export class Outfit3D {
       }
     }
     if (!current()) return null;
-    this.strip(level);
-    for (const c of changes) reshape(c, all);
-    for (const { meshes, p } of worn) {
-      for (const m of meshes) {
-        m.removeFromParent();
-        m.frustumCulled = first.frustumCulled;
-        first.parent!.add(m);
-        level.added.push(m);
-        applyLooks3D(m);
-        m.traverse((o) => { for (const mat of [(o as THREE.Mesh).material ?? []].flat()) applyLining3D(mat); });
-        this.host.prepare(m, p.data.kind);
-      }
-    }
-    level.root.position.y = level.rest + Math.max(0, ...worn.map((x) => x.p.fit.lift)) * level.root.scale.y;
-    return worn.map((x) => x.p.path);
+    let applied = false;
+    return {
+      worn: worn.map(({ p }) => p.path),
+      discard: () => {
+        if (!applied) for (const { p } of worn) discard(p.model);
+      },
+      apply: () => {
+        applied = true;
+        this.strip(level);
+        for (const c of changes) reshape(c, all);
+        for (const { meshes, p } of worn) {
+          for (const m of meshes) {
+            m.removeFromParent();
+            m.frustumCulled = first.frustumCulled;
+            first.parent!.add(m);
+            level.added.push(m);
+            applyLooks3D(m);
+            m.traverse((o) => { for (const mat of [(o as THREE.Mesh).material ?? []].flat()) applyLining3D(mat); });
+            this.host.prepare(m, p.data.kind);
+          }
+        }
+        level.root.position.y = level.rest + Math.max(0, ...worn.map((x) => x.p.fit.lift)) * level.root.scale.y;
+      },
+    };
   }
 }
