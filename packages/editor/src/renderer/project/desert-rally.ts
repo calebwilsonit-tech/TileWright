@@ -67,7 +67,9 @@ export function rallyHeights(): number[] {
         const blend = 1 - t * t * (3 - 2 * t);
         h = h * (1 - blend) + 0.65 * blend;
       }
-      out.push(h);
+      // Math.sin and Math.exp differ in their last bit between builds of Node, so keep fewer digits than that: the same file everywhere,
+      // and still far too fine to show as terraces.
+      out.push(Math.round(h * 1e6) / 1e6);
     }
   }
   return out;
