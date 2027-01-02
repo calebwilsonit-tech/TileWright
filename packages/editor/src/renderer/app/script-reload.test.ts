@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { OpenProject } from '../project/io';
 import { assetFs } from '../project/assetFs';
+import { ProjectScriptTrust } from '../project/trust';
+import * as scriptManager from '../code/script-manager';
 import { store } from './store';
 
 type Breakpoints = Record<string, Record<string, number[]>>;
@@ -21,6 +23,9 @@ function deferred<T>() {
 
 afterEach(async () => {
   store.state = initial;
+  store['scriptTrust'] = null;
+  store['compiled'] = undefined;
+  store['scriptsAllowed'] = false;
   await store.loadScripts();
   getSettings.mockReset();
   vi.restoreAllMocks();
@@ -106,4 +111,40 @@ it('exports only after a script load on its way has finished', async () => {
   await Promise.all([load, exporting]);
 
   expect(recompile).toHaveBeenCalledTimes(2); // by the load, then by the export
+});
+
+it('exports the newer reload when it starts while the older scripts are registering', async () => {
+  const oldRegistration = deferred<scriptManager.ReloadResult>();
+  const newSource = deferred<string>();
+  const newRegistration = deferred<scriptManager.ReloadResult>();
+  const result = (js: string): scriptManager.ReloadResult => ({
+    bundle: { format: 1, scripts: { Walk: { js, map: '', imports: [] } } },
+    problems: [], unplaced: {}, loaded: ['Walk'],
+  });
+  vi.spyOn(assetFs, 'list').mockResolvedValue([{ name: 'Walk.script.ts', dir: false }]);
+  vi.spyOn(assetFs, 'read').mockResolvedValueOnce('old source').mockReturnValueOnce(newSource.promise);
+  getSettings.mockResolvedValue({});
+  const register = vi.spyOn(scriptManager, 'reloadScripts')
+    .mockReturnValueOnce(oldRegistration.promise).mockReturnValueOnce(newRegistration.promise);
+  store['scriptTrust'] = new ProjectScriptTrust(async () => true);
+  store.set({ project });
+
+  const oldDone = vi.fn();
+  const exportDone = vi.fn();
+  const oldLoad = store.loadScripts().then(oldDone);
+  await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+  const exporting = store.scriptsForExport();
+  void exporting.then(exportDone);
+  const newLoad = store.loadScripts();
+  oldRegistration.resolve(result('old revision'));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(oldDone).not.toHaveBeenCalled();
+  expect(exportDone).not.toHaveBeenCalled();
+
+  newSource.resolve('new source');
+  await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2));
+  expect(exportDone).not.toHaveBeenCalled();
+  newRegistration.resolve(result('new revision'));
+  await Promise.all([oldLoad, newLoad]);
+  expect((await exporting)?.bundle.scripts.Walk?.js).toBe('new revision');
 });

@@ -1,6 +1,6 @@
 import { ModalBackdrop } from '../components/ModalBackdrop';
 import { useEffect, useRef, useState } from 'react';
-import { PLATFORM_LABEL, defaultSettings, type ExportResult, type ExportSettings, type Platform, type ScriptsBundle } from '@tilewright/exporter';
+import { PLATFORM_LABEL, defaultSettings, type ExportResult, type ExportSettings, type Platform } from '@tilewright/exporter';
 import { host } from '@tilewright/behaviors';
 import { store } from '../app/store';
 import { usePlugins } from '../plugins/hooks';
@@ -25,20 +25,23 @@ export function ExportDialog() {
   const [canExportWeb, setCanExportWeb] = useState(false);
   /** Made for this computer (a program), or for web browsers (a page for itch.io or a website). */
   const [forWeb, setForWeb] = useState(false);
-  const scripts = useRef<ScriptsBundle>({ format: 1, scripts: {} });
   const run = useRef(0);
+  const opening = useRef(0);
+  const settingsLoaded = useRef(false);
 
   const recheck = async (s: ExportSettings): Promise<void> => {
+    if (!settingsLoaded.current) return;
     const mine = ++run.current;
     setProblems(null);
     const c = await checkForExport(s);
     if (mine !== run.current) return;
-    scripts.current = c.scripts;
     setProblems(c.problems);
   };
 
   useEffect(() => {
     const show = (): void => {
+      const mine = ++opening.current;
+      settingsLoaded.current = false;
       setOpen(true);
       // what the last check said is out of date: nothing is exported until this one has run
       run.current++;
@@ -48,6 +51,8 @@ export function ExportDialog() {
       setProgress('');
       void (async () => {
         const [loaded, info] = await Promise.all([loadExportSettings(), api().exporter.info()]);
+        if (mine !== opening.current) return;
+        settingsLoaded.current = true;
         setSettings(loaded.settings);
         setNote(loaded.problem ?? '');
         setPlatform(info.platform as Platform);
@@ -57,7 +62,11 @@ export function ExportDialog() {
       })();
     };
     document.addEventListener('tw:export', show);
-    return () => document.removeEventListener('tw:export', show);
+    return () => {
+      opening.current++;
+      run.current++;
+      document.removeEventListener('tw:export', show);
+    };
   }, []);
 
   useEffect(() => api().exporter.onProgress((t) => setProgress(t)), []);
@@ -68,7 +77,9 @@ export function ExportDialog() {
   const change = (patch: Partial<ExportSettings>): void => setSettings((s) => ({ ...s, ...patch }));
   const close = (): void => {
     if (busy) return;
-    void saveExportSettings(settings).catch(() => undefined);
+    opening.current++;
+    run.current++;
+    if (settingsLoaded.current) void saveExportSettings(settings).catch(() => undefined);
     setOpen(false);
   };
 
@@ -80,7 +91,7 @@ export function ExportDialog() {
     setBusy(true);
     setTargetNotes([]);
     try {
-      const made = await exportGame(settings, scripts.current, out, forWeb);
+      const made = await exportGame(settings, out, forWeb);
       setResult(made);
       const notes: string[] = [];
       for (const id of alsoMake) {

@@ -1633,6 +1633,7 @@ class AppStore {
     for (const problem of problems) this.notify('warn', problem);
     this.set({ breakpoints: saved[p.dir] ?? {} });
     await this.recompileScripts();
+    return newer();
   }
 
   /** Compile every script and register it as a behaviour (the running game picks up the new code at once). */
@@ -1670,15 +1671,21 @@ class AppStore {
 
   /** Export uses checked project sources, without debugger instrumentation or another module evaluation. */
   async scriptsForExport() {
-    // a load on its way finishes first (a failed one has been reported where it was started)
-    await this.scriptLoad.catch(() => undefined);
-    await this.recompileScripts();
-    const checked = await this.compiled?.result;
-    if (checked && !checked.problems.length && Object.values(this.state.breakpoints).some((lines) => lines.length)) {
-      const { compileProject } = await import('../code/compile-project');
-      return compileProject(this.scripts, this.scriptHelpers);
+    for (;;) {
+      const load = this.scriptLoad;
+      // The caller that started a failed load reports it.
+      await load.catch(() => undefined);
+      if (load !== this.scriptLoad) continue;
+      await this.recompileScripts();
+      const checked = await this.compiled?.result;
+      if (load !== this.scriptLoad) continue;
+      if (checked && !checked.problems.length && Object.values(this.state.breakpoints).some((lines) => lines.length)) {
+        const { compileProject } = await import('../code/compile-project');
+        if (load !== this.scriptLoad) continue;
+        return compileProject(this.scripts, this.scriptHelpers);
+      }
+      return checked;
     }
-    return checked;
   }
 
   /** A line in the Console without a pop-up (script output). */

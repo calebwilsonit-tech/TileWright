@@ -14,8 +14,6 @@ export interface ExportProblem {
 
 export interface ExportCheck {
   problems: ExportProblem[];
-  /** Compiled scripts, ready to ship. */
-  scripts: ScriptsBundle;
 }
 
 /** The text of what the project took from the library or the hub (who made it, under which licence), or null. */
@@ -44,8 +42,7 @@ export async function saveExportSettings(settings: ExportSettings): Promise<void
 export async function checkForExport(settings: ExportSettings): Promise<ExportCheck> {
   const p = store.state.project;
   const problems: ExportProblem[] = [];
-  const scripts: ScriptsBundle = { format: 1, scripts: {} };
-  if (!p) return { problems: [{ severity: 'error', text: 'No project is open.' }], scripts };
+  if (!p) return { problems: [{ severity: 'error', text: 'No project is open.' }] };
   for (const text of settingsProblems(settings)) problems.push({ severity: 'error', text });
 
   // the game is made from the files on disk, so what is open in the editor is saved first
@@ -71,7 +68,7 @@ export async function checkForExport(settings: ExportSettings): Promise<ExportCh
   problems.push(...compiled.problems);
   problems.push(...pluginsForGame().problems);
   for (const c of creditProblems(creditsOf(await readLinksText(p.dir)))) problems.push({ severity: 'warn', text: c.text });
-  return { problems, scripts: compiled.scripts };
+  return { problems };
 }
 
 /**
@@ -154,7 +151,7 @@ export async function runInWindow(): Promise<string | null> {
 }
 
 /** Make the game. Returns where it is. Throws a UserError-style message if the main process refuses. */
-export async function exportGame(settings: ExportSettings, scripts: ScriptsBundle, outRoot: string, forWeb = false): Promise<ExportResult> {
+export async function exportGame(settings: ExportSettings, outRoot: string, forWeb = false): Promise<ExportResult> {
   const p = store.state.project;
   if (!p) throw new Error('No project is open.');
   const info = await api().exporter.info();
@@ -163,11 +160,15 @@ export async function exportGame(settings: ExportSettings, scripts: ScriptsBundl
   const platform: Platform = forWeb ? 'web' : (info.platform as Platform);
   await saveExportSettings(settings);
   const files = await listGameFiles(assetFs, p.dir, joinPath);
-  const scriptNames = Object.keys(scripts.scripts).sort((a, b) => a.localeCompare(b));
   const shipped = pluginsForGame();
   if (shipped.problems.length > 0) throw new Error(shipped.problems.map((x) => x.text).join(' '));
-  const manifest = buildManifest(settings, p.project.startScene, scriptNames, info.version, shipped.bundle.plugins.map((x) => String(x.manifest.id)));
   const data = await Promise.all(files.filter((f) => f.endsWith('.json')).map((f) => assetFs.read(joinPath(p.dir, ...f.split('/')))));
+  const credits = buildCredits(settings.gameName, creditsOf(await readLinksText(p.dir))) ?? '';
+  // A script may have reloaded since the dialog checked the project or the folder picker opened.
+  const { scripts, problems } = await compileScripts();
+  if (problems.length > 0) throw new Error(problems.map((p) => p.text).join(' '));
+  const scriptNames = Object.keys(scripts.scripts).sort((a, b) => a.localeCompare(b));
+  const manifest = buildManifest(settings, p.project.startScene, scriptNames, info.version, shipped.bundle.plugins.map((x) => String(x.manifest.id)));
   const mocap = usesMotionCapture([...data, ...store.scripts.values(), ...store.scriptHelpers.values(), ...shipped.bundle.plugins.map((x) => x.code)]);
   const job: ExportJob = {
     mocap,
@@ -185,7 +186,7 @@ export async function exportGame(settings: ExportSettings, scripts: ScriptsBundl
     icon: settings.icon,
     gameName: settings.gameName,
     version: settings.version,
-    credits: buildCredits(settings.gameName, creditsOf(await readLinksText(p.dir))) ?? '',
+    credits,
   };
   return whileDrawingHeld(() => api().exporter.build(job));
 }

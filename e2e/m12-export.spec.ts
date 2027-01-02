@@ -219,3 +219,46 @@ test('M12: export a game from the editor, run it with no editor, see its script 
   expect(errors).toEqual([]);
   await app.close();
 });
+
+test('a reopened export dialog keeps its own settings when the earlier load finishes late', async () => {
+  const { app, page, workDir, errors } = await launchEditor();
+  await createProjectViaUi(page, 'Export Settings', 'starter-room');
+  const file = path.join(workDir, 'Export Settings', 'export-settings.json');
+  fs.writeFileSync(file, JSON.stringify({ gameName: 'Current name', version: '2.0' }));
+  await app.evaluate((_electron, file) => {
+    const files = process.getBuiltinModule('node:fs/promises')!;
+    const read = files.readFile;
+    let release!: () => void;
+    const oldRead = new Promise<void>((resolve) => { release = resolve; });
+    const state = { started: false, release };
+    Object.assign(globalThis, { exportSettingsRead: state });
+    files.readFile = (async (...args: Parameters<typeof read>) => {
+      if (args[0] !== file) return read(...args);
+      if (state.started) return JSON.stringify({ gameName: 'Current name', version: '2.0' });
+      state.started = true;
+      await oldRead;
+      return JSON.stringify({ gameName: 'Old name', version: '1.0' });
+    }) as typeof read;
+  }, file);
+
+  try {
+    await page.getByTestId('btn-export').click();
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as { exportSettingsRead: { started: boolean } }).exportSettingsRead.started)).toBe(true);
+    await page.getByTestId('export-close').click();
+    await page.getByTestId('btn-export').click();
+    await expect(page.getByTestId('export-name')).toHaveValue('Current name');
+    await expect(page.getByTestId('export-ready')).toBeVisible();
+
+    await app.evaluate(() => (globalThis as unknown as { exportSettingsRead: { release(): void } }).exportSettingsRead.release());
+    await page.evaluate(async () => {
+      // Drain the earlier IPC reply and allow React to commit any settings it applied.
+      await window.tilewright.fs.exists(window.__store!.state.project!.dir);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(page.getByTestId('export-name')).toHaveValue('Current name');
+    await expect(page.getByTestId('export-version')).toHaveValue('2.0');
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
