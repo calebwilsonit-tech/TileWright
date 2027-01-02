@@ -233,7 +233,8 @@ test('a reopened export dialog keeps its own settings when the earlier load fini
     const state = { started: false, release };
     Object.assign(globalThis, { exportSettingsRead: state });
     files.readFile = (async (...args: Parameters<typeof read>) => {
-      if (args[0] !== file) return read(...args);
+      // Windows spells the same temporary path more than one way (short names, slashes).
+      if (!String(args[0]).endsWith('export-settings.json')) return read(...args);
       if (state.started) return JSON.stringify({ gameName: 'Current name', version: '2.0' });
       state.started = true;
       await oldRead;
