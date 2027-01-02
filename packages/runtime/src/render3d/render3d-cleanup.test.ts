@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { GltfHumanoidAdapter, disposeObject3D } from './humanoid-rig';
 import { simplifyGeometry } from './optimize';
 import { sampleWorldGroundY } from './physics3d';
-import { defaultTerrain3D } from './types';
+import { C3D, defaultTerrain3D, makeParticles3D } from './types';
+import { Renderer3D } from './renderer3d';
+import { World } from '../scene/world';
 
 describe('disposeObject3D and GltfHumanoidAdapter.dispose', () => {
   it('disposes shared geometry, materials, textures (including ShaderMaterial uniforms), and skeletons once each', () => {
@@ -123,4 +125,33 @@ describe('sampleWorldGroundY negative-height valleys', () => {
     expect(y).toBeCloseTo(-2.5, 3);
     expect(sampleWorldGroundY(999, 999, null, terrain, -Infinity)).toBe(-Infinity);
   });
+});
+
+it('keeps short-lived particles alive after a delayed render and covers the same time as frequent renders', () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  const renderer: Renderer3D = Object.create(Renderer3D.prototype);
+  const entity = new World().spawn({ components: { [C3D.Particles3D]: makeParticles3D({ rate: 60, lifetime: 0.06, soft: false }) } });
+  /** The heights of the particles in the air (a dead slot is parked far below). */
+  const particleHeights = (steps: number, dt: number) => {
+    const node = { group: new THREE.Group() } as Parameters<Renderer3D['syncEntityParticles']>[1];
+    for (let i = 0; i < steps; i++) renderer['syncEntityParticles'](entity, node, dt);
+    const pool = node.particles!;
+    const position = pool.points.geometry.getAttribute('position');
+    const heights = Array.from({ length: position.count }, (_, i) => position.getY(i)).filter((y) => y > -9000).sort((a, b) => a - b);
+    expect(pool.points.visible).toBe(true);
+    expect(heights).toHaveLength(pool.aliveCount);
+    pool.dispose();
+    return heights;
+  };
+  try {
+    const often = particleHeights(60, 1 / 60);
+    expect(often.length).toBeGreaterThan(0);
+    // one late draw after a second, and after ten minutes in a hidden window
+    for (const late of [particleHeights(1, 1), particleHeights(1, 600)]) {
+      expect(late).toHaveLength(often.length);
+      late.forEach((y, i) => expect(y).toBeCloseTo(often[i]!, 5));
+    }
+  } finally {
+    random.mockRestore();
+  }
 });

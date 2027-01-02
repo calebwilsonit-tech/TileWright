@@ -25,7 +25,7 @@ import { store, type GizmoMode } from '../app/store';
 import { studio } from '../studio/store';
 import { api } from '../project/api';
 import { getPlay, isTyping } from './controller';
-import { drawingHeld } from './drawing-hold';
+import { drawingHeld, drawingTime } from './drawing-hold';
 import { FramePacer, type FrameReason } from './frame-pacer';
 
 const RAD2DEG = 180 / Math.PI;
@@ -92,7 +92,9 @@ export class Viewport3DController {
   private editDirty = true;
   private mapDirty = true;
   private renderDirty = true;
-  private lastEditRender = 0;
+  private lastEditRender = -Infinity;
+  private pendingEditSeconds = 0;
+  private pendingPlaySeconds = 0;
   private readonly pacer = new FramePacer(() => this.renderer3d.renderer.getContext() as WebGL2RenderingContext);
   private cameraMoved = false;
   private saidSlow = false;
@@ -131,8 +133,7 @@ export class Viewport3DController {
 
   screenshot(): string | null {
     if (this.disposed || !this.renderer3d.canvas.getClientRects().length) return null;
-    this.renderDirty = true;
-    this.frame(0, true);
+    if (this.renderer3d.renderer.getContext().isContextLost() || !this.frame(0, true)) return null;
     const capture = this.renderer3d.canvas.toDataURL('image/png');
     return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
   }
@@ -337,11 +338,13 @@ export class Viewport3DController {
     this.setBrushParams(store.state.terrainBrush.radius, store.state.terrainBrush.strength);
     this.syncGizmoState();
 
-    this.lastTime = performance.now();
-    const tick = (now: number): void => {
+    this.lastTime = drawingTime();
+    const tick = (): void => {
       if (this.disposed) return;
       this.raf = requestAnimationFrame(tick);
-      const dt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
+      if (drawingHeld()) return;
+      const now = drawingTime();
+      const dt = (now - this.lastTime) / 1000;
       this.lastTime = now;
       this.frame(dt);
     };
@@ -359,6 +362,7 @@ export class Viewport3DController {
     if (this.doc === doc) return;
     this.unsubDoc?.();
     this.doc = doc;
+    this.pendingEditSeconds = 0;
     if (doc) {
       this.unsubDoc = doc.subscribe((ev) => {
         if (ev.type === 'cells' || ev.type === 'map' || ev.type === 'tiles') this.mapDirty = true;
@@ -724,50 +728,59 @@ export class Viewport3DController {
   /** The run and scene last drawn in Play, or null while editing. */
   private playShown: { play: object; scene: string } | null = null;
 
-  private frame(dt: number, force = false): void {
-    // (what changed meanwhile stays marked, and is drawn with the first frame afterwards)
-    if (drawingHeld()) return;
-    if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
+  private frame(dt: number, capture = false): boolean {
+    // Explicit screenshots still draw while export is holding the scheduled frames.
+    if (!capture && drawingHeld()) return false;
+    if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return false;
 
+    const now = drawingTime();
+    if (!capture) this.pacer.poll(now);
     const play = getPlay();
     if (this.playShown && !(play && store.state.mode === 'play')) {
       // back to editing: the edited scene's own look and objects
       this.playShown = null;
+      this.pendingPlaySeconds = 0;
       this.renderer3d.resetScene();
       this.renderer3d.applyEnvironment(this.doc?.env3d);
       this.mapDirty = true;
       this.editDirty = true;
     }
     if (play && store.state.mode === 'play') {
-      // Live Play-in-3D mode powered by Tilewright's full Simulation!
+      this.pendingEditSeconds = 0;
+      const scene = `${play.session.sceneVersion}`;
+      const sceneChanged = this.playShown?.play !== play || this.playShown.scene !== scene;
+      if (sceneChanged) this.pendingPlaySeconds = 0;
+      if (!play.runner.paused && play.sim.modal !== 'freeze') this.pendingPlaySeconds += dt;
+      if (!capture && !this.pacer.ready('changed', now)) return false;
+
       this.orbit.enabled = false;
       this.gizmo.detach();
       this.gizmoHelper.visible = false;
       this.renderer3d.setSelection(null);
 
-      // (a new run or another scene: its own sky, lights, terrain and objects)
-      const shown = `${play.session.sceneVersion}`;
-      if (this.playShown?.play !== play || this.playShown.scene !== shown) {
-        this.playShown = { play, scene: shown };
+      if (sceneChanged) {
+        this.playShown = { play, scene };
         this.renderer3d.resetScene();
         this.renderer3d.applyEnvironment(play.session.env3d);
       }
       if (play.sim.map) {
         this.renderer3d.syncMap(play.sim.map, this.tilesetFor(), false);
       }
-      this.renderer3d.syncWorld(play.sim.world, play.runner.paused || play.sim.modal === 'freeze' ? 0 : dt, true);
+      this.renderer3d.syncWorld(play.sim.world, this.pendingPlaySeconds, true);
+      this.pendingPlaySeconds = 0;
       this.renderer3d.render();
-      return;
+      if (!capture) this.pacer.drawn(now);
+      return true;
     }
 
     // Edit mode
     this.orbit.enabled = !this.draggingGizmo && !this.sculpting && this.editTool === 'gizmo';
     this.renderer3d.activeCamera = this.renderer3d.camera;
 
-    this.updateFlyCamera(dt);
+    if (this.doc) this.pendingEditSeconds += dt;
+    this.updateFlyCamera(Math.min(0.1, dt));
     this.orbit.update();
 
-    const now = performance.now();
     const activeInteraction =
       this.draggingGizmo ||
       this.sculpting ||
@@ -778,16 +791,13 @@ export class Viewport3DController {
     const needsSync = this.mapDirty || this.editDirty || activeInteraction;
     const wind = this.renderer3d.windActive;
     const needsRender = wind || needsSync || this.renderDirty || now - this.lastEditRender >= 500;
-    this.pacer.poll(now);
     if (!this.saidSlow && this.pacer.frameMs > 200) {
       this.saidSlow = true; // once, for a report of a slow editor (and the end-to-end logs)
       console.info(`[3D view] a frame takes ${Math.round(this.pacer.frameMs)} ms here: drawing less often while nothing changes.`);
     }
-    if (!needsRender) return;
+    if (!capture && !needsRender) return false;
     const reason: FrameReason = activeInteraction || this.cameraMoved ? 'moving' : needsSync || this.renderDirty ? 'changed' : 'ambient';
-    if (!force && !this.pacer.ready(reason, now)) return; // (what is marked stays marked)
-    // wind goes by the clock, not by how many frames were drawn
-    if (wind && dt > 0) dt = Math.min(1, Math.max(0.001, (now - this.lastEditRender) / 1000));
+    if (!capture && !this.pacer.ready(reason, now)) return false; // (what is marked stays marked)
     this.renderDirty = false;
     this.cameraMoved = false;
     this.lastEditRender = now;
@@ -801,7 +811,8 @@ export class Viewport3DController {
       }
       if (this.editDirty && !this.draggingGizmo) {
         this.rebuildEditWorld();
-        this.renderer3d.syncWorld(this.editWorld, dt, false);
+        this.renderer3d.syncWorld(this.editWorld, this.pendingEditSeconds, false);
+        this.pendingEditSeconds = 0;
         this.syncGizmoState();
       } else if (!this.draggingGizmo) {
         // Still advance 3D particles & live Mocap preview while editing!
@@ -827,7 +838,8 @@ export class Viewport3DController {
             this.renderer3d.clearMocapPose(id);
           }
         }
-        this.renderer3d.syncWorld(this.editWorld, dt, false);
+        this.renderer3d.syncWorld(this.editWorld, this.pendingEditSeconds, false);
+        this.pendingEditSeconds = 0;
       }
     }
 
@@ -835,7 +847,8 @@ export class Viewport3DController {
       this.syncGizmoState();
     }
     this.renderer3d.render();
-    this.pacer.drawn(now);
+    if (!capture) this.pacer.drawn(now);
+    return true;
   }
 
   dispose(): void {

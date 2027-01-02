@@ -3,6 +3,7 @@
  * and nothing here slows anything. Drawing in software, a frame can take a good part of a second, and starting the next
  * one the moment it is done leaves no time for the rest of the editor: clicks, typing and an outside AI's requests wait
  * behind it. So no frame is started while the last one is still being drawn, and slow frames are followed by a rest.
+ * Timestamps come from the drawing clock, which excludes time spent holding the viewport for export.
  */
 
 /** Why a frame is wanted: the person is moving something, the scene or the view changed, or only its own movement goes on. */

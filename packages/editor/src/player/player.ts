@@ -308,7 +308,7 @@ async function boot(): Promise<void> {
         gl.deleteSync!(pending);
         pending = null;
       }
-      const dt = Math.min(0.1, Math.max(0.001, (now - prev) / 1000));
+      const dt = Math.max(0, (now - prev) / 1000);
       prev = now;
       if (shown !== s.sceneVersion) {
         shown = s.sceneVersion;

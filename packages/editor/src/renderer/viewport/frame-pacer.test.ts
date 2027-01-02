@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FramePacer, restAfter } from './frame-pacer';
+import { drawingTime, whileDrawingHeld } from './drawing-hold';
 
 /** A graphics card whose drawing is done when the test says so. */
 function card() {
@@ -75,4 +76,36 @@ describe('frame pacer', () => {
     expect(restAfter('ambient', 40)).toBe(0);
     expect(restAfter('ambient', 60)).toBe(40);
   });
+});
+
+it('measures a pending frame across an export without counting the hold', async () => {
+  const now = vi.spyOn(performance, 'now');
+  const { pacer, state } = card();
+  try {
+    now.mockReturnValue(84);
+    pacer.drawn(drawingTime());
+    now.mockReturnValue(116);
+    pacer.poll(drawingTime());
+    pacer.drawn(drawingTime());
+    state.done = false;
+    now.mockReturnValue(124);
+    await whileDrawingHeld(async () => {
+      const stoppedAt = drawingTime();
+      now.mockReturnValue(30_124);
+      await whileDrawingHeld(async () => {
+        now.mockReturnValue(60_124);
+        expect(drawingTime()).toBe(stoppedAt);
+      });
+      expect(drawingTime()).toBe(stoppedAt);
+    });
+    pacer.poll(drawingTime());
+    expect(pacer.ready('ambient', drawingTime())).toBe(false);
+    state.done = true;
+    now.mockReturnValue(60_132);
+    pacer.poll(drawingTime());
+    expect(pacer.frameMs).toBe(16);
+    expect(pacer.ready('ambient', drawingTime())).toBe(true);
+  } finally {
+    now.mockRestore();
+  }
 });

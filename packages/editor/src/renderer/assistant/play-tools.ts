@@ -46,7 +46,7 @@ export async function takeScreenshot(input: Record<string, unknown>): Promise<To
   else if (store.state.workspace === 'world') {
     png = store.state.renderMode === '3d' ? viewport3DRef.current?.screenshot() : await viewportRef.current?.screenshot();
   }
-  if (!png) return fail('The viewport is not visible. Open the World workspace or use view: window.');
+  if (!png) return fail('The viewport could not be captured: it is hidden or cannot draw right now. Open the World workspace or use view: window.');
   return { content: [
     { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
     { type: 'text', text: `The ${mode} ${windowView ? 'window' : 'viewport'} right now.` },

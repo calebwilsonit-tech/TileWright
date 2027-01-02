@@ -360,6 +360,7 @@ class ParticlePool3D {
   private accum = 0;
   private _aliveCount = 0;
   private readonly prevWorld = new THREE.Vector3();
+  private readonly stepOrigin = new THREE.Vector3();
   private readonly tmpStartColor = new THREE.Color();
   private readonly tmpEndColor = new THREE.Color();
   private hasPrevWorld = false;
@@ -425,33 +426,46 @@ class ParticlePool3D {
       } else if (minSpeed > 0) {
         speedScale = 0;
       }
-      this.prevWorld.copy(worldOrigin);
-      this.hasPrevWorld = true;
     } else if (minSpeed > 0) {
       speedScale = 0;
     }
 
-    const ox = this.worldSpace && worldOrigin ? worldOrigin.x : 0;
-    const oy = this.worldSpace && worldOrigin ? worldOrigin.y : 0;
-    const oz = this.worldSpace && worldOrigin ? worldOrigin.z : 0;
-
     const cStart = this.tmpStartColor.setHex(cfg.color);
     const cEnd = this.tmpEndColor.setHex(cfg.endColor);
-    let spawned = false;
-    if (cfg.enabled && cfg.rate > 0 && speedScale > 0) {
-      this.accum += dt * cfg.rate * speedScale;
+    const rate = cfg.enabled ? Math.max(0, cfg.rate * speedScale) : 0;
+    let changed = this._aliveCount > 0;
+    // A delayed render can cover many particle lifetimes. Spread emissions and aging across
+    // small steps, so particles born near the end of the interval can still be drawn.
+    // Whole steps older than the longest lifetime leave nothing behind (a window that was
+    // hidden for minutes), so they are passed over at once.
+    const skipped = Math.max(0, Math.floor((dt - Math.max(0.05, cfg.lifetime * 1.3)) * 60)) / 60;
+    if (skipped > 0) {
+      this.advance(skipped, cfg, cStart, cEnd);
+      this.accum = (this.accum + skipped * rate) % 1;
+    }
+    // (the small allowance keeps a rounding error from splitting five sixtieths into six steps)
+    const steps = Math.max(1, Math.ceil((dt - skipped) * 60 - 1e-6));
+    const step = (dt - skipped) / steps;
+    for (let i = 0; i < steps && (rate > 0 || this._aliveCount > 0); i++) {
+      const origin = this.worldSpace && worldOrigin
+        ? this.stepOrigin.lerpVectors(this.hasPrevWorld ? this.prevWorld : worldOrigin, worldOrigin, dt > 0 ? (skipped + (i + 1) * step) / dt : 1)
+        : undefined;
+      this.accum += step * rate;
       while (this.accum >= 1) {
         this.accum -= 1;
-        if (this.spawn(cfg, cStart, ox, oy, oz)) spawned = true;
+        if (this.spawn(cfg, cStart, origin?.x ?? 0, origin?.y ?? 0, origin?.z ?? 0)) changed = true;
       }
+      if (this._aliveCount > 0) this.advance(step, cfg, cStart, cEnd);
     }
-
-    // Idle fast-path: skip vertex loop, VBO uploads, and draw call when no particles are alive.
-    if (this._aliveCount === 0 && !spawned) {
-      this.points.visible = false;
-      return;
+    if (worldOrigin) {
+      this.prevWorld.copy(worldOrigin);
+      this.hasPrevWorld = true;
     }
+    this.points.visible = this._aliveCount > 0;
+    if (changed) this.markAttributesDirty();
+  }
 
+  private advance(dt: number, cfg: Particles3D, cStart: THREE.Color, cEnd: THREE.Color): void {
     let aliveNow = 0;
     for (let i = 0; i < this.max; i++) {
       if (!this.alive[i]) continue;
@@ -473,7 +487,9 @@ class ParticlePool3D {
       this.colors[i * 3 + 2] = cStart.b + (cEnd.b - cStart.b) * t;
     }
     this._aliveCount = aliveNow;
-    this.points.visible = aliveNow > 0;
+  }
+
+  private markAttributesDirty(): void {
     this.geom.attributes.position!.needsUpdate = true;
     this.geom.attributes.color!.needsUpdate = true;
   }
@@ -507,7 +523,10 @@ class ParticlePool3D {
       this.colors[i * 3 + 2] = cStart.b;
       spawned++;
     }
-    if (spawned > 0) this.points.visible = true;
+    if (spawned > 0) {
+      this.points.visible = true;
+      this.markAttributesDirty();
+    }
   }
 
   private spawn(cfg: Particles3D, cStart: THREE.Color, ox: number, oy: number, oz: number): boolean {
@@ -2799,10 +2818,9 @@ export class Renderer3D {
 
   private syncWaterInteraction(world: World, dt: number): void {
     const w = this.env.water;
-    if (!w?.enabled) {
-      if (this.waterSpray) this.waterSpray.update(dt, Renderer3D.WATER_SPRAY_CFG);
-      return;
-    }
+    // Age the existing spray before emitting bursts at the current frame’s water contacts.
+    this.waterSpray?.update(dt, Renderer3D.WATER_SPRAY_CFG);
+    if (!w?.enabled) return;
     const levelY = w.levelY;
     for (const e of world.all()) {
       const node = this.nodes.get(e.id);
@@ -2885,7 +2903,6 @@ export class Renderer3D {
 
       if (splashed && canRipple) this.lastWaterImpactAt.set(e.id, this.elapsed);
     }
-    if (this.waterSpray) this.waterSpray.update(dt, Renderer3D.WATER_SPRAY_CFG);
   }
 
   private syncEntityScatter(e: Entity, node: EntityNode3D): void {
