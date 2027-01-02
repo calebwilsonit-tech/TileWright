@@ -225,7 +225,7 @@ test('a reopened export dialog keeps its own settings when the earlier load fini
   await createProjectViaUi(page, 'Export Settings', 'starter-room');
   const file = path.join(workDir, 'Export Settings', 'export-settings.json');
   fs.writeFileSync(file, JSON.stringify({ gameName: 'Current name', version: '2.0' }));
-  await app.evaluate((_electron, file) => {
+  await app.evaluate(() => {
     const files = process.getBuiltinModule('node:fs/promises')!;
     const read = files.readFile;
     let release!: () => void;
@@ -240,7 +240,7 @@ test('a reopened export dialog keeps its own settings when the earlier load fini
       await oldRead;
       return JSON.stringify({ gameName: 'Old name', version: '1.0' });
     }) as typeof read;
-  }, file);
+  });
 
   try {
     await page.getByTestId('btn-export').click();
