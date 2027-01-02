@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -27,6 +27,45 @@ const wears = (page: Page, ...names: string[]) =>
     const state = renderer3d.nodes.get(session.sim.world.withTag('player')[0]!.id)?.outfit?.state;
     return state && !state.busy ? [...state.missing, ...state.worn] : null;
   }), { timeout: 30_000 }).toEqual(names.map(garment));
+
+type Editor = {
+  __viewport3d: { renderer3d: { renderer: { info: { render: { frame: number } } } } };
+  __drawn: number[];
+  tilewright: { exporter: { onProgress(fn: () => void): () => void } };
+};
+/** How many pictures the editor's 3D viewport has drawn. */
+const drawn = (page: Page) => page.evaluate(() => (window as unknown as Editor).__viewport3d.renderer3d.renderer.info.render.frame);
+/** Note that number at every step the export reports: those all arrive while the game is being made. */
+const noteDrawnAtEachStep = (page: Page) => page.evaluate(() => {
+  const w = window as unknown as Editor;
+  w.__drawn = [];
+  const stop = w.tilewright.exporter.onProgress(() => {
+    w.__drawn.push(w.__viewport3d.renderer3d.renderer.info.render.frame);
+  });
+  document.addEventListener('tw:export', stop, { once: true });
+});
+
+/**
+ * Wait for the export to end, writing down what it is doing and which of the editor's processes are busy: a zip that crawls on the
+ * build server cannot be seen from the last words on screen alone.
+ */
+async function exported(app: ElectronApplication, page: Page): Promise<void> {
+  const started = Date.now();
+  const timer = setInterval(() => {
+    void Promise.all([
+      page.getByTestId('export-progress').textContent({ timeout: 1_000 }),
+      app.evaluate(({ app }) => app.getAppMetrics().map((m) => `${m.type} ${m.cpu.percentCPUUsage.toFixed(0)}%`).join(', ')),
+    ]).then(
+      ([step, busy]) => console.log(`export after ${Math.round((Date.now() - started) / 1000)} s: ${step} [${busy}]`),
+      () => undefined, // it ended while being looked at
+    );
+  }, 15_000);
+  try {
+    await expect(page.getByTestId('export-result').or(page.getByTestId('export-failure'))).toBeVisible({ timeout: 240_000 });
+  } finally {
+    clearInterval(timer);
+  }
+}
 
 /** Have the player's script do something: "wear coat", "off outer". */
 const tell = (page: Page, words: string) => page.evaluate((w) => void ((window as unknown as Win).__game.session.sim.runtime.vars.tell = w), words);
@@ -112,12 +151,19 @@ export default defineScript({
     await expect(page.getByTestId('export-ready')).toBeVisible({ timeout: 30_000 });
     if (web) await page.getByTestId('export-for-web').check();
     await expect(page.getByTestId('export-ready')).toBeVisible({ timeout: 30_000 });
+    await noteDrawnAtEachStep(page);
     await page.getByTestId('export-go').click();
-    await expect(page.getByTestId('export-result').or(page.getByTestId('export-failure'))).toBeVisible({ timeout: 240_000 });
+    await exported(app, page);
     if (await page.getByTestId('export-failure').isVisible()) {
       throw new Error(`Export failed: ${(await page.getByTestId('export-failure').textContent())?.trim()}`);
     }
     await expect(page.getByTestId('export-result')).toBeVisible();
+    // the scene's wind keeps the viewport drawing; behind the dialog it must stop while the game is made, and start again after
+    const steps = await page.evaluate(() => (window as unknown as Editor).__drawn);
+    expect(steps.length).toBeGreaterThan(1);
+    expect(new Set(steps).size, 'the covered viewport kept drawing while the game was made').toBe(1);
+    const after = await drawn(page);
+    await expect.poll(() => drawn(page)).toBeGreaterThan(after);
     const exe = (await page.getByTestId('export-exe').textContent())!;
     await page.getByTestId('export-close').click();
     return exe;

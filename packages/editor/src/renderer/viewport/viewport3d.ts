@@ -25,6 +25,7 @@ import { store, type GizmoMode } from '../app/store';
 import { studio } from '../studio/store';
 import { api } from '../project/api';
 import { getPlay, isTyping } from './controller';
+import { drawingHeld } from './drawing-hold';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -719,6 +720,8 @@ export class Viewport3DController {
   private playShown: { play: object; scene: string } | null = null;
 
   private frame(dt: number): void {
+    // (what changed meanwhile stays marked, and is drawn with the first frame afterwards)
+    if (drawingHeld()) return;
     if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
 
     const play = getPlay();
