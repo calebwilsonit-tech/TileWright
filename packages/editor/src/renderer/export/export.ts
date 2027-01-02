@@ -5,6 +5,7 @@ import { store } from '../app/store';
 import { pluginManager } from '../plugins/manager';
 import { api, joinPath } from '../project/api';
 import { assetFs } from '../project/assetFs';
+import { whileDrawingHeld } from '../viewport/drawing-hold';
 
 export interface ExportProblem {
   severity: 'error' | 'warn';
@@ -50,6 +51,8 @@ export async function checkForExport(settings: ExportSettings): Promise<ExportCh
   // the game is made from the files on disk, so what is open in the editor is saved first
   if (store.doc?.dirty) await store.save();
   await store.flushScripts();
+  // first, because the project check looks the scripts up among those registered: compiling is what registers them
+  const compiled = await compileScripts();
   for (const r of await store.checkWholeProject()) {
     problems.push({ severity: r.severity === 'error' ? 'error' : 'warn', text: `${r.scene ? `${r.scene.replace(/^scenes\//, '').replace('.scene.json', '')}: ` : ''}${r.message}` });
   }
@@ -65,7 +68,6 @@ export async function checkForExport(settings: ExportSettings): Promise<ExportCh
     else if (!(await assetFs.exists(joinPath(p.dir, ...settings.splashImage.split('/'))))) problems.push({ severity: 'error', text: `The splash picture "${settings.splashImage}" does not exist in the project.` });
   }
 
-  const compiled = await compileScripts();
   problems.push(...compiled.problems);
   problems.push(...pluginsForGame().problems);
   for (const c of creditProblems(creditsOf(await readLinksText(p.dir)))) problems.push({ severity: 'warn', text: c.text });
@@ -185,5 +187,5 @@ export async function exportGame(settings: ExportSettings, scripts: ScriptsBundl
     version: settings.version,
     credits: buildCredits(settings.gameName, creditsOf(await readLinksText(p.dir))) ?? '',
   };
-  return api().exporter.build(job);
+  return whileDrawingHeld(() => api().exporter.build(job));
 }

@@ -63,3 +63,47 @@ it('discards pending settings when the same project directory is reopened', asyn
   expect(store.scriptSource('Walk')).toBeUndefined();
   expect(recompile).not.toHaveBeenCalled();
 });
+
+it('resolves an overtaken load only when the newer one has its scripts compiled', async () => {
+  // what the file watcher does: it starts a second load while the first is still reading
+  const older = deferred<string>();
+  const newer = deferred<string>();
+  vi.spyOn(assetFs, 'list').mockResolvedValue([{ name: 'Walk.script.ts', dir: false }]);
+  const read = vi.spyOn(assetFs, 'read').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+  getSettings.mockResolvedValue({});
+  const recompile = vi.spyOn(store, 'recompileScripts').mockResolvedValue();
+  store.set({ project });
+
+  let compiledWhenFirstResolved: number | undefined;
+  const oldLoad = store.loadScripts().then(() => void (compiledWhenFirstResolved = recompile.mock.calls.length));
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  const newLoad = store.loadScripts();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  older.resolve('old source');
+  await new Promise((done) => setTimeout(done, 20));
+  expect(compiledWhenFirstResolved).toBeUndefined();
+  newer.resolve('new source');
+  await Promise.all([oldLoad, newLoad]);
+
+  expect(compiledWhenFirstResolved).toBe(1);
+  expect(store.scriptSource('Walk')).toBe('new source');
+});
+
+it('exports only after a script load on its way has finished', async () => {
+  const source = deferred<string>();
+  vi.spyOn(assetFs, 'list').mockResolvedValue([{ name: 'Walk.script.ts', dir: false }]);
+  const read = vi.spyOn(assetFs, 'read').mockReturnValueOnce(source.promise);
+  getSettings.mockResolvedValue({});
+  const recompile = vi.spyOn(store, 'recompileScripts').mockResolvedValue();
+  store.set({ project });
+
+  const load = store.loadScripts();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const exporting = store.scriptsForExport();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(recompile).not.toHaveBeenCalled();
+  source.resolve('source');
+  await Promise.all([load, exporting]);
+
+  expect(recompile).toHaveBeenCalledTimes(2); // by the load, then by the export
+});

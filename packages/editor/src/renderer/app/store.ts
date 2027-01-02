@@ -1597,22 +1597,34 @@ class AppStore {
   hitContext: BreakHit | null = null;
   private recompileTimer: number | undefined;
   private scriptLoadGeneration = 0;
+  private scriptLoad: Promise<void> = Promise.resolve();
 
-  async loadScripts(): Promise<void> {
+  /**
+   * Read the project's scripts from disk and register them. The file watcher can start a second load while one is still
+   * reading: the overtaken call resolves with the newer one, so whoever waits for it does find the scripts there.
+   */
+  loadScripts(): Promise<void> {
+    const generation = ++this.scriptLoadGeneration;
+    this.scriptLoad = this.readScripts(generation);
+    return this.scriptLoad;
+  }
+
+  private async readScripts(generation: number): Promise<void> {
     const p = this.state.project;
     const trust = this.scriptTrust;
-    const generation = ++this.scriptLoadGeneration;
     const isCurrent = () => this.scriptLoadGeneration === generation && this.state.project === p && this.scriptTrust === trust;
+    /** The newer load, if there is one (a project that was left has none to wait for). */
+    const newer = () => (this.scriptLoadGeneration === generation ? undefined : this.scriptLoad);
     if (!p) {
       this.scriptSources = new Map();
       this.helpers = new Map();
       return;
     }
     const { scripts, helpers, problems } = await loadScriptFiles(assetFs, p.dir);
-    if (!isCurrent()) return;
+    if (!isCurrent()) return newer();
     // The first localStorage read after a crash can stall, so breakpoints live in settings.
     const saved = ((await api().settings.get()).breakpoints ?? {}) as Record<string, Record<string, number[]>>;
-    if (!isCurrent()) return;
+    if (!isCurrent()) return newer();
     for (const [name, source] of this.scriptSources) {
       if (this.pendingWrites.has(`script:${name}`)) scripts.set(name, source);
     }
@@ -1658,6 +1670,8 @@ class AppStore {
 
   /** Export uses checked project sources, without debugger instrumentation or another module evaluation. */
   async scriptsForExport() {
+    // a load on its way finishes first (a failed one has been reported where it was started)
+    await this.scriptLoad.catch(() => undefined);
     await this.recompileScripts();
     const checked = await this.compiled?.result;
     if (checked && !checked.problems.length && Object.values(this.state.breakpoints).some((lines) => lines.length)) {
