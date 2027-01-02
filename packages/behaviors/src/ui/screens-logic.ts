@@ -210,7 +210,10 @@ function expandInstance(sim: Simulation, node: UiNode): UiNode {
   // (the project's own UI prefab of that name first, then one a plugin ships)
   const prefab = sim.assets.ui.prefabs.find((p) => p.name === node.prefab) ?? host.ext.uiParts.get(node.prefab);
   if (!prefab) return { ...node, type: 'spacer', children: [] };
-  const copy = structuredClone(prefab.widget);
+  // Resolution reads widget definitions without mutating them. Only clone the tree when
+  // an instance has overrides to apply, so repeated rows can share the prefab's children.
+  const hasOverrides = Object.keys(node.overrides).length > 0;
+  const copy = hasOverrides ? structuredClone(prefab.widget) : prefab.widget;
   const merged: UiNode = {
     ...copy,
     id: node.id,
@@ -230,7 +233,7 @@ function expandInstance(sim: Simulation, node: UiNode): UiNode {
     if (over) Object.assign(w, structuredClone(over));
     w.children.forEach(apply);
   };
-  apply(merged);
+  if (hasOverrides) apply(merged);
   return merged;
 }
 
