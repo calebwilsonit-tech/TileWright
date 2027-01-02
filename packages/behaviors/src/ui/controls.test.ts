@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Simulation, UiDocSchema, currentFlags, legacyFlags, newWidget, openScreen, type CompatFlags, type UiNode, type UiScreen } from '@tilewright/runtime';
 import { activateWidget, findOnScreens, focusables, isFocusable, openScreens, stepWidget, walkView, type ViewNode } from './screens-logic';
 import { buildSlider, choosePopupOption, closePopup, commitEditing, driveSliderKeys, highlightNext, openPopup, setPopupQuery, setSliderThumb, stepNumberField, typeInto, wheelSlider } from './screens-controls';
 import { curvePairs, filterOptions, formatSlider, movePopupHighlight, numberList, placePopup, pointerPosition, sliderPositionOf, sliderValueAt, snapSliderValue, stepSliderValue, takeFocusRequest, SLIDER_DEFAULTS, cleanTyped, parseNumberField } from './controls';
 import { routeInput } from './router';
+import { host } from '../plugins/host';
+import { UiScreens } from './screens-dom';
 import { scrollState } from './scrolling';
 
 let n = 0;
@@ -417,4 +419,27 @@ describe('every control is the same as before for a project without the flag', (
     expect(any).toBe(false);
     expect(scrollState(sim, 'x').metrics.row).toBe(0);
   });
+});
+
+it('isolates a plugin widget callback from the shared definitions in a prefab', () => {
+  const plugin = w('plugin', { source: 'mutable-test-widget', text: 'Original', children: [w('text', { text: 'Child' })] });
+  const sim = game([w('instance', { prefab: 'Card' })], currentFlags(), [{ name: 'Card', widget: w('panel', { children: [plugin] }) }]);
+  const template = sim.assets.ui.prefabs[0]!.widget.children[0]!;
+  const render = vi.fn((_el: HTMLElement, node: UiNode) => {
+    node.text = 'Changed';
+    node.children[0]!.text = 'Changed child';
+  });
+  const lookup = vi.spyOn(host.ext.widgets, 'get').mockReturnValue({ id: plugin.source, plugin: 'test', label: 'Test', render });
+  try {
+    const screens: UiScreens = Object.assign(Object.create(UiScreens.prototype), { sim, widgetCleanups: new WeakMap() });
+    const view = openScreens(sim, true)[0]!.view.children[0]!.children[0]!;
+    expect(view.node).toBe(template);
+    screens['fillContent'](view, { el: {} } as Parameters<UiScreens['fillContent']>[1]);
+
+    expect(render).toHaveBeenCalledOnce();
+    expect(template.text).toBe('Original');
+    expect(template.children[0]!.text).toBe('Child');
+  } finally {
+    lookup.mockRestore();
+  }
 });

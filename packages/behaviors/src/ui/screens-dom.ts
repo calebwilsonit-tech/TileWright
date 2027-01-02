@@ -1099,7 +1099,8 @@ export class UiScreens {
         this.useWidgetCss(def.css);
         const values: Record<string, string | number | boolean> = { ...this.sim.runtime.vars, 'time.seconds': this.sim.tick / 60 } as Record<string, string | number | boolean>;
         this.widgetCleanups.get(el)?.();
-        const stop = def.render(el, n, values, { sim: this.sim, request: (event, data) => void this.sim.events.emit(event, data ?? {}) });
+        // Resolved nodes can share prefab definitions. Give plugins their own mutable copy.
+        const stop = def.render(el, structuredClone(n), values, { sim: this.sim, request: (event, data) => void this.sim.events.emit(event, data ?? {}) });
         if (typeof stop === 'function') this.widgetCleanups.set(el, stop);
         break;
       }

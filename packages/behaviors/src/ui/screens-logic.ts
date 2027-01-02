@@ -210,8 +210,8 @@ function expandInstance(sim: Simulation, node: UiNode, sharePrefabDefinitions: b
   // (the project's own UI prefab of that name first, then one a plugin ships)
   const prefab = sim.assets.ui.prefabs.find((p) => p.name === node.prefab) ?? host.ext.uiParts.get(node.prefab);
   if (!prefab) return { ...node, type: 'spacer', children: [] };
-  // Only the DOM renderer opts into sharing read-only definitions. Public resolved
-  // views still get independent prefab copies, as do instances that apply overrides.
+  // The DOM renderer shares definitions internally and copies nodes at the plugin boundary.
+  // Public resolved views and instances that apply overrides get independent prefab copies.
   const hasOverrides = Object.keys(node.overrides).length > 0;
   const copy = !sharePrefabDefinitions || hasOverrides ? structuredClone(prefab.widget) : prefab.widget;
   const merged: UiNode = {
