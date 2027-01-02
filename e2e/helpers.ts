@@ -72,6 +72,21 @@ export async function launchEditor(reuseBase?: string, extraEnv: Record<string, 
   return { app, page, workDir, errors, base };
 }
 
+/** The app's screen, busy flags and messages, or a note that the renderer no longer answers. */
+async function describeApp(page: Page): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const state = page.evaluate(() => {
+    const s = window.__store!.state;
+    return JSON.stringify({ screen: s.screen, busy: s.busy, navigating: s.navigating, project: s.project?.project.name ?? null, log: s.log.slice(-5), viewport: typeof window.__viewport, doc: Boolean(window.__viewport?.doc) });
+  }).catch((error: Error) => `state unreadable (${error.message})`);
+  const silent = new Promise<string>((resolve) => { timer = setTimeout(() => resolve('the renderer did not answer within 5s'), 5_000); });
+  try {
+    return await Promise.race([state, silent]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Create a project from a template through the UI and wait for the editor to appear. */
 export async function createProjectViaUi(page: Page, name: string, template: string): Promise<void> {
   await page.getByTestId('btn-new-project').click();
@@ -80,8 +95,14 @@ export async function createProjectViaUi(page: Page, name: string, template: str
   await page.getByTestId(`template-${template}`).locator('..').click();
   await expect(page.getByTestId(`template-${template}`)).toBeChecked();
   await page.getByTestId('btn-create-project').click();
-  await page.getByTestId('editor-shell').waitFor();
-  await page.waitForFunction(() => window.__viewport !== undefined && window.__viewport.doc !== null);
+  try {
+    await page.getByTestId('editor-shell').waitFor();
+    await page.waitForFunction(() => window.__viewport !== undefined && window.__viewport.doc !== null);
+  } catch (error) {
+    // CI sometimes gets stuck here and the trace cannot say where, so record what the app was doing
+    console.log(`project "${name}" did not open: ${await describeApp(page)}`);
+    throw error;
+  }
   // the older starters (a room, a dungeon) were made when every project had the action-adventure parts; these tests build on them
   if (['empty-iso', 'starter-room', 'puzzle-dungeon'].includes(template)) {
     await page.evaluate(() => window.__store!.updateProjectSettings({ plugins: ['combat', 'inventory', 'story', 'ai', 'lighting', 'storytender'] }));
