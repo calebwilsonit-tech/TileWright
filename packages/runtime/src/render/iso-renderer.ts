@@ -132,6 +132,23 @@ const CORNER_AT: Record<Corner, [number, number]> = { n: [0, 0], e: [1, 0], s: [
 /** The two corners of the side whose outward direction is (x, y) in the world. */
 const SIDE_CORNERS: Record<string, [Corner, Corner]> = { '0,1': ['w', 's'], '1,0': ['e', 's'], '0,-1': ['n', 'e'], '-1,0': ['n', 'w'] };
 
+let softwareWebGL: boolean | undefined;
+
+/** Full-canvas multisampling can dominate a frame on CPU rasterizers. Keep multisampling on the small cached sprite textures. */
+function usesSoftwareWebGL(): boolean {
+  if (softwareWebGL !== undefined) return softwareWebGL;
+  if (typeof document === 'undefined') return false;
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  const gl = probe.getContext('webgl', { antialias: false });
+  const debug = gl?.getExtension('WEBGL_debug_renderer_info');
+  const renderer: unknown = gl && debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : undefined;
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  softwareWebGL = typeof renderer === 'string'
+    && /llvmpipe|softpipe|swiftshader|\bwarp\b|microsoft basic render driver|software rasterizer|software renderer/i.test(renderer);
+  return softwareWebGL;
+}
+
 export class IsoRenderer {
   readonly app = new Application();
   /** A 3D host still uses the isometric camera and effects but presents its own canvas. */
@@ -226,7 +243,7 @@ export class IsoRenderer {
       width: this.opts.width ?? 1280,
       height: this.opts.height ?? 720,
       background: this.opts.background ?? 0x14161b,
-      antialias: this.opts.antialias ?? true,
+      antialias: (this.opts.antialias ?? true) && !usesSoftwareWebGL(),
       resizeTo: parent,
       // draw at the screen's own density (a laptop at 150% has 1.5 real pixels to a layout pixel): otherwise the browser
       // stretches the picture and every pixel-art edge goes soft; layout sizes stay in layout pixels (autoDensity)
