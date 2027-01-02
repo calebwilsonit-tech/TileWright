@@ -397,6 +397,8 @@ export class ViewportController {
   /** Show or hide ground, walls and the kinds of object, as the Layers panel says. */
   private applyLayerView(): void {
     const v = store.state.view;
+    // The ISO renderer still supplies camera and picking data in 3D, but its canvas is hidden.
+    this.renderer.present = store.state.renderMode === '2d';
     this.renderer.setGroundVisible(v.ground);
     this.renderer.setWallsVisible(v.walls);
     this.renderer.entitiesVisible = v.objects;
