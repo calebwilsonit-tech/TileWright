@@ -423,7 +423,7 @@ export class UiScreens {
 
   update(): void {
     const sim = this.sim;
-    const screens = openScreens(sim);
+    const screens = openScreens(sim, true);
     this.current = new Map();
     this.seen = new Set();
     const wantedLayers = new Set<string>();
@@ -511,7 +511,7 @@ export class UiScreens {
   tick(): void {
     const sim = this.sim;
     if (this.design || sim.tick === this.lastTick) return;
-    const screens = openScreens(sim);
+    const screens = openScreens(sim, true);
     const top = screens[screens.length - 1];
     if (!top) return;
     this.lastTick = sim.tick;

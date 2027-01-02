@@ -205,15 +205,15 @@ export interface FieldInfo {
 
 const num = (v: VariableValue | undefined, d = 0): number => (typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : Number.isFinite(Number(v)) && v !== '' && v !== undefined ? Number(v) : d);
 
-function expandInstance(sim: Simulation, node: UiNode): UiNode {
+function expandInstance(sim: Simulation, node: UiNode, sharePrefabDefinitions: boolean): UiNode {
   if (node.type !== 'instance') return node;
   // (the project's own UI prefab of that name first, then one a plugin ships)
   const prefab = sim.assets.ui.prefabs.find((p) => p.name === node.prefab) ?? host.ext.uiParts.get(node.prefab);
   if (!prefab) return { ...node, type: 'spacer', children: [] };
-  // Resolution reads widget definitions without mutating them. Only clone the tree when
-  // an instance has overrides to apply, so repeated rows can share the prefab's children.
+  // Only the DOM renderer opts into sharing read-only definitions. Public resolved
+  // views still get independent prefab copies, as do instances that apply overrides.
   const hasOverrides = Object.keys(node.overrides).length > 0;
-  const copy = hasOverrides ? structuredClone(prefab.widget) : prefab.widget;
+  const copy = !sharePrefabDefinitions || hasOverrides ? structuredClone(prefab.widget) : prefab.widget;
   const merged: UiNode = {
     ...copy,
     id: node.id,
@@ -364,8 +364,8 @@ const SCROLLABLE = new Set(['panel', 'list', 'grid', 'hand', 'turnOrder']);
 /** Widgets that are always drawn by the engine, because they never existed as browser controls. */
 const ENGINE_ONLY = new Set(['textfield', 'numberfield', 'map']);
 
-export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Record<string, VariableValue>, depth: number, parentVisible = true): ViewNode {
-  const node = expandInstance(sim, raw);
+export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Record<string, VariableValue>, depth: number, parentVisible = true, sharePrefabDefinitions = false): ViewNode {
+  const node = expandInstance(sim, raw, sharePrefabDefinitions);
   return withScope(sim, scope, () => {
     const src = sourceOf(sim);
     const strings = sim.assets.strings;
@@ -459,7 +459,7 @@ export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Re
           }
           out.children = rows.slice(from, to).map((r) => {
             const child = template;
-            const vn = resolveNode(sim, child, `${key}#${r.id}`, { ...scope, ...r.scope }, depth + 1, visible);
+            const vn = resolveNode(sim, child, `${key}#${r.id}`, { ...scope, ...r.scope }, depth + 1, visible, sharePrefabDefinitions);
             if (r.table) vn.row = { table: r.table, id: r.id };
             return vn;
           });
@@ -471,9 +471,9 @@ export function resolveNode(sim: Simulation, raw: UiNode, key: string, scope: Re
         }
       }
     } else if (node.type === 'tabs') {
-      out.children = node.children.map((c, i) => resolveNode(sim, c, `${key}/${c.id}`, scope, depth + 1, visible && options[i] === out.choice));
+      out.children = node.children.map((c, i) => resolveNode(sim, c, `${key}/${c.id}`, scope, depth + 1, visible && options[i] === out.choice, sharePrefabDefinitions));
     } else if (!ENGINE_ONLY.has(node.type)) {
-      out.children = node.children.map((c) => resolveNode(sim, c, `${key}/${c.id}`, scope, depth + 1, visible));
+      out.children = node.children.map((c) => resolveNode(sim, c, `${key}/${c.id}`, scope, depth + 1, visible, sharePrefabDefinitions));
     }
     if (scroller) buildScroller(sim, out, scroller, rowCount || out.children.length, depth, visible);
     if (node.type === 'map') buildMap(sim, out, node, depth, visible);
@@ -502,16 +502,16 @@ export function instanceStub(id: string, prefab: string): UiNode {
 }
 
 /** What a screen shows right now. */
-export function resolveScreen(sim: Simulation, screen: UiScreen): ViewNode {
-  return resolveNode(sim, screen.root, screen.root.id, hostScope(sim), 0);
+export function resolveScreen(sim: Simulation, screen: UiScreen, sharePrefabDefinitions = false): ViewNode {
+  return resolveNode(sim, screen.root, screen.root.id, hostScope(sim), 0, true, sharePrefabDefinitions);
 }
 
-/** Every open screen, bottom first. */
-export function openScreens(sim: Simulation): { screen: UiScreen; view: ViewNode }[] {
+/** Every open screen, bottom first. The DOM renderer may share unchanged prefab definitions, which it only reads. */
+export function openScreens(sim: Simulation, sharePrefabDefinitions = false): { screen: UiScreen; view: ViewNode }[] {
   const out: { screen: UiScreen; view: ViewNode }[] = [];
   for (const name of sim.runtime.ui.stack) {
     const screen = sim.assets.ui.screens.find((s) => s.name === name);
-    if (screen) out.push({ screen, view: resolveScreen(sim, screen) });
+    if (screen) out.push({ screen, view: resolveScreen(sim, screen, sharePrefabDefinitions) });
   }
   return out;
 }

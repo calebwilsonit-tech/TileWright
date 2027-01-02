@@ -122,6 +122,11 @@ describe('what is on show', () => {
     const view = resolveScreen(sim, sim.assets.ui.screens[0]!);
     expect(view.children[0]!.children[0]!.children[0]!.text).toBe('Sword');
     expect(view.children[1]!.children[0]!.text).toBe('Fixed!');
+    // Public views preserve independent instance nodes even though the renderer can share read-only definitions.
+    view.children[0]!.children[0]!.children[0]!.node.text = 'Changed only in the view';
+    expect(sim.assets.ui.prefabs[0]!.widget.children[0]!.text).toBe('{row.name}');
+    expect(resolveScreen(sim, sim.assets.ui.screens[0]!, true).children[1]!.children[0]!.text).toBe('Fixed!');
+    expect(sim.assets.ui.prefabs[0]!.widget.children[0]!.text).toBe('{row.name}');
     // changing the prefab changes every use
     sim.assets.ui.prefabs[0]!.widget.children[0]!.text = 'Changed {row.name}';
     expect(resolveScreen(sim, sim.assets.ui.screens[0]!).children[0]!.children[0]!.children[0]!.text).toBe('Changed Sword');
