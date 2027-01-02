@@ -56,6 +56,8 @@ export function pending(page: Page, title: string) {
 
 export async function approve(client: Client, page: Page, name: string, args: Record<string, unknown>, title: string): Promise<CallToolResult> {
   const result = call(client, name, args);
+  // a failed click below closes the client, which rejects this call too: the click's own error is the one to report
+  void result.catch(() => undefined);
   // refused before anybody was asked: say why, instead of waiting for a card that never comes
   await Promise.race([pending(page, title).getByTestId('proposal-apply').click(), result.then((r) => expect(r.isError, words(r)).toBeFalsy())]);
   const output = await result;

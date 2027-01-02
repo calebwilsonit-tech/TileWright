@@ -17,18 +17,14 @@ const approve: typeof approveTool = (client, page, name, args, title) =>
   test.step(`Request and approve: ${title}`, () => approveTool(client, page, name, args, title));
 
 async function create3D(page: Page): Promise<void> {
+  // how long a 3D frame takes on this machine, when it is long enough to matter to these tests
+  page.on('console', (m) => { if (m.text().startsWith('[3D view]')) console.log(m.text()); });
   await page.getByTestId('btn-new-project').click();
   await page.getByTestId('project-name-input').fill('MCP Scene');
   await page.getByTestId('template-world-3d-mocap').locator('..').click();
   await page.getByTestId('btn-create-project').click();
   await expect(page.getByTestId('editor-shell')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible({ timeout: 20_000 });
-}
-
-async function useIsoViewport(page: Page): Promise<void> {
-  // The project and MCP tools stay 3D. Switch the view so software WebGL is idle during non-rendering checks.
-  await page.getByTestId('btn-mode-2d').click();
-  await expect(page.getByTestId('viewport-3d')).toBeHidden();
 }
 
 function png(result: CallToolResult): Buffer {
@@ -57,6 +53,8 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
     expect(parse(await call(client, 'project_overview')).project).toBe('MCP Scene');
     const sceneBefore = parse(await call(client, 'list_3d_nodes'));
     const make = call(client, 'create_3d_node', { name: 'MCP Group', transform: { x: 16, y: 0, z: 16 } });
+    // if a check fails first, closing the client rejects this call: do not let that hide the check's own error
+    void make.catch(() => undefined);
     await expect(pending(page, 'Create 3D node "MCP Group"')).toContainText('Requested by a connected MCP client.');
     expect(parse(await call(client, 'list_3d_nodes')).total).toBe(sceneBefore.total);
     await pending(page, 'Create 3D node "MCP Group"').getByTestId('proposal-apply').click();
@@ -84,6 +82,7 @@ test('real stdio MCP client edits, approves, undoes, plays and captures a live E
     expect(words(cycle)).toContain('cycle');
     await page.getByTestId('assistant-permission').selectOption('auto');
     const drop = call(client, 'delete_3d_node', { target: 'MCP Group', recursive: true });
+    void drop.catch(() => undefined);
     await expect(pending(page, 'Delete 3D node "MCP Group"')).toContainText('MCP Box');
     await pending(page, 'Delete 3D node "MCP Group"').getByTestId('proposal-reject').click();
     expect(words(await drop)).toContain('rejected');
@@ -137,7 +136,6 @@ test('MCP file edits, TypeScript diagnostics and approvals enforce the project b
   let mcp: Client | undefined;
   try {
     await create3D(page);
-    await useIsoViewport(page);
     const dir = path.join(workDir, 'MCP Scene');
     const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
@@ -410,7 +408,6 @@ test('local 3D through MCP and the editor requires separate human consent and ca
   let mcp: Client | undefined;
   try {
     await create3D(page);
-    await useIsoViewport(page);
     const session = await waitForSession(app, path.join(base, 'userdata'));
     const client = mcp = await connect(['--session', session]);
     const status = async () => words(await call(client, 'local_3d_status'));
@@ -424,15 +421,8 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await expect.poll(status).toContain('No download started');
 
     const panel = page.getByTestId('model-importer-modal');
-    const openModelHub = async () => {
-      await page.getByTestId('btn-mode-3d').click();
-      await page.getByTestId('btn-open-model-hub').click();
-      // The modal covers the viewport toolbar, so switch the view through the editor store.
-      await page.evaluate(() => window.__store!.setRenderMode('2d'));
-      await expect(page.getByTestId('viewport-3d')).toBeHidden();
-      await panel.getByText('Create or optimize 3D').click();
-    };
-    await openModelHub();
+    await page.getByTestId('btn-open-model-hub').click();
+    await panel.getByText('Create or optimize 3D').click();
     const clickAndConfirm = async (text: string) => {
       const pendingWindow = app.waitForEvent('window');
       await panel.getByText(text, { exact: true }).click();
@@ -472,7 +462,8 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     const recipe = async (name: string) => JSON.parse(await readFile(path.join(models, name + '.recipe.json'), 'utf8')) as { tool: string; input: Record<string, unknown> };
     expect(await recipe('keeper-v2')).toMatchObject({ tool: 'generate_asset', input: { model: 'keeper.glb', prompt: 'keeper', face: { jawWidth: 1.1 } } });
     // the same in the window: generated in the panel, given to an object, and turned with the Inspector's sliders
-    await openModelHub();
+    await page.getByTestId('btn-open-model-hub').click();
+    await panel.getByText('Create or optimize 3D').click();
     await panel.getByLabel('Method').selectOption('local');
     await panel.getByLabel('Asset type').selectOption('character');
     await expect(panel).toContainText('a generated face');
@@ -481,8 +472,6 @@ test('local 3D through MCP and the editor requires separate human consent and ca
     await panel.getByText('Generate model').click();
     await expect(panel).toContainText('55 bones, 52 face shapes', { timeout: 20_000 });
     await panel.getByRole('button', { name: 'Close' }).click();
-    await page.getByTestId('btn-mode-3d').click();
-    await expect(page.getByTestId('viewport-3d').locator('canvas')).toBeVisible({ timeout: 20_000 });
     await page.evaluate(() => window.__store!.set({ selection: ['e1'] }));
     await page.locator('.dv-tab', { hasText: 'Inspector' }).click();
     const mesh = page.getByTestId('insp-mesh3d');
