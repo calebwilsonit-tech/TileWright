@@ -73,12 +73,24 @@ export async function launchEditor(reuseBase?: string, extraEnv: Record<string, 
 }
 
 /** The app's screen, busy flags and messages, or a note that the renderer no longer answers. */
-async function describeApp(page: Page): Promise<string> {
+async function describeApp(page: Page, errors: string[]): Promise<string> {
   let timer: NodeJS.Timeout | undefined;
-  const state = page.evaluate(() => {
+  const state = page.evaluate((errors) => {
     const s = window.__store!.state;
-    return JSON.stringify({ screen: s.screen, busy: s.busy, navigating: s.navigating, project: s.project?.project.name ?? null, log: s.log.slice(-5), viewport: typeof window.__viewport, doc: Boolean(window.__viewport?.doc) });
-  }).catch((error: Error) => `state unreadable (${error.message})`);
+    const host = (testId: string) => {
+      const node = document.querySelector(`[data-testid="${testId}"]`);
+      if (!node) return null;
+      const canvas = node.querySelector('canvas');
+      return { width: node.clientWidth, height: node.clientHeight, canvas: canvas && [canvas.width, canvas.height] };
+    };
+    return JSON.stringify({
+      screen: s.screen, busy: s.busy, navigating: s.navigating, project: s.project?.project.name ?? null,
+      workspace: s.workspace, renderMode: s.renderMode, document: Boolean(window.__store!.doc), log: s.log.slice(-5), errors,
+      tabs: Array.from(document.querySelectorAll('.dv-tab')).map((tab) => ({ title: tab.textContent, active: tab.classList.contains('dv-active-tab') })),
+      viewport: typeof window.__viewport, doc: Boolean(window.__viewport?.doc), host2d: host('viewport'),
+      viewport3d: typeof (window as Window & { __viewport3d?: unknown }).__viewport3d, host3d: host('viewport-3d'),
+    });
+  }, errors.slice(-10)).catch((error: Error) => `state unreadable (${error.message})`);
   const silent = new Promise<string>((resolve) => { timer = setTimeout(() => resolve('the renderer did not answer within 5s'), 5_000); });
   try {
     return await Promise.race([state, silent]);
@@ -94,14 +106,19 @@ export async function createProjectViaUi(page: Page, name: string, template: str
   // click the whole card (a list of nine can scroll, and a page zoomed in makes the little radio a hard target)
   await page.getByTestId(`template-${template}`).locator('..').click();
   await expect(page.getByTestId(`template-${template}`)).toBeChecked();
-  await page.getByTestId('btn-create-project').click();
+  const errors: string[] = [];
+  const pageError = (error: Error): void => { errors.push(error.stack?.split('\n').slice(0, 5).join('\n') ?? error.message); };
+  page.on('pageerror', pageError);
   try {
+    await page.getByTestId('btn-create-project').click();
     await page.getByTestId('editor-shell').waitFor();
     await page.waitForFunction(() => window.__viewport !== undefined && window.__viewport.doc !== null);
   } catch (error) {
     // CI sometimes gets stuck here and the trace cannot say where, so record what the app was doing
-    console.log(`project "${name}" did not open: ${await describeApp(page)}`);
+    console.log(`project "${name}" did not open: ${await describeApp(page, errors)}`);
     throw error;
+  } finally {
+    page.off('pageerror', pageError);
   }
   // the older starters (a room, a dungeon) were made when every project had the action-adventure parts; these tests build on them
   if (['empty-iso', 'starter-room', 'puzzle-dungeon'].includes(template)) {

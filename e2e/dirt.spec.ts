@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { launchEditor, shot } from './helpers';
+import type { Renderer3D } from '@tilewright/runtime';
 
 /** Dynamic dirt (docs/dirt.md) in the real app: a model with a dirt mask in the Desert Rally, which has sand to drive on. */
 
@@ -105,16 +106,33 @@ const install = (page: Page) =>
   page.evaluate(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__grab = (box: [number, number, number, number]): number[] => {
-      const view = (window as unknown as { __viewport3d: { renderer3d: { syncWorld(world: unknown, dt: number, game: boolean): void; render(): void; canvas: HTMLCanvasElement } } }).__viewport3d.renderer3d;
-      view.syncWorld(window.__play!.sim.world, 0, true);
+      const view = (window as unknown as { __viewport3d: { renderer3d: Renderer3D } }).__viewport3d.renderer3d;
+      const { sim } = window.__play!;
+      view.syncWorld(sim.world, 0, true);
       view.render();
       const c = document.createElement('canvas');
       c.width = c.height = 48;
       const g = c.getContext('2d')!;
       g.drawImage(view.canvas, box[0] * view.canvas.width, box[1] * view.canvas.height, box[2] * view.canvas.width, box[3] * view.canvas.height, 0, 0, 48, 48);
+      const car = sim.world.withTag('player')[0]!;
+      const drawn = (view as unknown as { nodes: Map<number, { group: Pick<Renderer3D['scene'], 'position'> }> }).nodes.get(car.id)?.group;
+      const centre = drawn?.position.clone();
+      if (centre) centre.y += 0.9;
+      w.__dirtGrab = {
+        tick: sim.tick, amount: car.get<{ amount: number }>('dirt3d')?.amount,
+        speed: car.get<{ speed: number }>('state:vehicle3d')?.speed,
+        projectedCar: centre?.project(view.activeCamera).toArray(),
+        camera: view.activeCamera.position.toArray(), canvas: [view.canvas.width, view.canvas.height],
+      };
       return [...g.getImageData(0, 0, 48, 48).data];
     };
   });
+
+const grabWithState = (page: Page) => page.evaluate((box) => {
+  const w = window as unknown as { __grab(b: number[]): number[]; __dirtGrab: unknown };
+  const pixels = w.__grab(box);
+  return { pixels, state: w.__dirtGrab };
+}, CAR_BACK);
 
 const CAR_BACK: [number, number, number, number] = [0.47, 0.47, 0.06, 0.09];
 const grab = (page: Page): Promise<number[]> => page.evaluate((box) => (window as unknown as { __grab(b: number[]): number[] }).__grab(box), CAR_BACK);
@@ -276,11 +294,24 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   })).toBeLessThan(0.001);
   await setVar(page, 'setDirt', 0);
   await expect.poll(() => value(page)).toBe(0);
-  const washed = await grab(page);
+  const washed = await grabWithState(page);
   await setVar(page, 'setDirt', 0.9);
   await expect.poll(() => value(page)).toBeCloseTo(0.9, 3);
-  const caked = await grab(page);
-  expect(bright(washed) - bright(caked)).toBeGreaterThan(20);
+  const caked = await grabWithState(page);
+  const darkening = bright(washed.pixels) - bright(caked.pixels);
+  if (darkening <= 20) {
+    for (const [name, capture] of Object.entries({ washed, caked })) {
+      console.log(`Dirt ${name}: ${JSON.stringify({ brightness: bright(capture.pixels), state: capture.state })}`);
+      await test.info().attach(`dirt-${name}-crop`, {
+        body: png(48, (x, y) => {
+          const offset = (y * 48 + x) * 4;
+          return [capture.pixels[offset]!, capture.pixels[offset + 1]!, capture.pixels[offset + 2]!];
+        }),
+        contentType: 'image/png',
+      });
+    }
+  }
+  expect(darkening).toBeGreaterThan(20);
 
   // ---- a saved game keeps it ----
   await page.evaluate(() => window.__play!.session.saveTo('slot1'));
@@ -309,7 +340,7 @@ test('dirt: added in the Inspector, gathered by driving, set by a script, washed
   const after = await value(page);
   await page.waitForTimeout(700);
   expect(await value(page)).toBeCloseTo(after, 5);
-  expect(bright(await grab(page))).toBeGreaterThan(bright(caked) + 4);
+  expect(bright(await grab(page))).toBeGreaterThan(bright(caked.pixels) + 4);
 
   // ---- a model that is swapped for a plain shape is let go of, with its mask ----
   await page.getByTestId('btn-stop').click();
