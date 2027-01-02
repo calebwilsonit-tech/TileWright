@@ -26,6 +26,7 @@ import { studio } from '../studio/store';
 import { api } from '../project/api';
 import { getPlay, isTyping } from './controller';
 import { drawingHeld } from './drawing-hold';
+import { FramePacer, type FrameReason } from './frame-pacer';
 
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
@@ -92,6 +93,9 @@ export class Viewport3DController {
   private mapDirty = true;
   private renderDirty = true;
   private lastEditRender = 0;
+  private readonly pacer = new FramePacer(() => this.renderer3d.renderer.getContext() as WebGL2RenderingContext);
+  private cameraMoved = false;
+  private saidSlow = false;
   private snap: Snap3DSettings = { enabled: false, translateStep: 0.5, rotateDeg: 15, scaleStep: 0.1 };
   private editTool: Viewport3DEditTool = 'gizmo';
   private brushRadius = 3.0;
@@ -128,7 +132,7 @@ export class Viewport3DController {
   screenshot(): string | null {
     if (this.disposed || !this.renderer3d.canvas.getClientRects().length) return null;
     this.renderDirty = true;
-    this.frame(0);
+    this.frame(0, true);
     const capture = this.renderer3d.canvas.toDataURL('image/png');
     return capture.startsWith('data:image/png;base64,') ? capture.slice(22) : null;
   }
@@ -199,6 +203,7 @@ export class Viewport3DController {
     this.orbit.update();
     this.orbit.addEventListener('change', () => {
       this.renderDirty = true;
+      this.cameraMoved = true;
     });
 
     // TransformControls (3D Move / Rotate / Scale gizmo)
@@ -719,7 +724,7 @@ export class Viewport3DController {
   /** The run and scene last drawn in Play, or null while editing. */
   private playShown: { play: object; scene: string } | null = null;
 
-  private frame(dt: number): void {
+  private frame(dt: number, force = false): void {
     // (what changed meanwhile stays marked, and is drawn with the first frame afterwards)
     if (drawingHeld()) return;
     if (store.state.renderMode !== '3d' || store.state.workspace !== 'world') return;
@@ -771,9 +776,20 @@ export class Viewport3DController {
       (mocapHub.isTracking && Boolean(mocapHub.latestFrame)) ||
       this.liveEditMocapIds.size > 0;
     const needsSync = this.mapDirty || this.editDirty || activeInteraction;
-    const needsRender = this.renderer3d.windActive || needsSync || this.renderDirty || now - this.lastEditRender >= 500;
+    const wind = this.renderer3d.windActive;
+    const needsRender = wind || needsSync || this.renderDirty || now - this.lastEditRender >= 500;
+    this.pacer.poll(now);
+    if (!this.saidSlow && this.pacer.frameMs > 200) {
+      this.saidSlow = true; // once, for a report of a slow editor (and the end-to-end logs)
+      console.info(`[3D view] a frame takes ${Math.round(this.pacer.frameMs)} ms here: drawing less often while nothing changes.`);
+    }
     if (!needsRender) return;
+    const reason: FrameReason = activeInteraction || this.cameraMoved ? 'moving' : needsSync || this.renderDirty ? 'changed' : 'ambient';
+    if (!force && !this.pacer.ready(reason, now)) return; // (what is marked stays marked)
+    // wind goes by the clock, not by how many frames were drawn
+    if (wind && dt > 0) dt = Math.min(1, Math.max(0.001, (now - this.lastEditRender) / 1000));
     this.renderDirty = false;
+    this.cameraMoved = false;
     this.lastEditRender = now;
 
     const doc = this.doc;
@@ -819,6 +835,7 @@ export class Viewport3DController {
       this.syncGizmoState();
     }
     this.renderer3d.render();
+    this.pacer.drawn(now);
   }
 
   dispose(): void {
